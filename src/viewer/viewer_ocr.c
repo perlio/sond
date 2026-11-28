@@ -451,6 +451,10 @@ void cb_pv_seiten_ocr(GtkMenuItem *item, gpointer data) {
 
 	info_window = info_window_open(viewer_parent(pv), &cancel, "OCR");
 
+	//das Laden des OSD-Modells in sond_ocr_pool_new() dauert und pumpt nicht: vorher anzeigen
+	info_window_set_message(info_window, "Tesseract wird initialisiert ...");
+	seiten_ocr_idle(NULL);
+
 	exe_dir = get_exe_dir();
 	datadir = g_build_filename(exe_dir, "../share/tessdata", NULL);
 	g_free(exe_dir);
