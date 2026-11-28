@@ -64,13 +64,27 @@ typedef struct {
 
 G_DEFINE_TYPE_WITH_PRIVATE(SondFilePart, sond_file_part, G_TYPE_OBJECT)
 
+/* Die Klasse (Liste der geöffneten Dateien, Wurzel des Dateisystems) gibt es erst, wenn ein
+ * Dateiteil angelegt wurde; g_type_class_peek() lieferte davor NULL (Absturz beim ersten Auflösen
+ * eines Pfads, z. B. im Server). Die Referenz bleibt bis zum Programmende. */
+static SondFilePartClass* sond_file_part_class(void) {
+	static gsize klass = 0;
+
+	if (g_once_init_enter(&klass)) {
+		gsize k = (gsize) g_type_class_ref(SOND_TYPE_FILE_PART);
+
+		g_once_init_leave(&klass, k);
+	}
+
+	return (SondFilePartClass*) klass;
+}
+
 static void sond_file_part_finalize(GObject* self) {
 	SondFilePartPrivate *sfp_priv =
 			sond_file_part_get_instance_private(SOND_FILE_PART(self));
 
 	if (!sfp_priv->parent)  //ist "normale" Datei
-		g_ptr_array_remove_fast(SOND_FILE_PART_CLASS(
-				g_type_class_peek(SOND_TYPE_FILE_PART))->arr_opened_files, self);
+		g_ptr_array_remove_fast(sond_file_part_class()->arr_opened_files, self);
 	//falls in parent notiert, rauslöschen
 	else {
 		SondFilePartPrivate* sfp_parent_priv =
@@ -166,8 +180,7 @@ SondFilePart* sond_file_part_is_open(SondFilePart* sfp, const gchar* path) {
 	GPtrArray *arr_opened_files = NULL;
 
 	if (!sfp)
-		arr_opened_files = SOND_FILE_PART_CLASS(g_type_class_peek(
-				SOND_TYPE_FILE_PART))->arr_opened_files;
+		arr_opened_files = sond_file_part_class()->arr_opened_files;
 	else {
 		SondFilePartPrivate* sfp_priv = sond_file_part_get_instance_private(sfp);
 		arr_opened_files = sfp_priv->arr_opened_files;
@@ -653,8 +666,7 @@ GPtrArray* sond_file_part_get_arr_opened_files(SondFilePart* sfp) {
 	GPtrArray* arr_opened_files = NULL;
 
 	if (!sfp) //NULL = Filesystem
-		arr_opened_files = SOND_FILE_PART_CLASS(g_type_class_peek(
-				SOND_TYPE_FILE_PART))->arr_opened_files;
+		arr_opened_files = sond_file_part_class()->arr_opened_files;
 	else {
 		SondFilePartPrivate* sfp_priv =
 				sond_file_part_get_instance_private(sfp);
@@ -1005,7 +1017,7 @@ static gchar* sond_file_part_fs_path(gchar const *path) {
 	gchar const *root = g_private_get(&thread_root_private);
 
 	if (!root)
-		root = SOND_FILE_PART_CLASS(g_type_class_peek(SOND_TYPE_FILE_PART))->path_root;
+		root = sond_file_part_class()->path_root;
 
 	if (root && !g_path_is_absolute(path))
 		return g_strconcat(root, "/", path, NULL);

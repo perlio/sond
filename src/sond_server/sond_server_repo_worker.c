@@ -1876,7 +1876,9 @@ static void process_root_parts(SeafileConfig *config, SoupSession *session,
 
     for (guint i = 0; i < parts->len; i++) {
         gchar const *part = g_ptr_array_index((GPtrArray*) parts, i);
-        SondFilePart *sfp = sond_file_part_from_filepart_leaf(part, &error);
+        /* mit Dateizugriff (nicht die Leaf-Fassung): die Container auf dem Weg brauchen ihren echten
+         * Typ, damit der Teil in ihrer Kinderliste steht und sich lesen und ersetzen lässt */
+        SondFilePart *sfp = sond_file_part_from_filepart(part, &error);
 
         if (!sfp) {
             ocr_log_add_message(log_entry, "Teil '%s' nicht öffenbar: %s", part,
@@ -2231,6 +2233,18 @@ static gpointer seafile_repo_worker_thread(gpointer user_data) {
             }
         }
 
+        /* Laut OCR-Log verarbeitet und unverändert, aber der Index kennt die Datei nicht (Index
+         * gelöscht, z. B. im Client, oder neu angelegt): trotzdem verarbeiten. Dateien, die sich am
+         * Namen als nicht indizierbar erkennen lassen, bleiben außen vor. */
+        if (!should_process && wctx.index_ctx) {
+            gchar const *key = (file->path[0] == '/') ? file->path + 1 : file->path;
+            gint abdeckung = sond_index_ctx_coverage_get(wctx.index_ctx, key);
+
+            if (!sond_file_name_not_indexable(key) &&
+                    (abdeckung < 0 || abdeckung < wctx.ocr_mode))
+                should_process = TRUE;
+        }
+
         if (!should_process)
             continue;
 
@@ -2413,6 +2427,22 @@ static gpointer seafile_repo_worker_thread(gpointer user_data) {
         }
         g_clear_error(&upload_err);
         sond_index_ctx_free(index_ctx);
+    }
+
+    /* Abschlusszeile: ohne sie sieht man im Server-Log nicht, ob ein Job fertig wurde */
+    {
+        GDateTime *ende = g_date_time_new_now_local();
+        gdouble sekunden = job_info->start_time ?
+                (gdouble) g_date_time_difference(ende, job_info->start_time) / G_TIME_SPAN_SECOND : 0.0;
+
+        g_mutex_lock(&job_info->mutex);
+        LOG_INFO("Finished OCR job for library '%s': %u of %u files, %u PDFs, %u messages, "
+                "%u locked parts, %.0f s%s", job_info->library_name, job_info->processed_files,
+                job_info->total_files, job_info->processed_pdfs, log_entry->log_msg->len,
+                job_info->locked ? job_info->locked->len : 0, sekunden,
+                g_atomic_int_get(&job_info->cancel) ? " (cancelled)" : "");
+        g_mutex_unlock(&job_info->mutex);
+        g_date_time_unref(ende);
     }
 
     /* Job als abgeschlossen markieren */

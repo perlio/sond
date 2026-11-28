@@ -150,6 +150,7 @@ SRCS += $(SRC_DIRS)/tests/test_main.c \
 	$(SRC_DIRS)/znd/sond_projekt_index.c \
 	$(SRC_DIRS)/znd/sond_projekt_auswahl.c \
 	$(SRC_DIRS)/tests/test_tvfm_fileparts.c \
+	$(SRC_DIRS)/tests/test_process_teile.c \
 	$(SRC_DIRS)/tvfm/sond_tvfm_fileparts.c \
 	$(SRC_DIRS)/tests/test_akte_lease.c \
 	$(SRC_DIRS)/tests/fake_server.c \
