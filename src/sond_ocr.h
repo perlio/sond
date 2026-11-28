@@ -61,6 +61,18 @@ typedef struct _SondOcrPool {
     gchar *tessdata_path;
     gchar *language;
     TessBaseAPI* osd_api;
+    /* Optional (NULL = nicht benutzt): wird von sond_ocr_do_tasks() bei jedem
+     * Durchlauf der Warteschleife im aufrufenden Thread aufgerufen. Ein GUI-
+     * Aufrufer setzt hier eine Funktion, die die Hauptschleife bedient
+     * (gtk_main_iteration), damit das Fenster waehrend der OCR nicht einfriert
+     * und Abbrechen/Meldungen funktionieren. Die Bibliothek bleibt GTK-frei. */
+    void (*idle_func)(gpointer);
+    gpointer idle_data;
+    /* Thread-lokale Tesseract-Instanzen der Worker (TesseractThreadData*, durch mutex geschuetzt).
+     * sond_ocr_pool_free() gibt sie aus, sobald die Worker fertig sind - nicht erst ueber ein
+     * GPrivate-DestroyNotify beim Thread-Ende (dort blieben sie liegen: Tesseract meldete beim
+     * Programmende "ObjectCache ... LEAK"). */
+    GPtrArray* thread_datas;
 } SondOcrPool;
 
 // Transformations-Kontext für OCR-Koordinaten
@@ -86,7 +98,17 @@ typedef struct {
 	fz_pixmap* pixmap;
 	float scale;
 	gint durchgang;
+	float native_scale; //Pixel je PDF-Punkt des flaechenmaessig groessten Bildes der Seite (= native Aufloesung/72), 0 = unbekannt
+	//Zeitmessung (nur fuer die Abschlussmeldung): Start der Seite (g_get_monotonic_time) und Sekunden je Phase
+	gint64 t_start;
+	gdouble sek_native;
+	gdouble sek_render;
+	gdouble sek_osd;
+	gdouble sek_tess;
 	float confidence; //von Tesseract erreichte Konfidenz (TessBaseAPIMeanTextConf) des letzten Durchgangs
+	gboolean remove_hidden; /* TRUE (SOND_OCR_MODE_FORCE, Seite mit verstecktem Text): der alte versteckte
+	 * Text wird erst entfernt, wenn die neue OCR-Ebene vorliegt (sond_ocr_do_tasks(), Status 2) -
+	 * scheitert oder wird die OCR abgebrochen, bleibt die Seite unveraendert. */
 	OcrTransform ocr_transform;
 	GString* content;
 	gboolean content_changed; /* TRUE nur, wenn add_ocr_layer_to_page() den

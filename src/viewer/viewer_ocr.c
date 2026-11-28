@@ -35,6 +35,17 @@
 #include "viewer_render.h"
 #include "seiten.h"
 
+/* Bedient waehrend der OCR die GTK-Hauptschleife (sond_ocr_do_tasks() pollt im Hauptthread):
+ * Fenster wird gezeichnet, Meldungen des Info-Fensters erscheinen, Abbrechen funktioniert. */
+static void seiten_ocr_idle(gpointer data) {
+	(void) data;
+
+	while (gtk_events_pending())
+		gtk_main_iteration();
+
+	return;
+}
+
 /*
  **  Seiten OCR
  */
@@ -210,26 +221,11 @@ static gint seiten_ocr_font_intern(InfoWindow *info_window, PdfDocumentPage *pdf
 		return 0;
 	}
 
-	if (pdf_get_sond_font(ctx, zond_pdf_document_get_pdf_doc(pdf_document_page->document),
+	//eigene Referenz - gefunden oder neu angelegt
+	if (pdf_get_or_put_sond_font(ctx, zond_pdf_document_get_pdf_doc(pdf_document_page->document),
 			font_ref, &error)) {
-		info_window_set_message(info_window, "Suchen Font-Objekt fehlgeschlagen: %s",
-				error->message);
-		g_clear_error(&error);
-
-		return -1;
-	}
-
-	if (*font_ref) { //gefunden - pdf_dict_gets() liefert nur eine geliehene Referenz
-		pdf_keep_obj(ctx, *font_ref);
-
-		return 0;
-	}
-
-	*font_ref = pdf_put_sond_font(ctx,
-			zond_pdf_document_get_pdf_doc(pdf_document_page->document), &error);
-	if (!*font_ref) {
 		info_window_set_message(info_window,
-				"SOND-Schriftart konnte nicht erzeugt werden: %s", error->message);
+				"SOND-Schriftart konnte nicht gefunden oder erzeugt werden: %s", error->message);
 		g_clear_error(&error);
 
 		return -1;
@@ -450,6 +446,8 @@ void cb_pv_seiten_ocr(GtkMenuItem *item, gpointer data) {
 		return;
 	}
 
+	pool->idle_func = seiten_ocr_idle;
+
 	for (gint i = 0; i < arr_document_page->len; i++) {
 		pdf_obj *font_ref = NULL;
 		JournalEntry entry = { 0 };
@@ -552,7 +550,7 @@ void cb_pv_seiten_ocr(GtkMenuItem *item, gpointer data) {
 	sond_ocr_pool_free(pool);
 
 	//damit Text von Cursor "erkannt" wird
-	g_signal_emit_by_name(pv->v_adj, "value-changed", NULL);
+	g_signal_emit_by_name(pv->ui->v_adj, "value-changed", NULL);
 
 	return;
 }

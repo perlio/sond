@@ -27,11 +27,140 @@
 #include "sond_log_and_error.h"
 #include "sond_pdf_helper.h"
 
+/* Seitenzahl fuer Meldungen: MuPDF zaehlt Seiten ab 0, angezeigt wird ab 1 */
+#define SOND_OCR_SEITE(task) ((guint) ((task)->page->super.number + 1))
+
 /* Auflösungen (DPI/72, s. TessBaseAPISetSourceResolution) der bis zu drei
  * OCR-Durchgänge - Index = task->durchgang. Von sond_ocr_do_tasks() (Auswahl
  * der Auflösung fürs Rendern) und ocr_pixmap() (Log-Meldung, mit welcher
  * Auflösung der nächste Durchgang erfolgt) gemeinsam genutzt. */
 static const float ocr_scales[] = {4.3, 6.4, 8.6};
+
+/* Ein weiterer Durchgang mit hoeherer Aufloesung lohnt nur, wenn
+ * 1. die Stufe nicht deutlich ueber der nativen Aufloesung des Scans liegt (OCR_MAX_UPSCALE:
+ *    hoechstes Vielfaches der nativen Aufloesung) - darueber wird nur interpoliert, es entsteht
+ *    keine neue Information, nur Rechenzeit und Speicher (Pixelzahl waechst quadratisch), und
+ * 2. der vorige Durchgang die Konfidenz spuerbar verbessert hat (OCR_MIN_GAIN Prozentpunkte). */
+#define OCR_MAX_UPSCALE 1.25f
+#define OCR_MIN_GAIN 3.0f
+
+/* Native Aufloesung einer Seite: Pixel je PDF-Punkt des flaechenmaessig groessten Bildes
+ * (Bildbreite in Pixeln / Breite auf der Seite in Punkten). Der Content-Stream wird mit einem
+ * eigenen Prozessor durchlaufen, der die Matrix (q/Q/cm) mitfuehrt. */
+typedef struct {
+	pdf_processor super;
+	GArray* arr_ctm; //fz_matrix-Stapel
+	float best_area; //Flaeche des bisher groessten Bildes (PDF-Punkte^2)
+	float native_scale;
+} ocr_native_processor;
+
+static fz_matrix ocr_native_top(ocr_native_processor* p) {
+	return g_array_index(p->arr_ctm, fz_matrix, p->arr_ctm->len - 1);
+}
+
+static void ocr_native_op_q(fz_context* ctx, pdf_processor* proc) {
+	ocr_native_processor* p = (ocr_native_processor*) proc;
+	fz_matrix m = ocr_native_top(p);
+
+	g_array_append_val(p->arr_ctm, m);
+}
+
+static void ocr_native_op_Q(fz_context* ctx, pdf_processor* proc) {
+	ocr_native_processor* p = (ocr_native_processor*) proc;
+
+	if (p->arr_ctm->len > 1)
+		g_array_remove_index(p->arr_ctm, p->arr_ctm->len - 1);
+}
+
+static void ocr_native_op_cm(fz_context* ctx, pdf_processor* proc,
+		float a, float b, float c, float d, float e, float f) {
+	ocr_native_processor* p = (ocr_native_processor*) proc;
+	fz_matrix* m = &g_array_index(p->arr_ctm, fz_matrix, p->arr_ctm->len - 1);
+	fz_matrix n = { a, b, c, d, e, f };
+
+	*m = fz_concat(n, *m);
+}
+
+static void ocr_native_op_Do_image(fz_context* ctx, pdf_processor* proc,
+		const char* name, fz_image* image) {
+	ocr_native_processor* p = (ocr_native_processor*) proc;
+	fz_matrix m = ocr_native_top(p);
+	float breite = hypotf(m.a, m.b); //Breite des Bildes auf der Seite in Punkten
+	float flaeche = fabsf(m.a * m.d - m.b * m.c);
+
+	if (image && image->w > 0 && breite > 0.01f && flaeche > p->best_area) {
+		p->best_area = flaeche;
+		p->native_scale = (float) image->w / breite;
+	}
+}
+
+static void ocr_native_reset(fz_context* ctx, pdf_processor* proc) {
+	ocr_native_processor* p = (ocr_native_processor*) proc;
+	fz_matrix id = fz_identity;
+
+	g_array_remove_range(p->arr_ctm, 0, p->arr_ctm->len);
+	g_array_append_val(p->arr_ctm, id);
+	p->best_area = 0;
+	p->native_scale = 0;
+}
+
+static void ocr_native_drop(fz_context* ctx, pdf_processor* proc) {
+	ocr_native_processor* p = (ocr_native_processor*) proc;
+
+	if (p->arr_ctm)
+		g_array_unref(p->arr_ctm);
+}
+
+/* 0 = nicht zu ermitteln (kein Bild, Fehler) - dann gilt keine Begrenzung. *diag (kann NULL sein):
+ * nur bei einer Ausnahme der Fehlertext (der Aufrufer gibt ihn frei), sonst NULL. */
+static float ocr_native_scale(fz_context* ctx, pdf_page* page, gchar** diag) {
+	pdf_processor* proc = NULL;
+	ocr_native_processor* p = NULL;
+	fz_matrix id = fz_identity;
+	float result = 0;
+	gchar* diag_txt = NULL;
+
+	fz_var(proc);
+	fz_var(p);
+	fz_var(result);
+	fz_var(diag_txt);
+
+	fz_try(ctx) {
+		proc = pdf_new_processor(ctx, sizeof(ocr_native_processor));
+		p = (ocr_native_processor*) proc;
+		p->arr_ctm = g_array_new(FALSE, FALSE, sizeof(fz_matrix));
+		g_array_append_val(p->arr_ctm, id);
+
+		proc->drop_processor = ocr_native_drop;
+		proc->reset_processor = ocr_native_reset;
+		proc->op_q = ocr_native_op_q;
+		proc->op_Q = ocr_native_op_Q;
+		proc->op_cm = ocr_native_op_cm;
+		proc->op_Do_image = ocr_native_op_Do_image;
+		//ohne dieses Flag uebergibt MuPDF an op_Do_image image == NULL (Bild wird nicht geladen)
+		proc->requirements = PDF_PROCESSOR_REQUIRES_DECODED_IMAGES;
+
+		pdf_process_contents(ctx, proc, page->doc, pdf_page_resources(ctx, page),
+				pdf_page_contents(ctx, page), NULL, NULL);
+		pdf_close_processor(ctx, proc);
+
+		result = p->native_scale;
+	}
+	fz_always(ctx)
+		pdf_drop_processor(ctx, proc);
+	fz_catch(ctx) {
+		g_free(diag_txt);
+		diag_txt = g_strdup_printf("Ausnahme: %s", fz_caught_message(ctx));
+		result = 0;
+	}
+
+	if (diag)
+		*diag = diag_txt;
+	else
+		g_free(diag_txt);
+
+	return result;
+}
 
 static gint add_ocr_layer_to_page(fz_context *ctx,
 		GString* content, pdf_page *page, pdf_obj* font_ref,
@@ -203,7 +332,7 @@ static gint sond_ocr_osd(SondOcrTask* task, SondOcrPool* pool, GError** error) {
 				if (task->log_func)
 					task->log_func(task->log_func_data,
 							"Tesseract OSD: Seite %u um %d° rotiert (Konfidenz %.2f)",
-							task->page->super.number, (360 - orient_deg), orient_conf);
+							SOND_OCR_SEITE(task), (360 - orient_deg), orient_conf);
 
 				task->pixmap = pdf_render_pixmap(task->ctx, task->page, task->scale, error);
 				if (!task->pixmap)
@@ -212,7 +341,7 @@ static gint sond_ocr_osd(SondOcrTask* task, SondOcrPool* pool, GError** error) {
 			else if (orient_deg && task->log_func)
 				task->log_func(task->log_func_data,
 						"OSD Seite %u: conf < 1.7 - keine Rotation angewendet",
-						task->page->super.number);
+						SOND_OCR_SEITE(task));
 		}
 		else {
 			g_set_error(error, SOND_ERROR, 0,
@@ -225,12 +354,66 @@ static gint sond_ocr_osd(SondOcrTask* task, SondOcrPool* pool, GError** error) {
 	return 0;
 }
 
+/* Gerenderte Seite (Pixmap) freigeben, sobald der Worker mit ihr fertig ist. Sonst hält jede
+ * bearbeitete Seite ihren Pixmap bis zum Ende des Dokuments: bei einem Dokument mit tausend Seiten
+ * sind das viele Gigabyte. */
+static void task_release_pixmap(SondOcrTask* task) {
+	if (task->pixmap) {
+		fz_drop_pixmap(task->ctx, task->pixmap);
+		task->pixmap = NULL;
+	}
+}
+
+/* Höchstzahl gleichzeitig gerenderter, noch nicht fertiger Seiten je Worker-Thread: die
+ * Warteschlange soll die Worker auslasten, aber nicht alle Seiten des Dokuments vorab rendern. */
+#define OCR_PENDING_PER_THREAD 2
+
+/* Entfernt den versteckten Text aus dem Content-Stream der Seite. *buf_orig bekommt den Stream vor
+ * der Aenderung (eigene Referenz, der Aufrufer gibt sie frei) - damit kann der Aufrufer die Seite
+ * zuruecksetzen, falls das anschliessende Einfuegen der OCR-Ebene scheitert. Bei Fehler (-1) ist die
+ * Seite unveraendert und *buf_orig NULL. */
+static gint ocr_hidden_text_entfernen(SondOcrTask* task, fz_buffer** buf_orig, GError** error) {
+	fz_buffer* buf_filtered = NULL;
+	gint rc = 0;
+
+	*buf_orig = pdf_get_content_stream_as_buffer(task->ctx, task->page->obj, error);
+	if (!*buf_orig)
+		return -1;
+
+	buf_filtered = pdf_text_filter_page(task->ctx, task->page,
+			2 /* versteckten Text entfernen */, error);
+	if (!buf_filtered) {
+		fz_drop_buffer(task->ctx, *buf_orig);
+		*buf_orig = NULL;
+
+		return -1;
+	}
+
+	rc = pdf_set_content_stream(task->ctx, task->page, buf_filtered, error);
+	fz_drop_buffer(task->ctx, buf_filtered);
+	if (rc) {
+		fz_drop_buffer(task->ctx, *buf_orig);
+		*buf_orig = NULL;
+
+		return -1;
+	}
+
+	return 0;
+}
+
 gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 		SondOcrMode mode, GError** error) {
 	gint pages_done = 0;
 	gboolean cancelled = FALSE;
+	gint max_pending = MAX(1, g_thread_pool_get_max_threads(pool->pool)) * OCR_PENDING_PER_THREAD;
 
 	while (pages_done < arr_tasks->len) {
+		gint pending = 0;
+
+		for (gint i = 0; i < arr_tasks->len; i++)
+			if (g_atomic_int_get(&((SondOcrTask*) g_ptr_array_index(arr_tasks, i))->status) == 1)
+				pending++;
+
 		for (gint i = 0; i < arr_tasks->len; i++) {
 			SondOcrTask* task = NULL;
 			gint rc = 0;
@@ -258,6 +441,10 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 				continue;
 			}
 
+			//genug Seiten in Arbeit: diese bleibt für den nächsten Durchgang liegen
+			if (status == 0 && pending >= max_pending)
+				continue;
+
 			if (status == 0) {
 				rc = pdf_page_has_text(task->ctx, task->page, &has_text,
 						&has_hidden_text, error);
@@ -265,7 +452,7 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 					if (task->log_func)
 						task->log_func(task->log_func_data,
 								"Seite %u konnte nicht auf vorhandenen Text geprüft werden: %s",
-							task->page->super.number, (*error)->message);
+							SOND_OCR_SEITE(task), (*error)->message);
 					g_clear_error(error);
 					pages_done++;
 					g_atomic_int_set(&task->status, 4);
@@ -285,46 +472,25 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 						 * gedruckter Text) darf hier nicht angetastet werden;
 						 * ist has_hidden_text FALSE, gibt es nichts zu
 						 * entfernen und die Seite fällt direkt unten durch,
-						 * um trotzdem neu gerendert und OCRt zu werden. */
+						 * um trotzdem neu gerendert und OCRt zu werden.
+						 * Entfernt wird erst im Status 2, wenn die neue OCR-Ebene
+						 * vorliegt: unsichtbarer Text wird nicht gerendert und stoert die
+						 * Erkennung nicht, und bei Fehler oder Abbruch bleibt die Seite so
+						 * unveraendert (sonst fehlt der Text in der Live-Seite, bzw. wird
+						 * im Stapelweg mit gespeichert). */
 						if (has_hidden_text) {
-							fz_buffer* buf_filtered = pdf_text_filter_page(
-									task->ctx, task->page, 2 /* verstecken Text entfernen */,
-									error);
-							if (!buf_filtered) {
-								if (task->log_func)
-									task->log_func(task->log_func_data,
-											"Seite %u: versteckter Text konnte nicht entfernt werden: %s",
-											task->page->super.number, (*error)->message);
-								g_clear_error(error);
-								pages_done++;
-								g_atomic_int_set(&task->status, 4);
-								continue;
-							}
-
-							rc = pdf_set_content_stream(task->ctx, task->page,
-									buf_filtered, error);
-							fz_drop_buffer(task->ctx, buf_filtered);
-							if (rc) {
-								if (task->log_func)
-									task->log_func(task->log_func_data,
-											"Seite %u: Content-Stream konnte nicht ersetzt werden: %s",
-											task->page->super.number, (*error)->message);
-								g_clear_error(error);
-								pages_done++;
-								g_atomic_int_set(&task->status, 4);
-								continue;
-							}
+							task->remove_hidden = TRUE;
 
 							if (task->log_func)
 								task->log_func(task->log_func_data,
-										"Seite %u: versteckter Text entfernt - wird neu OCRt", task->page->super.number);
+										"Seite %u: versteckter Text wird nach erfolgreicher OCR ersetzt", SOND_OCR_SEITE(task));
 						}
 						/* weiter unten: Seite normal rendern und OCRen */
 					}
 					else {
 						if (task->log_func)
 							task->log_func(task->log_func_data,
-									"Seite %u enthält bereits Text - OCR übersprungen", task->page->super.number);
+									"Seite %u enthält bereits Text - OCR übersprungen", SOND_OCR_SEITE(task));
 						pages_done++;
 						g_atomic_int_set(&task->status, 4);
 						continue;
@@ -343,24 +509,53 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 				if (task->pixmap)
 					fz_drop_pixmap(task->ctx, task->pixmap);
 
+				if (task->durchgang == 0) { //nur einmal je Seite - gilt auch fuer die Retries
+					gchar* diag = NULL;
+
+					task->t_start = g_get_monotonic_time();
+					task->native_scale = ocr_native_scale(task->ctx, task->page, &diag);
+					task->sek_native = (g_get_monotonic_time() - task->t_start) / 1e6;
+					if (task->log_func) {
+						if (task->native_scale > 0)
+							task->log_func(task->log_func_data,
+									"Seite %u: native Aufloesung %.0f dpi",
+									SOND_OCR_SEITE(task), task->native_scale * 72.0f);
+						else
+							task->log_func(task->log_func_data,
+									"Seite %u: native Aufloesung nicht ermittelbar (%s)",
+									SOND_OCR_SEITE(task), diag ? diag : "kein Bild auf der Seite");
+					}
+					g_free(diag);
+				}
+
 				task->scale = ocr_scales[task->durchgang];
-				task->pixmap = pdf_render_pixmap(task->ctx, task->page, task->scale, error);
+				{
+					gint64 t_render = g_get_monotonic_time();
+
+					task->pixmap = pdf_render_pixmap(task->ctx, task->page, task->scale, error);
+					task->sek_render += (g_get_monotonic_time() - t_render) / 1e6;
+				}
 				if (!task->pixmap) {
 					if (task->log_func)
 						task->log_func(task->log_func_data,
 								"Seite %u konnte nicht gerendert werden: %s",
-								task->page->super.number, (*error)->message);
+								SOND_OCR_SEITE(task), (*error)->message);
 					g_clear_error(error);
 					pages_done++;
 					g_atomic_int_set(&task->status, 4);
 					continue;
 				}
 
-				rc = sond_ocr_osd(task, pool, error);
+				{
+					gint64 t_osd = g_get_monotonic_time();
+
+					rc = sond_ocr_osd(task, pool, error);
+					task->sek_osd += (g_get_monotonic_time() - t_osd) / 1e6;
+				}
 				if (rc) {
 					if (task->log_func)
 						task->log_func(task->log_func_data, "OSD Seite %u gescheitert: %s",
-								task->page->super.number, (*error)->message);
+								SOND_OCR_SEITE(task), (*error)->message);
 					g_clear_error(error);
 
 					/* sond_ocr_osd() kann auf drei Arten scheitern: (a) Rotation
@@ -389,7 +584,7 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 					if (task->log_func)
 						task->log_func(task->log_func_data,
 								"Seite %u: Transform-Matrix konnte nicht berechnet werden: %s",
-								task->page->super.number, (*error)->message);
+								SOND_OCR_SEITE(task), (*error)->message);
 					g_clear_error(error);
 					pages_done++;
 					g_atomic_int_set(&task->status, 4);
@@ -397,12 +592,13 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 				}
 
 				g_atomic_int_set(&task->status, 1); //started
+				pending++;
 				gboolean suc = g_thread_pool_push(pool->pool, task, error);
 				if (!suc) {
 					if (task->log_func)
 						task->log_func(task->log_func_data,
 								"Seite %u: Thread konnte nicht gepusht werden: %s",
-								task->page->super.number, (*error)->message);
+								SOND_OCR_SEITE(task), (*error)->message);
 					g_clear_error(error);
 					pages_done++;
 					g_atomic_int_set(&task->status, 4);
@@ -413,16 +609,48 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 				continue;
 			else if (status == 2) { //fertig und in Ordnung
 				gint rc = 0;
+				fz_buffer* buf_orig = NULL; //Stream vor dem Entfernen des versteckten Textes
+
+				//erst jetzt (OCR liegt vor) den alten versteckten Text entfernen
+				if (task->remove_hidden) {
+					rc = ocr_hidden_text_entfernen(task, &buf_orig, error);
+					if (rc) {
+						if (task->log_func)
+							task->log_func(task->log_func_data,
+									"Seite %u: versteckter Text konnte nicht entfernt werden: %s - Seite bleibt unverändert",
+									SOND_OCR_SEITE(task), (*error)->message);
+						g_clear_error(error);
+					}
+				}
 
 				//content einfügen
-				rc = add_ocr_layer_to_page(task->ctx, task->content, task->page,
-						task->font_ref, &task->ocr_transform,
-						&task->buf_content_new, error);
-				if (rc) {
-					if (task->log_func)
+				if (!rc)
+					rc = add_ocr_layer_to_page(task->ctx, task->content, task->page,
+							task->font_ref, &task->ocr_transform,
+							&task->buf_content_new, error);
+				if (rc && buf_orig) {
+					//Einfügen gescheitert: Meldung, dann die Seite auf den Stand vor dem Entfernen zurücksetzen
+					GError* error_reset = NULL;
+
+					if (task->log_func && *error)
+						task->log_func(task->log_func_data,
+								"Einfügen der OCR-Daten in PDF-Page %u fehlgeschlagen: %s - alter Text bleibt erhalten",
+								SOND_OCR_SEITE(task), (*error)->message);
+					g_clear_error(error);
+
+					if (pdf_set_content_stream(task->ctx, task->page, buf_orig, &error_reset)) {
+						if (task->log_func)
+							task->log_func(task->log_func_data,
+									"Seite %u: ursprünglicher Content-Stream konnte nicht wiederhergestellt werden: %s",
+									SOND_OCR_SEITE(task), error_reset->message);
+						g_clear_error(&error_reset);
+					}
+				}
+				else if (rc) {
+					if (task->log_func && *error)
 						task->log_func(task->log_func_data,
 								"Einfügen der OCR-Daten in PDF-Page %u fehlgeschlagen: %s",
-								task->page->super.number, (*error)->message);
+								SOND_OCR_SEITE(task), (*error)->message);
 					g_clear_error(error);
 				}
 				else {
@@ -430,16 +658,23 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 
 					if (task->log_func)
 						task->log_func(task->log_func_data,
-								"Seite %u: OCR abgeschlossen, Konfidenz %.1f%% (%d/%d erledigt)",
-								task->page->super.number, task->confidence,
-								pages_done + 1, arr_tasks->len);
+								"Seite %u: OCR abgeschlossen, Konfidenz %.1f%% (%d/%d erledigt) - %.1f s gesamt (Aufl.-Ermittlung %.1f, Rendern %.1f, OSD %.1f, Tesseract %.1f)",
+								SOND_OCR_SEITE(task), task->confidence,
+								pages_done + 1, arr_tasks->len,
+								(g_get_monotonic_time() - task->t_start) / 1e6,
+								task->sek_native, task->sek_render, task->sek_osd, task->sek_tess);
 				}
 
+				if (buf_orig)
+					fz_drop_buffer(task->ctx, buf_orig);
+
+				task_release_pixmap(task);
 				pages_done++;
 				g_atomic_int_set(&task->status, 4);
 				continue;
 			}
 			else if (status == 3) { //Fehler aber geht nicht besser
+				task_release_pixmap(task);
 				pages_done++;
 				g_atomic_int_set(&task->status, 4);
 				continue;
@@ -459,6 +694,10 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 		 * Fertigwerden fehlt. 2ms ist gegenüber der Dauer einer
 		 * Seiten-OCR (typischerweise deutlich über 100ms) vernachlässigbar. */
 		g_usleep(2000);
+
+		//GUI-Aufrufer: Hauptschleife bedienen (Fenster, Meldungen, Abbrechen)
+		if (pool->idle_func)
+			pool->idle_func(pool->idle_data);
 	}
 
 	return cancelled ? 1 : 0;
@@ -497,7 +736,7 @@ SondOcrTask* sond_ocr_task_new(fz_context* ctx,
 		/* Der Aufrufer meldet den Fehler (und liest error->message) */
 		g_set_error(error, SOND_ERROR, 0,
 				"pdf_page %u konnte nicht geladen werden: %s",
-				page_num, fz_caught_message(ctx));
+				page_num + 1, fz_caught_message(ctx));
 		g_free(task);
 
 		return NULL;
@@ -530,15 +769,9 @@ gint sond_ocr_pdf_doc(fz_context* ctx, SondOcrPool* ocr_pool, pdf_document* doc,
 	gint i_von = (seite_von >= 0) ? seite_von : 0;
 	gint i_bis = (seite_bis >= 0) ? MIN(seite_bis, num_pages - 1) : num_pages - 1;
 
-	rc = pdf_get_sond_font(ctx, doc, &font_ref, error);
+	rc = pdf_get_or_put_sond_font(ctx, doc, &font_ref, error); //eigene Referenz, s. pdf_drop_obj() unten
 	if (rc)
 		return -1;
-
-	if (!font_ref) {
-		font_ref = pdf_put_sond_font(ctx, doc, error);
-		if (!font_ref)
-			return -1;
-	}
 
 	GPtrArray* arr_tasks =
 			g_ptr_array_new_with_free_func((GDestroyNotify) sond_ocr_task_free);
@@ -551,7 +784,7 @@ gint sond_ocr_pdf_doc(fz_context* ctx, SondOcrPool* ocr_pool, pdf_document* doc,
 			if (log_func)
 				log_func(log_func_data,
 						"Seite %u: Task konnte nicht erzeugt werden: %s",
-						i, (*error)->message);
+						i + 1, (*error)->message);
 			g_clear_error(error);
 			continue;
 		}
@@ -1165,18 +1398,22 @@ static gint ocr_pixmap(SondOcrTask* task, SondOcrPool* pool,
 			task->pixmap->n, task->pixmap->stride);
 	TessBaseAPISetSourceResolution(thread_data->api, (gint) (task->scale * 72.0));
 
+	gint64 t_rec = g_get_monotonic_time();
+
 	rc = TessBaseAPIRecognize(thread_data->api, thread_data->cancel_data->monitor);
+	task->sek_tess += (g_get_monotonic_time() - t_rec) / 1e6;
 	if (rc) {
 		if (!g_atomic_int_get(pool->cancel_all)) { //muß sorum abgefragt werden, weil Abbruch auch rc = 1 macht
 			if (task->log_func)
 				task->log_func(task->log_func_data,
 					"Seite %u: OCR gescheitert",
-					task->page->super.number);
+					SOND_OCR_SEITE(task));
 		}
 
 		return -1;
 	}
 
+	float prev_conf = task->confidence; //Konfidenz des vorigen Durchgangs (nur fuer durchgang > 0 gueltig)
 	float conf = TessBaseAPIMeanTextConf(thread_data->api);
 	task->confidence = conf;
 	if (conf >= 80 || task->durchgang == 2)
@@ -1185,8 +1422,29 @@ static gint ocr_pixmap(SondOcrTask* task, SondOcrPool* pool,
 		if (task->log_func)
 			task->log_func(task->log_func_data,
 				"Seite %u: OCR-Konfidenz %f%%, OCR-Ergebnis wahrscheinlich unbrauchbar - kein weiterer Versuch",
-				task->page->super.number, conf);
+				SOND_OCR_SEITE(task), conf);
 		return -1;
+	}
+
+	//lohnt sich ein weiterer Durchgang? (s. OCR_MAX_UPSCALE / OCR_MIN_GAIN)
+	{
+		float next_scale = ocr_scales[task->durchgang + 1];
+
+		if (task->native_scale > 0 && next_scale > task->native_scale * OCR_MAX_UPSCALE) {
+			if (task->log_func)
+				task->log_func(task->log_func_data,
+					"Seite %u: OCR-Konfidenz %.0f%% - kein weiterer Versuch, der Scan hat nur %.0f dpi (hoehere Aufloesung braechte nichts)",
+					SOND_OCR_SEITE(task), conf, task->native_scale * 72.0f);
+			return 0;
+		}
+
+		if (task->durchgang > 0 && conf - prev_conf < OCR_MIN_GAIN) {
+			if (task->log_func)
+				task->log_func(task->log_func_data,
+					"Seite %u: OCR-Konfidenz %.0f%% (vorher %.0f%%) - kein weiterer Versuch, keine spuerbare Besserung",
+					SOND_OCR_SEITE(task), conf, prev_conf);
+			return 0;
+		}
 	}
 
 	//wenn nicht:
@@ -1194,7 +1452,7 @@ static gint ocr_pixmap(SondOcrTask* task, SondOcrPool* pool,
 	if (task->log_func)
 		task->log_func(task->log_func_data,
 			"Seite %u: OCR-Konfidenz %f%%, neuer Versuch mit höherer Auflösung (%.1f statt %.1f)",
-			task->page->super.number, conf,
+			SOND_OCR_SEITE(task), conf,
 			ocr_scales[task->durchgang], ocr_scales[task->durchgang - 1]);
 
 	return 1;
@@ -1306,6 +1564,12 @@ static void ocr_worker(gpointer task_data, gpointer user_data) {
         	return;
         }
     }
+
+    //Thread-Daten im Pool vermerken: sond_ocr_pool_free() gibt sie frei
+    g_mutex_lock(&pool->mutex);
+    if (!g_ptr_array_find(pool->thread_datas, thread_data, NULL))
+        g_ptr_array_add(pool->thread_datas, thread_data);
+    g_mutex_unlock(&pool->mutex);
 
     rc = ocr_pixmap(task, pool, thread_data);
     if (rc == -1) {
@@ -1427,15 +1691,16 @@ SondOcrPool* sond_ocr_pool_new(const gchar *tessdata_path,
     }
 
     g_mutex_init(&pool->mutex);
+    pool->thread_datas = g_ptr_array_new();
     pool->tessdata_path = g_strdup(tessdata_path);
     pool->language = g_strdup(language);
     pool->cancel_all = cancel_all;
     pool->global_progress = global_progress;
 
 
-    // Initialisiere GPrivate mit automatischer Cleanup-Funktion
-    // Die Cleanup-Funktion wird beim Thread-Ende automatisch aufgerufen
-    pool->thread_data_key = (GPrivate)G_PRIVATE_INIT((GDestroyNotify)cleanup_thread_data);
+    // Initialisiere GPrivate ohne DestroyNotify (s. pool->thread_datas)
+    // Die Thread-Daten gibt sond_ocr_pool_free() frei
+    pool->thread_data_key = (GPrivate)G_PRIVATE_INIT(NULL);
 
     return pool;
 }
@@ -1444,9 +1709,13 @@ void sond_ocr_pool_free(SondOcrPool *pool) {
     if (pool == NULL) return;
 
     // Warte auf alle ausstehenden Tasks und beende Thread-Pool
-    // Die thread-lokalen Daten werden automatisch durch die
-    // DestroyNotify-Funktion aufgeräumt wenn die Threads beendet werden
+    // Die thread-lokalen Daten (pool->thread_datas) werden nach dem Ende der Worker
+    // unten ausdruecklich freigegeben (kein GPrivate-DestroyNotify mehr)
     g_thread_pool_free(pool->pool, FALSE, TRUE);
+
+    for (guint i = 0; i < pool->thread_datas->len; i++)
+        cleanup_thread_data(g_ptr_array_index(pool->thread_datas, i));
+    g_ptr_array_unref(pool->thread_datas);
 
     TessBaseAPIEnd(pool->osd_api);
     TessBaseAPIDelete(pool->osd_api);
