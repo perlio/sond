@@ -413,7 +413,7 @@ static void ocr_unlock(SondOcrTask* task) {
 
 /* Status 0: bereitet die Seite fuer den Worker vor (Textpruefung, native Aufloesung, Rendern, OSD,
  * Transformation). Faesst Seite und Dokument an - der Aufrufer sperrt (ocr_lock()). Hier wird nie die
- * Hauptschleife bedient (kein idle_func), die Meldungen gehen ueber g_idle_add.
+ * Hauptschleife bedient, die Meldungen gehen ueber g_idle_add.
  * Rueckgabe 0: bereit, der Aufrufer setzt Status 1 und uebergibt den Task dem Thread-Pool;
  * -1: Seite erledigt (uebersprungen oder Fehler, Meldung ist ausgegeben), der Aufrufer setzt Status 4. */
 static gint ocr_task_vorbereiten(SondOcrTask* task, SondOcrPool* pool,
@@ -557,172 +557,176 @@ static gint ocr_task_vorbereiten(SondOcrTask* task, SondOcrPool* pool,
 	return 0;
 }
 
-gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
-		SondOcrMode mode, GError** error) {
-	gint pages_done = 0;
-	gboolean cancelled = FALSE;
+gboolean sond_ocr_poll(GPtrArray* arr_tasks, SondOcrPool* pool,
+		SondOcrMode mode, SondOcrRun* run, GError** error) {
+	gint pages_done = run->pages_done;
+	gboolean cancelled = run->cancelled;
 	gint max_pending = MAX(1, g_thread_pool_get_max_threads(pool->pool)) * OCR_PENDING_PER_THREAD;
+	gint pending = 0;
 
-	while (pages_done < arr_tasks->len) {
-		gint pending = 0;
+	for (gint i = 0; i < arr_tasks->len; i++)
+		if (g_atomic_int_get(&((SondOcrTask*) g_ptr_array_index(arr_tasks, i))->status) == 1)
+			pending++;
 
-		for (gint i = 0; i < arr_tasks->len; i++)
-			if (g_atomic_int_get(&((SondOcrTask*) g_ptr_array_index(arr_tasks, i))->status) == 1)
-				pending++;
+	for (gint i = 0; i < arr_tasks->len; i++) {
+		SondOcrTask* task = NULL;
+		gint rc = 0;
+		gint status = 0;
 
-		for (gint i = 0; i < arr_tasks->len; i++) {
-			SondOcrTask* task = NULL;
-			gint rc = 0;
-			gint status = 0;
+		if (g_atomic_int_get(pool->cancel_all))
+			cancelled = TRUE;
 
-			if (g_atomic_int_get(pool->cancel_all))
-				cancelled = TRUE;
+		task = g_ptr_array_index(arr_tasks, i);
 
-			task = g_ptr_array_index(arr_tasks, i);
+		status = g_atomic_int_get(&task->status);
 
-			status = g_atomic_int_get(&task->status);
-
-			/* Bei Abbruch keine neuen Tasks mehr starten - aber bereits im
-			 * Thread-Pool laufende (status 1) müssen hier fertig abgewartet
-			 * werden. arr_tasks wird nach Rückkehr von hier freigegeben
-			 * (sond_ocr_task_free droppt task->page) und das PDF-Dokument
-			 * geschlossen; würde das passieren, während ein Worker-Thread
-			 * noch mit genau diesem task arbeitet, wäre das ein
-			 * Use-after-free im Hintergrund-Thread. */
-			if (cancelled && status == 0) {
-				pages_done++;
-				g_atomic_int_set(&task->status, 4);
-				continue;
-			}
-
-			//genug Seiten in Arbeit: diese bleibt für den nächsten Durchgang liegen
-			if (status == 0 && pending >= max_pending)
-				continue;
-
-			if (status == 0) {
-				//Dokumentzugriffe nur unter der Sperre des Dokuments, nie ueber die Wartezeit hinweg
-				ocr_lock(task);
-				rc = ocr_task_vorbereiten(task, pool, mode, error);
-				ocr_unlock(task);
-				if (rc) {
-					pages_done++;
-					g_atomic_int_set(&task->status, 4);
-					continue;
-				}
-
-				g_atomic_int_set(&task->status, 1); //started
-				pending++;
-				gboolean suc = g_thread_pool_push(pool->pool, task, error);
-				if (!suc) {
-					if (task->log_func)
-						task->log_func(task->log_func_data,
-								"Seite %u: Thread konnte nicht gepusht werden: %s",
-								SOND_OCR_SEITE(task), (*error)->message);
-					g_clear_error(error);
-					pages_done++;
-					g_atomic_int_set(&task->status, 4);
-					continue;
-				}
-			}
-			else if (status == 1) //läuft gerade - nix machen
-				continue;
-			else if (status == 2) { //fertig und in Ordnung
-				gint rc = 0;
-				fz_buffer* buf_orig = NULL; //Stream vor dem Entfernen des versteckten Textes
-
-				ocr_lock(task); //Einpflegen aendert die Seite im Dokument
-
-				//erst jetzt (OCR liegt vor) den alten versteckten Text entfernen
-				if (task->remove_hidden) {
-					rc = ocr_hidden_text_entfernen(task, &buf_orig, error);
-					if (rc) {
-						if (task->log_func)
-							task->log_func(task->log_func_data,
-									"Seite %u: versteckter Text konnte nicht entfernt werden: %s - Seite bleibt unverändert",
-									SOND_OCR_SEITE(task), (*error)->message);
-						g_clear_error(error);
-					}
-				}
-
-				//content einfügen
-				if (!rc)
-					rc = add_ocr_layer_to_page(task->ctx, task->content, task->page,
-							task->font_ref, &task->ocr_transform,
-							&task->buf_content_new, error);
-				if (rc && buf_orig) {
-					//Einfügen gescheitert: Meldung, dann die Seite auf den Stand vor dem Entfernen zurücksetzen
-					GError* error_reset = NULL;
-
-					if (task->log_func && *error)
-						task->log_func(task->log_func_data,
-								"Einfügen der OCR-Daten in PDF-Page %u fehlgeschlagen: %s - alter Text bleibt erhalten",
-								SOND_OCR_SEITE(task), (*error)->message);
-					g_clear_error(error);
-
-					if (pdf_set_content_stream(task->ctx, task->page, buf_orig, &error_reset)) {
-						if (task->log_func)
-							task->log_func(task->log_func_data,
-									"Seite %u: ursprünglicher Content-Stream konnte nicht wiederhergestellt werden: %s",
-									SOND_OCR_SEITE(task), error_reset->message);
-						g_clear_error(&error_reset);
-					}
-				}
-				else if (rc) {
-					if (task->log_func && *error)
-						task->log_func(task->log_func_data,
-								"Einfügen der OCR-Daten in PDF-Page %u fehlgeschlagen: %s",
-								SOND_OCR_SEITE(task), (*error)->message);
-					g_clear_error(error);
-				}
-				else {
-					task->content_changed = TRUE;
-
-					if (task->log_func)
-						task->log_func(task->log_func_data,
-								"Seite %u: OCR abgeschlossen, Konfidenz %.1f%% (%d/%d erledigt) - %.1f s",
-								SOND_OCR_SEITE(task), task->confidence,
-								pages_done + 1, arr_tasks->len,
-								(g_get_monotonic_time() - task->t_start) / 1e6);
-				}
-
-				if (buf_orig)
-					fz_drop_buffer(task->ctx, buf_orig);
-
-				ocr_unlock(task);
-
-				task_release_pixmap(task);
-				pages_done++;
-				g_atomic_int_set(&task->status, 4);
-				continue;
-			}
-			else if (status == 3) { //Fehler aber geht nicht besser
-				task_release_pixmap(task);
-				pages_done++;
-				g_atomic_int_set(&task->status, 4);
-				continue;
-			}
-			else if (status == 4) //Abstellgleis
-				continue;
+		/* Bei Abbruch keine neuen Tasks mehr starten - aber bereits im
+		 * Thread-Pool laufende (status 1) müssen hier fertig abgewartet
+		 * werden. arr_tasks wird nach Rückkehr von hier freigegeben
+		 * (sond_ocr_task_free droppt task->page) und das PDF-Dokument
+		 * geschlossen; würde das passieren, während ein Worker-Thread
+		 * noch mit genau diesem task arbeitet, wäre das ein
+		 * Use-after-free im Hintergrund-Thread. */
+		if (cancelled && status == 0) {
+			pages_done++;
+			g_atomic_int_set(&task->status, 4);
+			continue;
 		}
 
-		/* Kurze Pause statt sofort erneut zu pollen: ohne dies ist diese
-		 * Schleife ein reines Busy-Spin, das dauerhaft einen ganzen
-		 * CPU-Kern belegt und damit direkt mit den eigentlichen
-		 * Tesseract-Worker-Threads um Rechenzeit konkurriert (vgl.
-		 * dieselbe Problematik/Lösung in headerbar.c,
-		 * zond_index_erstellen_ht). Macht sich besonders beim Warten auf
-		 * noch laufende Seiten nach einem Abbruch bemerkbar - der Poll-Thread
-		 * blockiert dann unnötig einen Kern, der den Worker-Threads beim
-		 * Fertigwerden fehlt. 2ms ist gegenüber der Dauer einer
-		 * Seiten-OCR (typischerweise deutlich über 100ms) vernachlässigbar. */
-		g_usleep(2000);
+		//genug Seiten in Arbeit: diese bleibt für den nächsten Durchgang liegen
+		if (status == 0 && pending >= max_pending)
+			continue;
 
-		//GUI-Aufrufer: Hauptschleife bedienen (Fenster, Meldungen, Abbrechen)
-		if (pool->idle_func)
-			pool->idle_func(pool->idle_data);
+		if (status == 0) {
+			//Dokumentzugriffe nur unter der Sperre des Dokuments, nie ueber die Wartezeit hinweg
+			ocr_lock(task);
+			rc = ocr_task_vorbereiten(task, pool, mode, error);
+			ocr_unlock(task);
+			if (rc) {
+				pages_done++;
+				g_atomic_int_set(&task->status, 4);
+				continue;
+			}
+
+			g_atomic_int_set(&task->status, 1); //started
+			pending++;
+			gboolean suc = g_thread_pool_push(pool->pool, task, error);
+			if (!suc) {
+				if (task->log_func)
+					task->log_func(task->log_func_data,
+							"Seite %u: Thread konnte nicht gepusht werden: %s",
+							SOND_OCR_SEITE(task), (*error)->message);
+				g_clear_error(error);
+				pages_done++;
+				g_atomic_int_set(&task->status, 4);
+				continue;
+			}
+		}
+		else if (status == 1) //läuft gerade - nix machen
+			continue;
+		else if (status == 2) { //fertig und in Ordnung
+			gint rc = 0;
+			fz_buffer* buf_orig = NULL; //Stream vor dem Entfernen des versteckten Textes
+
+			ocr_lock(task); //Einpflegen aendert die Seite im Dokument
+
+			//erst jetzt (OCR liegt vor) den alten versteckten Text entfernen
+			if (task->remove_hidden) {
+				rc = ocr_hidden_text_entfernen(task, &buf_orig, error);
+				if (rc) {
+					if (task->log_func)
+						task->log_func(task->log_func_data,
+								"Seite %u: versteckter Text konnte nicht entfernt werden: %s - Seite bleibt unverändert",
+								SOND_OCR_SEITE(task), (*error)->message);
+					g_clear_error(error);
+				}
+			}
+
+			//content einfügen
+			if (!rc)
+				rc = add_ocr_layer_to_page(task->ctx, task->content, task->page,
+						task->font_ref, &task->ocr_transform,
+						&task->buf_content_new, error);
+			if (rc && buf_orig) {
+				//Einfügen gescheitert: Meldung, dann die Seite auf den Stand vor dem Entfernen zurücksetzen
+				GError* error_reset = NULL;
+
+				if (task->log_func && *error)
+					task->log_func(task->log_func_data,
+							"Einfügen der OCR-Daten in PDF-Page %u fehlgeschlagen: %s - alter Text bleibt erhalten",
+							SOND_OCR_SEITE(task), (*error)->message);
+				g_clear_error(error);
+
+				if (pdf_set_content_stream(task->ctx, task->page, buf_orig, &error_reset)) {
+					if (task->log_func)
+						task->log_func(task->log_func_data,
+								"Seite %u: ursprünglicher Content-Stream konnte nicht wiederhergestellt werden: %s",
+								SOND_OCR_SEITE(task), error_reset->message);
+					g_clear_error(&error_reset);
+				}
+			}
+			else if (rc) {
+				if (task->log_func && *error)
+					task->log_func(task->log_func_data,
+							"Einfügen der OCR-Daten in PDF-Page %u fehlgeschlagen: %s",
+							SOND_OCR_SEITE(task), (*error)->message);
+				g_clear_error(error);
+			}
+			else {
+				task->content_changed = TRUE;
+
+				if (task->log_func)
+					task->log_func(task->log_func_data,
+							"Seite %u: OCR abgeschlossen, Konfidenz %.1f%% (%d/%d erledigt) - %.1f s",
+							SOND_OCR_SEITE(task), task->confidence,
+							pages_done + 1, arr_tasks->len,
+							(g_get_monotonic_time() - task->t_start) / 1e6);
+			}
+
+			if (buf_orig)
+				fz_drop_buffer(task->ctx, buf_orig);
+
+			ocr_unlock(task);
+
+			task_release_pixmap(task);
+			pages_done++;
+			g_atomic_int_set(&task->status, 4);
+			continue;
+		}
+		else if (status == 3) { //Fehler aber geht nicht besser
+			task_release_pixmap(task);
+			pages_done++;
+			g_atomic_int_set(&task->status, 4);
+			continue;
+		}
+		else if (status == 4) //Abstellgleis
+			continue;
 	}
 
-	return cancelled ? 1 : 0;
+	run->pages_done = pages_done;
+	run->cancelled = cancelled;
+
+	return pages_done >= (gint) arr_tasks->len;
+}
+
+gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
+		SondOcrMode mode, GError** error) {
+	SondOcrRun run = { 0 };
+
+	/* Kurze Pause statt sofort erneut zu pollen: ohne dies ist diese
+	 * Schleife ein reines Busy-Spin, das dauerhaft einen ganzen
+	 * CPU-Kern belegt und damit direkt mit den eigentlichen
+	 * Tesseract-Worker-Threads um Rechenzeit konkurriert (vgl.
+	 * dieselbe Problematik/Lösung in headerbar.c,
+	 * zond_index_erstellen_ht). Macht sich besonders beim Warten auf
+	 * noch laufende Seiten nach einem Abbruch bemerkbar - der Poll-Thread
+	 * blockiert dann unnötig einen Kern, der den Worker-Threads beim
+	 * Fertigwerden fehlt. 2ms ist gegenüber der Dauer einer
+	 * Seiten-OCR (typischerweise deutlich über 100ms) vernachlässigbar. */
+	while (!sond_ocr_poll(arr_tasks, pool, mode, &run, error))
+		g_usleep(2000);
+
+	return run.cancelled ? 1 : 0;
 }
 
 void sond_ocr_task_free(SondOcrTask* task) {

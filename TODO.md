@@ -98,6 +98,8 @@ Status: umgesetzt und committet (28.11.2026, HISTORY.md #279), Bau und Lauf durc
 
 ```text
  Zu prüfen:
+ - Viewer-OCR: Anzeige der Zwischenmeldungen, Abbrechen mitten auf einer Seite, mehrere Seiten
+   (Warteschleife in seiten_ocr_ausfuehren statt Hook im Pool).
  - Tesseract: meldet das Programmende noch "ObjectCache ... LEAK"? (Instanzen werden in
    sond_ocr_pool_free freigegeben.)
  - FORCE-Modus: Rückgängig und Abbrechen auf einer Seite mit versteckter Textebene (der alte Stream
@@ -108,9 +110,9 @@ Status: umgesetzt und committet (28.11.2026, HISTORY.md #279), Bau und Lauf durc
    Index-Weg: übersprungen). Test test_unlock_zip_geoeffnet läuft im Ziel test.
  - Server (nur in WSL baubar): Teile in Containern über sond_file_part_from_filepart, Index-Abgleich
    (Datei laut OCR-Log verarbeitet, im Index unbekannt) und Abschlusszeile je Job im Log.
- Bewusst so gelassen: Hook (idle_func) und Dokument-Mutex im Viewer. Das Schließen des Viewers, das
+ Bewusst so gelassen: Pumpen in der Warteschleife des Viewers (sond_ocr_poll) und Dokument-Mutex. Das Schließen des Viewers, das
  Beenden von zond und ein zweiter Start sind während der OCR durch das modale Info-Fenster gesperrt
- (vom Nutzer geprüft). Ein OCR-Thread statt des Hooks im Viewer erst im Zuge der GTK4-Umstellung
+ (vom Nutzer geprüft). Ein OCR-Thread statt der Warteschleife im Viewer erst im Zuge der GTK4-Umstellung
  prüfen (braucht geklonten fz_context, die Locks für das Einpflegen blieben).
  Lücke: Die Viewer-Prüfung gilt nur vor dem Start; öffnet der Nutzer während eines Index-Laufs eine
  Datei im Viewer, greift nichts (ein Schutz bräuchte eine Sperre je Datei).

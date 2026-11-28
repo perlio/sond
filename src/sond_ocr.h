@@ -61,13 +61,6 @@ typedef struct _SondOcrPool {
     gchar *tessdata_path;
     gchar *language;
     TessBaseAPI* osd_api;
-    /* Optional (NULL = nicht benutzt): wird von sond_ocr_do_tasks() bei jedem
-     * Durchlauf der Warteschleife im aufrufenden Thread aufgerufen. Ein GUI-
-     * Aufrufer setzt hier eine Funktion, die die Hauptschleife bedient
-     * (gtk_main_iteration), damit das Fenster waehrend der OCR nicht einfriert
-     * und Abbrechen/Meldungen funktionieren. Die Bibliothek bleibt GTK-frei. */
-    void (*idle_func)(gpointer);
-    gpointer idle_data;
     /* Thread-lokale Tesseract-Instanzen der Worker (TesseractThreadData*, durch mutex geschuetzt).
      * sond_ocr_pool_free() gibt sie aus, sobald die Worker fertig sind - nicht erst ueber ein
      * GPrivate-DestroyNotify beim Thread-Ende (dort blieben sie liegen: Tesseract meldete beim
@@ -104,7 +97,7 @@ typedef struct {
 	/* Optional (NULL = nicht benutzt, z.B. sond_server): Sperre des Dokuments, zu dem die Seite gehoert.
 	 * sond_ocr_do_tasks() und sond_ocr_task_free() rufen sie im aufrufenden Thread um jeden Schritt, der
 	 * die Seite bzw. das Dokument anfasst (Vorbereiten in Status 0, Einpflegen in Status 2, Freigeben) -
-	 * nie ueber die Wartezeit der Worker (Tesseract) oder idle_func hinweg. Der Viewer setzt hier den
+	 * nie ueber die Wartezeit der Worker (Tesseract) oder das Pumpen des Aufrufers hinweg. Der Viewer setzt hier den
 	 * Dokument-Mutex, den auch seine Render-Threads nehmen (nicht rekursiv). Der Aufrufer sperrt
 	 * ausserdem selbst um sond_ocr_task_new(). Die Bibliothek bleibt GTK- und Mutex-frei. */
 	void (*lock_func)(gpointer);
@@ -133,6 +126,21 @@ typedef struct {
 	 * ihn. */
 } SondOcrTask;
 
+//Zustand eines Laufs ueber sond_ocr_poll(), mit { 0 } initialisieren
+typedef struct {
+	gint pages_done;
+	gboolean cancelled;
+} SondOcrRun;
+
+/* Ein Durchlauf ueber alle Tasks: startet Seiten, pflegt fertige ein. Kehrt immer ohne gehaltene
+ * Dokumentsperre zurueck (die Sperren liegen innerhalb). Rueckgabe TRUE: alle Tasks erledigt. Der
+ * Aufrufer wartet zwischen den Aufrufen (kurze Pause) und darf dabei, z.B. ein GUI-Aufrufer, seine
+ * Hauptschleife bedienen. Nach einem Abbruch (pool->cancel_all) werden noch laufende Seiten
+ * abgewartet, run->cancelled ist dann TRUE. */
+gboolean sond_ocr_poll(GPtrArray* arr_tasks, SondOcrPool* pool,
+		SondOcrMode mode, SondOcrRun* run, GError** error);
+
+//wartet in einer Schleife ueber sond_ocr_poll(); 0: fertig, 1: abgebrochen
 gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 		SondOcrMode mode, GError** error);
 

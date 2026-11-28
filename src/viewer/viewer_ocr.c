@@ -35,7 +35,8 @@
 #include "viewer_render.h"
 #include "seiten.h"
 
-/* Bedient waehrend der OCR die GTK-Hauptschleife (sond_ocr_do_tasks() pollt im Hauptthread):
+/* Bedient waehrend der OCR die GTK-Hauptschleife (die Warteschleife in seiten_ocr_ausfuehren() pollt
+ * im Hauptthread):
  * Fenster wird gezeichnet, Meldungen des Info-Fensters erscheinen, Abbrechen funktioniert. */
 static void seiten_ocr_idle(gpointer data) {
 	(void) data;
@@ -282,6 +283,8 @@ static gint seiten_ocr_ausfuehren(InfoWindow *info_window, SondOcrPool *pool, So
 	GError *error = NULL;
 	SondOcrTask *task = NULL;
 	GPtrArray *arr_tasks = NULL;
+	SondOcrRun run = { 0 };
+	gboolean fertig = FALSE;
 	gint rc = 0;
 
 	*content_changed = FALSE;
@@ -313,7 +316,13 @@ static gint seiten_ocr_ausfuehren(InfoWindow *info_window, SondOcrPool *pool, So
 	arr_tasks = g_ptr_array_new_with_free_func((GDestroyNotify) sond_ocr_task_free);
 	g_ptr_array_add(arr_tasks, task);
 
-	rc = sond_ocr_do_tasks(arr_tasks, pool, mode, &error);
+	//Warteschleife: nach jedem Durchlauf (ohne gehaltene Sperre) die Hauptschleife bedienen
+	do {
+		fertig = sond_ocr_poll(arr_tasks, pool, mode, &run, &error);
+		g_usleep(2000);
+		seiten_ocr_idle(NULL);
+	} while (!fertig);
+	rc = run.cancelled ? 1 : 0;
 	*content_changed = task->content_changed; //vor dem unref auslesen - der danach freigegeben wird
 	*buf_content_new = task->buf_content_new; //übernimmt ref - task->buf_content_new deshalb NULLen,
 	task->buf_content_new = NULL;             //sonst droppt sond_ocr_task_free() ihn gleich mit
@@ -472,8 +481,6 @@ void cb_pv_seiten_ocr(GtkMenuItem *item, gpointer data) {
 
 		return;
 	}
-
-	pool->idle_func = seiten_ocr_idle;
 
 	for (gint i = 0; i < arr_document_page->len; i++) {
 		pdf_obj *font_ref = NULL;

@@ -6449,7 +6449,7 @@ Dialog nur im Hauptthread (Callback von zond, Modul password_dialog.c).
  bleibt der Dateiname. Der Titel gilt für die Laufzeit von zond.
 ```
 
-## OCR: native Auflösung, FORCE, GUI-Hook, Dokument-Mutex, Viewer-Prüfung (28.11.2026) (#279)
+## OCR: native Auflösung, FORCE, Pumpen im Viewer, Dokument-Mutex, Viewer-Prüfung (28.11.2026) (#279)
 
 ```text
  Änderungen an der OCR (src/sond_ocr.c, src/viewer/viewer_ocr.c, headerbar.c):
@@ -6461,9 +6461,12 @@ Dialog nur im Hauptthread (Callback von zond, Modul password_dialog.c).
  - FORCE-Modus: versteckter Text wird erst im Status 2 nach erfolgreicher OCR entfernt
    (task->remove_hidden), bei Fehler wird der alte Stream wiederhergestellt. Vorher blieb die
    Live-Seite ohne Text.
- - Hook (SondOcrPool.idle_func): sond_ocr_do_tasks pollt im Hauptthread und ruft am Ende jedes
-   Durchlaufs den Hook des Aufrufers. Der Viewer pumpt darüber die Hauptschleife (Neuzeichnen,
-   Abbrechen, Meldungen der Worker); im Stapelweg NULL.
+ - Pumpen im Viewer: sond_ocr_do_tasks pollt im Hauptthread. Die Schleife ist zerlegt in
+   sond_ocr_poll (ein Durchlauf, Zustand SondOcrRun, kehrt ohne Dokumentsperre zurück) und die
+   Hülle sond_ocr_do_tasks (Server, Stapelweg). Der Viewer schreibt die Schleife selbst und bedient
+   zwischen den Durchläufen die Hauptschleife (Neuzeichnen, Abbrechen, Meldungen der Worker). Ein
+   Hook im Pool (idle_func) war zuerst eingebaut und ist wieder entfernt. Vor sond_ocr_pool_new (lädt
+   das OSD-Modell, pumpt nicht) steht eine Meldung "Tesseract wird initialisiert".
  - Dokument-Mutex (SondOcrTask.lock_func/unlock_func): Der Viewer sperrt denselben Mutex wie die
    Render-Worker bei Vorbereiten (Status 0), Einpflegen (Status 2), Freigeben des Tasks und seinen
    Zugriffen in viewer_ocr.c, weil ein fz_context nie von zwei Threads gleichzeitig benutzt werden
