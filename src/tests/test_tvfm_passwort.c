@@ -514,6 +514,30 @@ static void test_unlock_vorbereiten_nicht_lokal(void) {
 	fix_free(f);
 }
 
+static void test_unlock_zip_geoeffnet(void) {
+	Fix *f = zip_fix();
+	SondUnlockJobs jobs;
+	HookDaten h = { 0, TRUE, TRUE, 0, NULL };
+	SondUnlockHooks hooks = hooks_von(&h);
+	SondTVFMItem *e = eintrag(f, "geheim.txt");
+	gchar *meldung = NULL;
+	guint n = 0;
+
+	sond_tvfm_unlock_jobs_init(&jobs);
+	sond_tvfm_unlock_collect_item(&jobs, e);
+	g_assert_cmpint(sond_tvfm_unlock_prepare(&jobs, &hooks, &n, &meldung), ==, SOND_UNLOCK_BUSY);
+	g_assert_nonnull(meldung);
+	g_assert_cmpuint(h.ensure_local, ==, 0);
+
+	h.busy = FALSE;
+	g_assert_cmpint(sond_tvfm_unlock_prepare(&jobs, &hooks, &n, NULL), ==, SOND_UNLOCK_READY);
+	sond_tvfm_unlock_jobs_clear(&jobs);
+
+	g_free(meldung);
+	g_object_unref(e);
+	fix_free(f);
+}
+
 static void test_unlock_pdf_geoeffnet(void) {
 	Fix *f = fix_new();
 	SondUnlockJobs jobs;
@@ -813,6 +837,7 @@ void test_tvfm_passwort_register(void) {
 	g_test_add_func("/tvfm_passwort/unlock_vorbereiten_nicht_lokal",
 			test_unlock_vorbereiten_nicht_lokal);
 	g_test_add_func("/tvfm_passwort/unlock_pdf_geoeffnet", test_unlock_pdf_geoeffnet);
+	g_test_add_func("/tvfm_passwort/unlock_zip_geoeffnet", test_unlock_zip_geoeffnet);
 	g_test_add_func("/tvfm_passwort/unlock_zip_mit_bekannten_passwoertern",
 			test_unlock_zip_mit_bekannten_passwoertern);
 	g_test_add_func("/tvfm_passwort/unlock_zip_fragt_nach", test_unlock_zip_fragt_nach);

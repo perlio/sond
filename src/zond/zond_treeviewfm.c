@@ -783,10 +783,29 @@ static void zond_treeviewfm_finalize(GObject *obj) {
 	G_OBJECT_CLASS(zond_treeviewfm_parent_class)->finalize(obj);
 }
 
-//PDF ist im Viewer geöffnet
-static gboolean zond_treeviewfm_file_part_busy(SondFilePart *sfp) {
-	return SOND_IS_FILE_PART_PDF(sfp) &&
-			zond_pdf_document_is_open(SOND_FILE_PART_PDF(sfp)) != NULL;
+//ist anc ein Container (Dateiteil-String), in dem fp liegt ("anc//...")?
+static gboolean filepart_liegt_in(gchar const *fp, gchar const *anc) {
+	gsize len = strlen(anc);
+
+	return g_str_has_prefix(fp, anc) && fp[len] == '/' && fp[len + 1] == '/';
+}
+
+/* Ein Viewer hat die Datei selbst, etwas in ihr (ZIP mit PDF, PDF mit Anhang) oder sie als
+ * Teil eines geöffneten Containers geöffnet. Er arbeitet auf einer Arbeitskopie und bekäme von
+ * Änderungen der Datei (Entsperren, OCR-Rückschreiben) nichts mit. */
+gboolean zond_treeviewfm_file_part_busy(SondFilePart *sfp) {
+	g_autofree gchar *fp = sond_file_part_get_filepart(sfp);
+	GPtrArray *offen = zond_pdf_document_get_open_fileparts();
+	gboolean busy = FALSE;
+
+	for (guint i = 0; i < offen->len && !busy; i++) {
+		gchar const *o = g_ptr_array_index(offen, i);
+
+		busy = !g_strcmp0(o, fp) || filepart_liegt_in(fp, o) || filepart_liegt_in(o, fp);
+	}
+	g_ptr_array_unref(offen);
+
+	return busy;
 }
 
 /* Ein Eintrag des Dateisystems wurde gelöscht: dessen eigene Eingangsangaben

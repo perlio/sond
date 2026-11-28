@@ -136,21 +136,24 @@ SondUnlockPrepare sond_tvfm_unlock_prepare(SondUnlockJobs *jobs, SondUnlockHooks
 	if (n == 0)
 		return SOND_UNLOCK_NOTHING;
 
-	//eine im Viewer geöffnete PDF nicht anfassen
-	if (hooks && hooks->busy)
-		for (guint i = 0; i < jobs->pdfs->len; i++) {
-			SondFilePart *sfp = g_ptr_array_index(jobs->pdfs, i);
+	//eine im Viewer geöffnete PDF bzw. ein ZIP mit geöffnetem Inhalt nicht anfassen
+	if (hooks && hooks->busy) {
+		for (guint i = 0; i < jobs->zips->len + jobs->pdfs->len; i++) {
+			SondFilePart *sfp = (i < jobs->zips->len) ?
+					((ZipJob*) g_ptr_array_index(jobs->zips, i))->zip :
+					g_ptr_array_index(jobs->pdfs, i - jobs->zips->len);
 
 			if (hooks->busy(sfp, hooks->data)) {
 				g_autofree gchar *fp = sond_file_part_get_filepart(sfp);
 
 				if (message)
-					*message = g_strdup_printf(
-							"Die Datei '%s' ist geöffnet. Bitte zuerst schließen.", fp);
+					*message = g_strdup_printf("Die Datei '%s' ist geöffnet oder "
+							"enthält Geöffnetes. Bitte zuerst schließen.", fp);
 
 				return SOND_UNLOCK_BUSY;
 			}
 		}
+	}
 
 	//lokal verfügbar?
 	if (hooks && hooks->ensure_local) {
@@ -316,7 +319,8 @@ void sond_tvfm_unlock_locked_items(GPtrArray *items, SondUnlockHooks const *hook
 						sep - item->filepart);
 
 				sfp = sond_file_part_from_filepart(archive_fp, &error);
-				if (sfp && SOND_IS_FILE_PART_ZIP(sfp)) {
+				if (sfp && SOND_IS_FILE_PART_ZIP(sfp) &&
+						!(hooks && hooks->busy && hooks->busy(sfp, hooks->data))) {
 					zip_job_add_path(zip_job_get(&jobs, sfp), sep + 2);
 					ok = !(hooks && hooks->ensure_local) ||
 							hooks->ensure_local(sfp, hooks->data);

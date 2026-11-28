@@ -168,6 +168,10 @@ ZondPdfDocument* zond_pdf_document_is_open(SondFilePartPDF*);
 //Wie oben, aber Suche über Dateiname statt SondFilePartPDF*; keine neue ref!
 ZondPdfDocument* zond_pdf_document_find_by_filename(const gchar*);
 
+/* Dateiteil-Strings (sond_file_part_get_filepart()) aller geöffneten Dokumente.
+ * Aufrufer: g_ptr_array_unref() (Elemente g_free). */
+GPtrArray* zond_pdf_document_get_open_fileparts(void);
+
 void zond_pdf_document_close(ZondPdfDocument*);
 
 pdf_document* zond_pdf_document_get_pdf_doc(ZondPdfDocument*);

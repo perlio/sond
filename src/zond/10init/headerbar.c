@@ -399,6 +399,62 @@ static GHashTable* index_ht_from_decrypted(GPtrArray *items,
 	return ht;
 }
 
+/* Der Lauf schreibt die Datei zurueck (OCR-Text), ein Viewer, der sie anzeigt, arbeitet aber auf
+ * seiner eigenen Arbeitskopie und bekaeme davon nichts mit. Vor dem Start werden deshalb alle
+ * Eintraege genannt, die ein Viewer betreffen (zond_treeviewfm_file_part_busy) - der Nutzer
+ * entscheidet, ob ohne sie indiziert wird (sie werden aus ht_index entfernt) oder ob der Lauf
+ * entfaellt. Rueckgabe FALSE: Lauf nicht starten (Nutzer verneint oder nichts mehr zu
+ * indizieren), ht_index gehoert dann weiter dem Aufrufer. */
+static gboolean zond_index_viewer_offen_pruefen(Projekt *zond, GHashTable *ht_index) {
+	GPtrArray *betroffen = g_ptr_array_new_with_free_func(g_free); //Dateiteil-Strings
+	GPtrArray *keys = g_ptr_array_new(); //zugehoerige Schluessel, nur zum Entfernen
+	GHashTableIter iter = { 0 };
+	gpointer key = NULL;
+	gboolean weiter = TRUE;
+
+	g_hash_table_iter_init(&iter, ht_index);
+	while (g_hash_table_iter_next(&iter, &key, NULL))
+		if (zond_treeviewfm_file_part_busy(SOND_FILE_PART(key))) {
+			g_ptr_array_add(betroffen, sond_file_part_get_filepart(SOND_FILE_PART(key)));
+			g_ptr_array_add(keys, key);
+		}
+
+	if (betroffen->len > 0) {
+		GString *text = g_string_new(NULL);
+		gint rc = 0;
+
+		g_string_append_printf(text, "%u Datei(en) sind in einem Viewer geöffnet oder enthalten Geöffnetes:\n",
+				betroffen->len);
+		for (guint i = 0; i < MIN(betroffen->len, 10); i++)
+			g_string_append_printf(text, "\n%s", (gchar const*) g_ptr_array_index(betroffen, i));
+		if (betroffen->len > 10)
+			g_string_append_printf(text, "\n... und %u weitere", betroffen->len - 10);
+		g_string_append(text, "\n\nDer Viewer bekommt von neuem OCR-Text nichts mit. Ohne diese "
+				"Dateien fortfahren? (Nein: nicht indizieren)");
+
+		rc = abfrage_frage(zond->win.app_window, "Dateien im Viewer", text->str, NULL);
+		g_string_free(text, TRUE);
+
+		if (rc != GTK_RESPONSE_YES)
+			weiter = FALSE;
+		else {
+			for (guint i = 0; i < keys->len; i++)
+				g_hash_table_remove(ht_index, g_ptr_array_index(keys, i));
+
+			if (g_hash_table_size(ht_index) == 0) {
+				display_message(zond->win.app_window, "Index erstellen\n\n",
+						"Nichts zu indizieren.", NULL);
+				weiter = FALSE;
+			}
+		}
+	}
+
+	g_ptr_array_unref(keys);
+	g_ptr_array_unref(betroffen);
+
+	return weiter;
+}
+
 /* Indexlauf, danach die Schleife für passwortgeschützte Teile: die
  * übersprungenen Teile anzeigen, auf Wunsch (eine Bestätigung je Runde) ihren
  * Passwortschutz dauerhaft entfernen und nur sie nachindizieren. Das wiederholt
@@ -406,10 +462,20 @@ static GHashTable* index_ht_from_decrypted(GPtrArray *items,
  * Übersprungene Teile werden im selben Zyklus nicht erneut gemeldet. */
 static gboolean zond_index_erstellen_ht_mit_modus(Projekt *zond,
 		GHashTable *ht_index, gint ocr_mode) {
-	GHashTable *ignored = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
-			NULL);
-	gboolean ok = zond_index_lauf(zond, ht_index, ocr_mode);
+	GHashTable *ignored = NULL;
+	gboolean ok = FALSE;
 	gboolean declined = FALSE;
+
+	/* vor dem (langen) Lauf: was ein Viewer anzeigt, wuerde der Viewer nicht mitbekommen.
+	 * Ohne OCR schreibt der Lauf nichts zurueck, dann kann nichts kollidieren. */
+	if (ocr_mode != SOND_OCR_MODE_NONE && !zond_index_viewer_offen_pruefen(zond, ht_index)) {
+		g_hash_table_destroy(ht_index);
+
+		return FALSE;
+	}
+
+	ignored = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	ok = zond_index_lauf(zond, ht_index, ocr_mode);
 
 	//Abbruch beim Laden nicht geladener Dateien (oder Thread nicht erzeugt)
 	if (!ok) {

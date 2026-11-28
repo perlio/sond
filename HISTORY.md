@@ -6448,3 +6448,38 @@ Dialog nur im Hauptthread (Callback von zond, Modul password_dialog.c).
  zond setzt sie in project_set_title() (Projekt.app.akte_titel/akte_untertitel). Ohne die Optionen
  bleibt der Dateiname. Der Titel gilt für die Laufzeit von zond.
 ```
+
+## OCR: native Auflösung, FORCE, GUI-Hook, Dokument-Mutex, Viewer-Prüfung (28.11.2026) (#279)
+
+```text
+ Änderungen an der OCR (src/sond_ocr.c, src/viewer/viewer_ocr.c, headerbar.c):
+ - Auflösung: ocr_scales {4.3, 6.4, 8.6}. Die native Auflösung des größten Bildes wird aus dem
+   Content-Stream bestimmt (pdf_processor mit PDF_PROCESSOR_REQUIRES_DECODED_IMAGES, sonst liefert
+   MuPDF image == NULL). Weitere Durchgänge nur bis zum 1,25-fachen der nativen Auflösung und bei
+   einem Zugewinn von mindestens 3 Prozentpunkten. Eine Auswahl nach bester Konfidenz gibt es
+   bewusst nicht. Meldungen zählen Seiten ab 1, je Seite nur noch die Gesamtzeit.
+ - FORCE-Modus: versteckter Text wird erst im Status 2 nach erfolgreicher OCR entfernt
+   (task->remove_hidden), bei Fehler wird der alte Stream wiederhergestellt. Vorher blieb die
+   Live-Seite ohne Text.
+ - Hook (SondOcrPool.idle_func): sond_ocr_do_tasks pollt im Hauptthread und ruft am Ende jedes
+   Durchlaufs den Hook des Aufrufers. Der Viewer pumpt darüber die Hauptschleife (Neuzeichnen,
+   Abbrechen, Meldungen der Worker); im Stapelweg NULL.
+ - Dokument-Mutex (SondOcrTask.lock_func/unlock_func): Der Viewer sperrt denselben Mutex wie die
+   Render-Worker bei Vorbereiten (Status 0), Einpflegen (Status 2), Freigeben des Tasks und seinen
+   Zugriffen in viewer_ocr.c, weil ein fz_context nie von zwei Threads gleichzeitig benutzt werden
+   darf. Tesseract (Status 1) läuft ohne Sperre. Server und Stapelweg setzen NULL.
+ - Tesseract-Instanzen der Worker werden in sond_ocr_pool_free freigegeben.
+ - pdf_get_sond_font() nimmt den ersten Treffer (vorher entschied die letzte Seite); neu
+   pdf_get_or_put_sond_font() liefert immer eine eigene Referenz (behebt ein Leck in
+   viewer_save_eintrag()).
+ Viewer-Prüfung: Der Viewer arbeitet auf einer Arbeitskopie, das Journal speichert Drehungen als
+ Differenz, bei einer Kollision mit zurückgeschriebener OCR würde doppelt gedreht. Neu
+ zond_treeviewfm_file_part_busy (Viewer hat die Datei, etwas darin oder einen Container darum
+ geöffnet; zond_pdf_document_get_open_fileparts). Der Index-Lauf mit OCR nennt betroffene
+ Dateien vor dem Start und lässt sie auf Wunsch aus (zond_index_viewer_offen_pruefen). Das
+ dauerhafte Entsperren prüft über den Hook busy jetzt auch ZIPs mit geöffnetem Inhalt
+ (Menü: "Bitte zuerst schließen", Index-Weg: übersprungen). Geprüft wird nur vor dem Start.
+ Tests: test_unlock_zip_geoeffnet. Noch ungeprüft: Tesseract-Leck-Meldung beim Programmende,
+ FORCE mit Rückgängig/Abbrechen auf einer Seite mit versteckter Textebene; Bau und Lauf der
+ Viewer-Prüfung stehen aus.
+```

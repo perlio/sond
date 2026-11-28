@@ -579,6 +579,25 @@ ZondPdfDocument* zond_pdf_document_find_by_filename(const gchar* filename) {
 	return NULL;
 }
 
+GPtrArray* zond_pdf_document_get_open_fileparts(void) {
+	GPtrArray *arr = g_ptr_array_new_with_free_func(g_free);
+	ZondPdfDocumentClass *klass = g_type_class_peek(
+			zond_pdf_document_get_type());
+
+	if (!klass)
+		return arr;
+
+	for (guint i = 0; i < klass->arr_pdf_documents->len; i++) {
+		SondFilePartPDF *sfp_pdf = zond_pdf_document_get_sfp_pdf(
+				g_ptr_array_index(klass->arr_pdf_documents, i));
+
+		if (sfp_pdf)
+			g_ptr_array_add(arr, sond_file_part_get_filepart(SOND_FILE_PART(sfp_pdf)));
+	}
+
+	return arr;
+}
+
 ZondPdfDocument*
 zond_pdf_document_open(SondFilePartPDF* sfp_pdf, gint von, gint bis,
 		GError **error) {

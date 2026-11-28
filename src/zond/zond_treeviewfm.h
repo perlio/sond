@@ -29,6 +29,9 @@ gint zond_treeviewfm_set_cursor_on_section(ZondTreeviewFM*, gchar const*,
 
 void zond_treeviewfm_kill_parent(ZondTreeviewFM*, GtkTreeIter*);
 
+//TRUE: ein Viewer hat die Datei, etwas darin oder einen sie enthaltenden Container geöffnet
+gboolean zond_treeviewfm_file_part_busy(SondFilePart*);
+
 /* Sammelt die Fileparts der Auswahl bzw. des ganzen Projekts (Schlüssel
  * SondFilePart* mit eigener Ref, Wert SondPageRange*, NULL = ganze Datei),
  * Anbindungs-bewusst: ein markierter SOND_TVFM_ITEM_TYPE_LEAF_SECTION-
