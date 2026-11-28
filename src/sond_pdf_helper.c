@@ -1483,6 +1483,8 @@ gint pdf_get_sond_font(fz_context* ctx, pdf_document* doc, pdf_obj** font_ref,
 		GError** error) {
 	gint num_pages = 0;
 
+	*font_ref = NULL; //geliehene Referenz (nicht gekeept); NULL = keine SOND-Schrift im Dokument
+
 	fz_try(ctx)
 		num_pages = pdf_count_pages(ctx, doc);
 	fz_catch(ctx)
@@ -1492,16 +1494,23 @@ gint pdf_get_sond_font(fz_context* ctx, pdf_document* doc, pdf_obj** font_ref,
 		pdf_obj* page_ref = NULL;
 		pdf_obj* resources = NULL;
 		pdf_obj* font_dict = NULL;
+		pdf_obj* gefunden = NULL;
 
 		fz_try(ctx) {
 			page_ref = pdf_lookup_page_obj(ctx, doc, u);
 			resources = pdf_dict_get_inheritable(ctx, page_ref,
 					PDF_NAME(Resources));
 			font_dict = pdf_dict_get(ctx, resources, PDF_NAME(Font));
-			*font_ref = pdf_dict_gets(ctx, font_dict, "FSond");
+			gefunden = pdf_dict_gets(ctx, font_dict, "FSond");
 		}
 		fz_catch(ctx)
 			ERROR_PDF
+
+		//erster Treffer genuegt - nicht von einer spaeteren Seite ohne Schrift mit NULL ueberschreiben
+		if (gefunden) {
+			*font_ref = gefunden;
+			break;
+		}
 	}
 
 	return 0;
@@ -1532,6 +1541,26 @@ pdf_obj* pdf_put_sond_font(fz_context* ctx, pdf_document* doc, GError** error) {
 		ERROR_PDF_VAL(NULL)
 
 	return font_ref;
+}
+
+gint pdf_get_or_put_sond_font(fz_context* ctx, pdf_document* doc, pdf_obj** font_ref,
+		GError** error) {
+	pdf_obj* font = NULL;
+
+	if (pdf_get_sond_font(ctx, doc, &font, error))
+		return -1;
+
+	if (font)
+		pdf_keep_obj(ctx, font); //pdf_get_sond_font() liefert nur eine geliehene Referenz
+	else {
+		font = pdf_put_sond_font(ctx, doc, error);
+		if (!font)
+			return -1;
+	}
+
+	*font_ref = font;
+
+	return 0;
 }
 
 gint pdf_page_has_text(fz_context* ctx, pdf_page* page,

@@ -123,6 +123,14 @@ gint pdf_get_sond_font(fz_context* ctx, pdf_document* doc, pdf_obj**, GError** e
 pdf_obj* pdf_put_sond_font(fz_context* ctx, pdf_document* doc, GError** error);
 
 /**
+ * Sucht die SOND-Schrift im Dokument und legt sie an, wenn es sie noch nicht gibt.
+ * *font_ref ist immer eine eigene Referenz - der Aufrufer gibt sie mit pdf_drop_obj() frei
+ * (anders als bei pdf_get_sond_font(), das nur eine geliehene liefert). 0 oder -1.
+ */
+gint pdf_get_or_put_sond_font(fz_context* ctx, pdf_document* doc, pdf_obj** font_ref,
+		GError** error);
+
+/**
  * Analysiert den Content-Stream einer Seite auf vorhandenen Text, gleich
  * welchen Textmodus (Tr). *has_text: TRUE, sobald die Seite überhaupt Text
  * enthält, sichtbar oder unsichtbar - maßgeblich dafür, ob OCR im Modus

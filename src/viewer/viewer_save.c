@@ -174,17 +174,13 @@ static gint viewer_save_eintrag(SaveCtx* s, PdfDocumentPage* pdfp, pdf_page* pag
 		if (!s->num) {
 			pdf_obj* font_ref = NULL;
 
-			if (pdf_get_sond_font(ctx, s->doc, &font_ref, error))
+			if (pdf_get_or_put_sond_font(ctx, s->doc, &font_ref, error))
 				return -1;
-
-			if (!font_ref) {
-				font_ref = pdf_put_sond_font(ctx, s->doc, error);
-				if (!font_ref)
-					return -1;
-			}
 
 			fz_try(ctx)
 				s->num = pdf_to_num(ctx, font_ref);
+			fz_always(ctx)
+				pdf_drop_obj(ctx, font_ref); //eigene Referenz
 			fz_catch(ctx)
 				ERROR_PDF
 		}
