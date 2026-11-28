@@ -2,11 +2,11 @@
 
 Offene Punkte für zond. Erledigtes steht in [HISTORY.md](HISTORY.md), Hinweise zum Bauen in [BUILD.md](BUILD.md).
 
-Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #279.
+Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #281.
 
 ## Inhalt
 
-Offen: #245, #247, #256, #258, #276
+Offen: #245, #247, #256, #258, #276, #280
 Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #251, #252, #253, #259, #260, #262
 Ideen: #167, #169, #205, #232, #233
 
@@ -90,6 +90,30 @@ Status: offen
    Platzhalter lässt sich dort nicht erzeugen und kommt in den Badge-Tests von einer
    nachgebauten Quelle). Unter Windows braucht der Test zusätzlich seadrive/sond_seadrive_core.c; das
    Makefile-Ziel test ist der Linux-Build und enthält es nicht.
+```
+
+### #280 OCR und Viewer-Prüfung: noch nicht geprüft
+
+Status: umgesetzt und committet (28.11.2026, HISTORY.md #279), Bau und Lauf durch den Nutzer stehen aus
+
+```text
+ Zu prüfen:
+ - Tesseract: meldet das Programmende noch "ObjectCache ... LEAK"? (Instanzen werden in
+   sond_ocr_pool_free freigegeben.)
+ - FORCE-Modus: Rückgängig und Abbrechen auf einer Seite mit versteckter Textebene (der alte Stream
+   muss wiederhergestellt werden).
+ - zond_treeviewfm_file_part_busy: Index-Lauf mit OCR bei geöffneter PDF, bei ZIP mit geöffneter PDF
+   und bei PDF mit geöffnetem Anhang (Rückfrage, Betroffene werden ausgelassen); dauerhaftes
+   Entsperren eines ZIP mit im Viewer geöffnetem Eintrag (Menü: "Bitte zuerst schließen",
+   Index-Weg: übersprungen). Test test_unlock_zip_geoeffnet läuft im Ziel test.
+ - Server (nur in WSL baubar): Teile in Containern über sond_file_part_from_filepart, Index-Abgleich
+   (Datei laut OCR-Log verarbeitet, im Index unbekannt) und Abschlusszeile je Job im Log.
+ Bewusst so gelassen: Hook (idle_func) und Dokument-Mutex im Viewer. Das Schließen des Viewers, das
+ Beenden von zond und ein zweiter Start sind während der OCR durch das modale Info-Fenster gesperrt
+ (vom Nutzer geprüft). Ein OCR-Thread statt des Hooks im Viewer erst im Zuge der GTK4-Umstellung
+ prüfen (braucht geklonten fz_context, die Locks für das Einpflegen blieben).
+ Lücke: Die Viewer-Prüfung gilt nur vor dem Start; öffnet der Nutzer während eines Index-Laufs eine
+ Datei im Viewer, greift nichts (ein Schutz bräuchte eine Sperre je Datei).
 ```
 
 ## Zurückgestellt
