@@ -401,6 +401,162 @@ static gint ocr_hidden_text_entfernen(SondOcrTask* task, fz_buffer** buf_orig, G
 	return 0;
 }
 
+static void ocr_lock(SondOcrTask* task) {
+	if (task->lock_func)
+		task->lock_func(task->lock_data);
+}
+
+static void ocr_unlock(SondOcrTask* task) {
+	if (task->unlock_func)
+		task->unlock_func(task->lock_data);
+}
+
+/* Status 0: bereitet die Seite fuer den Worker vor (Textpruefung, native Aufloesung, Rendern, OSD,
+ * Transformation). Faesst Seite und Dokument an - der Aufrufer sperrt (ocr_lock()). Hier wird nie die
+ * Hauptschleife bedient (kein idle_func), die Meldungen gehen ueber g_idle_add.
+ * Rueckgabe 0: bereit, der Aufrufer setzt Status 1 und uebergibt den Task dem Thread-Pool;
+ * -1: Seite erledigt (uebersprungen oder Fehler, Meldung ist ausgegeben), der Aufrufer setzt Status 4. */
+static gint ocr_task_vorbereiten(SondOcrTask* task, SondOcrPool* pool,
+		SondOcrMode mode, GError** error) {
+	gint rc = 0;
+	gboolean has_text = FALSE;
+	gboolean has_hidden_text = FALSE;
+
+	rc = pdf_page_has_text(task->ctx, task->page, &has_text,
+			&has_hidden_text, error);
+	if (rc) {
+		if (task->log_func)
+			task->log_func(task->log_func_data,
+					"Seite %u konnte nicht auf vorhandenen Text geprüft werden: %s",
+				SOND_OCR_SEITE(task), (*error)->message);
+		g_clear_error(error);
+
+		return -1;
+	}
+
+	/* has_text (sichtbar ODER unsichtbar/Tr 3) entscheidet, ob die
+	 * Seite im Modus "prüfen" übersprungen wird - ein elektronisch
+	 * erzeugtes PDF mit normal (sichtbar) gedrucktem Text hat
+	 * ebenso schon eine nutzbare Textebene wie eine frühere
+	 * OCR-Seite mit unsichtbarem Text, auch wenn nur Letzteres
+	 * als has_hidden_text zählt. */
+	if (has_text) {
+		if (mode == SOND_OCR_MODE_FORCE) {
+			/* Nur entfernen, was tatsächlich unsichtbar ist - eine
+			 * vorhandene sichtbare Textebene (z.B. original
+			 * gedruckter Text) darf hier nicht angetastet werden;
+			 * ist has_hidden_text FALSE, gibt es nichts zu
+			 * entfernen und die Seite fällt direkt unten durch,
+			 * um trotzdem neu gerendert und OCRt zu werden.
+			 * Entfernt wird erst im Status 2, wenn die neue OCR-Ebene
+			 * vorliegt: unsichtbarer Text wird nicht gerendert und stoert die
+			 * Erkennung nicht, und bei Fehler oder Abbruch bleibt die Seite so
+			 * unveraendert (sonst fehlt der Text in der Live-Seite, bzw. wird
+			 * im Stapelweg mit gespeichert). */
+			if (has_hidden_text) {
+				task->remove_hidden = TRUE;
+
+				if (task->log_func)
+					task->log_func(task->log_func_data,
+							"Seite %u: versteckter Text wird nach erfolgreicher OCR ersetzt", SOND_OCR_SEITE(task));
+			}
+			/* weiter unten: Seite normal rendern und OCRen */
+		}
+		else {
+			if (task->log_func)
+				task->log_func(task->log_func_data,
+						"Seite %u enthält bereits Text - OCR übersprungen", SOND_OCR_SEITE(task));
+
+			return -1;
+		}
+	}
+
+	/* Bei einem Retry mit höherer Auflösung (durchgang > 0) hängt
+	 * hier noch der Pixmap des vorigen Durchgangs an task->pixmap -
+	 * der Worker-Thread ist damit fertig (er hat ihn nur gelesen
+	 * und task->status auf 0 zurückgesetzt, bevor er zurückkehrt;
+	 * status==0 hier zu sehen heißt also "Worker ist fertig damit"),
+	 * aber niemand hat ihn gedroppt. Vor dem Überschreiben also
+	 * erst freigeben - beim allerersten Durchgang ist task->pixmap
+	 * NULL (aus g_new0() in sond_ocr_task_new()), da ist das ein
+	 * No-Op. */
+	if (task->pixmap) {
+		fz_drop_pixmap(task->ctx, task->pixmap);
+		task->pixmap = NULL;
+	}
+
+	if (task->durchgang == 0) { //nur einmal je Seite - gilt auch fuer die Retries
+		gchar* diag = NULL;
+
+		task->t_start = g_get_monotonic_time();
+		task->native_scale = ocr_native_scale(task->ctx, task->page, &diag);
+		if (task->log_func) {
+			if (task->native_scale > 0)
+				task->log_func(task->log_func_data,
+						"Seite %u: native Aufloesung %.0f dpi",
+						SOND_OCR_SEITE(task), task->native_scale * 72.0f);
+			else
+				task->log_func(task->log_func_data,
+						"Seite %u: native Aufloesung nicht ermittelbar (%s)",
+						SOND_OCR_SEITE(task), diag ? diag : "kein Bild auf der Seite");
+		}
+		g_free(diag);
+	}
+
+	task->scale = ocr_scales[task->durchgang];
+	task->pixmap = pdf_render_pixmap(task->ctx, task->page, task->scale, error);
+	if (!task->pixmap) {
+		if (task->log_func)
+			task->log_func(task->log_func_data,
+					"Seite %u konnte nicht gerendert werden: %s",
+					SOND_OCR_SEITE(task), (*error)->message);
+		g_clear_error(error);
+
+		return -1;
+	}
+
+	rc = sond_ocr_osd(task, pool, error);
+	if (rc) {
+		if (task->log_func)
+			task->log_func(task->log_func_data, "OSD Seite %u gescheitert: %s",
+					SOND_OCR_SEITE(task), (*error)->message);
+		g_clear_error(error);
+
+		/* sond_ocr_osd() kann auf drei Arten scheitern: (a) Rotation
+		 * fehlgeschlagen - task->pixmap wurde dort bereits gedroppt
+		 * und auf NULL gesetzt; (b) Rerender nach Rotation
+		 * fehlgeschlagen - task->pixmap ist NULL; (c)
+		 * TessBaseAPIDetectOrientationScript selbst fehlgeschlagen -
+		 * task->pixmap wurde in sond_ocr_osd() gar nicht angefaßt,
+		 * ist also noch ein gültiger, ungedroppter Pixmap. Nicht
+		 * pauschal auf NULL setzen (das würde Fall (c) leaken),
+		 * sondern nur droppen, falls noch vorhanden - danach ist der
+		 * Zustand in allen drei Fällen einheitlich NULL, und die
+		 * Seite wird aufgegeben statt mit ungültigem/fehlendem
+		 * Pixmap in calculate_ocr_transform() weiterzumachen. */
+		if (task->pixmap) {
+			fz_drop_pixmap(task->ctx, task->pixmap);
+			task->pixmap = NULL;
+		}
+
+		return -1;
+	}
+
+	rc = calculate_ocr_transform(task->ctx, task->page,
+			task->pixmap, task->scale, &task->ocr_transform, error);
+	if (rc) {
+		if (task->log_func)
+			task->log_func(task->log_func_data,
+					"Seite %u: Transform-Matrix konnte nicht berechnet werden: %s",
+					SOND_OCR_SEITE(task), (*error)->message);
+		g_clear_error(error);
+
+		return -1;
+	}
+
+	return 0;
+}
+
 gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 		SondOcrMode mode, GError** error) {
 	gint pages_done = 0;
@@ -417,8 +573,6 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 		for (gint i = 0; i < arr_tasks->len; i++) {
 			SondOcrTask* task = NULL;
 			gint rc = 0;
-			gboolean has_text = FALSE;
-			gboolean has_hidden_text = FALSE;
 			gint status = 0;
 
 			if (g_atomic_int_get(pool->cancel_all))
@@ -446,146 +600,11 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 				continue;
 
 			if (status == 0) {
-				rc = pdf_page_has_text(task->ctx, task->page, &has_text,
-						&has_hidden_text, error);
+				//Dokumentzugriffe nur unter der Sperre des Dokuments, nie ueber die Wartezeit hinweg
+				ocr_lock(task);
+				rc = ocr_task_vorbereiten(task, pool, mode, error);
+				ocr_unlock(task);
 				if (rc) {
-					if (task->log_func)
-						task->log_func(task->log_func_data,
-								"Seite %u konnte nicht auf vorhandenen Text geprüft werden: %s",
-							SOND_OCR_SEITE(task), (*error)->message);
-					g_clear_error(error);
-					pages_done++;
-					g_atomic_int_set(&task->status, 4);
-					continue;
-				}
-
-				/* has_text (sichtbar ODER unsichtbar/Tr 3) entscheidet, ob die
-				 * Seite im Modus "prüfen" übersprungen wird - ein elektronisch
-				 * erzeugtes PDF mit normal (sichtbar) gedrucktem Text hat
-				 * ebenso schon eine nutzbare Textebene wie eine frühere
-				 * OCR-Seite mit unsichtbarem Text, auch wenn nur Letzteres
-				 * als has_hidden_text zählt. */
-				if (has_text) {
-					if (mode == SOND_OCR_MODE_FORCE) {
-						/* Nur entfernen, was tatsächlich unsichtbar ist - eine
-						 * vorhandene sichtbare Textebene (z.B. original
-						 * gedruckter Text) darf hier nicht angetastet werden;
-						 * ist has_hidden_text FALSE, gibt es nichts zu
-						 * entfernen und die Seite fällt direkt unten durch,
-						 * um trotzdem neu gerendert und OCRt zu werden.
-						 * Entfernt wird erst im Status 2, wenn die neue OCR-Ebene
-						 * vorliegt: unsichtbarer Text wird nicht gerendert und stoert die
-						 * Erkennung nicht, und bei Fehler oder Abbruch bleibt die Seite so
-						 * unveraendert (sonst fehlt der Text in der Live-Seite, bzw. wird
-						 * im Stapelweg mit gespeichert). */
-						if (has_hidden_text) {
-							task->remove_hidden = TRUE;
-
-							if (task->log_func)
-								task->log_func(task->log_func_data,
-										"Seite %u: versteckter Text wird nach erfolgreicher OCR ersetzt", SOND_OCR_SEITE(task));
-						}
-						/* weiter unten: Seite normal rendern und OCRen */
-					}
-					else {
-						if (task->log_func)
-							task->log_func(task->log_func_data,
-									"Seite %u enthält bereits Text - OCR übersprungen", SOND_OCR_SEITE(task));
-						pages_done++;
-						g_atomic_int_set(&task->status, 4);
-						continue;
-					}
-				}
-
-				/* Bei einem Retry mit höherer Auflösung (durchgang > 0) hängt
-				 * hier noch der Pixmap des vorigen Durchgangs an task->pixmap -
-				 * der Worker-Thread ist damit fertig (er hat ihn nur gelesen
-				 * und task->status auf 0 zurückgesetzt, bevor er zurückkehrt;
-				 * status==0 hier zu sehen heißt also "Worker ist fertig damit"),
-				 * aber niemand hat ihn gedroppt. Vor dem Überschreiben also
-				 * erst freigeben - beim allerersten Durchgang ist task->pixmap
-				 * NULL (aus g_new0() in sond_ocr_task_new()), da ist das ein
-				 * No-Op. */
-				if (task->pixmap)
-					fz_drop_pixmap(task->ctx, task->pixmap);
-
-				if (task->durchgang == 0) { //nur einmal je Seite - gilt auch fuer die Retries
-					gchar* diag = NULL;
-
-					task->t_start = g_get_monotonic_time();
-					task->native_scale = ocr_native_scale(task->ctx, task->page, &diag);
-					task->sek_native = (g_get_monotonic_time() - task->t_start) / 1e6;
-					if (task->log_func) {
-						if (task->native_scale > 0)
-							task->log_func(task->log_func_data,
-									"Seite %u: native Aufloesung %.0f dpi",
-									SOND_OCR_SEITE(task), task->native_scale * 72.0f);
-						else
-							task->log_func(task->log_func_data,
-									"Seite %u: native Aufloesung nicht ermittelbar (%s)",
-									SOND_OCR_SEITE(task), diag ? diag : "kein Bild auf der Seite");
-					}
-					g_free(diag);
-				}
-
-				task->scale = ocr_scales[task->durchgang];
-				{
-					gint64 t_render = g_get_monotonic_time();
-
-					task->pixmap = pdf_render_pixmap(task->ctx, task->page, task->scale, error);
-					task->sek_render += (g_get_monotonic_time() - t_render) / 1e6;
-				}
-				if (!task->pixmap) {
-					if (task->log_func)
-						task->log_func(task->log_func_data,
-								"Seite %u konnte nicht gerendert werden: %s",
-								SOND_OCR_SEITE(task), (*error)->message);
-					g_clear_error(error);
-					pages_done++;
-					g_atomic_int_set(&task->status, 4);
-					continue;
-				}
-
-				{
-					gint64 t_osd = g_get_monotonic_time();
-
-					rc = sond_ocr_osd(task, pool, error);
-					task->sek_osd += (g_get_monotonic_time() - t_osd) / 1e6;
-				}
-				if (rc) {
-					if (task->log_func)
-						task->log_func(task->log_func_data, "OSD Seite %u gescheitert: %s",
-								SOND_OCR_SEITE(task), (*error)->message);
-					g_clear_error(error);
-
-					/* sond_ocr_osd() kann auf drei Arten scheitern: (a) Rotation
-					 * fehlgeschlagen - task->pixmap wurde dort bereits gedroppt
-					 * und auf NULL gesetzt; (b) Rerender nach Rotation
-					 * fehlgeschlagen - task->pixmap ist NULL; (c)
-					 * TessBaseAPIDetectOrientationScript selbst fehlgeschlagen -
-					 * task->pixmap wurde in sond_ocr_osd() gar nicht angefaßt,
-					 * ist also noch ein gültiger, ungedroppter Pixmap. Nicht
-					 * pauschal auf NULL setzen (das würde Fall (c) leaken),
-					 * sondern nur droppen, falls noch vorhanden - danach ist der
-					 * Zustand in allen drei Fällen einheitlich NULL, und die
-					 * Seite wird aufgegeben statt mit ungültigem/fehlendem
-					 * Pixmap in calculate_ocr_transform() weiterzumachen. */
-					if (task->pixmap) {
-						fz_drop_pixmap(task->ctx, task->pixmap);
-						task->pixmap = NULL;
-					}
-					pages_done++;
-					g_atomic_int_set(&task->status, 4);
-					continue;
-				}
-				rc = calculate_ocr_transform(task->ctx, task->page,
-						task->pixmap, task->scale, &task->ocr_transform, error);
-				if (rc) {
-					if (task->log_func)
-						task->log_func(task->log_func_data,
-								"Seite %u: Transform-Matrix konnte nicht berechnet werden: %s",
-								SOND_OCR_SEITE(task), (*error)->message);
-					g_clear_error(error);
 					pages_done++;
 					g_atomic_int_set(&task->status, 4);
 					continue;
@@ -610,6 +629,8 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 			else if (status == 2) { //fertig und in Ordnung
 				gint rc = 0;
 				fz_buffer* buf_orig = NULL; //Stream vor dem Entfernen des versteckten Textes
+
+				ocr_lock(task); //Einpflegen aendert die Seite im Dokument
 
 				//erst jetzt (OCR liegt vor) den alten versteckten Text entfernen
 				if (task->remove_hidden) {
@@ -658,15 +679,16 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 
 					if (task->log_func)
 						task->log_func(task->log_func_data,
-								"Seite %u: OCR abgeschlossen, Konfidenz %.1f%% (%d/%d erledigt) - %.1f s gesamt (Aufl.-Ermittlung %.1f, Rendern %.1f, OSD %.1f, Tesseract %.1f)",
+								"Seite %u: OCR abgeschlossen, Konfidenz %.1f%% (%d/%d erledigt) - %.1f s",
 								SOND_OCR_SEITE(task), task->confidence,
 								pages_done + 1, arr_tasks->len,
-								(g_get_monotonic_time() - task->t_start) / 1e6,
-								task->sek_native, task->sek_render, task->sek_osd, task->sek_tess);
+								(g_get_monotonic_time() - task->t_start) / 1e6);
 				}
 
 				if (buf_orig)
 					fz_drop_buffer(task->ctx, buf_orig);
+
+				ocr_unlock(task);
 
 				task_release_pixmap(task);
 				pages_done++;
@@ -704,16 +726,19 @@ gint sond_ocr_do_tasks(GPtrArray* arr_tasks, SondOcrPool* pool,
 }
 
 void sond_ocr_task_free(SondOcrTask* task) {
+	//Seite und Font-Objekt gehoeren zum Dokument - Referenzen nur unter dessen Sperre abgeben
+	ocr_lock(task);
 	if (task->page)
 		pdf_drop_page(task->ctx, task->page);
+	if (task->font_ref) //Gegenstück zu pdf_keep_obj() in sond_ocr_task_new()
+		pdf_drop_obj(task->ctx, task->font_ref);
+	ocr_unlock(task);
 	if (task->pixmap) //letzter Pixmap des Tasks - wird sonst nirgends mehr gedroppt
 		fz_drop_pixmap(task->ctx, task->pixmap);
 	if (task->content)
 		g_string_free(task->content, TRUE);
 	if (task->buf_content_new) //nicht vom Aufrufer abgeholt (z.B. sond_ocr_pdf_doc()) - hier droppen
 		fz_drop_buffer(task->ctx, task->buf_content_new);
-	if (task->font_ref) //Gegenstück zu pdf_keep_obj() in sond_ocr_task_new()
-		pdf_drop_obj(task->ctx, task->font_ref);
 
 	g_free(task);
 
@@ -1398,10 +1423,7 @@ static gint ocr_pixmap(SondOcrTask* task, SondOcrPool* pool,
 			task->pixmap->n, task->pixmap->stride);
 	TessBaseAPISetSourceResolution(thread_data->api, (gint) (task->scale * 72.0));
 
-	gint64 t_rec = g_get_monotonic_time();
-
 	rc = TessBaseAPIRecognize(thread_data->api, thread_data->cancel_data->monitor);
-	task->sek_tess += (g_get_monotonic_time() - t_rec) / 1e6;
 	if (rc) {
 		if (!g_atomic_int_get(pool->cancel_all)) { //muß sorum abgefragt werden, weil Abbruch auch rc = 1 macht
 			if (task->log_func)

@@ -46,6 +46,16 @@ static void seiten_ocr_idle(gpointer data) {
 	return;
 }
 
+/* Sperre des Dokuments fuer sond_ocr_do_tasks()/sond_ocr_task_free() (SondOcrTask.lock_func): derselbe
+ * Mutex wie bei den Render-Threads, die dieselbe Seite laden und zeichnen. data = ZondPdfDocument. */
+static void seiten_ocr_lock(gpointer data) {
+	zond_pdf_document_mutex_lock(data);
+}
+
+static void seiten_ocr_unlock(gpointer data) {
+	zond_pdf_document_mutex_unlock(data);
+}
+
 /*
  **  Seiten OCR
  */
@@ -144,7 +154,9 @@ static gint seiten_ocr_modus(PdfViewer *pv, InfoWindow *info_window,
 
 	*mode = SOND_OCR_MODE_CHECK;
 
+	zond_pdf_document_mutex_lock(pdf_document_page->document);
 	rc_hidden = pdf_page_has_text(ctx, pdf_document_page->page, &has_text, NULL, &error);
+	zond_pdf_document_mutex_unlock(pdf_document_page->document);
 	if (rc_hidden) {
 		info_window_set_message(info_window,
 				"Seite %u konnte nicht auf vorhandenen Text geprüft werden: %s",
@@ -276,12 +288,15 @@ static gint seiten_ocr_ausfuehren(InfoWindow *info_window, SondOcrPool *pool, So
 	*buf_content_new = NULL;
 	*stop_after = FALSE;
 
+	//Seite laden und Font-Referenz abgeben: Dokumentzugriffe unter dem Dokument-Mutex
+	zond_pdf_document_mutex_lock(pdf_document_page->document);
 	task = sond_ocr_task_new(ctx,
 			zond_pdf_document_get_pdf_doc(pdf_document_page->document),
 			pdf_document_page->page_akt, font_ref,
 			(void(*)(void*, gchar const*, ...)) info_window_set_message_thread_safe,
 			(gpointer) info_window, &error);
 	pdf_drop_obj(ctx, font_ref);
+	zond_pdf_document_mutex_unlock(pdf_document_page->document);
 	if (!task) {
 		info_window_set_message(info_window, "OCR-Task konnte nicht erzeugt werden: %s",
 				error->message);
@@ -289,6 +304,11 @@ static gint seiten_ocr_ausfuehren(InfoWindow *info_window, SondOcrPool *pool, So
 
 		return -1;
 	}
+
+	//sond_ocr_do_tasks() und sond_ocr_task_free() sperren das Dokument selbst, aber nur kurz
+	task->lock_func = seiten_ocr_lock;
+	task->unlock_func = seiten_ocr_unlock;
+	task->lock_data = pdf_document_page->document;
 
 	arr_tasks = g_ptr_array_new_with_free_func((GDestroyNotify) sond_ocr_task_free);
 	g_ptr_array_add(arr_tasks, task);
@@ -329,16 +349,19 @@ static gint seiten_ocr_ausfuehren(InfoWindow *info_window, SondOcrPool *pool, So
 static gint seiten_ocr_get_rotate(PdfDocumentPage *pdf_document_page, fz_context *ctx,
 		gint *rotate) {
 	pdf_obj *rotate_obj = NULL;
+	gint rc = 0;
 
+	zond_pdf_document_mutex_lock(pdf_document_page->document);
 	fz_try(ctx) {
 		rotate_obj = pdf_dict_get_inheritable(ctx, pdf_document_page->page->obj,
 				PDF_NAME(Rotate));
 		*rotate = rotate_obj ? pdf_to_int(ctx, rotate_obj) : 0;
 	}
 	fz_catch(ctx)
-		return -1;
+		rc = -1;
+	zond_pdf_document_mutex_unlock(pdf_document_page->document);
 
-	return 0;
+	return rc;
 }
 
 /* Die OCR dreht eine Seite selbst, wenn die Texterkennung (OSD) sie für falsch ausgerichtet hält

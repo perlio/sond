@@ -99,13 +99,17 @@ typedef struct {
 	float scale;
 	gint durchgang;
 	float native_scale; //Pixel je PDF-Punkt des flaechenmaessig groessten Bildes der Seite (= native Aufloesung/72), 0 = unbekannt
-	//Zeitmessung (nur fuer die Abschlussmeldung): Start der Seite (g_get_monotonic_time) und Sekunden je Phase
-	gint64 t_start;
-	gdouble sek_native;
-	gdouble sek_render;
-	gdouble sek_osd;
-	gdouble sek_tess;
+	gint64 t_start; //Start der Seite (g_get_monotonic_time), nur fuer die Gesamtzeit in der Abschlussmeldung
 	float confidence; //von Tesseract erreichte Konfidenz (TessBaseAPIMeanTextConf) des letzten Durchgangs
+	/* Optional (NULL = nicht benutzt, z.B. sond_server): Sperre des Dokuments, zu dem die Seite gehoert.
+	 * sond_ocr_do_tasks() und sond_ocr_task_free() rufen sie im aufrufenden Thread um jeden Schritt, der
+	 * die Seite bzw. das Dokument anfasst (Vorbereiten in Status 0, Einpflegen in Status 2, Freigeben) -
+	 * nie ueber die Wartezeit der Worker (Tesseract) oder idle_func hinweg. Der Viewer setzt hier den
+	 * Dokument-Mutex, den auch seine Render-Threads nehmen (nicht rekursiv). Der Aufrufer sperrt
+	 * ausserdem selbst um sond_ocr_task_new(). Die Bibliothek bleibt GTK- und Mutex-frei. */
+	void (*lock_func)(gpointer);
+	void (*unlock_func)(gpointer);
+	gpointer lock_data;
 	gboolean remove_hidden; /* TRUE (SOND_OCR_MODE_FORCE, Seite mit verstecktem Text): der alte versteckte
 	 * Text wird erst entfernt, wenn die neue OCR-Ebene vorliegt (sond_ocr_do_tasks(), Status 2) -
 	 * scheitert oder wird die OCR abgebrochen, bleibt die Seite unveraendert. */
