@@ -97,7 +97,7 @@ gint viewer_abfragen_pdf_punkt(PdfViewer *pv, fz_point punkt,
 		}
 	}
 
-	gtk_widget_get_size_request(pv->layout, &width, NULL);
+	gtk_widget_get_size_request(pv->ui->layout, &width, NULL);
 	x = (gint) (width - (viewer_page->crop.x1 - viewer_page->crop.x0)
 			* pv->zoom / 100) / 2;
 
@@ -192,7 +192,7 @@ viewer_on_annot(PdfViewer *pv, ViewerPageNew *viewer_page, fz_point point) {
 
 //Mauszeiger der Zeichenfläche (Layout) setzen; das Layout muss angezeigt sein
 void viewer_cursor_setzen(PdfViewer *pv, GdkCursor *cursor) {
-	GdkWindow *window = gtk_widget_get_window(pv->layout);
+	GdkWindow *window = gtk_widget_get_window(pv->ui->layout);
 
 	if (window)
 		gdk_window_set_cursor(window, cursor);
@@ -206,17 +206,17 @@ void viewer_set_cursor(PdfViewer *pv, gint rc,
 	gint on_text = 0;
 
 	if (rc)
-		viewer_cursor_setzen(pv, pv->cursor_default);
+		viewer_cursor_setzen(pv, pv->ui->cursor_default);
 	else if (pdf_document_page_annot)
-		viewer_cursor_setzen(pv, pv->cursor_annot);
+		viewer_cursor_setzen(pv, pv->ui->cursor_annot);
 	else if ((viewer_page->pdf_document_page->thread & 8) && (on_text =
 			viewer_on_text(pv, viewer_page, pdf_punkt.punkt))) {
 		if (on_text == 1)
-			viewer_cursor_setzen(pv, pv->cursor_text);
+			viewer_cursor_setzen(pv, pv->ui->cursor_text);
 		else if (on_text == 2)
-			viewer_cursor_setzen(pv, pv->cursor_vtext);
+			viewer_cursor_setzen(pv, pv->ui->cursor_vtext);
 	} else
-		viewer_cursor_setzen(pv, pv->cursor_default);
+		viewer_cursor_setzen(pv, pv->ui->cursor_default);
 
 	return;
 }
@@ -356,7 +356,7 @@ static gboolean motion_annot_verschieben(PdfViewer *pv, ViewerPageNew *viewer_pa
 	if (!(viewer_page->thread & 2))
 		return FALSE;
 
-	gtk_popover_popdown(GTK_POPOVER(pv->annot_pop));
+	gtk_popover_popdown(GTK_POPOVER(pv->ui->annot_pop));
 
 	pv->clicked_annot->annot.annot_text.rect.x0 -= (pv->x - event->motion.x_root) / pv->zoom * 100;
 	pv->clicked_annot->annot.annot_text.rect.x1 -= (pv->x - event->motion.x_root) / pv->zoom * 100;
@@ -370,11 +370,11 @@ static gboolean motion_annot_verschieben(PdfViewer *pv, ViewerPageNew *viewer_pa
 
 //Layout wird mit Mauszeiger geschoben
 static void motion_seite_ziehen(PdfViewer *pv, GdkEvent *event) {
-	gdouble y = gtk_adjustment_get_value(pv->v_adj);
-	gdouble x = gtk_adjustment_get_value(pv->h_adj);
+	gdouble y = gtk_adjustment_get_value(pv->ui->v_adj);
+	gdouble x = gtk_adjustment_get_value(pv->ui->h_adj);
 
-	gtk_adjustment_set_value(pv->v_adj, y + pv->y - event->motion.y_root);
-	gtk_adjustment_set_value(pv->h_adj, x + pv->x - event->motion.x_root);
+	gtk_adjustment_set_value(pv->ui->v_adj, y + pv->y - event->motion.y_root);
+	gtk_adjustment_set_value(pv->ui->h_adj, x + pv->x - event->motion.x_root);
 
 	return;
 }
@@ -391,18 +391,18 @@ static PdfDocumentPageAnnot* motion_annot_popover(PdfViewer *pv, ViewerPageNew *
 				&& pdf_document_page_annot->annot.annot_text.content && //Inhalt?
 				g_strcmp0(pdf_document_page_annot->annot.annot_text.content, "") && //gefüllt?
 				!(pdf_document_page_annot == pv->clicked_annot && //nicht angeklickt und...
-				gtk_widget_is_visible(pv->annot_pop_edit))) {//...geöffnet
+				gtk_widget_is_visible(pv->ui->annot_pop_edit))) {//...geöffnet
 			GdkRectangle gdk_rectangle = { 0, };
 
 			viewer_annot_rect_im_fenster(pv, viewer_page,
 					pdf_document_page_annot->annot.annot_text.rect, &gdk_rectangle);
-			gtk_popover_set_pointing_to(GTK_POPOVER(pv->annot_pop), &gdk_rectangle);
-			gtk_label_set_text(GTK_LABEL(pv->annot_label),
+			gtk_popover_set_pointing_to(GTK_POPOVER(pv->ui->annot_pop), &gdk_rectangle);
+			gtk_label_set_text(GTK_LABEL(pv->ui->annot_label),
 					pdf_document_page_annot->annot.annot_text.content);
-			gtk_popover_popup(GTK_POPOVER(pv->annot_pop));
+			gtk_popover_popup(GTK_POPOVER(pv->ui->annot_pop));
 		}
 	} else
-		gtk_popover_popdown(GTK_POPOVER(pv->annot_pop));
+		gtk_popover_popdown(GTK_POPOVER(pv->ui->annot_pop));
 
 	return pdf_document_page_annot;
 }
@@ -480,12 +480,12 @@ static gint klick_neben_annot(PdfViewer *pv, ViewerPageNew *viewer_page, PdfPunk
 		pv->clicked_annot->annot.annot_text.open = TRUE;
 
 		//Nach Einfügen von annot-text: auf Zeiger zurückflitschen
-		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pv->button_zeiger), TRUE);
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pv->ui->button_zeiger), TRUE);
 	} else if ((viewer_page->pdf_document_page->thread & 8)
 			&& viewer_on_text(pv, viewer_page, pdf_punkt.punkt))
 		pv->click_on_text = TRUE;
 	else
-		viewer_cursor_setzen(pv, pv->cursor_grab);
+		viewer_cursor_setzen(pv, pv->ui->cursor_grab);
 
 	return 0;
 }
@@ -498,7 +498,7 @@ static gint button_press_einzelklick(PdfViewer *pv, GdkEvent *event, PdfPunkt pd
 	pv->click_pdf_punkt = pdf_punkt;
 	pv->highlight.page[0] = -1;
 	pv->text_occ.index_act = -1;
-	gtk_label_set_text(GTK_LABEL(pv->label_search), "");
+	gtk_label_set_text(GTK_LABEL(pv->ui->label_search), "");
 
 	pv->y = event->button.y_root;
 	pv->x = event->button.x_root;
@@ -506,7 +506,7 @@ static gint button_press_einzelklick(PdfViewer *pv, GdkEvent *event, PdfPunkt pd
 	pv->von_alt = pdf_punkt.seite;
 	pv->bis_alt = pdf_punkt.seite;
 
-	gtk_widget_set_sensitive(pv->item_copy, FALSE);
+	gtk_widget_set_sensitive(pv->ui->item_copy, FALSE);
 
 	viewer_page = g_ptr_array_index(pv->arr_pages, pdf_punkt.seite);
 	viewer_render_wait_for_transfer(viewer_page->pdf_document_page);
@@ -520,7 +520,7 @@ static gint button_press_einzelklick(PdfViewer *pv, GdkEvent *event, PdfPunkt pd
 			return -1;
 	}
 
-	gtk_widget_queue_draw(pv->layout); //um ggf. Markierung der annot zu löschen
+	gtk_widget_queue_draw(pv->ui->layout); //um ggf. Markierung der annot zu löschen
 
 	return 0;
 }
@@ -566,8 +566,8 @@ static gint anbindung_ende_setzen(PdfViewer *pv, gint page_pdf, gboolean punktge
 	pv->anbindung.von.index = -1;
 
 	//Anzeige Beginn rückgängig machen
-	gtk_widget_set_tooltip_text(pv->button_anbindung, "Anbindung Anfang löschen");
-	gtk_widget_set_sensitive(pv->button_anbindung, FALSE);
+	gtk_widget_set_tooltip_text(pv->ui->button_anbindung, "Anbindung Anfang löschen");
+	gtk_widget_set_sensitive(pv->ui->button_anbindung, FALSE);
 
 	return 0;
 }
@@ -607,8 +607,8 @@ static gint button_press_doppelklick(PdfViewer *pv, GdkEvent *event, PdfPunkt pd
 		gchar *button_label_text = g_strdup_printf(
 				"Anbindung Anfang löschen\nSeite: %i, Index: %i",
 				pv->anbindung.von.seite, pv->anbindung.von.index);
-		gtk_widget_set_tooltip_text(pv->button_anbindung, button_label_text);
-		gtk_widget_set_sensitive(pv->button_anbindung, TRUE);
+		gtk_widget_set_tooltip_text(pv->ui->button_anbindung, button_label_text);
+		gtk_widget_set_sensitive(pv->ui->button_anbindung, TRUE);
 
 		g_free(button_label_text);
 	}

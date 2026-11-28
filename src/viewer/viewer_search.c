@@ -50,7 +50,7 @@ static void viewer_text_occ_update_label(PdfViewer *pv, gboolean wrapped) {
 			wrapped ? "↻ " : "", pv->text_occ.page_act + 1,
 			pv->text_occ.index_act + 1, pv->text_occ.arr_hit->len);
 
-	gtk_label_set_text(GTK_LABEL(pv->label_search), text);
+	gtk_label_set_text(GTK_LABEL(pv->ui->label_search), text);
 	g_free(text);
 
 	return;
@@ -78,7 +78,7 @@ static void viewer_anzeigen_text_occ(PdfViewer *pv, gboolean wrapped) {
 	pdf_pos.index = (gint) quad.ul.y;
 
 	viewer_springen_zu_pos_pdf(pv, pdf_pos, 40);
-	gtk_widget_queue_draw(pv->layout); //für den Fall, daß auf gleicher Höhe - dann zeichnet viewer_spring... nicht neu
+	gtk_widget_queue_draw(pv->ui->layout); //für den Fall, daß auf gleicher Höhe - dann zeichnet viewer_spring... nicht neu
 
 	return;
 }
@@ -269,7 +269,7 @@ static void highlight_treffer_anzeigen(PdfViewer *pv, ViewerPageNew *viewer_page
 		pdf_pos.index = (gint) first_quad.ul.y;
 		viewer_springen_zu_pos_pdf_idle(pv, pdf_pos, 40.0);
 
-		gtk_widget_queue_draw(pv->layout);
+		gtk_widget_queue_draw(pv->ui->layout);
 	}
 
 	return;
@@ -467,7 +467,7 @@ gint viewer_text_search_cancel(PdfViewer *pv) {
 		return 0;
 
 	text_search_run_free(pv);
-	gtk_label_set_text(GTK_LABEL(pv->label_search), "");
+	gtk_label_set_text(GTK_LABEL(pv->ui->label_search), "");
 
 	return 1;
 }
@@ -562,7 +562,7 @@ static gint text_search_slice(PdfViewer *pv, GError **error) {
 					|| (run->dir == -1
 							&& run->punkt.punkt.y == (gfloat) EOP)) {
 				pv->text_occ.not_found = TRUE;
-				gtk_label_set_text(GTK_LABEL(pv->label_search), "");
+				gtk_label_set_text(GTK_LABEL(pv->ui->label_search), "");
 				display_message(viewer_parent(pv), "Kein Treffer", NULL);
 
 				return 0;
@@ -580,7 +580,7 @@ static gint text_search_slice(PdfViewer *pv, GError **error) {
 			gchar *text = g_strdup_printf("Suche … S. %i/%u", run->pos.seite + 1,
 					pv->arr_pages->len);
 
-			gtk_label_set_text(GTK_LABEL(pv->label_search), text);
+			gtk_label_set_text(GTK_LABEL(pv->ui->label_search), text);
 			g_free(text);
 
 			return 1;
@@ -612,7 +612,7 @@ static gboolean text_search_idle(gpointer data) {
 	text_search_run_free(pv);
 
 	if (rc == -1) {
-		gtk_label_set_text(GTK_LABEL(pv->label_search), "");
+		gtk_label_set_text(GTK_LABEL(pv->ui->label_search), "");
 		display_message(viewer_parent(pv), "Fehler bei Textsuche\n\n",
 				error ? error->message : "", NULL);
 		g_clear_error(&error);
@@ -641,7 +641,7 @@ gint viewer_handle_text_search(PdfViewer* pv, GtkWidget *widget, GError **error)
 		return 0;
 	}
 
-	dir = (widget == pv->button_vorher) ? -1 : 1;
+	dir = (widget == pv->ui->button_vorher) ? -1 : 1;
 
 	// Fund angezeigt?
 	if (pv->text_occ.index_act >= 0) {
@@ -682,7 +682,7 @@ gint viewer_handle_text_search(PdfViewer* pv, GtkWidget *widget, GError **error)
 	{
 		fz_point point = { 0.0, 0.0 };
 
-		point.y = gtk_adjustment_get_value(pv->v_adj);
+		point.y = gtk_adjustment_get_value(pv->ui->v_adj);
 		viewer_abfragen_pdf_punkt(pv, point, &pdf_punkt);
 
 		pdf_pos.seite = pdf_punkt.seite;
@@ -691,7 +691,7 @@ gint viewer_handle_text_search(PdfViewer* pv, GtkWidget *widget, GError **error)
 
 	//kein Fund angezeigt oder erster/letzter Fund auf durchsuchter Seite:
 	//nächste/vorherige Seiten müssen so lange durchsucht werden, bis Erfolg oder wieder am Anfang
-	search_text = gtk_entry_get_text(GTK_ENTRY(pv->entry_search));
+	search_text = gtk_entry_get_text(GTK_ENTRY(pv->ui->entry_search));
 
 	//wenn entry leer: nichts machen
 	if (!g_strcmp0(search_text, ""))
@@ -706,7 +706,7 @@ gint viewer_handle_text_search(PdfViewer* pv, GtkWidget *widget, GError **error)
 	run->text = g_strdup(search_text);
 	run->options = FZ_SEARCH_IGNORE_CASE
 			| (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(
-					pv->check_diakritika)) ? FZ_SEARCH_IGNORE_DIACRITICS : 0);
+					pv->ui->check_diakritika)) ? FZ_SEARCH_IGNORE_DIACRITICS : 0);
 	pv->text_occ.run = run;
 
 	//erste Scheibe sofort: kleine Dokumente sind damit synchron fertig

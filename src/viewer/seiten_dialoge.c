@@ -151,7 +151,7 @@ seiten_abfrage_seiten(PdfViewer *pv, const gchar *title, gint *winkel,
 			G_CALLBACK( cb_radio_auswahl_toggled), entry);
 
 	if (!gtk_tree_selection_count_selected_rows(
-			gtk_tree_view_get_selection(GTK_TREE_VIEW(pv->tree_thumb)))) {
+			gtk_tree_view_get_selection(GTK_TREE_VIEW(pv->ui->tree_thumb)))) {
 		gtk_widget_set_sensitive(radio_mark, FALSE);
 		gtk_widget_grab_focus(entry);
 	} else

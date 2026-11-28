@@ -476,6 +476,13 @@ Bau durch den Nutzer steht aus); Rest aus #265 zurückgestellt
  in zond/. Makefile: Ziel viewer und test nehmen src/viewer per find bzw. Liste, Ziel zond fügt src/viewer
  hinzu (ohne stand_alone.c); Includes in zond/, 10init, 20allgemein, 99conv und den Tests angepasst.
  Ältere Einträge in HISTORY.md nennen noch die alten Pfade.
+ Weg zu GTK4 (Plan 26.11.2026): Kern GTK-frei, Ansicht je Toolkit (src/viewer/gtk3, src/viewer/gtk4).
+ Schritt 0a umgesetzt (26.11.2026, Bau durch den Nutzer steht aus): alle Widget-, Mauszeiger- und
+ Popover-Felder von PdfViewer stehen in der Struktur ViewerUi (pv->ui, viewer.h); rund 320 Zugriffe
+ umgeschrieben, Verhalten unverändert. Noch offen: 0b (Zugriffe außerhalb von viewer_ui.c über
+ Funktionen der Ansicht, etwa 30 Operationen: Zeichenfläche, Scrollen, Vorschau, Anzeige, Bedienelemente,
+ Zeiger, Popover) und 0c (image_page aus ViewerPageNew in die Ansicht); danach Schritt 1 (GTK3-Ansicht
+ nach src/viewer/gtk3) und Schritt 2 (GTK4-Ansicht, zuerst nur Ansehen).
  Rest aus #265: Annot-Helfer (annot_deep_copy, annot_free) von zond_pdf_document.c in ein eigenes
  Modul, die Typedefs aus viewer.h, PdfViewer in Zustand und Widgets teilen, Verzeichnis 40viewer
  aus zond/ heraus.

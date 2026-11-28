@@ -62,7 +62,7 @@ static void viewer_render_transfer_rendered(PdfViewer *pdfv, gboolean protect) {
 
 			//Kein mutex erforderlich, weil nur Zugriff, wenn schon gerendert
 			//Dann ist aber ausgeschlossen, daß ein thread auf viewer_page->pixbuf_page zugreift
-			gtk_widget_get_size_request(pdfv->layout, &width, NULL);
+			gtk_widget_get_size_request(pdfv->ui->layout, &width, NULL);
 			x_pos = (width
 					- (viewer_page->crop.x1 - viewer_page->crop.x0) * pdfv->zoom
 							/ 100) / 2;
@@ -70,7 +70,7 @@ static void viewer_render_transfer_rendered(PdfViewer *pdfv, gboolean protect) {
 			if (viewer_page->image_page) { //nach Zoom oder Drehen: Widget weiterverwenden
 				gtk_image_set_from_pixbuf(GTK_IMAGE(viewer_page->image_page),
 						viewer_page->pixbuf_page);
-				gtk_layout_move(GTK_LAYOUT(pdfv->layout), viewer_page->image_page, x_pos,
+				gtk_layout_move(GTK_LAYOUT(pdfv->ui->layout), viewer_page->image_page, x_pos,
 						viewer_page->y_pos);
 			} else {
 				viewer_page->image_page = gtk_image_new_from_pixbuf(
@@ -79,7 +79,7 @@ static void viewer_render_transfer_rendered(PdfViewer *pdfv, gboolean protect) {
 				g_signal_connect_after(viewer_page->image_page, "draw",
 						G_CALLBACK(viewer_draw_image_page), viewer_page);
 
-				gtk_layout_put(GTK_LAYOUT(pdfv->layout),
+				gtk_layout_put(GTK_LAYOUT(pdfv->ui->layout),
 						GTK_WIDGET(viewer_page->image_page), x_pos,
 						viewer_page->y_pos);
 			}
@@ -97,7 +97,7 @@ static void viewer_render_transfer_rendered(PdfViewer *pdfv, gboolean protect) {
 
 			viewer_get_iter_thumb(pdfv, render_response.page_pv, &iter);
 			gtk_list_store_set(GTK_LIST_STORE(
-					gtk_tree_view_get_model(GTK_TREE_VIEW(pdfv->tree_thumb))),
+					gtk_tree_view_get_model(GTK_TREE_VIEW(pdfv->ui->tree_thumb))),
 					&iter, 0, viewer_page->pixbuf_thumb, -1);
 			//g_clear_object() statt g_object_unref(): GtkListStore hält
 			//seine eigene Referenz, viewer_page->pixbuf_thumb danach auf
@@ -679,7 +679,7 @@ static gint viewer_render_get_visible_thumbs(PdfViewer *pv, gint *start, gint *e
 	if (pv->arr_pages->len == 0)
 		return 1;
 
-	if (!gtk_tree_view_get_visible_range(GTK_TREE_VIEW(pv->tree_thumb),
+	if (!gtk_tree_view_get_visible_range(GTK_TREE_VIEW(pv->ui->tree_thumb),
 			&path_start, &path_end))
 		return 1;
 
@@ -700,7 +700,7 @@ void cb_viewer_render_visible_thumbs(PdfViewer *pv) {
 	gint start = 0;
 	gint end = 0;
 
-	if (!gtk_widget_get_visible(pv->swindow_tree))
+	if (!gtk_widget_get_visible(pv->ui->swindow_tree))
 		return;
 
 	rc = viewer_render_get_visible_thumbs(pv, &start, &end);
@@ -713,8 +713,8 @@ void cb_viewer_render_visible_thumbs(PdfViewer *pv) {
 
 void viewer_render_get_visible_pages(PdfViewer *pv, gint *von,
 		gint *bis) {
-	gdouble value = gtk_adjustment_get_value(pv->v_adj);
-	gdouble size = gtk_adjustment_get_page_size(pv->v_adj);
+	gdouble value = gtk_adjustment_get_value(pv->ui->v_adj);
+	gdouble size = gtk_adjustment_get_page_size(pv->ui->v_adj);
 
 	*von = -1;
 	*bis = -1;
@@ -779,15 +779,15 @@ void cb_viewer_render_visible_pages(PdfViewer* pv) {
 
 	title = g_strdup_printf("%s [Seite %i]", file,
 			viewer_page->pdf_document_page->page_akt + 1);
-	gtk_header_bar_set_title(GTK_HEADER_BAR(pv->headerbar), title);
+	gtk_header_bar_set_title(GTK_HEADER_BAR(pv->ui->headerbar), title);
 	g_free(title);
 
-	gtk_header_bar_set_subtitle(GTK_HEADER_BAR(pv->headerbar), dir);
+	gtk_header_bar_set_subtitle(GTK_HEADER_BAR(pv->ui->headerbar), dir);
 	g_free(dir);
 
 	//Seite von oberen - unterem Rand im entry anzeigen
 	gchar *text = g_strdup_printf("%i-%i", erste + 1, letzte + 1);
-	gtk_entry_set_text(GTK_ENTRY(pv->entry), text);
+	gtk_entry_set_text(GTK_ENTRY(pv->ui->entry), text);
 	g_free(text);
 
 	//rendern in Auftrag
@@ -796,7 +796,7 @@ void cb_viewer_render_visible_pages(PdfViewer* pv) {
 
 	//thumb-Leiste anpassen
 	path = gtk_tree_path_new_from_indices(erste, -1);
-	gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(pv->tree_thumb), path, NULL,
+	gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(pv->ui->tree_thumb), path, NULL,
 	FALSE, 0, 0);
 	gtk_tree_path_free(path);
 

@@ -84,7 +84,7 @@ gint viewer_annot_handle_delete(PdfViewer* pv, GError** error) {
 
 	viewer_render_wait_for_transfer(viewer_page->pdf_document_page);
 
-	gtk_popover_popdown(GTK_POPOVER(pv->annot_pop_edit));
+	gtk_popover_popdown(GTK_POPOVER(pv->ui->annot_pop_edit));
 
 	rc = viewer_annot_delete(pv->clicked_annot, error);
 	if (rc)
@@ -125,7 +125,7 @@ gint viewer_annot_handle_edit_closed(PdfViewer* pdfv, GtkWidget *popover, GError
 	g_object_set_data(G_OBJECT(popover), "pdf-document-page-annot", NULL);
 
 	text_buffer = gtk_text_view_get_buffer(
-			GTK_TEXT_VIEW(pdfv->annot_textview));
+			GTK_TEXT_VIEW(pdfv->ui->annot_textview));
 	gtk_text_buffer_get_bounds(text_buffer, &start, &end);
 
 	text = gtk_text_buffer_get_text(text_buffer, &start, &end, TRUE);
@@ -252,15 +252,15 @@ void viewer_annot_rect_im_fenster(PdfViewer *pv, ViewerPageNew *viewer_page, fz_
 		GdkRectangle *gdk_rectangle) {
 	gint x = 0, y = 0;
 
-	gtk_container_child_get(GTK_CONTAINER(pv->layout), GTK_WIDGET(viewer_page->image_page), "y",
+	gtk_container_child_get(GTK_CONTAINER(pv->ui->layout), GTK_WIDGET(viewer_page->image_page), "y",
 			&y, NULL);
 	y += (gint) (rect.y0 * pv->zoom / 100);
-	y -= gtk_adjustment_get_value(pv->v_adj);
+	y -= gtk_adjustment_get_value(pv->ui->v_adj);
 
-	gtk_container_child_get(GTK_CONTAINER(pv->layout), GTK_WIDGET(viewer_page->image_page), "x",
+	gtk_container_child_get(GTK_CONTAINER(pv->ui->layout), GTK_WIDGET(viewer_page->image_page), "x",
 			&x, NULL);
 	x += (gint) (rect.x0 * pv->zoom / 100);
-	x -= gtk_adjustment_get_value(pv->h_adj);
+	x -= gtk_adjustment_get_value(pv->ui->h_adj);
 
 	gdk_rectangle->x = x;
 	gdk_rectangle->y = y;
@@ -418,16 +418,16 @@ static void annot_edit_popover_oeffnen(PdfViewer *pv, ViewerPageNew *viewer_page
 	viewer_annot_rect_im_fenster(pv, viewer_page, pv->clicked_annot->annot.annot_text.rect,
 			&gdk_rectangle);
 
-	gtk_popover_popdown(GTK_POPOVER(pv->annot_pop));
+	gtk_popover_popdown(GTK_POPOVER(pv->ui->annot_pop));
 
-	g_object_set_data(G_OBJECT(pv->annot_pop_edit), "pdf-document-page-annot", pv->clicked_annot);
-	gtk_popover_set_pointing_to(GTK_POPOVER(pv->annot_pop_edit), &gdk_rectangle);
+	g_object_set_data(G_OBJECT(pv->ui->annot_pop_edit), "pdf-document-page-annot", pv->clicked_annot);
+	gtk_popover_set_pointing_to(GTK_POPOVER(pv->ui->annot_pop_edit), &gdk_rectangle);
 	//immer setzen: sonst bleibt bei einer Annotation ohne Inhalt der Text der vorherigen stehen
-	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(pv->annot_textview)),
+	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(pv->ui->annot_textview)),
 			pv->clicked_annot->annot.annot_text.content ?
 					pv->clicked_annot->annot.annot_text.content : "", -1);
-	gtk_popover_popup(GTK_POPOVER(pv->annot_pop_edit));
-	gtk_widget_grab_focus(pv->annot_pop_edit);
+	gtk_popover_popup(GTK_POPOVER(pv->ui->annot_pop_edit));
+	gtk_widget_grab_focus(pv->ui->annot_pop_edit);
 
 	return;
 }

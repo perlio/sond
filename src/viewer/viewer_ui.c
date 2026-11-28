@@ -45,8 +45,8 @@ static void cb_thumb_sel_changed(GtkTreeSelection *sel, gpointer data) {
 
 	active = (gtk_tree_selection_count_selected_rows(sel) == 0) ? FALSE : TRUE;
 
-	gtk_widget_set_sensitive(pv->item_kopieren, active);
-	gtk_widget_set_sensitive(pv->item_ausschneiden, active);
+	gtk_widget_set_sensitive(pv->ui->item_kopieren, active);
+	gtk_widget_set_sensitive(pv->ui->item_ausschneiden, active);
 
 	return;
 }
@@ -74,8 +74,8 @@ static void cb_viewer_loeschen_anbindung_button_clicked(GtkButton *button,
 	pv->anbindung.von.index = -1;
 
 	// Anzeige Beginn rückgängig machen
-	gtk_widget_set_tooltip_text(pv->button_anbindung, "Anbindung Anfang löschen");
-	gtk_widget_set_sensitive(pv->button_anbindung, FALSE);
+	gtk_widget_set_tooltip_text(pv->ui->button_anbindung, "Anbindung Anfang löschen");
+	gtk_widget_set_sensitive(pv->ui->button_anbindung, FALSE);
 
 	return;
 }
@@ -108,11 +108,11 @@ static void cb_tree_thumb(GtkToggleButton *button, gpointer data) {
 	PdfViewer *pdfv = (PdfViewer*) data;
 
 	if (gtk_toggle_button_get_active(button)) {
-		gtk_widget_show(pdfv->swindow_tree);
+		gtk_widget_show(pdfv->ui->swindow_tree);
 		cb_viewer_render_visible_thumbs(pdfv);
 	} else {
-		gtk_widget_hide(pdfv->swindow_tree);
-		GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(pdfv->tree_thumb));
+		gtk_widget_hide(pdfv->ui->swindow_tree);
+		GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(pdfv->ui->tree_thumb));
 		gtk_tree_selection_unselect_all(sel);
 	}
 
@@ -131,7 +131,7 @@ static void cb_viewer_text_search_entry_buffer_changed(gpointer data) {
 	//aktuelle Seite fälschlich für "schon für DIESEN (neuen) Begriff
 	//durchsucht" und überspringt sie dauerhaft
 	pv->text_occ.page_act = -1;
-	gtk_label_set_text(GTK_LABEL(pv->label_search), "");
+	gtk_label_set_text(GTK_LABEL(pv->ui->label_search), "");
 
 	return;
 }
@@ -171,7 +171,7 @@ static gboolean cb_viewer_text_search_entry_key_press(GtkWidget *entry,
 
 	if ((event->keyval == GDK_KEY_Return || event->keyval == GDK_KEY_KP_Enter)
 			&& (event->state & GDK_SHIFT_MASK)) {
-		cb_viewer_text_search(pv->button_vorher, pv);
+		cb_viewer_text_search(pv->ui->button_vorher, pv);
 
 		return TRUE;
 	}
@@ -198,17 +198,17 @@ static void cb_viewer_spinbutton_value_changed(GtkSpinButton *spin_button,
 	}
 
 	// Alte Position merken
-	gdouble v_pos = gtk_adjustment_get_value(pv->v_adj) / gtk_adjustment_get_upper(pv->v_adj);
-	gdouble h_pos = gtk_adjustment_get_value(pv->h_adj) / gtk_adjustment_get_upper(pv->h_adj);
+	gdouble v_pos = gtk_adjustment_get_value(pv->ui->v_adj) / gtk_adjustment_get_upper(pv->ui->v_adj);
+	gdouble h_pos = gtk_adjustment_get_value(pv->ui->h_adj) / gtk_adjustment_get_upper(pv->ui->h_adj);
 
 	viewer_refresh_layout(pv, 0);
 
-	gtk_adjustment_set_value(pv->v_adj, gtk_adjustment_get_upper(pv->v_adj) * v_pos);
-	gtk_adjustment_set_value(pv->h_adj, gtk_adjustment_get_upper(pv->h_adj) * h_pos);
+	gtk_adjustment_set_value(pv->ui->v_adj, gtk_adjustment_get_upper(pv->ui->v_adj) * v_pos);
+	gtk_adjustment_set_value(pv->ui->h_adj, gtk_adjustment_get_upper(pv->ui->h_adj) * h_pos);
 
-	g_signal_emit_by_name(pv->v_adj, "value-changed", NULL);
+	g_signal_emit_by_name(pv->ui->v_adj, "value-changed", NULL);
 
-	gtk_widget_grab_focus(pv->layout);
+	gtk_widget_grab_focus(pv->ui->layout);
 
 	return;
 }
@@ -338,7 +338,7 @@ static gboolean cb_viewer_layout_release_button(GtkWidget *layout,
 			pv->highlight.page[0] = -1;
 		}
 		else
-			gtk_widget_set_sensitive(pv->item_copy, TRUE);
+			gtk_widget_set_sensitive(pv->ui->item_copy, TRUE);
 	}
 
 	//Button wird losgelassen, nachdem auf Text-Annot geklickt wurde
@@ -389,7 +389,7 @@ static gboolean cb_viewer_layout_press_button(GtkWidget *layout,
 		return TRUE;
 
 	// UI: Focus setzen
-	gtk_widget_grab_focus(pv->layout);
+	gtk_widget_grab_focus(pv->ui->layout);
 
 	// Wrapper: Delegiert die Logik an viewer.c
 	rc = viewer_handle_button_press(pv, event, &error);
@@ -434,17 +434,17 @@ static void viewer_thumblist_render_textcell(GtkTreeViewColumn *column,
 	return;
 }
 
-/* Baut pv->tree_thumb (Thumbnail-Baum) komplett neu auf: Widget, Spalte mit
- * Text-/Pixbuf-Renderer, Modell, Einfügen in pv->swindow_tree (das selbst
+/* Baut pv->ui->tree_thumb (Thumbnail-Baum) komplett neu auf: Widget, Spalte mit
+ * Text-/Pixbuf-Renderer, Modell, Einfügen in pv->ui->swindow_tree (das selbst
  * NICHT neu erzeugt wird - muss vom Aufrufer bereits existieren), Signale.
  * Gemeinsam genutzt von viewer_einrichten_fenster() (initialer Aufbau) und
  * pv_schliessen_datei() in stand_alone.c (Neuaufbau nach dem Zerstören des
  * alten tree_thumb beim Schließen einer Datei). */
 void viewer_ui_recreate_tree_thumb(PdfViewer *pv) {
-	pv->tree_thumb = gtk_tree_view_new();
-	gtk_tree_view_set_headers_visible(GTK_TREE_VIEW(pv->tree_thumb), FALSE);
+	pv->ui->tree_thumb = gtk_tree_view_new();
+	gtk_tree_view_set_headers_visible(GTK_TREE_VIEW(pv->ui->tree_thumb), FALSE);
 
-	GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(pv->tree_thumb));
+	GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(pv->ui->tree_thumb));
 	gtk_tree_selection_set_mode(sel, GTK_SELECTION_MULTIPLE);
 
 	GtkTreeViewColumn *column = gtk_tree_view_column_new();
@@ -459,17 +459,17 @@ void viewer_ui_recreate_tree_thumb(PdfViewer *pv) {
 	GtkCellRenderer *renderer_pixbuf = gtk_cell_renderer_pixbuf_new();
 	gtk_tree_view_column_pack_start(column, renderer_pixbuf, TRUE);
 	gtk_tree_view_column_set_attributes(column, renderer_pixbuf, "pixbuf", 0, NULL);
-	gtk_tree_view_append_column(GTK_TREE_VIEW(pv->tree_thumb), column);
+	gtk_tree_view_append_column(GTK_TREE_VIEW(pv->ui->tree_thumb), column);
 
 	GtkListStore *store_thumbs = gtk_list_store_new(1, GDK_TYPE_PIXBUF);
-	gtk_tree_view_set_model(GTK_TREE_VIEW(pv->tree_thumb), GTK_TREE_MODEL(store_thumbs));
+	gtk_tree_view_set_model(GTK_TREE_VIEW(pv->ui->tree_thumb), GTK_TREE_MODEL(store_thumbs));
 	g_object_unref(store_thumbs);
 
-	gtk_container_add(GTK_CONTAINER(pv->swindow_tree), pv->tree_thumb);
-	gtk_widget_show(pv->tree_thumb);
+	gtk_container_add(GTK_CONTAINER(pv->ui->swindow_tree), pv->ui->tree_thumb);
+	gtk_widget_show(pv->ui->tree_thumb);
 
-	g_signal_connect(pv->tree_thumb, "row-activated", G_CALLBACK(cb_thumb_activated), pv);
-	g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(pv->tree_thumb)),
+	g_signal_connect(pv->ui->tree_thumb, "row-activated", G_CALLBACK(cb_thumb_activated), pv);
+	g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(pv->ui->tree_thumb)),
 			"changed", G_CALLBACK(cb_thumb_sel_changed), pv);
 
 	return;
@@ -489,42 +489,42 @@ typedef struct {
 
 //Menü der Seiten- und Textfunktionen; liefert den Menüknopf für die Werkzeugleiste
 static GtkWidget* viewer_ui_menu_erzeugen(PdfViewer *pv, GtkAccelGroup *accel_group) {
-	pv->item_kopieren = gtk_menu_item_new_with_label("Seiten kopieren");
-	gtk_widget_add_accelerator(pv->item_kopieren, "activate", accel_group,
+	pv->ui->item_kopieren = gtk_menu_item_new_with_label("Seiten kopieren");
+	gtk_widget_add_accelerator(pv->ui->item_kopieren, "activate", accel_group,
 			GDK_KEY_c, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE);
-	pv->item_ausschneiden = gtk_menu_item_new_with_label("Seiten ausschneiden");
-	gtk_widget_add_accelerator(pv->item_ausschneiden, "activate", accel_group,
+	pv->ui->item_ausschneiden = gtk_menu_item_new_with_label("Seiten ausschneiden");
+	gtk_widget_add_accelerator(pv->ui->item_ausschneiden, "activate", accel_group,
 			GDK_KEY_x, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE);
-	pv->item_drehen = gtk_menu_item_new_with_label("Seiten drehen");
-	pv->item_einfuegen = gtk_menu_item_new_with_label("Seiten einfügen");
-	pv->item_loeschen = gtk_menu_item_new_with_label("Seiten löschen");
+	pv->ui->item_drehen = gtk_menu_item_new_with_label("Seiten drehen");
+	pv->ui->item_einfuegen = gtk_menu_item_new_with_label("Seiten einfügen");
+	pv->ui->item_loeschen = gtk_menu_item_new_with_label("Seiten löschen");
 	/* Ein Menüpunkt "Entnehmen" ist bewusst nicht vorhanden - die geplante
 	 * Funktionalität (mehrere Seiten zu einem neuen PDF kombinieren) soll
 	 * später über eine Kombination von Anbindungen gelöst werden, nicht im
 	 * Viewer selbst. */
-	pv->item_ocr = gtk_menu_item_new_with_label("OCR");
+	pv->ui->item_ocr = gtk_menu_item_new_with_label("OCR");
 
 	GtkWidget *sep0 = gtk_separator_menu_item_new();
 
-	pv->item_copy = gtk_menu_item_new_with_label("Text kopieren");
+	pv->ui->item_copy = gtk_menu_item_new_with_label("Text kopieren");
 
-	gtk_widget_set_sensitive(pv->item_kopieren, FALSE);
-	gtk_widget_set_sensitive(pv->item_ausschneiden, FALSE);
-	gtk_widget_set_sensitive(pv->item_copy, FALSE);
+	gtk_widget_set_sensitive(pv->ui->item_kopieren, FALSE);
+	gtk_widget_set_sensitive(pv->ui->item_ausschneiden, FALSE);
+	gtk_widget_set_sensitive(pv->ui->item_copy, FALSE);
 
 	// Menu erzeugen
 	GtkWidget *menu_viewer = gtk_menu_new();
-	pv->menu_viewer = menu_viewer;
+	pv->ui->menu_viewer = menu_viewer;
 
 	// Füllen
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->item_kopieren);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->item_ausschneiden);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->item_einfuegen);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->item_drehen);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->item_loeschen);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->item_ocr);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->ui->item_kopieren);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->ui->item_ausschneiden);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->ui->item_einfuegen);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->ui->item_drehen);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->ui->item_loeschen);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->ui->item_ocr);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), sep0);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->item_copy);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu_viewer), pv->ui->item_copy);
 
 	gtk_widget_show_all(menu_viewer);
 
@@ -539,46 +539,46 @@ static GtkWidget* viewer_ui_menu_erzeugen(PdfViewer *pv, GtkAccelGroup *accel_gr
  * Fenster setzt sie als Titelleiste ein, ein Embedder, wohin er will. Der Viewer hält eine eigene
  * Referenz, damit sie auch unverbaut freigegeben wird. */
 static void viewer_ui_kopfzeile_erzeugen(PdfViewer *pv) {
-	pv->headerbar = g_object_ref_sink(gtk_header_bar_new());
-	gtk_header_bar_set_has_subtitle(GTK_HEADER_BAR(pv->headerbar), TRUE);
+	pv->ui->headerbar = g_object_ref_sink(gtk_header_bar_new());
+	gtk_header_bar_set_has_subtitle(GTK_HEADER_BAR(pv->ui->headerbar), TRUE);
 
-	pv->entry = gtk_entry_new();
-	gtk_entry_set_input_purpose(GTK_ENTRY(pv->entry), GTK_INPUT_PURPOSE_DIGITS);
-	gtk_entry_set_width_chars(GTK_ENTRY(pv->entry), 9);
+	pv->ui->entry = gtk_entry_new();
+	gtk_entry_set_input_purpose(GTK_ENTRY(pv->ui->entry), GTK_INPUT_PURPOSE_DIGITS);
+	gtk_entry_set_width_chars(GTK_ENTRY(pv->ui->entry), 9);
 
-	pv->label_anzahl = gtk_label_new("");
+	pv->ui->label_anzahl = gtk_label_new("");
 
 	GtkWidget *box_seiten = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_box_pack_start(GTK_BOX(box_seiten), pv->entry, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(box_seiten), pv->label_anzahl, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box_seiten), pv->ui->entry, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box_seiten), pv->ui->label_anzahl, FALSE, FALSE, 0);
 	GtkWidget *frame_seiten = gtk_frame_new("Seiten");
 	gtk_container_add(GTK_CONTAINER(frame_seiten), box_seiten);
 
 	// Textsuche
-	pv->button_vorher = gtk_button_new_from_icon_name("go-previous", GTK_ICON_SIZE_SMALL_TOOLBAR);
-	pv->entry_search = gtk_entry_new();
-	gtk_entry_set_width_chars(GTK_ENTRY(pv->entry_search), 15);
-	pv->button_nachher = gtk_button_new_from_icon_name("go-next", GTK_ICON_SIZE_SMALL_TOOLBAR);
-	pv->check_diakritika = gtk_check_button_new_with_label("ä=a");
-	gtk_widget_set_tooltip_text(pv->check_diakritika,
+	pv->ui->button_vorher = gtk_button_new_from_icon_name("go-previous", GTK_ICON_SIZE_SMALL_TOOLBAR);
+	pv->ui->entry_search = gtk_entry_new();
+	gtk_entry_set_width_chars(GTK_ENTRY(pv->ui->entry_search), 15);
+	pv->ui->button_nachher = gtk_button_new_from_icon_name("go-next", GTK_ICON_SIZE_SMALL_TOOLBAR);
+	pv->ui->check_diakritika = gtk_check_button_new_with_label("ä=a");
+	gtk_widget_set_tooltip_text(pv->ui->check_diakritika,
 			"Umlaute und Akzente beim Suchen ignorieren");
-	pv->label_search = gtk_label_new("");
-	gtk_widget_set_margin_start(pv->label_search, 6);
-	gtk_style_context_add_class(gtk_widget_get_style_context(pv->label_search),
+	pv->ui->label_search = gtk_label_new("");
+	gtk_widget_set_margin_start(pv->ui->label_search, 6);
+	gtk_style_context_add_class(gtk_widget_get_style_context(pv->ui->label_search),
 			"dim-label");
 
 	GtkWidget *box_text = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_box_pack_start(GTK_BOX(box_text), pv->button_vorher, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(box_text), pv->entry_search, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(box_text), pv->button_nachher, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(box_text), pv->label_search, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(box_text), pv->check_diakritika, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box_text), pv->ui->button_vorher, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box_text), pv->ui->entry_search, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box_text), pv->ui->button_nachher, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box_text), pv->ui->label_search, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box_text), pv->ui->check_diakritika, FALSE, FALSE, 0);
 	GtkWidget *frame_search = gtk_frame_new("Text suchen");
 	gtk_container_add(GTK_CONTAINER(frame_search), box_text);
 
-	gtk_header_bar_pack_start(GTK_HEADER_BAR(pv->headerbar), frame_seiten);
-	gtk_header_bar_pack_end(GTK_HEADER_BAR(pv->headerbar), frame_search);
-	gtk_widget_show_all(pv->headerbar);
+	gtk_header_bar_pack_start(GTK_HEADER_BAR(pv->ui->headerbar), frame_seiten);
+	gtk_header_bar_pack_end(GTK_HEADER_BAR(pv->ui->headerbar), frame_search);
+	gtk_widget_show_all(pv->ui->headerbar);
 }
 
 //Werkzeugleiste links: Menü, Speichern, Drucken, Vorschau, Auswahlwerkzeuge, Zoom, Anbindung
@@ -588,16 +588,16 @@ static GtkWidget* viewer_ui_toolbox_erzeugen(PdfViewer *pv, GtkWidget *button_me
 	GtkWidget *image_thumb = gtk_image_new_from_icon_name("go-next", GTK_ICON_SIZE_BUTTON);
 	gtk_button_set_image(GTK_BUTTON(button_thumb), image_thumb);
 
-	pv->button_speichern = gtk_button_new_from_icon_name("document-save", GTK_ICON_SIZE_BUTTON);
-	gtk_widget_set_sensitive(pv->button_speichern, FALSE);
+	pv->ui->button_speichern = gtk_button_new_from_icon_name("document-save", GTK_ICON_SIZE_BUTTON);
+	gtk_widget_set_sensitive(pv->ui->button_speichern, FALSE);
 	GtkWidget *button_print = gtk_button_new_from_icon_name("document-print", GTK_ICON_SIZE_BUTTON);
-	pv->button_zeiger = gtk_radio_button_new(NULL);
-	GtkWidget *button_highlight = gtk_radio_button_new_from_widget(GTK_RADIO_BUTTON(pv->button_zeiger));
+	pv->ui->button_zeiger = gtk_radio_button_new(NULL);
+	GtkWidget *button_highlight = gtk_radio_button_new_from_widget(GTK_RADIO_BUTTON(pv->ui->button_zeiger));
 	GtkWidget *button_underline = gtk_radio_button_new_from_widget(GTK_RADIO_BUTTON(button_highlight));
 	GtkWidget *button_paint = gtk_radio_button_new_from_widget(GTK_RADIO_BUTTON(button_underline));
 
 	GtkWidget *image_zeiger = gtk_image_new_from_icon_name("accessories-text-editor", GTK_ICON_SIZE_BUTTON);
-	gtk_button_set_image(GTK_BUTTON(pv->button_zeiger), image_zeiger);
+	gtk_button_set_image(GTK_BUTTON(pv->ui->button_zeiger), image_zeiger);
 	GtkWidget *image_highlight = gtk_image_new_from_icon_name("edit-select-all", GTK_ICON_SIZE_BUTTON);
 	gtk_button_set_image(GTK_BUTTON(button_highlight), image_highlight);
 	GtkWidget *image_underline = gtk_image_new_from_icon_name("format-text-underline", GTK_ICON_SIZE_BUTTON);
@@ -616,7 +616,7 @@ static GtkWidget* viewer_ui_toolbox_erzeugen(PdfViewer *pv, GtkWidget *button_me
 	g_signal_connect(spin_button, "value-changed",
 			G_CALLBACK(cb_viewer_spinbutton_value_changed), (gpointer)pv);
 
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pv->button_zeiger), TRUE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(pv->ui->button_zeiger), TRUE);
 
 	g_object_set_data(G_OBJECT(button_highlight), "ID", GINT_TO_POINTER(1));
 	g_object_set_data(G_OBJECT(button_underline), "ID", GINT_TO_POINTER(2));
@@ -624,24 +624,24 @@ static GtkWidget* viewer_ui_toolbox_erzeugen(PdfViewer *pv, GtkWidget *button_me
 
 	//Anbindungen gibt es nur, wenn der Host sie anlegt (zond)
 	if (pdf_viewer_session_wants_anbindung(pv->session)) {
-		pv->button_anbindung = gtk_button_new_from_icon_name("edit-delete", GTK_ICON_SIZE_BUTTON);
-		gtk_widget_set_sensitive(pv->button_anbindung, FALSE);
-		gtk_widget_set_tooltip_text(pv->button_anbindung, "Anbindung Anfang löschen");
+		pv->ui->button_anbindung = gtk_button_new_from_icon_name("edit-delete", GTK_ICON_SIZE_BUTTON);
+		gtk_widget_set_sensitive(pv->ui->button_anbindung, FALSE);
+		gtk_widget_set_tooltip_text(pv->ui->button_anbindung, "Anbindung Anfang löschen");
 	}
 
 	// vbox Tools
 	GtkWidget *vbox_tools = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_box_pack_start(GTK_BOX(vbox_tools), button_menu_viewer, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(vbox_tools), pv->button_speichern, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vbox_tools), pv->ui->button_speichern, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox_tools), button_print, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox_tools), button_thumb, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(vbox_tools), pv->button_zeiger, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vbox_tools), pv->ui->button_zeiger, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox_tools), button_highlight, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox_tools), button_underline, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox_tools), button_paint, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox_tools), frame_spin, FALSE, FALSE, 0);
-	if (pv->button_anbindung)
-		gtk_box_pack_start(GTK_BOX(vbox_tools), pv->button_anbindung, FALSE, FALSE, 0);
+	if (pv->ui->button_anbindung)
+		gtk_box_pack_start(GTK_BOX(vbox_tools), pv->ui->button_anbindung, FALSE, FALSE, 0);
 
 	w->button_thumb = button_thumb;
 	w->button_print = button_print;
@@ -655,28 +655,28 @@ static GtkWidget* viewer_ui_toolbox_erzeugen(PdfViewer *pv, GtkWidget *button_me
 //Seitenfläche mit Bildlauf und die Vorschau der Seiten, dazu die Werkzeugleiste: das Widget des Viewers
 static void viewer_ui_hauptbereich_erzeugen(PdfViewer *pv, GtkWidget *vbox_tools,
 		ViewerFensterWidgets *w) {
-	pv->layout = gtk_layout_new(NULL, NULL);
-	gtk_widget_set_can_focus(pv->layout, TRUE);
-	gtk_widget_add_events(pv->layout, GDK_POINTER_MOTION_MASK);
-	gtk_widget_add_events(pv->layout, GDK_BUTTON_PRESS_MASK);
-	gtk_widget_add_events(pv->layout, GDK_BUTTON_RELEASE_MASK);
+	pv->ui->layout = gtk_layout_new(NULL, NULL);
+	gtk_widget_set_can_focus(pv->ui->layout, TRUE);
+	gtk_widget_add_events(pv->ui->layout, GDK_POINTER_MOTION_MASK);
+	gtk_widget_add_events(pv->ui->layout, GDK_BUTTON_PRESS_MASK);
+	gtk_widget_add_events(pv->ui->layout, GDK_BUTTON_RELEASE_MASK);
 
 	// Scrolled window
 	GtkWidget *swindow = gtk_scrolled_window_new(NULL, NULL);
-	pv->v_adj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(swindow));
-	pv->h_adj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(swindow));
+	pv->ui->v_adj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(swindow));
+	pv->ui->h_adj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(swindow));
 
-	gtk_container_add(GTK_CONTAINER(swindow), pv->layout);
-	gtk_widget_set_halign(pv->layout, GTK_ALIGN_CENTER);
+	gtk_container_add(GTK_CONTAINER(swindow), pv->ui->layout);
+	gtk_widget_set_halign(pv->ui->layout, GTK_ALIGN_CENTER);
 
 	// Scrolled window für thumbnail_tree
-	pv->swindow_tree = gtk_scrolled_window_new(NULL, NULL);
+	pv->ui->swindow_tree = gtk_scrolled_window_new(NULL, NULL);
 	viewer_ui_recreate_tree_thumb(pv);
-	GtkAdjustment *vadj_thumb = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(pv->swindow_tree));
+	GtkAdjustment *vadj_thumb = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(pv->ui->swindow_tree));
 
 	GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
 	gtk_paned_pack1(GTK_PANED(paned), swindow, TRUE, TRUE);
-	gtk_paned_pack2(GTK_PANED(paned), pv->swindow_tree, FALSE, FALSE);
+	gtk_paned_pack2(GTK_PANED(paned), pv->ui->swindow_tree, FALSE, FALSE);
 	gtk_paned_set_position(GTK_PANED(paned), 760);
 
 	// hbox erstellen
@@ -684,38 +684,38 @@ static void viewer_ui_hauptbereich_erzeugen(PdfViewer *pv, GtkWidget *vbox_tools
 	gtk_box_pack_start(GTK_BOX(hbox), vbox_tools, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(hbox), paned, TRUE, TRUE, 0);
 
-	pv->widget = hbox;
+	pv->ui->widget = hbox;
 
 	w->vadj_thumb = vadj_thumb;
 }
 
 //Popovers für den Inhalt einer Annotation und das Bearbeiten des Texts
 static void viewer_ui_popovers_erzeugen(PdfViewer *pv) {
-	pv->annot_pop = gtk_popover_new(pv->layout);
-	pv->annot_label = gtk_label_new(NULL);
-	gtk_widget_show(pv->annot_label);
-	gtk_container_add(GTK_CONTAINER(pv->annot_pop), pv->annot_label);
-	gtk_popover_set_modal(GTK_POPOVER(pv->annot_pop), FALSE);
+	pv->ui->annot_pop = gtk_popover_new(pv->ui->layout);
+	pv->ui->annot_label = gtk_label_new(NULL);
+	gtk_widget_show(pv->ui->annot_label);
+	gtk_container_add(GTK_CONTAINER(pv->ui->annot_pop), pv->ui->annot_label);
+	gtk_popover_set_modal(GTK_POPOVER(pv->ui->annot_pop), FALSE);
 
 	// popover mit textview
-	pv->annot_pop_edit = gtk_popover_new(pv->layout);
-	pv->annot_textview = gtk_text_view_new();
-	gtk_widget_show(pv->annot_textview);
-	gtk_container_add(GTK_CONTAINER(pv->annot_pop_edit), pv->annot_textview);
-	gtk_popover_set_modal(GTK_POPOVER(pv->annot_pop_edit), TRUE);
-	g_signal_connect(pv->annot_pop_edit, "closed",
+	pv->ui->annot_pop_edit = gtk_popover_new(pv->ui->layout);
+	pv->ui->annot_textview = gtk_text_view_new();
+	gtk_widget_show(pv->ui->annot_textview);
+	gtk_container_add(GTK_CONTAINER(pv->ui->annot_pop_edit), pv->ui->annot_textview);
+	gtk_popover_set_modal(GTK_POPOVER(pv->ui->annot_pop_edit), TRUE);
+	g_signal_connect(pv->ui->annot_pop_edit, "closed",
 			G_CALLBACK(cb_viewer_annot_edit_closed), pv);
 }
 
 //Mauszeiger des Viewers; gesetzt werden sie auf der Zeichenfläche (viewer_cursor_setzen), außerhalb
 //davon gilt der Zeiger des umgebenden Fensters
 static void viewer_ui_cursor_erzeugen(PdfViewer *pv) {
-	GdkDisplay *display = gtk_widget_get_display(pv->layout);
-	pv->cursor_default = gdk_cursor_new_from_name(display, "default");
-	pv->cursor_text = gdk_cursor_new_from_name(display, "text");
-	pv->cursor_vtext = gdk_cursor_new_from_name(display, "vertical-text");
-	pv->cursor_grab = gdk_cursor_new_from_name(display, "grab");
-	pv->cursor_annot = gdk_cursor_new_from_name(display, "pointer");
+	GdkDisplay *display = gtk_widget_get_display(pv->ui->layout);
+	pv->ui->cursor_default = gdk_cursor_new_from_name(display, "default");
+	pv->ui->cursor_text = gdk_cursor_new_from_name(display, "text");
+	pv->ui->cursor_vtext = gdk_cursor_new_from_name(display, "vertical-text");
+	pv->ui->cursor_grab = gdk_cursor_new_from_name(display, "grab");
+	pv->ui->cursor_annot = gdk_cursor_new_from_name(display, "pointer");
 }
 
 //Ist die Gruppe schon an das Fenster gebunden?
@@ -738,11 +738,11 @@ static void cb_viewer_hierarchy_changed(GtkWidget *widget, GtkWidget *previous_t
 		return;
 
 	if (GTK_IS_WINDOW(previous_toplevel) &&
-			accel_group_in_fenster(GTK_WINDOW(previous_toplevel), pv->accel_group))
-		gtk_window_remove_accel_group(GTK_WINDOW(previous_toplevel), pv->accel_group);
+			accel_group_in_fenster(GTK_WINDOW(previous_toplevel), pv->ui->accel_group))
+		gtk_window_remove_accel_group(GTK_WINDOW(previous_toplevel), pv->ui->accel_group);
 
-	if (GTK_IS_WINDOW(top) && !accel_group_in_fenster(GTK_WINDOW(top), pv->accel_group))
-		gtk_window_add_accel_group(GTK_WINDOW(top), pv->accel_group);
+	if (GTK_IS_WINDOW(top) && !accel_group_in_fenster(GTK_WINDOW(top), pv->ui->accel_group))
+		gtk_window_add_accel_group(GTK_WINDOW(top), pv->ui->accel_group);
 
 	return;
 }
@@ -750,72 +750,72 @@ static void cb_viewer_hierarchy_changed(GtkWidget *widget, GtkWidget *previous_t
 /* Verbindet die Signale. Erst nach dem Anzeigen der Widgets: Beim Anzeigen ändern sich die
  * Bildlauf-Bereiche, dabei sollen die Handler noch nicht laufen. */
 static void viewer_ui_signale_verbinden(PdfViewer *pv, ViewerFensterWidgets *w) {
-	g_signal_connect(pv->item_kopieren, "activate", G_CALLBACK(cb_seiten_kopieren), pv);
-	g_signal_connect(pv->item_ausschneiden, "activate", G_CALLBACK(cb_seiten_ausschneiden), pv);
-	g_signal_connect(pv->item_loeschen, "activate", G_CALLBACK(cb_pv_seiten_loeschen), pv);
-	g_signal_connect(pv->item_einfuegen, "activate", G_CALLBACK(cb_pv_seiten_einfuegen), pv);
-	g_signal_connect(pv->item_drehen, "activate", G_CALLBACK(cb_pv_seiten_drehen), pv);
-	g_signal_connect(pv->item_ocr, "activate", G_CALLBACK(cb_pv_seiten_ocr), pv);
-	g_signal_connect(pv->item_copy, "activate", G_CALLBACK(cb_pv_copy_text), pv);
+	g_signal_connect(pv->ui->item_kopieren, "activate", G_CALLBACK(cb_seiten_kopieren), pv);
+	g_signal_connect(pv->ui->item_ausschneiden, "activate", G_CALLBACK(cb_seiten_ausschneiden), pv);
+	g_signal_connect(pv->ui->item_loeschen, "activate", G_CALLBACK(cb_pv_seiten_loeschen), pv);
+	g_signal_connect(pv->ui->item_einfuegen, "activate", G_CALLBACK(cb_pv_seiten_einfuegen), pv);
+	g_signal_connect(pv->ui->item_drehen, "activate", G_CALLBACK(cb_pv_seiten_drehen), pv);
+	g_signal_connect(pv->ui->item_ocr, "activate", G_CALLBACK(cb_pv_seiten_ocr), pv);
+	g_signal_connect(pv->ui->item_copy, "activate", G_CALLBACK(cb_pv_copy_text), pv);
 
-	g_signal_connect(pv->entry, "activate", G_CALLBACK(cb_viewer_page_entry_activated), (gpointer)pv);
+	g_signal_connect(pv->ui->entry, "activate", G_CALLBACK(cb_viewer_page_entry_activated), (gpointer)pv);
 
-	g_signal_connect(pv->entry_search, "activate", G_CALLBACK(cb_viewer_text_search), pv);
-	g_signal_connect(pv->check_diakritika, "toggled", G_CALLBACK(cb_viewer_text_search_option_toggled), pv);
-	g_signal_connect(pv->entry_search, "key-press-event", G_CALLBACK(cb_viewer_text_search_entry_key_press), pv);
-	g_signal_connect(pv->button_nachher, "clicked", G_CALLBACK(cb_viewer_text_search), pv);
-	g_signal_connect(pv->button_vorher, "clicked", G_CALLBACK(cb_viewer_text_search), pv);
-	g_signal_connect_swapped(gtk_entry_get_buffer(GTK_ENTRY(pv->entry_search)),
+	g_signal_connect(pv->ui->entry_search, "activate", G_CALLBACK(cb_viewer_text_search), pv);
+	g_signal_connect(pv->ui->check_diakritika, "toggled", G_CALLBACK(cb_viewer_text_search_option_toggled), pv);
+	g_signal_connect(pv->ui->entry_search, "key-press-event", G_CALLBACK(cb_viewer_text_search_entry_key_press), pv);
+	g_signal_connect(pv->ui->button_nachher, "clicked", G_CALLBACK(cb_viewer_text_search), pv);
+	g_signal_connect(pv->ui->button_vorher, "clicked", G_CALLBACK(cb_viewer_text_search), pv);
+	g_signal_connect_swapped(gtk_entry_get_buffer(GTK_ENTRY(pv->ui->entry_search)),
 			"deleted-text", G_CALLBACK(cb_viewer_text_search_entry_buffer_changed), pv);
-	g_signal_connect_swapped(gtk_entry_get_buffer(GTK_ENTRY(pv->entry_search)),
+	g_signal_connect_swapped(gtk_entry_get_buffer(GTK_ENTRY(pv->ui->entry_search)),
 			"inserted-text", G_CALLBACK(cb_viewer_text_search_entry_buffer_changed), pv);
 
 	// Signale Toolbox
-	g_signal_connect(pv->button_speichern, "clicked", G_CALLBACK(cb_pv_speichern), pv);
+	g_signal_connect(pv->ui->button_speichern, "clicked", G_CALLBACK(cb_pv_speichern), pv);
 	g_signal_connect(w->button_print, "clicked", G_CALLBACK(cb_viewer_render_print), pv);
 	g_signal_connect(w->button_thumb, "toggled", G_CALLBACK(cb_tree_thumb), pv);
-	g_signal_connect(pv->button_zeiger, "toggled", G_CALLBACK(cb_viewer_auswahlwerkzeug), (gpointer)pv);
+	g_signal_connect(pv->ui->button_zeiger, "toggled", G_CALLBACK(cb_viewer_auswahlwerkzeug), (gpointer)pv);
 	g_signal_connect(w->button_highlight, "toggled", G_CALLBACK(cb_viewer_auswahlwerkzeug), (gpointer)pv);
 	g_signal_connect(w->button_underline, "toggled", G_CALLBACK(cb_viewer_auswahlwerkzeug), (gpointer)pv);
 	g_signal_connect(w->button_paint, "toggled", G_CALLBACK(cb_viewer_auswahlwerkzeug), (gpointer)pv);
-	if (pv->button_anbindung)
-		g_signal_connect(pv->button_anbindung, "clicked",
+	if (pv->ui->button_anbindung)
+		g_signal_connect(pv->ui->button_anbindung, "clicked",
 				G_CALLBACK(cb_viewer_loeschen_anbindung_button_clicked), pv);
 
-	g_signal_connect_swapped(pv->v_adj, "value-changed",
+	g_signal_connect_swapped(pv->ui->v_adj, "value-changed",
 			G_CALLBACK(cb_viewer_render_visible_pages), pv);
 	g_signal_connect_swapped(w->vadj_thumb, "value-changed",
 			G_CALLBACK(cb_viewer_render_visible_thumbs), pv);
 
-	g_signal_connect(pv->layout, "button-press-event",
+	g_signal_connect(pv->ui->layout, "button-press-event",
 			G_CALLBACK(cb_viewer_layout_press_button), (gpointer)pv);
-	g_signal_connect(pv->layout, "button-release-event",
+	g_signal_connect(pv->ui->layout, "button-release-event",
 			G_CALLBACK(cb_viewer_layout_release_button), (gpointer)pv);
-	g_signal_connect(pv->layout, "motion-notify-event",
+	g_signal_connect(pv->ui->layout, "motion-notify-event",
 			G_CALLBACK(cb_viewer_layout_motion_notify), (gpointer)pv);
-	g_signal_connect(pv->layout, "key-press-event",
+	g_signal_connect(pv->ui->layout, "key-press-event",
 			G_CALLBACK(cb_viewer_swindow_key_press), (gpointer)pv);
 
-	g_signal_connect(pv->widget, "hierarchy-changed",
+	g_signal_connect(pv->ui->widget, "hierarchy-changed",
 			G_CALLBACK(cb_viewer_hierarchy_changed), (gpointer)pv);
 }
 
-//Kern: baut den Viewer als Widget (pv->widget), ohne Fenster
+//Kern: baut den Viewer als Widget (pv->ui->widget), ohne Fenster
 static void viewer_einrichten_widget(PdfViewer *pv) {
 	ViewerFensterWidgets w = { 0 };
 	GtkWidget *button_menu_viewer = NULL;
 	GtkWidget *vbox_tools = NULL;
 
-	pv->accel_group = gtk_accel_group_new();
+	pv->ui->accel_group = gtk_accel_group_new();
 
-	button_menu_viewer = viewer_ui_menu_erzeugen(pv, pv->accel_group);
+	button_menu_viewer = viewer_ui_menu_erzeugen(pv, pv->ui->accel_group);
 	viewer_ui_kopfzeile_erzeugen(pv);
 	vbox_tools = viewer_ui_toolbox_erzeugen(pv, button_menu_viewer, &w);
 	viewer_ui_hauptbereich_erzeugen(pv, vbox_tools, &w);
 	viewer_ui_popovers_erzeugen(pv);
 
-	gtk_widget_show_all(pv->widget);
-	gtk_widget_hide(pv->swindow_tree);
+	gtk_widget_show_all(pv->ui->widget);
+	gtk_widget_hide(pv->ui->swindow_tree);
 
 	viewer_ui_cursor_erzeugen(pv);
 	viewer_ui_signale_verbinden(pv, &w);
@@ -825,25 +825,26 @@ static void viewer_einrichten_widget(PdfViewer *pv) {
 
 //Hülle: eigenes Fenster um das Widget, die Kopfzeile ist die Titelleiste
 static void viewer_einrichten_fenster(PdfViewer *pv) {
-	pv->fenster = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_default_size(GTK_WINDOW(pv->fenster), VIEWER_WIDTH, VIEWER_HEIGHT);
+	pv->ui->fenster = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_default_size(GTK_WINDOW(pv->ui->fenster), VIEWER_WIDTH, VIEWER_HEIGHT);
 
-	gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(pv->headerbar), TRUE);
-	gtk_header_bar_set_decoration_layout(GTK_HEADER_BAR(pv->headerbar), ":minimize,maximize,close");
-	gtk_window_set_titlebar(GTK_WINDOW(pv->fenster), pv->headerbar);
+	gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(pv->ui->headerbar), TRUE);
+	gtk_header_bar_set_decoration_layout(GTK_HEADER_BAR(pv->ui->headerbar), ":minimize,maximize,close");
+	gtk_window_set_titlebar(GTK_WINDOW(pv->ui->fenster), pv->ui->headerbar);
 
-	gtk_container_add(GTK_CONTAINER(pv->fenster), pv->widget);
+	gtk_container_add(GTK_CONTAINER(pv->ui->fenster), pv->ui->widget);
 
-	g_signal_connect(pv->fenster, "delete-event", G_CALLBACK(cb_viewer_delete_event), (gpointer)pv);
+	g_signal_connect(pv->ui->fenster, "delete-event", G_CALLBACK(cb_viewer_delete_event), (gpointer)pv);
 
 	//die Kinder sind schon angezeigt (die Vorschau bewusst nicht): nur das Fenster zeigen
-	gtk_widget_show(pv->fenster);
+	gtk_widget_show(pv->ui->fenster);
 
 	return;
 }
 
 static PdfViewer* viewer_neu(PdfViewerSession *session) {
 	PdfViewer *pv = g_malloc0(sizeof(PdfViewer));
+	pv->ui = g_malloc0(sizeof(ViewerUi));
 
 	pv->session = session;
 	pv->zoom = session->settings ? g_settings_get_double(session->settings, "zoom") : 100.0;

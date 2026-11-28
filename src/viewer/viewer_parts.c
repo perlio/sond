@@ -39,12 +39,12 @@
 /* Layout neu aufbauen, wenn es als geändert gemerkt ist, und die sichtbaren Seiten neu rendern
  * lassen: auch ohne Neuaufbau (Drehen um 180 Grad, OCR) sind die Bilder der Seiten geleert. */
 static void seiten_refresh_layout(PdfViewer *pv) {
-	if (g_object_get_data(G_OBJECT(pv->layout), "dirty")) {
+	if (g_object_get_data(G_OBJECT(pv->ui->layout), "dirty")) {
 		viewer_refresh_layout(pv, 0);
-		g_object_set_data(G_OBJECT(pv->layout), "dirty", NULL);
+		g_object_set_data(G_OBJECT(pv->ui->layout), "dirty", NULL);
 	}
 
-	g_signal_emit_by_name(pv->v_adj, "value-changed", NULL);
+	g_signal_emit_by_name(pv->ui->v_adj, "value-changed", NULL);
 
 	return;
 }
@@ -88,13 +88,13 @@ static gint annot_seite_neu_darstellen(PdfViewer *pv, ViewerPageNew* viewer_page
 
 		//thumb löschen
 		gtk_list_store_set(GTK_LIST_STORE(gtk_tree_view_get_model(
-				GTK_TREE_VIEW(pv->tree_thumb) )), &iter, 0, NULL, -1);
+				GTK_TREE_VIEW(pv->ui->tree_thumb) )), &iter, 0, NULL, -1);
 		viewer_page->pixbuf_thumb = NULL;
 	}
 
 	viewer_page->thread = 0;
 
-	g_signal_emit_by_name(pv->v_adj, "value-changed", NULL);
+	g_signal_emit_by_name(pv->ui->v_adj, "value-changed", NULL);
 
 	return 1;
 }
@@ -128,7 +128,7 @@ static void seiten_viewer_seite_entfernen(PdfViewer *pv, ViewerPageNew *viewer_p
 	pv->text_occ.index_act = -1;
 	pv->text_occ.page_act = -1;
 	viewer_text_search_cancel(pv);
-	gtk_label_set_text(GTK_LABEL(pv->label_search), "");
+	gtk_label_set_text(GTK_LABEL(pv->ui->label_search), "");
 
 	viewer_close_thread_pool_and_transfer(pv);
 
@@ -138,10 +138,10 @@ static void seiten_viewer_seite_entfernen(PdfViewer *pv, ViewerPageNew *viewer_p
 	g_ptr_array_remove_index(pv->arr_pages, page_pv); //viewer_page wird g_freed!
 
 	viewer_get_iter_thumb(pv, page_pv, &iter);
-	gtk_list_store_remove(GTK_LIST_STORE(gtk_tree_view_get_model(GTK_TREE_VIEW(pv->tree_thumb))),
+	gtk_list_store_remove(GTK_LIST_STORE(gtk_tree_view_get_model(GTK_TREE_VIEW(pv->ui->tree_thumb))),
 			&iter);
 
-	g_object_set_data(G_OBJECT(pv->layout), "dirty", GINT_TO_POINTER(1));
+	g_object_set_data(G_OBJECT(pv->ui->layout), "dirty", GINT_TO_POINTER(1));
 
 	return;
 }
@@ -209,7 +209,7 @@ static void cb_viewer_part_page_changed(ZPDFDPart *zpdfd_part, gpointer pdf_docu
 
 //Speichern-Knopf ist aktiv, wenn ein angezeigter Abschnitt geändert ist
 void viewer_speichern_aktualisieren(PdfViewer *pv) {
-	gtk_widget_set_sensitive(pv->button_speichern, document_has_dirty(pv));
+	gtk_widget_set_sensitive(pv->ui->button_speichern, document_has_dirty(pv));
 
 	return;
 }

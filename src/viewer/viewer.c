@@ -65,10 +65,10 @@ void viewer_springen_zu_pos_pdf(PdfViewer *pv, PdfPos pdf_pos, gdouble delta) {
 		value = viewer_page->y_pos + page * pv->zoom / 100;
 
 	if (pv->session->state & GDK_MOD1_MASK) {
-		gdouble page_size = gtk_adjustment_get_page_size(pv->v_adj);
+		gdouble page_size = gtk_adjustment_get_page_size(pv->ui->v_adj);
 		value -= page_size;
 	}
-	gtk_adjustment_set_value(pv->v_adj, (value > delta) ? value - delta : 0);
+	gtk_adjustment_set_value(pv->ui->v_adj, (value > delta) ? value - delta : 0);
 
 	return;
 }
@@ -78,7 +78,7 @@ void viewer_get_iter_thumb(PdfViewer *pv, gint page_pv, GtkTreeIter *iter) {
 	GtkTreePath *path = NULL;
 
 	path = gtk_tree_path_new_from_indices(page_pv, -1);
-	model = gtk_tree_view_get_model(GTK_TREE_VIEW(pv->tree_thumb));
+	model = gtk_tree_view_get_model(GTK_TREE_VIEW(pv->ui->tree_thumb));
 	gtk_tree_model_get_iter(model, iter, path);
 	gtk_tree_path_free(path);
 
@@ -86,7 +86,7 @@ void viewer_get_iter_thumb(PdfViewer *pv, gint page_pv, GtkTreeIter *iter) {
 }
 
 GtkWidget* viewer_parent(PdfViewer *pv) {
-	GtkWidget *top = gtk_widget_get_toplevel(pv->widget);
+	GtkWidget *top = gtk_widget_get_toplevel(pv->ui->widget);
 
 	return GTK_IS_WINDOW(top) ? top : NULL;
 }
@@ -106,18 +106,18 @@ static void viewer_set_layout_size(PdfViewer* pv,
 
 	y_pos -= PAGE_SPACE;
 
-	gtk_layout_set_size(GTK_LAYOUT(pv->layout), (gint) (x_max + .5),
+	gtk_layout_set_size(GTK_LAYOUT(pv->ui->layout), (gint) (x_max + .5),
 			(gint) (y_pos + .5));
 
 	//label mit Gesamtseitenzahl erzeugen
 	gchar *text = g_strdup_printf("/ %i ", pv->arr_pages->len);
-	gtk_label_set_text(GTK_LABEL(pv->label_anzahl), text);
+	gtk_label_set_text(GTK_LABEL(pv->ui->label_anzahl), text);
 	g_free(text);
 
-	gtk_widget_set_size_request(pv->layout, (gint) (x_max + 0.5),
+	gtk_widget_set_size_request(pv->ui->layout, (gint) (x_max + 0.5),
 			(gint) (y_pos + 0.5));
 
-	gtk_adjustment_set_value(pv->h_adj, (x_max - VIEWER_WIDTH) / 2);
+	gtk_adjustment_set_value(pv->ui->h_adj, (x_max - VIEWER_WIDTH) / 2);
 
 	return;
 }
@@ -156,7 +156,7 @@ void viewer_refresh_layout(PdfViewer *pv, gint pos) {
 
 		viewer_page = g_ptr_array_index(pv->arr_pages, u);
 		if (viewer_page->image_page)
-			gtk_layout_move(GTK_LAYOUT(pv->layout), viewer_page->image_page,
+			gtk_layout_move(GTK_LAYOUT(pv->ui->layout), viewer_page->image_page,
 					(gint) ((x_max - (viewer_page->crop.x1 - viewer_page->crop.x0))
 					* pv->zoom / 100) / 2, viewer_page->y_pos);
 	}
@@ -219,7 +219,7 @@ static void viewer_create_layout(PdfViewer *pv) {
 			g_ptr_array_add(pv->arr_pages, viewer_page);
 			gtk_list_store_insert(
 					GTK_LIST_STORE(
-							gtk_tree_view_get_model( GTK_TREE_VIEW(pv->tree_thumb) )),
+							gtk_tree_view_get_model( GTK_TREE_VIEW(pv->ui->tree_thumb) )),
 					&iter_tmp, -1);
 
 			y_pos += ((viewer_page->crop.y1 - viewer_page->crop.y0) * pv->zoom
@@ -257,7 +257,7 @@ void viewer_springen_zu_pos_pdf_idle(PdfViewer *pv, PdfPos pdf_pos,
 		gdouble delta) {
 	SSpringArgs *args = g_new0(SSpringArgs, 1);
 	args->pv = pv;
-	args->widget = pv->widget;
+	args->widget = pv->ui->widget;
 	g_object_add_weak_pointer(G_OBJECT(args->widget), (gpointer*) &args->widget);
 	args->pdf_pos = pdf_pos;
 	args->delta = delta;
@@ -278,12 +278,12 @@ void viewer_display_document(PdfViewer *pv, DisplayedDocument *dd, gint page,
 	if (page || index)
 		viewer_springen_zu_pos_pdf_idle(pv, pdf_pos, 0.0);
 	else
-		g_signal_emit_by_name(pv->v_adj, "value-changed", NULL);
+		g_signal_emit_by_name(pv->ui->v_adj, "value-changed", NULL);
 
 	//Test, ob in Viewer "schmutzige" dds angezeigt werden sollen - dann speichern-icon aktiv
 	viewer_speichern_aktualisieren(pv);
 
-	gtk_widget_grab_focus(pv->layout);
+	gtk_widget_grab_focus(pv->ui->layout);
 
 	return;
 }
@@ -295,12 +295,12 @@ void viewer_schliessen(PdfViewer *pv) {
 
 	/* Beim Zerstören des Fensters können sich Bildlauf-Bereiche und Auswahl ändern; die Handler
 	 * greifen auf pv zu, das unten teilweise schon freigegeben wird. */
-	g_signal_handlers_disconnect_by_data(pv->widget, pv);
-	g_signal_handlers_disconnect_by_data(pv->v_adj, pv);
+	g_signal_handlers_disconnect_by_data(pv->ui->widget, pv);
+	g_signal_handlers_disconnect_by_data(pv->ui->v_adj, pv);
 	g_signal_handlers_disconnect_by_data(
-			gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(pv->swindow_tree)), pv);
+			gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(pv->ui->swindow_tree)), pv);
 	g_signal_handlers_disconnect_by_data(
-			gtk_tree_view_get_selection(GTK_TREE_VIEW(pv->tree_thumb)), pv);
+			gtk_tree_view_get_selection(GTK_TREE_VIEW(pv->ui->tree_thumb)), pv);
 
 	g_array_unref(pv->arr_rendered);
 	g_mutex_clear(&pv->mutex_arr_rendered);
@@ -313,40 +313,41 @@ void viewer_schliessen(PdfViewer *pv) {
 	//s. GDK-Doku) - ohne diese unrefs leakt jedes Öffnen+Schließen eines
 	//Viewers fünf GdkCursor-Objekte. g_clear_object() statt g_object_unref():
 	//NULL-sicher und setzt den Pointer selbst zurück.
-	g_clear_object(&pv->cursor_default);
-	g_clear_object(&pv->cursor_text);
-	g_clear_object(&pv->cursor_vtext);
-	g_clear_object(&pv->cursor_grab);
-	g_clear_object(&pv->cursor_annot);
+	g_clear_object(&pv->ui->cursor_default);
+	g_clear_object(&pv->ui->cursor_text);
+	g_clear_object(&pv->ui->cursor_vtext);
+	g_clear_object(&pv->ui->cursor_grab);
+	g_clear_object(&pv->ui->cursor_annot);
 
 	viewer_dd_signale_trennen(pv);
 
 	/* Kürzel vom Fenster lösen, bevor das Widget (mit dem Fenster der Hülle) zerstört wird; die Gruppe
 	 * selbst erst danach freigeben: die Menüeinträge (Accel-Beschriftungen) greifen beim Zerstören
 	 * noch auf sie zu. */
-	if (pv->accel_group) {
-		GtkWidget *top = gtk_widget_get_toplevel(pv->widget);
+	if (pv->ui->accel_group) {
+		GtkWidget *top = gtk_widget_get_toplevel(pv->ui->widget);
 
 		if (GTK_IS_WINDOW(top))
-			gtk_window_remove_accel_group(GTK_WINDOW(top), pv->accel_group);
+			gtk_window_remove_accel_group(GTK_WINDOW(top), pv->ui->accel_group);
 	}
 
 	//mit eigenem Fenster dieses, sonst nur das Widget (es verschwindet beim Embedder)
-	if (pv->fenster)
-		gtk_widget_destroy(pv->fenster);
+	if (pv->ui->fenster)
+		gtk_widget_destroy(pv->ui->fenster);
 	else
-		gtk_widget_destroy(pv->widget);
+		gtk_widget_destroy(pv->ui->widget);
 
 	//die Kopfzeile ist nur dann mit zerstört, wenn jemand sie eingebaut hat
-	gtk_widget_destroy(pv->headerbar);
-	g_object_unref(pv->headerbar);
-	g_clear_object(&pv->accel_group);
+	gtk_widget_destroy(pv->ui->headerbar);
+	g_object_unref(pv->ui->headerbar);
+	g_clear_object(&pv->ui->accel_group);
 
 	document_free_displayed_documents(pv->dd);
 
 	//pv aus Liste der geöffneten pvs entfernen
 	g_ptr_array_remove_fast(pv->session->arr_pv, pv);
 
+	g_free(pv->ui);
 	g_free(pv);
 
 	return;
@@ -371,19 +372,19 @@ void viewer_handle_page_entry_activated(PdfViewer* pv, GtkEntry *entry) {
 		ViewerPageNew *viewer_page = NULL;
 
 		viewer_page = g_ptr_array_index(pv->arr_pages, page_num - 1);
-		gtk_adjustment_set_value(pv->v_adj, viewer_page->y_pos);
+		gtk_adjustment_set_value(pv->ui->v_adj, viewer_page->y_pos);
 	}
 
-	gtk_widget_grab_focus(pv->layout);
+	gtk_widget_grab_focus(pv->ui->layout);
 
 	return;
 }
 
 void viewer_save_and_close(PdfViewer *pdfv) {
-	gtk_popover_popdown(GTK_POPOVER(pdfv->annot_pop_edit));
+	gtk_popover_popdown(GTK_POPOVER(pdfv->ui->annot_pop_edit));
 
 	//ggf. fragen, ob gespeichert werden soll
-	if (gtk_widget_get_sensitive(pdfv->button_speichern)) {
+	if (gtk_widget_get_sensitive(pdfv->ui->button_speichern)) {
 		gint rc = 0;
 
 		rc = abfrage_frage( NULL, "Viewer enthält Änderungen", "Speichern?",

@@ -70,7 +70,7 @@ seiten_markierte_thumbs(PdfViewer *pv) {
 	gint *index = NULL;
 
 	selected = gtk_tree_selection_get_selected_rows(
-			gtk_tree_view_get_selection(GTK_TREE_VIEW(pv->tree_thumb)), NULL);
+			gtk_tree_view_get_selection(GTK_TREE_VIEW(pv->ui->tree_thumb)), NULL);
 
 	if (!selected)
 		return NULL;
@@ -125,13 +125,13 @@ gint seiten_viewer_drehen(PdfViewer *pv, ViewerPageNew* viewer_page,
 
 	gtk_list_store_set(
 			GTK_LIST_STORE(
-					gtk_tree_view_get_model( GTK_TREE_VIEW(pv->tree_thumb) )),
+					gtk_tree_view_get_model( GTK_TREE_VIEW(pv->ui->tree_thumb) )),
 			&iter, 0, NULL, -1);
 	viewer_page->pixbuf_thumb = NULL;
 
 	if (winkel == 90 || winkel == -90) {
 		seiten_page_tilt(viewer_page);
-		g_object_set_data(G_OBJECT(pv->layout), "dirty", GINT_TO_POINTER(1));
+		g_object_set_data(G_OBJECT(pv->ui->layout), "dirty", GINT_TO_POINTER(1));
 	}
 
 	viewer_page->thread = 0;
@@ -332,7 +332,7 @@ static void seiten_loeschen(PdfViewer *pv, GPtrArray *arr_document_page) {
 
 	if (page_deleted) {
 		gtk_tree_selection_unselect_all(
-				gtk_tree_view_get_selection(GTK_TREE_VIEW(pv->tree_thumb)));
+				gtk_tree_view_get_selection(GTK_TREE_VIEW(pv->ui->tree_thumb)));
 	}
 
 	return;
@@ -449,7 +449,7 @@ gint seiten_viewer_einfuegen(PdfViewer *pv, ViewerPageNew* viewer_page,
 	//beziehen
 	pv->text_occ.page_act = -1;
 	viewer_text_search_cancel(pv);
-	gtk_label_set_text(GTK_LABEL(pv->label_search), "");
+	gtk_label_set_text(GTK_LABEL(pv->ui->label_search), "");
 
 	//jetzt in viewer einfügen
 	for (gint u = 0; u < data_insert->count; u++) {
@@ -464,11 +464,11 @@ gint seiten_viewer_einfuegen(PdfViewer *pv, ViewerPageNew* viewer_page,
 				viewer_page_insert);
 
 		gtk_list_store_insert(GTK_LIST_STORE(
-				gtk_tree_view_get_model( GTK_TREE_VIEW(pv->tree_thumb) )),
+				gtk_tree_view_get_model( GTK_TREE_VIEW(pv->ui->tree_thumb) )),
 				&iter_tmp, page_pv + u + ((data_insert->after_last) ? 1 : 0));
 	}
 
-	g_object_set_data(G_OBJECT(pv->layout), "dirty", GINT_TO_POINTER(1));
+	g_object_set_data(G_OBJECT(pv->ui->layout), "dirty", GINT_TO_POINTER(1));
 
 	return 1;
 }

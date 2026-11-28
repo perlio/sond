@@ -38,22 +38,22 @@
 #include "document.h"
 
 static void pv_activate_widgets(PdfViewer *pv, gboolean activ) {
-	gtk_widget_set_sensitive(pv->entry, activ);
-	gtk_widget_set_sensitive(pv->entry_search, activ);
-	gtk_widget_set_sensitive(pv->button_vorher, activ);
-	gtk_widget_set_sensitive(pv->button_nachher, activ);
-	gtk_widget_set_sensitive(pv->check_diakritika, activ);
-	gtk_widget_set_sensitive(pv->item_drehen, activ);
-	gtk_widget_set_sensitive(pv->item_einfuegen, activ);
-	gtk_widget_set_sensitive(pv->item_loeschen, activ);
-	gtk_widget_set_sensitive(pv->item_ocr, activ);
+	gtk_widget_set_sensitive(pv->ui->entry, activ);
+	gtk_widget_set_sensitive(pv->ui->entry_search, activ);
+	gtk_widget_set_sensitive(pv->ui->button_vorher, activ);
+	gtk_widget_set_sensitive(pv->ui->button_nachher, activ);
+	gtk_widget_set_sensitive(pv->ui->check_diakritika, activ);
+	gtk_widget_set_sensitive(pv->ui->item_drehen, activ);
+	gtk_widget_set_sensitive(pv->ui->item_einfuegen, activ);
+	gtk_widget_set_sensitive(pv->ui->item_loeschen, activ);
+	gtk_widget_set_sensitive(pv->ui->item_ocr, activ);
 
-	gtk_widget_set_sensitive(pv->item_schliessen, activ);
+	gtk_widget_set_sensitive(pv->ui->item_schliessen, activ);
 
 	if (!activ) {
-		gtk_entry_set_text(GTK_ENTRY(pv->entry), "");
-		gtk_entry_set_text(GTK_ENTRY(pv->entry_search), "");
-		gtk_label_set_text(GTK_LABEL(pv->label_anzahl), "");
+		gtk_entry_set_text(GTK_ENTRY(pv->ui->entry), "");
+		gtk_entry_set_text(GTK_ENTRY(pv->ui->entry_search), "");
+		gtk_label_set_text(GTK_LABEL(pv->ui->label_anzahl), "");
 	}
 
 	return;
@@ -75,10 +75,10 @@ static gint pv_schliessen_datei(PdfViewer *pv) {
 	viewer_close_thread_pool_and_transfer(pv);
 
 	//offene Bearbeitung einer Annotation abschließen (schreibt ggf. ins Journal)
-	gtk_popover_popdown(GTK_POPOVER(pv->annot_pop_edit));
-	gtk_popover_popdown(GTK_POPOVER(pv->annot_pop));
+	gtk_popover_popdown(GTK_POPOVER(pv->ui->annot_pop_edit));
+	gtk_popover_popdown(GTK_POPOVER(pv->ui->annot_pop));
 
-	if (gtk_widget_get_sensitive(pv->button_speichern)) {
+	if (gtk_widget_get_sensitive(pv->ui->button_speichern)) {
 		rc = abfrage_frage(viewer_parent(pv), "PDF geändert", "Speichern?", NULL);
 		if (rc == GTK_RESPONSE_CANCEL)
 			return -1;
@@ -96,7 +96,7 @@ static gint pv_schliessen_datei(PdfViewer *pv) {
 			}
 		}
 
-		gtk_widget_set_sensitive(pv->button_speichern, FALSE);
+		gtk_widget_set_sensitive(pv->ui->button_speichern, FALSE);
 	}
 
 	//Array zurücksetzen
@@ -112,7 +112,7 @@ static gint pv_schliessen_datei(PdfViewer *pv) {
 	pv->text_occ.index_act = -1;
 	pv->text_occ.page_act = -1;
 	pv->text_occ.not_found = FALSE;
-	gtk_label_set_text(GTK_LABEL(pv->label_search), "");
+	gtk_label_set_text(GTK_LABEL(pv->ui->label_search), "");
 	pv->anbindung.von.index = -1;
 	pv->anbindung.bis.index = EOP + 1;
 
@@ -121,14 +121,14 @@ static gint pv_schliessen_datei(PdfViewer *pv) {
 	//einen GdkPixbuf kleben bleibt; die wird dann erst aufgegeben,
 	//wenn die neuen GdkPixbufs eingefüllt werden
 	//dann existiert der fz_context aber schon nicht mehr...
-//    gtk_list_store_clear( GTK_LIST_STORE(gtk_tree_view_get_model( GTK_TREE_VIEW(pv->tree_thumb) )) );
-	gtk_widget_destroy(pv->tree_thumb);
+//    gtk_list_store_clear( GTK_LIST_STORE(gtk_tree_view_get_model( GTK_TREE_VIEW(pv->ui->tree_thumb) )) );
+	gtk_widget_destroy(pv->ui->tree_thumb);
 	viewer_ui_recreate_tree_thumb(pv);
 
 	//layout von ViewerImages befreien
-	gtk_container_foreach(GTK_CONTAINER(pv->layout),
+	gtk_container_foreach(GTK_CONTAINER(pv->ui->layout),
 			(GtkCallback) gtk_widget_destroy, NULL);
-	gtk_layout_set_size(GTK_LAYOUT(pv->layout), 0, 0);
+	gtk_layout_set_size(GTK_LAYOUT(pv->ui->layout), 0, 0);
 
 	if (pv->dd) {
 		viewer_dd_signale_trennen(pv);
@@ -136,8 +136,8 @@ static gint pv_schliessen_datei(PdfViewer *pv) {
 		pv->dd = NULL;
 	}
 
-	gtk_header_bar_set_title(GTK_HEADER_BAR(pv->headerbar), "");
-	gtk_header_bar_set_subtitle(GTK_HEADER_BAR(pv->headerbar), "");
+	gtk_header_bar_set_title(GTK_HEADER_BAR(pv->ui->headerbar), "");
+	gtk_header_bar_set_subtitle(GTK_HEADER_BAR(pv->ui->headerbar), "");
 
 	pv_activate_widgets(pv, FALSE);
 
@@ -228,7 +228,7 @@ static void open_app(GtkApplication *app, gpointer files, gint n_files,
 	if (!pv)
 		return;
 
-	gtk_application_add_window(app, GTK_WINDOW(pv->fenster));
+	gtk_application_add_window(app, GTK_WINDOW(pv->ui->fenster));
 
 	gchar *filename = g_file_get_path(((GFile**)files)[0]);
 	if (!filename) {
@@ -256,7 +256,7 @@ static void activate_app(GtkApplication *app, gpointer user_data) {
 	if (!pdfv)
 		return;
 
-	gtk_application_add_window(app, GTK_WINDOW(pdfv->fenster));
+	gtk_application_add_window(app, GTK_WINDOW(pdfv->ui->fenster));
 
 	pv_activate_widgets(pdfv, FALSE);
 
@@ -334,19 +334,19 @@ static void cb_viewer_created(PdfViewerSession *session, PdfViewer *pv,
 	GtkWidget *item_beenden = gtk_menu_item_new_with_label("Beenden");
 	GtkWidget *item_sep1 = gtk_separator_menu_item_new();
 
-	pv->item_schliessen = gtk_menu_item_new_with_label("Datei schließen");
+	pv->ui->item_schliessen = gtk_menu_item_new_with_label("Datei schließen");
 
-	gtk_menu_shell_insert(GTK_MENU_SHELL(pv->menu_viewer), item_oeffnen, 0);
-	gtk_menu_shell_insert(GTK_MENU_SHELL(pv->menu_viewer), pv->item_schliessen, 1);
-	gtk_menu_shell_insert(GTK_MENU_SHELL(pv->menu_viewer), item_beenden, 2);
-	gtk_menu_shell_insert(GTK_MENU_SHELL(pv->menu_viewer), item_sep1, 3);
+	gtk_menu_shell_insert(GTK_MENU_SHELL(pv->ui->menu_viewer), item_oeffnen, 0);
+	gtk_menu_shell_insert(GTK_MENU_SHELL(pv->ui->menu_viewer), pv->ui->item_schliessen, 1);
+	gtk_menu_shell_insert(GTK_MENU_SHELL(pv->ui->menu_viewer), item_beenden, 2);
+	gtk_menu_shell_insert(GTK_MENU_SHELL(pv->ui->menu_viewer), item_sep1, 3);
 	gtk_widget_show(item_oeffnen);
-	gtk_widget_show(pv->item_schliessen);
+	gtk_widget_show(pv->ui->item_schliessen);
 	gtk_widget_show(item_beenden);
 	gtk_widget_show(item_sep1);
 
 	g_signal_connect(item_oeffnen, "activate", G_CALLBACK(cb_datei_oeffnen), pv);
-	g_signal_connect(pv->item_schliessen, "activate", G_CALLBACK(cb_datei_schliessen), pv);
+	g_signal_connect(pv->ui->item_schliessen, "activate", G_CALLBACK(cb_datei_schliessen), pv);
 	g_signal_connect_swapped(item_beenden, "activate", G_CALLBACK(viewer_save_and_close), pv);
 
 	return;

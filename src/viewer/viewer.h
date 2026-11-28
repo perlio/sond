@@ -90,9 +90,9 @@ typedef struct _Text_Occ {
 	gboolean not_found;
 } TextOcc;
 
-typedef struct _Pdf_Viewer {
-	PdfViewerSession *session;
-
+/* Ansicht des Viewers (GTK3): alle Widgets, Mauszeiger und Popover. Der Zustand steht in PdfViewer;
+ * außerhalb von viewer_ui.c soll auf diese Felder nicht direkt zugegriffen werden. */
+typedef struct _Viewer_Ui {
 	GtkWidget *widget;  //Kern: Seitenfläche, Vorschau und Werkzeugleiste, ohne Fenster
 	GtkWidget *fenster; //Hülle (GtkWindow) um das Widget; NULL, wenn der Viewer eingebettet ist
 	GtkAccelGroup *accel_group; //Kürzel Strg+C und Strg+X, am Fenster, in dem das Widget steckt
@@ -127,10 +127,22 @@ typedef struct _Pdf_Viewer {
 	GtkAdjustment *v_adj;
 	GtkAdjustment *h_adj;
 
-	gdouble zoom;
-
 	GtkWidget *swindow_tree;
 	GtkWidget *tree_thumb;
+
+	GtkWidget *annot_pop;
+	GtkWidget *annot_label;
+
+	GtkWidget *annot_pop_edit;
+	GtkWidget *annot_textview;
+} ViewerUi;
+
+typedef struct _Pdf_Viewer {
+	PdfViewerSession *session;
+
+	ViewerUi *ui; //Widgets, Mauszeiger, Popover
+
+	gdouble zoom;
 
 	gint state;
 
@@ -146,11 +158,6 @@ typedef struct _Pdf_Viewer {
 	gint bis_alt;
 
 	PdfDocumentPageAnnot *clicked_annot;
-	GtkWidget *annot_pop;
-	GtkWidget *annot_label;
-
-	GtkWidget *annot_pop_edit;
-	GtkWidget *annot_textview;
 
 	DisplayedDocument *dd;
 	GPtrArray *arr_pages;
