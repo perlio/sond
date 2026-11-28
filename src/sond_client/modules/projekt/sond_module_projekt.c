@@ -22,6 +22,8 @@
 
 #include "../sond_akten.h"
 #include "../sond_akten_suche.h"
+#include "../sond_archiv_kandidaten.h"
+#include "../akte/sond_module_akte.h"
 #include "sond_dokumente.h"
 #include "sond_zond_lease.h"
 #include "../../sond_zond_prozess.h"
@@ -46,6 +48,7 @@ typedef struct {
     guint doku_lfd_nr;
     guint doku_year;
     gint64 doku_akte_id;
+    gboolean doku_abgelegt;    /* die gezeigte Akte ist abgelegt: nur ansehen, erst reaktivieren */
 } ProjektPriv;
 
 static void priv_free(gpointer data) {
@@ -127,15 +130,19 @@ static void anzeige_aktualisieren(ProjektPriv *p) {
     gchar *text = NULL;
     gboolean wartet = sond_zond_starter_waiting(p->starter);
 
-    gtk_widget_set_sensitive(p->btn_zond, p->doku && !wartet && !zond_laeuft_fuer_akte(p));
+    gtk_widget_set_sensitive(p->btn_zond, p->doku && !p->doku_abgelegt && !wartet &&
+            !zond_laeuft_fuer_akte(p));
     entry_zustand(p);
     if (p->doku)
         sond_dokumente_sperre_pruefen(p->doku);
-    gtk_widget_set_tooltip_text(p->btn_zond, p->doku && zond_laeuft_fuer_akte(p) ?
+    gtk_widget_set_tooltip_text(p->btn_zond, p->doku && p->doku_abgelegt ?
+            "Die Akte ist abgelegt. Sie muss erst im Aktenmodul reaktiviert werden." :
+            p->doku && zond_laeuft_fuer_akte(p) ?
             "zond hat diese Akte schon geöffnet." :
             "Die Projektdatei der gewählten Akte in zond öffnen");
 
-    if (!p->doku) {
+    //abgelegt: keine Schreibberechtigung, der Hinweis steht im Dokumentenverzeichnis
+    if (!p->doku || p->doku_abgelegt) {
         lease_text_setzen(p, "");
         gtk_widget_set_visible(p->btn_release, FALSE);
 
@@ -231,6 +238,7 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
     p->doku = NULL;
     g_clear_pointer(&p->doku_lib, g_free);
     p->doku_akte_id = 0;
+    p->doku_abgelegt = FALSE;
     info_setzen(p, NULL, NULL);
     gtk_editable_set_text(GTK_EDITABLE(p->entry), "");
     anzeige_aktualisieren(p);
@@ -251,8 +259,8 @@ static gboolean on_timer(gpointer user_data) {
     ProjektPriv *p = user_data;
 
     if (p->doku)
-        gtk_widget_set_sensitive(p->btn_zond, !sond_zond_starter_waiting(p->starter) &&
-                !zond_laeuft_fuer_akte(p));
+        gtk_widget_set_sensitive(p->btn_zond, !p->doku_abgelegt &&
+                !sond_zond_starter_waiting(p->starter) && !zond_laeuft_fuer_akte(p));
     entry_zustand(p);
 
     return G_SOURCE_CONTINUE;
@@ -260,7 +268,7 @@ static gboolean on_timer(gpointer user_data) {
 
 /* Zeigt das Dokumentenverzeichnis der Akte; das bisherige wird dafür entfernt. */
 static void akte_waehlen(ProjektPriv *p, guint lfd_nr, guint year, const gchar *bezeichnung,
-        const gchar *gegenstand, gint64 akte_id) {
+        const gchar *gegenstand, gint64 akte_id, gboolean abgelegt) {
     g_autofree gchar *lib = sond_akten_library_name(lfd_nr, year);
     GError *error = NULL;
     GtkWidget *neu = NULL;
@@ -280,6 +288,7 @@ static void akte_waehlen(ProjektPriv *p, guint lfd_nr, guint year, const gchar *
         gtk_box_remove(GTK_BOX(p->inhalt), p->doku);
         p->doku = NULL;
         g_clear_pointer(&p->doku_lib, g_free);
+        p->doku_abgelegt = FALSE;
         info_setzen(p, NULL, NULL);
         sond_zond_starter_set_info(p->starter, lfd_nr, year, NULL, NULL);
         anzeige_aktualisieren(p);
@@ -301,6 +310,8 @@ static void akte_waehlen(ProjektPriv *p, guint lfd_nr, guint year, const gchar *
     p->doku_lfd_nr = lfd_nr;
     p->doku_year = year;
     p->doku_akte_id = akte_id;
+    p->doku_abgelegt = abgelegt;
+    sond_dokumente_set_abgelegt(neu, abgelegt);
 
     info_setzen(p, bezeichnung, gegenstand);
     sond_zond_starter_set_info(p->starter, lfd_nr, year, bezeichnung, gegenstand);
@@ -311,12 +322,50 @@ static void akte_waehlen(ProjektPriv *p, guint lfd_nr, guint year, const gchar *
 static void on_akte_gewaehlt(const SondAkteTreffer *t, SondSucheServer server, gpointer user_data) {
     ProjektPriv *p = user_data;
 
+    gboolean abgelegt = FALSE;
+
     (void) server;
+
+    /* Der Zustand der Akte kommt vom Server (der Treffer trägt den Node). Eine archivierte Akte hat
+     * kein Dokumentenverzeichnis mehr, eine noch nicht angelegte nie eines: dann gar nicht erst die
+     * Library suchen. Ohne Node (Server nicht erreichbar) bleibt es beim Versuch. */
+    if (t->node) {
+        g_autofree gchar *archiv = NULL;
+        SondAkteStatus status = sond_module_akte_get_status(t->node);
+
+        if (status == SOND_AKTE_STATUS_NICHT_ANGELEGT) {
+            g_autofree gchar *text = g_strdup_printf("Die Akte %s ist nicht angelegt. Sie kann im "
+                    "Aktenmodul angelegt werden.", t->regnr_display);
+
+            meldung(p, "Akte nicht angelegt", text);
+
+            return;
+        }
+        if (sond_archiv_ist_archiviert(t->node, &archiv)) {
+            g_autofree gchar *text = g_strdup_printf("Die Akte %s ist archiviert (Archiv: %s). Sie "
+                    "muss im Aktenmodul erst wiederhergestellt werden.", t->regnr_display, archiv);
+
+            meldung(p, "Akte archiviert", text);
+
+            return;
+        }
+        abgelegt = (status == SOND_AKTE_STATUS_ABGELEGT);
+    }
 
     gtk_editable_set_text(GTK_EDITABLE(p->entry), t->regnr_display);
     sond_client_set_last_regnr(p->client, t->lfd_nr, t->year);
     akte_waehlen(p, t->lfd_nr, t->year, t->kurzbezeichnung, t->gegenstand,
-            t->node ? sond_graph_node_get_id(t->node) : 0);
+            t->node ? sond_graph_node_get_id(t->node) : 0, abgelegt);
+}
+
+//Keine Akte mit dieser RegNr (und auch kein Suchtreffer)
+static void on_akte_unbekannt(guint lfd_nr, guint year, gpointer user_data) {
+    ProjektPriv *p = user_data;
+    g_autofree gchar *regnr = sond_akten_regnr_anzeige(lfd_nr, year);
+    g_autofree gchar *text = g_strdup_printf("Die Akte %s ist nicht angelegt. Sie kann im "
+            "Aktenmodul angelegt werden.", regnr);
+
+    meldung(p, "Akte nicht angelegt", text);
 }
 
 /* Beim Anzeigen der Seite, ohne gezeigte Akte: die zuletzt verwendete RegNr vorschlagen (sie kann im
@@ -361,7 +410,7 @@ GtkWidget* sond_module_projekt_new(SondClient *client) {
     gtk_box_append(GTK_BOX(zeile), frage);
 
     p->entry = sond_akten_suche_new(client);
-    sond_akten_suche_set_funcs(p->entry, on_akte_gewaehlt, NULL, p);
+    sond_akten_suche_set_funcs(p->entry, on_akte_gewaehlt, on_akte_unbekannt, p);
     gtk_box_append(GTK_BOX(zeile), p->entry);
 
     p->btn_ok = gtk_button_new_with_label("Schließen");

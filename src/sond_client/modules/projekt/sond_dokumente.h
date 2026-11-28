@@ -50,6 +50,10 @@ GtkWidget* sond_dokumente_widget_new(SondClient *client, SondAkteLease *lease,
  * Änderungen ausgegraut). Das Widget tut das auch selbst alle 5 Sekunden. */
 void sond_dokumente_sperre_pruefen(GtkWidget *widget);
 
+/* Die Akte ist abgelegt: der Baum bleibt zum Ansehen, Änderungen und Index-Jobs sind gesperrt, der
+ * Hinweis "Akte abgelegt, erst reaktivieren" ersetzt den Hinweis zur Projektdatei. */
+void sond_dokumente_set_abgelegt(GtkWidget *widget, gboolean abgelegt);
+
 /* Läuft im Widget ein Index-Job? Dann darf die Akte nicht gewechselt werden. */
 gboolean sond_dokumente_busy(GtkWidget *widget);
 

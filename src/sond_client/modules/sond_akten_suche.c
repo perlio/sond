@@ -413,9 +413,13 @@ static GPtrArray* collect_results(SucheCtx *c, const gchar *text,
         guint alt_timeout = sond_client_set_io_timeout(c->client,
                                                        SERVER_KURZ_TIMEOUT);
 
+        gboolean ist_regnr = sond_akten_ist_regnr(text) &&
+                sond_akten_parse_regnr(text, &lfd_nr, &year);
+
         *server = SOND_SUCHE_SERVER_OK;
 
-        if (sond_akten_ist_regnr(text) && sond_akten_parse_regnr(text, &lfd_nr, &year)) {
+        //eine wohlgeformte RegNr wird vorrangig als RegNr gesucht
+        if (ist_regnr) {
             SondGraphNode *node = sond_akten_suche_node_by_regnr(c->client, lfd_nr, year, &error);
 
             if (node) {
@@ -436,7 +440,11 @@ static GPtrArray* collect_results(SucheCtx *c, const gchar *text,
                 if (fehler)
                     *fehler = g_strdup(error->message);
             }
-        } else {
+        }
+        g_clear_error(&error);
+
+        //keine Akte mit dieser RegNr: die Eingabe gilt als Suchtext (z. B. "Müll4/26Meier")
+        if (!ist_regnr || (results->len == 0 && *server == SOND_SUCHE_SERVER_OK)) {
             //Suchtext in Kurzbezeichnung und in Gegenstand
             static const gchar *felder[] = { "kurzb", "ggstd" };
 

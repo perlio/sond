@@ -76,6 +76,7 @@ typedef struct {
     gint64 projekt_size;
     GtkWidget *sperre;         /* Hinweis, warum der Baum nichts ändern darf */
     GtkWidget *projekt_hinweis; /* Hinweis, dass die Projektdaten fehlen */
+    gboolean abgelegt;         /* die Akte ist abgelegt: nur ansehen */
     SondEingangCache *eingang_cache; /* lokale Tabelle der Eingangsangaben; NULL, wenn nicht verfügbar */
     DBaseZond *projekt_schreib; /* nur während eines Änderungsvorgangs offen */
     SondIndexCtx *index_schreib; /* dito */
@@ -246,6 +247,14 @@ static void projekt_pruefen(DokData *d) {
     if (!d->projekt_hinweis)
         return;
 
+    //eine abgelegte Akte hat keine Arbeitsdateien auf diesem Rechner: der Grund steht hier
+    if (d->abgelegt) {
+        gtk_label_set_text(GTK_LABEL(d->projekt_hinweis), "Akte abgelegt, erst reaktivieren.");
+        gtk_widget_set_visible(d->projekt_hinweis, TRUE);
+
+        return;
+    }
+
     fehlt = !d->projekt_db && g_file_test(d->projekt_pfad, G_FILE_TEST_EXISTS);
     if (fehlt) {
         SondSeadriveBadge badge = sond_tvfm_badge_seadrive_live(d->projekt_pfad);
@@ -291,7 +300,9 @@ static void sperre_pruefen(DokData *d) {
     if (!d->tree)
         return;
 
-    if (d->job_token)
+    if (d->abgelegt)
+        grund = "Die Akte ist abgelegt. Änderungen sind erst nach dem Reaktivieren möglich.";
+    else if (d->job_token)
         grund = "Ein Index-Job läuft. Solange er läuft, sind keine Änderungen möglich.";
     else if (zond_laeuft(d))
         grund = "zond hat diese Akte geöffnet. Solange es läuft, sind hier keine Änderungen möglich.";
@@ -1070,6 +1081,13 @@ static void index_dialog_zeigen(DokData *d) {
             "OCR nur für Seiten ohne Text (empfohlen)",
             "Immer OCR (vorhandener Text wird ersetzt)", NULL };
 
+    if (d->abgelegt) {
+        meldung(dok_fenster(d), "Index-Job",
+                "Die Akte ist abgelegt. Indizieren ist erst nach dem Reaktivieren möglich.");
+
+        return;
+    }
+
     if (d->dialog) {
         gtk_window_present(GTK_WINDOW(d->dialog));
 
@@ -1176,6 +1194,13 @@ static gboolean schreibberechtigung_holen(DokData *d, GError **error) {
     GError *lease_error = NULL;
     guint alt = 0;
     gboolean ok = FALSE;
+
+    if (d->abgelegt) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                "Die Akte ist abgelegt. Änderungen sind erst nach dem Reaktivieren möglich.");
+
+        return FALSE;
+    }
 
     if (d->job_token) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_BUSY,
@@ -1678,6 +1703,17 @@ void sond_dokumente_sperre_pruefen(GtkWidget *widget) {
 
     if (d)
         sperre_pruefen(d);
+}
+
+void sond_dokumente_set_abgelegt(GtkWidget *widget, gboolean abgelegt) {
+    DokData *d = widget ? g_object_get_data(G_OBJECT(widget), "sond-dok") : NULL;
+
+    if (!d)
+        return;
+
+    d->abgelegt = abgelegt;
+    projekt_pruefen(d);
+    sperre_pruefen(d);
 }
 
 gboolean sond_dokumente_busy(GtkWidget *widget) {
