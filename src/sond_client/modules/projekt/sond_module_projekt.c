@@ -128,15 +128,14 @@ static void anzeige_aktualisieren(ProjektPriv *p) {
     gchar *text = NULL;
     gboolean wartet = sond_zond_starter_waiting(p->starter);
 
-    gtk_widget_set_sensitive(p->btn_zond, p->doku && !p->doku_abgelegt && !wartet &&
-            !zond_laeuft_fuer_akte(p));
+    gtk_widget_set_sensitive(p->btn_zond, p->doku && !wartet && !zond_laeuft_fuer_akte(p));
     entry_zustand(p);
     if (p->doku)
         sond_dokumente_sperre_pruefen(p->doku);
-    gtk_widget_set_tooltip_text(p->btn_zond, p->doku && p->doku_abgelegt ?
-            "Die Akte ist abgelegt. Sie muss erst im Aktenmodul reaktiviert werden." :
-            p->doku && zond_laeuft_fuer_akte(p) ?
+    gtk_widget_set_tooltip_text(p->btn_zond, p->doku && zond_laeuft_fuer_akte(p) ?
             "zond hat diese Akte schon geöffnet." :
+            p->doku && p->doku_abgelegt ?
+            "Die Akte ist abgelegt: zond öffnet sie nur zum Ansehen (schreibgeschützt)." :
             "Die Projektdatei der gewählten Akte in zond öffnen");
 
     //abgelegt: keine Schreibberechtigung, der Hinweis steht im Dokumentenverzeichnis
@@ -249,7 +248,13 @@ static void on_zond_clicked(GtkButton *button, gpointer user_data) {
 
     (void) button;
 
-    if (p->doku)
+    if (!p->doku)
+        return;
+
+    //eine abgelegte Akte gibt es nur zum Ansehen: zond ohne Schreibberechtigung
+    if (p->doku_abgelegt)
+        sond_zond_starter_start_ro(p->starter, p->doku_lfd_nr, p->doku_year, p->doku_akte_id);
+    else
         sond_zond_starter_start(p->starter, p->doku_lfd_nr, p->doku_year, p->doku_akte_id);
 }
 
@@ -257,8 +262,8 @@ static gboolean on_timer(gpointer user_data) {
     ProjektPriv *p = user_data;
 
     if (p->doku)
-        gtk_widget_set_sensitive(p->btn_zond, !p->doku_abgelegt &&
-                !sond_zond_starter_waiting(p->starter) && !zond_laeuft_fuer_akte(p));
+        gtk_widget_set_sensitive(p->btn_zond, !sond_zond_starter_waiting(p->starter) &&
+                !zond_laeuft_fuer_akte(p));
     entry_zustand(p);
 
     return G_SOURCE_CONTINUE;

@@ -640,6 +640,12 @@ out:
     starter_changed(s);
 }
 
+void sond_zond_starter_start_ro(SondZondStarter *s, guint lfd_nr, guint year, gint64 akte_id) {
+    g_return_if_fail(s != NULL);
+
+    starter_start(s, lfd_nr, year, akte_id, TRUE);
+}
+
 void sond_zond_starter_start(SondZondStarter *s, guint lfd_nr, guint year, gint64 akte_id) {
     g_return_if_fail(s != NULL);
 

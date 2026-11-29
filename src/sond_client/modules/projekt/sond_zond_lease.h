@@ -55,6 +55,10 @@ void sond_zond_starter_free(SondZondStarter *s);
  * unbekannt, der Starter fragt den Server bzw. nimmt den lokalen Lease-Zustand. */
 void sond_zond_starter_start(SondZondStarter *s, guint lfd_nr, guint year, gint64 akte_id);
 
+/* Wie sond_zond_starter_start(), aber ohne Schreibberechtigung: zond öffnet das Projekt immer
+ * schreibgeschützt (z. B. für eine abgelegte Akte). */
+void sond_zond_starter_start_ro(SondZondStarter *s, guint lfd_nr, guint year, gint64 akte_id);
+
 /* Bezeichnung und Gegenstand der gezeigten Akte für die Titelzeile von zond (beide dürfen NULL
  * sein; NULL für kurz und ggs löscht die Angaben). Gelten für die folgenden Starts. */
 void sond_zond_starter_set_info(SondZondStarter *s, guint lfd_nr, guint year,

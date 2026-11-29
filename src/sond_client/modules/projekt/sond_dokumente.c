@@ -77,6 +77,7 @@ typedef struct {
     GtkWidget *sperre;         /* Hinweis, warum der Baum nichts ändern darf */
     GtkWidget *projekt_hinweis; /* Hinweis, dass die Projektdaten fehlen */
     gboolean abgelegt;         /* die Akte ist abgelegt: nur ansehen */
+    GtkWidget *index_knopf;    /* "Auswahl indizieren ..." */
     SondEingangCache *eingang_cache; /* lokale Tabelle der Eingangsangaben; NULL, wenn nicht verfügbar */
     DBaseZond *projekt_schreib; /* nur während eines Änderungsvorgangs offen */
     SondIndexCtx *index_schreib; /* dito */
@@ -249,7 +250,7 @@ static void projekt_pruefen(DokData *d) {
 
     //eine abgelegte Akte hat keine Arbeitsdateien auf diesem Rechner: der Grund steht hier
     if (d->abgelegt) {
-        gtk_label_set_text(GTK_LABEL(d->projekt_hinweis), "Akte abgelegt, erst reaktivieren.");
+        gtk_label_set_text(GTK_LABEL(d->projekt_hinweis), "Akte abgelegt: nur zum Ansehen. Zum Bearbeiten im Aktenmodul reaktivieren.");
         gtk_widget_set_visible(d->projekt_hinweis, TRUE);
 
         return;
@@ -1582,6 +1583,7 @@ GtkWidget* sond_dokumente_widget_new(SondClient *client, SondAkteLease *lease,
     gtk_box_append(GTK_BOX(leiste), d->status);
 
     label = gtk_button_new_with_label("Auswahl indizieren ...");
+    d->index_knopf = label;
     gtk_widget_set_tooltip_text(label,
             "Übergibt die markierten Dateien und Verzeichnisse dem Server zur "
             "Indizierung (und Texterkennung)");
@@ -1712,6 +1714,22 @@ void sond_dokumente_set_abgelegt(GtkWidget *widget, gboolean abgelegt) {
         return;
 
     d->abgelegt = abgelegt;
+
+    //Indizieren und Index löschen gibt es für eine abgelegte Akte nicht: Knopf und Menüpunkte aus
+    if (d->index_knopf)
+        gtk_widget_set_sensitive(d->index_knopf, !abgelegt);
+    if (d->tree) {
+        GActionMap *aktionen = sond_treeview_get_action_map(SOND_TREEVIEW(d->tree));
+        static const gchar *namen[] = { "index-senden", "index-loeschen" };
+
+        for (guint i = 0; i < G_N_ELEMENTS(namen); i++) {
+            GAction *aktion = g_action_map_lookup_action(aktionen, namen[i]);
+
+            if (aktion)
+                g_simple_action_set_enabled(G_SIMPLE_ACTION(aktion), !abgelegt);
+        }
+    }
+
     projekt_pruefen(d);
     sperre_pruefen(d);
 }
