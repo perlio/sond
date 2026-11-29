@@ -6523,3 +6523,23 @@ Dialog nur im Hauptthread (Callback von zond, Modul password_dialog.c).
  Meldung. Tests: test_akten_merkliste.
  Hinweis bei nicht lesbarer Projektdatei und Titelzeile von zond: #278.
 ```
+
+## Client: abgelegte Akten nur ansehen, kein Anmeldedialog aus Timern, ein Fenster (29.11.2026) (#285)
+
+```text
+ Abgelegte Akten (Projektmodul): werden angenommen, aber nur zum Ansehen. Der Baum ist gesperrt
+ (Ändern, Indizieren, Index löschen), "Auswahl indizieren" und die beiden Kontextmenüpunkte sind
+ ausgegraut, zond öffnet sie schreibgeschützt (sond_zond_starter_start_ro, keine Lease). Hinweis
+ über dem Baum: "Akte abgelegt: nur zum Ansehen. Zum Bearbeiten im Aktenmodul reaktivieren."
+ Absturz beim Start (Eclipse, zweimal "Start"): Der Heartbeat (alle 30 s) bekam bei abgelaufener
+ Sitzung 401 und öffnete über handle_auth_error den Anmeldedialog in einer verschachtelten
+ Schleife; die zweite Instanz aktivierte die laufende, on_activate baute ein zweites Fenster und
+ stürzte dabei ab. Behoben:
+ - on_activate (main.c) holt ein vorhandenes Fenster nach vorn, statt eines neu zu bauen (bestätigt:
+   ein zweiter Start bringt nur das Fenster hervor).
+ - sond_client_hintergrund_beginn/_ende (Zähler): solange er gilt, öffnen ensure_authenticated und
+   handle_auth_error keinen Dialog, sondern liefern "Anmeldung erforderlich". Gesetzt in
+   heartbeat_tick, lease_wait_tick, job_pruefen, nachlauf_tick. Der Dialog erscheint erst bei einer
+   Aktion des Nutzers. Im Hintergrund zeigt der Client bei abgelaufener Sitzung nichts an (Job-Zeile:
+   "Status nicht abrufbar, neuer Versuch").
+```
