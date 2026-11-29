@@ -17,6 +17,8 @@
  */
 
 #include "sond_akten_suche.h"
+#include "sond_archiv_kandidaten.h"
+#include "akte/sond_module_akte.h"
 
 #include <string.h>
 
@@ -144,6 +146,7 @@ static void treffer_free(SondAkteTreffer *result) {
     g_free(result->regnr_display);
     g_free(result->kurzbezeichnung);
     g_free(result->gegenstand);
+    g_free(result->archiv);
     g_free(result);
 }
 
@@ -501,6 +504,21 @@ static GPtrArray* collect_results(SucheCtx *c, const gchar *text,
                     sond_akten_merken(merkliste, lib, r->kurzbezeichnung,
                                       r->gegenstand ? r->gegenstand : "");
 
+                //Zustand laut Server, auch für die Arbeit ohne Server
+                if (r->node) {
+                    SondAkteStatus status = sond_module_akte_get_status(r->node);
+
+                    g_clear_pointer(&r->archiv, g_free);
+                    if (status == SOND_AKTE_STATUS_NICHT_ANGELEGT)
+                        r->zustand = SOND_AKTE_ZUSTAND_NICHT_ANGELEGT;
+                    else if (sond_archiv_ist_archiviert(r->node, &r->archiv))
+                        r->zustand = SOND_AKTE_ZUSTAND_ARCHIVIERT;
+                    else
+                        r->zustand = status == SOND_AKTE_STATUS_ABGELEGT ?
+                                SOND_AKTE_ZUSTAND_ABGELEGT : SOND_AKTE_ZUSTAND_AKTIV;
+                    sond_akten_zustand_merken(merkliste, lib, r->zustand, r->archiv);
+                }
+
                 //liegt die Library auch im SeaDrive?
                 if (root) {
                     gchar *dir = sond_import_find_library_dir(root, lib, NULL);
@@ -531,7 +549,10 @@ static GPtrArray* collect_results(SucheCtx *c, const gchar *text,
                 SondAkteTreffer *r = find_or_add_result(results, e->lfd_nr,
                                                          e->year);
 
-                r->lokal = TRUE;
+                r->lokal = (e->library_dir != NULL);
+                r->zustand = e->zustand;
+                if (!r->archiv && e->archiv)
+                    r->archiv = g_strdup(e->archiv);
                 if (!r->kurzbezeichnung && e->bezeichnung)
                     r->kurzbezeichnung = g_strdup(e->bezeichnung);
                 if (!r->gegenstand && e->gegenstand)

@@ -22,8 +22,6 @@
 
 #include "../sond_akten.h"
 #include "../sond_akten_suche.h"
-#include "../sond_archiv_kandidaten.h"
-#include "../akte/sond_module_akte.h"
 #include "sond_dokumente.h"
 #include "sond_zond_lease.h"
 #include "../../sond_zond_prozess.h"
@@ -326,31 +324,28 @@ static void on_akte_gewaehlt(const SondAkteTreffer *t, SondSucheServer server, g
 
     (void) server;
 
-    /* Der Zustand der Akte kommt vom Server (der Treffer trägt den Node). Eine archivierte Akte hat
-     * kein Dokumentenverzeichnis mehr, eine noch nicht angelegte nie eines: dann gar nicht erst die
-     * Library suchen. Ohne Node (Server nicht erreichbar) bleibt es beim Versuch. */
-    if (t->node) {
-        g_autofree gchar *archiv = NULL;
-        SondAkteStatus status = sond_module_akte_get_status(t->node);
+    /* Der Zustand kommt vom Server; ohne Server gilt der zuletzt gemerkte Stand. Eine archivierte
+     * Akte hat kein Dokumentenverzeichnis mehr, eine noch nicht angelegte nie eines: dann gar nicht
+     * erst die Library suchen. */
+    if (t->zustand == SOND_AKTE_ZUSTAND_NICHT_ANGELEGT) {
+        g_autofree gchar *text = g_strdup_printf("Die Akte %s ist nicht angelegt. Sie kann im "
+                "Aktenmodul angelegt werden.", t->regnr_display);
 
-        if (status == SOND_AKTE_STATUS_NICHT_ANGELEGT) {
-            g_autofree gchar *text = g_strdup_printf("Die Akte %s ist nicht angelegt. Sie kann im "
-                    "Aktenmodul angelegt werden.", t->regnr_display);
+        meldung(p, "Akte nicht angelegt", text);
 
-            meldung(p, "Akte nicht angelegt", text);
-
-            return;
-        }
-        if (sond_archiv_ist_archiviert(t->node, &archiv)) {
-            g_autofree gchar *text = g_strdup_printf("Die Akte %s ist archiviert (Archiv: %s). Sie "
-                    "muss im Aktenmodul erst wiederhergestellt werden.", t->regnr_display, archiv);
-
-            meldung(p, "Akte archiviert", text);
-
-            return;
-        }
-        abgelegt = (status == SOND_AKTE_STATUS_ABGELEGT);
+        return;
     }
+    if (t->zustand == SOND_AKTE_ZUSTAND_ARCHIVIERT) {
+        g_autofree gchar *text = g_strdup_printf("Die Akte %s ist archiviert%s%s%s. Sie muss im "
+                "Aktenmodul erst wiederhergestellt werden.%s", t->regnr_display,
+                t->archiv ? " (Archiv: " : "", t->archiv ? t->archiv : "", t->archiv ? ")" : "",
+                t->node ? "" : "\n\nStand der letzten Serverabfrage.");
+
+        meldung(p, "Akte archiviert", text);
+
+        return;
+    }
+    abgelegt = (t->zustand == SOND_AKTE_ZUSTAND_ABGELEGT);
 
     gtk_editable_set_text(GTK_EDITABLE(p->entry), t->regnr_display);
     sond_client_set_last_regnr(p->client, t->lfd_nr, t->year);

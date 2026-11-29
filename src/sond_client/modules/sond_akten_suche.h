@@ -37,6 +37,7 @@
 #include <gtk/gtk.h>
 
 #include "../sond_client.h"
+#include "sond_akten.h"
 #include "../../sond_graph/sond_graph_node.h"
 
 G_BEGIN_DECLS
@@ -57,6 +58,8 @@ typedef struct {
     gchar *kurzbezeichnung; /* (nullable) */
     gchar *gegenstand;      /* (nullable) unterscheidet gleiche Bezeichnungen */
     gboolean lokal;         /* Library im SeaDrive vorhanden */
+    SondAkteZustand zustand; /* laut Server, ohne Server der zuletzt gemerkte Stand */
+    gchar *archiv;          /* (nullable) Name des Archivs, wenn archiviert */
 } SondAkteTreffer;
 
 /* Eine Akte wurde gewählt (einziger Treffer oder Wahl in der Liste). Der Treffer gilt nur

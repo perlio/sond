@@ -32,6 +32,16 @@
 
 #include <glib.h>
 
+/* Zustand einer Akte laut Server; die Merkliste hält den letzten bekannten Stand fest, damit er
+ * auch ohne Server zur Verfügung steht (NICHT_ANGELEGT wird nie gemerkt) */
+typedef enum {
+    SOND_AKTE_ZUSTAND_UNBEKANNT = 0,
+    SOND_AKTE_ZUSTAND_NICHT_ANGELEGT,
+    SOND_AKTE_ZUSTAND_AKTIV,
+    SOND_AKTE_ZUSTAND_ABGELEGT,
+    SOND_AKTE_ZUSTAND_ARCHIVIERT
+} SondAkteZustand;
+
 typedef struct {
     gchar   *library_name;        /* "2026-23" */
     guint    lfd_nr;              /* 23 */
@@ -40,6 +50,8 @@ typedef struct {
     gchar   *bezeichnung;         /* nullable: Aktenbezeichnung */
     gchar   *gegenstand;          /* nullable: Gegenstand (unterscheidet gleiche Bezeichnungen) */
     gboolean bezeichnung_gemerkt; /* aus der Merkliste, nicht aus der Library */
+    SondAkteZustand zustand;      /* zuletzt bekannter Stand (Merkliste) */
+    gchar   *archiv;              /* nullable: Name des Archivs, wenn archiviert */
 } SondAkteEintrag;
 
 void sond_akte_eintrag_free(SondAkteEintrag *eintrag);
@@ -82,7 +94,9 @@ gchar* sond_akten_lese_gegenstand(const gchar *library_dir);
  *
  * Alle Akten-Libraries im SeaDrive, neueste zuerst (Jahr, dann Nummer
  * absteigend). Eine Library, die in mehreren Kategorien auftaucht, zählt
- * einmal. Gelesene Bezeichnungen werden in die Merkliste übernommen.
+ * einmal. Gelesene Bezeichnungen werden in die Merkliste übernommen. Als archiviert gemerkte Akten,
+ * die es im SeaDrive nicht mehr gibt, stehen ebenfalls in der Liste (library_dir NULL); liegt die
+ * Library trotz "archiviert" im SeaDrive, ist der Stand veraltet (zustand UNBEKANNT).
  *
  * Returns: (transfer full) (element-type SondAkteEintrag) (nullable): Liste
  *          (g_ptr_array_unref()); NULL, wenn die Wurzel nicht lesbar ist
@@ -116,6 +130,17 @@ GPtrArray* sond_akten_suchen(GPtrArray *alle, const gchar *text);
  */
 void sond_akten_merken(const gchar *merkliste, const gchar *library_name,
         const gchar *bezeichnung, const gchar *gegenstand);
+
+/**
+ * sond_akten_zustand_merken:
+ * @merkliste: Pfad der Merkliste
+ * @zustand: Stand laut Server; UNBEKANNT und NICHT_ANGELEGT werden nicht gemerkt
+ * @archiv: (nullable): Name des Archivs, nur bei ARCHIVIERT
+ *
+ * Merkt den Zustand einer Akte für die Arbeit ohne Server.
+ */
+void sond_akten_zustand_merken(const gchar *merkliste, const gchar *library_name,
+        SondAkteZustand zustand, const gchar *archiv);
 
 /**
  * sond_akten_bereinigen:

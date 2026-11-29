@@ -33,6 +33,7 @@ void sond_akte_eintrag_free(SondAkteEintrag *eintrag) {
     g_free(eintrag->library_dir);
     g_free(eintrag->bezeichnung);
     g_free(eintrag->gegenstand);
+    g_free(eintrag->archiv);
     g_free(eintrag);
 }
 
@@ -45,6 +46,8 @@ void sond_akte_eintrag_free(SondAkteEintrag *eintrag) {
 typedef struct {
     gchar *bezeichnung;     /* nullable */
     gchar *gegenstand;      /* nullable */
+    SondAkteZustand zustand;
+    gchar *archiv;          /* nullable */
 } Merk;
 
 static void merk_free(gpointer data) {
@@ -52,6 +55,7 @@ static void merk_free(gpointer data) {
 
     g_free(m->bezeichnung);
     g_free(m->gegenstand);
+    g_free(m->archiv);
     g_free(m);
 }
 
@@ -97,8 +101,18 @@ static GHashTable* merkliste_laden(const gchar *pfad) {
                 else if (value && JSON_NODE_HOLDS_OBJECT(value)) {
                     JsonObject *o = json_node_get_object(value);
 
+                    gchar *zustand = member_string(o, "zustand");
+
                     m->bezeichnung = member_string(o, "bezeichnung");
                     m->gegenstand = member_string(o, "gegenstand");
+                    m->archiv = member_string(o, "archiv");
+                    if (!g_strcmp0(zustand, "aktiv"))
+                        m->zustand = SOND_AKTE_ZUSTAND_AKTIV;
+                    else if (!g_strcmp0(zustand, "abgelegt"))
+                        m->zustand = SOND_AKTE_ZUSTAND_ABGELEGT;
+                    else if (!g_strcmp0(zustand, "archiviert"))
+                        m->zustand = SOND_AKTE_ZUSTAND_ARCHIVIERT;
+                    g_free(zustand);
                 }
                 g_hash_table_replace(map, g_strdup(l->data), m);
             }
@@ -135,6 +149,16 @@ static gboolean merkliste_speichern(const gchar *pfad, GHashTable *map) {
         if (m->gegenstand) {
             json_builder_set_member_name(builder, "gegenstand");
             json_builder_add_string_value(builder, m->gegenstand);
+        }
+        if (m->zustand != SOND_AKTE_ZUSTAND_UNBEKANNT) {
+            json_builder_set_member_name(builder, "zustand");
+            json_builder_add_string_value(builder,
+                    m->zustand == SOND_AKTE_ZUSTAND_ARCHIVIERT ? "archiviert" :
+                    m->zustand == SOND_AKTE_ZUSTAND_ABGELEGT ? "abgelegt" : "aktiv");
+        }
+        if (m->archiv && m->zustand == SOND_AKTE_ZUSTAND_ARCHIVIERT) {
+            json_builder_set_member_name(builder, "archiv");
+            json_builder_add_string_value(builder, m->archiv);
         }
         json_builder_end_object(builder);
     }
@@ -194,6 +218,35 @@ void sond_akten_merken(const gchar *merkliste, const gchar *library_name,
         geaendert |= merk_setzen(&m->bezeichnung, bezeichnung);
     if (gegenstand)
         geaendert |= merk_setzen(&m->gegenstand, gegenstand);
+
+    if (geaendert)
+        merkliste_speichern(merkliste, map);
+    g_hash_table_unref(map);
+}
+
+void sond_akten_zustand_merken(const gchar *merkliste, const gchar *library_name,
+        SondAkteZustand zustand, const gchar *archiv) {
+    GHashTable *map = NULL;
+    Merk *m = NULL;
+    gboolean geaendert = FALSE;
+
+    if (!merkliste || !library_name || zustand == SOND_AKTE_ZUSTAND_UNBEKANNT ||
+            zustand == SOND_AKTE_ZUSTAND_NICHT_ANGELEGT)
+        return;
+
+    map = merkliste_laden(merkliste);
+    m = g_hash_table_lookup(map, library_name);
+    if (!m) {
+        m = g_new0(Merk, 1);
+        g_hash_table_replace(map, g_strdup(library_name), m);
+        geaendert = TRUE;
+    }
+
+    if (m->zustand != zustand) {
+        m->zustand = zustand;
+        geaendert = TRUE;
+    }
+    geaendert |= merk_setzen(&m->archiv, zustand == SOND_AKTE_ZUSTAND_ARCHIVIERT ? archiv : NULL);
 
     if (geaendert)
         merkliste_speichern(merkliste, map);
@@ -461,6 +514,10 @@ GPtrArray* sond_akten_scan(const gchar *seadrive_root, const gchar *merkliste,
             else if (m->gegenstand)
                 eintrag->gegenstand = g_strdup(m->gegenstand);
 
+            /* zuletzt bekannter Zustand; "archiviert" bei vorhandener Library ist veraltet */
+            if (m->zustand != SOND_AKTE_ZUSTAND_ARCHIVIERT)
+                eintrag->zustand = m->zustand;
+
             g_hash_table_add(gesehen, g_strdup(lib));
             g_ptr_array_add(result, eintrag);
         }
@@ -470,6 +527,36 @@ GPtrArray* sond_akten_scan(const gchar *seadrive_root, const gchar *merkliste,
         g_free(cat_path);
     }
     sond_dir_close(root_dir);
+
+    //archivierte Akten haben keine Library mehr: sie kommen aus der Merkliste
+    {
+        GHashTableIter iter;
+        gpointer key = NULL;
+        gpointer value = NULL;
+
+        g_hash_table_iter_init(&iter, gemerkt);
+        while (g_hash_table_iter_next(&iter, &key, &value)) {
+            Merk *m = value;
+            SondAkteEintrag *eintrag = NULL;
+            guint year = 0;
+            guint lfd = 0;
+
+            if (m->zustand != SOND_AKTE_ZUSTAND_ARCHIVIERT || g_hash_table_contains(gesehen, key) ||
+                    !parse_library_name(key, &year, &lfd))
+                continue;
+
+            eintrag = g_new0(SondAkteEintrag, 1);
+            eintrag->library_name = g_strdup(key);
+            eintrag->year = year;
+            eintrag->lfd_nr = lfd;
+            eintrag->bezeichnung = g_strdup(m->bezeichnung);
+            eintrag->gegenstand = g_strdup(m->gegenstand);
+            eintrag->bezeichnung_gemerkt = TRUE;
+            eintrag->zustand = SOND_AKTE_ZUSTAND_ARCHIVIERT;
+            eintrag->archiv = g_strdup(m->archiv);
+            g_ptr_array_add(result, eintrag);
+        }
+    }
 
     if (geaendert && merkliste)
         merkliste_speichern(merkliste, gemerkt);
