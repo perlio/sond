@@ -6486,3 +6486,40 @@ Dialog nur im Hauptthread (Callback von zond, Modul password_dialog.c).
  FORCE mit Rückgängig/Abbrechen auf einer Seite mit versteckter Textebene; Bau und Lauf der
  Viewer-Prüfung stehen aus.
 ```
+
+## Server: Teile in Containern, Index-Abgleich, Abschlusszeile, Absturz (27.11.2026) (#281)
+
+```text
+ Ein Job mit Teilen in Containern stürzte beim ersten Auflösen ab: sond_fileparts.c holte die Klasse
+ mit g_type_class_peek(), das vor dem ersten Dateiteil NULL liefert (zond und Tests legen vorher
+ Objekte an). Neu sond_file_part_class() mit g_type_class_ref() (einmalig, bleibt bis zum Ende).
+ process_root_parts() löst die Teile jetzt mit sond_file_part_from_filepart() auf (die Leaf-Fassung
+ legt Container ohne Kinderliste an). Tests: test_process_teile.
+ Eine laut OCR-Log erledigte, unveränderte Datei wird trotzdem verarbeitet, wenn der Index sie nicht
+ kennt (Index gelöscht oder neu); nicht indizierbare Namen bleiben außen vor.
+ Am Job-Ende steht im Server-Log eine Abschlusszeile (Dateien, PDFs, Meldungen, gesperrte Teile,
+ Dauer, Abbruch); vorher sah man nur den Start.
+ OCR-Speicher (sond_ocr.c): der Pixmap einer Seite wird nach der OCR freigegeben, und es sind höchstens
+ zwei Seiten je Worker-Thread gleichzeitig gerendert; vorher hielt jede Seite ihren Pixmap bis zum
+ Ende des Dokuments (OOM-Kill bei über 1200 Seiten in WSL).
+ Server-Log-Konzept: #283. Anzeige des Index-Abgleichs im Client: #284.
+```
+
+## Client: Projektauswahl, archivierte und abgelegte Akten (29.11.2026) (#282)
+
+```text
+ Suche (sond_akten_suche.c): eine wohlgeformte RegNr wird zuerst als RegNr gesucht, findet der Server
+ nichts, gilt die Eingabe als Suchtext, danach "Die Akte 4/26 ist nicht angelegt" (Rückruf unbekannt
+ im Projektmodul) statt "Keine Akten gefunden".
+ Zustand der Akte (aktiv, abgelegt, archiviert) wird aus dem Node bestimmt und in der Merkliste
+ (akten.json, Feld zustand, bei archiviert archiv) festgehalten, damit er auch ohne Server gilt;
+ sond_akten_scan() liefert archivierte Akten ohne Library aus der Merkliste (library_dir NULL),
+ "archiviert" bei vorhandener Library gilt als veraltet. Projektmodul:
+ - archiviert: Meldung mit Archivname, keine Library-Suche, Entry bleibt frei.
+ - abgelegt: Baum zum Ansehen, Hinweis "Akte abgelegt, erst reaktivieren", Zond-Knopf, ändernde
+   Baumaktionen, Indizieren und Index löschen gesperrt (sond_dokumente_set_abgelegt).
+ - nicht angelegt: Meldung.
+ Ohne Server und ohne gemerkten Zustand (Akte nie online gesehen) bleibt es bei der bisherigen
+ Meldung. Tests: test_akten_merkliste.
+ Hinweis bei nicht lesbarer Projektdatei und Titelzeile von zond: #278.
+```

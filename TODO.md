@@ -2,12 +2,12 @@
 
 Offene Punkte für zond. Erledigtes steht in [HISTORY.md](HISTORY.md), Hinweise zum Bauen in [BUILD.md](BUILD.md).
 
-Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #281.
+Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #285.
 
 ## Inhalt
 
-Offen: #245, #247, #256, #258, #276, #280
-Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #251, #252, #253, #259, #260, #262
+Offen: #245, #247, #256, #258, #276, #280, #283
+Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #251, #252, #253, #259, #260, #262, #284
 Ideen: #167, #169, #205, #232, #233
 
 ## Offen
@@ -467,6 +467,26 @@ Status: Phase 1 erledigt; Phasen 2 bis 5 zurückgestellt (erst mit der Umstellun
  Ort: zond/, nicht znd/ (der Client zeigt diese Bäume nicht; wer so tief einsteigen will,
  öffnet zond).
 ```
+
+### #283 Server-Log aufräumen
+
+Status: offen, Entscheidung zwischen Stufen (1 bis 3) und eigener Job-Datei (4) steht aus.
+Der Server loggt jede Datei, jede Seite und jede mupdf-Meldung (bis 20 je Seite) ins allgemeine Log:
+ocr_log_add_message() (sond_server_repo_worker.c) spiegelt jede Meldung als LOG_INFO und legt sie in
+.ocr_log.json ab. Vorschlag:
+1. Allgemeines Log: Start, Abschlusszeile (gibt es schon), sonst nur Auffälliges (Download/Upload
+   gescheitert, gesperrte Teile).
+2. Meldungen mit Stufe: Fehler/Warnung ins Log und log_msg, je Datei nur log_msg, je Seite nur Debug.
+   zond bekommt weiter alles (gleiche log_func).
+3. mupdf-Warn-/Fehler-Rückruf am fz_context: je Datei zählen und deduplizieren, Volltext nur Debug.
+4. Optional: eigene Log-Datei je Job, Aufräumen mit der täglichen Job-Bereinigung.
+
+### #284 Index-Abgleich im Client anzeigen
+
+Status: zurückgestellt. Nach einem Index-Job erscheint das Badge erst, wenn SeaDrive die vom Server
+hochgeladene Index-DB abgeglichen hat (Minuten). Vorschlag: die Job-Zeile sagt "warte auf den
+Abgleich des Index ..." bis index_pruefen (sond_dokumente.c) die neue DB geladen hat, nach 5 Minuten
+"Index hat sich bisher nicht geändert".
 
 ### #276 Indexsuche im Client (mit der GTK4-Umstellung von zond)
 
