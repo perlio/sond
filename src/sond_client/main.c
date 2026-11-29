@@ -55,8 +55,18 @@ static void on_auth_failed(SondClient *client, gpointer user_data) {
 
 static void on_activate(GtkApplication *app, gpointer user_data) {
     SondClient *client = SOND_CLIENT(user_data);
-    
-    SondClientWindow *window = sond_client_window_new(app, client);
+    GList *fenster = gtk_application_get_windows(app);
+    SondClientWindow *window = NULL;
+
+    /* Ein zweiter Start des Programms aktiviert diese Instanz erneut: das vorhandene Fenster
+     * nach vorn holen, kein zweites bauen (auch nicht, während ein Dialog offen ist). */
+    if (fenster) {
+        gtk_window_present(GTK_WINDOW(fenster->data));
+
+        return;
+    }
+
+    window = sond_client_window_new(app, client);
     gtk_window_present(GTK_WINDOW(window));
 }
 

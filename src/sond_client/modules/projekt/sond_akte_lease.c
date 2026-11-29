@@ -1516,7 +1516,7 @@ void sond_akte_lease_jobs_pruefen(SondAkteLease *lease, gint64 jetzt) {
     g_array_free(ids, TRUE);
 }
 
-static gboolean heartbeat_tick(gpointer data) {
+static gboolean heartbeat_tick_intern(gpointer data) {
     SondAkteLease *lease = data;
     GArray *ids = NULL;
     GHashTableIter iter;
@@ -1613,6 +1613,19 @@ static gboolean heartbeat_tick(gpointer data) {
     g_array_free(ids, TRUE);
 
     return G_SOURCE_CONTINUE;
+}
+
+//ein Timer fragt den Server ohne Zutun des Nutzers: keine Anmeldung abfragen
+static gboolean heartbeat_tick(gpointer data) {
+    SondAkteLease *lease = data;
+    SondClient *client = lease->client;
+    gboolean weiter = G_SOURCE_CONTINUE;
+
+    sond_client_hintergrund_beginn(client);
+    weiter = heartbeat_tick_intern(data);
+    sond_client_hintergrund_ende(client);
+
+    return weiter;
 }
 
 void sond_akte_lease_start_heartbeat(SondAkteLease *lease) {

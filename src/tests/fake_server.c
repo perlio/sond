@@ -249,6 +249,14 @@ gboolean sond_client_is_logged_in(SondClient *client) {
     return TRUE;
 }
 
+void sond_client_hintergrund_beginn(SondClient *client) {
+    (void) client;
+}
+
+void sond_client_hintergrund_ende(SondClient *client) {
+    (void) client;
+}
+
 guint sond_client_set_io_timeout(SondClient *client, guint seconds) {
     (void) client;
     (void) seconds;

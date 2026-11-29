@@ -537,6 +537,19 @@ gchar* sond_client_find_seadrive_root(SondClient *client, GError **error);
 const gchar* sond_client_get_zond_exe(SondClient *client);
 
 /**
+ * sond_client_hintergrund_beginn:
+ * @client: SondClient
+ *
+ * Markiert Aufrufe, die ein Timer ohne Zutun des Nutzers macht (Heartbeat, Job-Status). Solange
+ * eine solche Markierung gilt, öffnet der Client bei einer fehlenden oder abgelaufenen Anmeldung
+ * keinen Anmeldedialog, sondern gibt den Fehler G_IO_ERROR_PERMISSION_DENIED zurück; der Dialog
+ * erscheint erst bei einer Aktion des Nutzers. Paarweise mit sond_client_hintergrund_ende().
+ */
+void sond_client_hintergrund_beginn(SondClient *client);
+
+void sond_client_hintergrund_ende(SondClient *client);
+
+/**
  * sond_client_set_io_timeout:
  * @client: SondClient
  * @seconds: Zeitgrenze für Verbindungsaufbau und Antworten, 0 = keine

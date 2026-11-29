@@ -243,7 +243,7 @@ void sond_zond_starter_cancel_wait(SondZondStarter *s) {
 
 /* ---- Übernahme anfordern und auf die Freigabe warten ---- */
 
-static gboolean lease_wait_tick(gpointer data) {
+static gboolean lease_wait_tick_intern(gpointer data) {
     SondZondStarter *s = data;
     SondLeaseInfo info = { 0 };
     GError *error = NULL;
@@ -287,6 +287,19 @@ static gboolean lease_wait_tick(gpointer data) {
     g_free(name);
 
     return weiter ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+}
+
+//ein Timer fragt den Server ohne Zutun des Nutzers: keine Anmeldung abfragen
+static gboolean lease_wait_tick(gpointer data) {
+    SondZondStarter *s = data;
+    SondClient *client = s->client;
+    gboolean weiter = G_SOURCE_CONTINUE;
+
+    sond_client_hintergrund_beginn(client);
+    weiter = lease_wait_tick_intern(data);
+    sond_client_hintergrund_ende(client);
+
+    return weiter;
 }
 
 static void lease_request_takeover(SondZondStarter *s, gint64 akte_id, guint lfd_nr,

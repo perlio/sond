@@ -639,7 +639,7 @@ static void job_beendet(DokData *d, OcrStatus *status) {
 }
 
 /* Fortschritt des Jobs auf dem Server (alle 3 Sekunden, solange er läuft) */
-static gboolean job_pruefen(gpointer data) {
+static gboolean job_pruefen_intern(gpointer data) {
     DokData *d = data;
     GError *error = NULL;
     OcrStatus *status = sond_client_ocr_get_status(d->client, d->lib_name, &error);
@@ -671,6 +671,19 @@ static gboolean job_pruefen(gpointer data) {
     d->job_timer = 0;
 
     return G_SOURCE_REMOVE;
+}
+
+//ein Timer fragt den Server ohne Zutun des Nutzers: keine Anmeldung abfragen
+static gboolean job_pruefen(gpointer data) {
+    DokData *d = data;
+    SondClient *client = d->client;
+    gboolean weiter = G_SOURCE_CONTINUE;
+
+    sond_client_hintergrund_beginn(client);
+    weiter = job_pruefen_intern(data);
+    sond_client_hintergrund_ende(client);
+
+    return weiter;
 }
 
 typedef struct {
@@ -849,7 +862,7 @@ static void job_senden(IndexDlg *dlg) {
 /*  Passwortgeschützte Teile: entsperren und nachindizieren            */
 /* ------------------------------------------------------------------ */
 
-static gboolean nachlauf_tick(gpointer data) {
+static gboolean nachlauf_tick_intern(gpointer data) {
     DokData *d = data;
     GPtrArray *keine = g_ptr_array_new_with_free_func(g_free);
     JobStart ergebnis = JOB_FEHLER;
@@ -877,6 +890,19 @@ static gboolean nachlauf_tick(gpointer data) {
     d->nachlauf_timer = 0;
 
     return G_SOURCE_REMOVE;
+}
+
+//ein Timer fragt den Server ohne Zutun des Nutzers: keine Anmeldung abfragen
+static gboolean nachlauf_tick(gpointer data) {
+    DokData *d = data;
+    SondClient *client = d->client;
+    gboolean weiter = G_SOURCE_CONTINUE;
+
+    sond_client_hintergrund_beginn(client);
+    weiter = nachlauf_tick_intern(data);
+    sond_client_hintergrund_ende(client);
+
+    return weiter;
 }
 
 typedef struct {

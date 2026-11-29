@@ -55,6 +55,9 @@ struct _SondClient {
     void (*auth_failed_callback)(SondClient *client, gpointer user_data);
     gpointer auth_failed_user_data;
     
+    /* >0: ein Timer arbeitet, kein Anmeldedialog (s. sond_client_hintergrund_beginn) */
+    gint hintergrund;
+
     /* Lazy-Login Callback */
     gboolean (*login_callback)(SondClient *client, gpointer user_data);
     gpointer login_callback_user_data;
@@ -472,6 +475,12 @@ static gboolean ensure_authenticated(SondClient *client, GError **error) {
         return TRUE;
     }
     
+    if (client->hintergrund > 0) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                   "Anmeldung erforderlich");
+        return FALSE;
+    }
+
     if (!client->login_callback) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
                    "Not authenticated and no login callback set");
@@ -505,6 +514,13 @@ static gboolean handle_auth_error(SondClient *client, GError **error) {
         client->auth_failed_callback(client, client->auth_failed_user_data);
     }
     
+    //ein Timer öffnet keinen Dialog: die Anmeldung folgt bei der nächsten Aktion des Nutzers
+    if (client->hintergrund > 0) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                   "Anmeldung erforderlich");
+        return FALSE;
+    }
+
     if (!client->login_callback) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
                    "Authentication failed and no login callback set");
@@ -1688,6 +1704,19 @@ gchar* sond_client_find_seadrive_root(SondClient *client, GError **error) {
 const gchar* sond_client_get_zond_exe(SondClient *client) {
     g_return_val_if_fail(SOND_IS_CLIENT(client), NULL);
     return client->zond_exe;
+}
+
+void sond_client_hintergrund_beginn(SondClient *client) {
+    g_return_if_fail(SOND_IS_CLIENT(client));
+
+    client->hintergrund++;
+}
+
+void sond_client_hintergrund_ende(SondClient *client) {
+    g_return_if_fail(SOND_IS_CLIENT(client));
+
+    if (client->hintergrund > 0)
+        client->hintergrund--;
 }
 
 guint sond_client_set_io_timeout(SondClient *client, guint seconds) {
