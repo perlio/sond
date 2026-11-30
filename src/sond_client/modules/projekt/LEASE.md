@@ -208,6 +208,34 @@ Beendet heißt: der Server kennt keinen Job für die Bibliothek (404), der Job l
 Kennung ist eine andere. Ist der Server nicht erreichbar, gilt der Job als laufend, und es wird
 nichts angefasst.
 
+### Verbindungsverlust des Clients bei einem Job
+
+Der Server-Job braucht den Client nicht; er läuft weiter und lädt seine Ergebnisse über Seafile
+hoch. Was der Client tut, hängt vom Zeitpunkt ab:
+
+- Offline schon vor dem Senden: `handover_to_job` scheitert, "Übergabe nicht möglich"; die Lease
+  bleibt beim Rechner, der Job startet nicht.
+- Offline nach erfolgreicher Übergabe: `job:<token>` steht auf dem Server, der Job steht in
+  `client_state.ini`, `may_write` ist lokal falsch.
+  - Offenes Dokumentenfenster: `job_pruefen` versucht alle 3 s den Status ("Status nicht
+    abrufbar, neuer Versuch ..."); der Baum bleibt gesperrt, ein Wechsel der Akte ist nicht
+    möglich (`job_token` bleibt gesetzt).
+  - Herzschlag: läuft weiter, solange ein Job gemerkt ist; der Statusabruf scheitert und gilt als
+    "unbekannt", ohne Backoff (der greift nur bei Fehlern von `heartbeat`).
+  - zond starten: die Lease ist lokal weg, `find_by_name` findet die Akte nicht, der Server ist
+    nicht erreichbar, also öffnet zond schreibgeschützt.
+- Wieder online: bei offenem Fenster holt `job_beendet` die Lease zurück, sonst der Herzschlag
+  (frühestens 120 s nach der Übergabe, auch nach einem Neustart). Ein anderer Rechner desselben
+  Nutzers holt sie beim zond-Start über `lease_job_denied`, sobald der Job beendet ist.
+- Sonderfall Übergabe erfolgreich, Start des Jobs gescheitert: das sofortige `reclaim_from_job`
+  scheitert dann ebenfalls, auf dem Server steht `job:<token>` ohne Job. Nach 120 s sieht der
+  Herzschlag, dass der Server zum Token keinen Job kennt, und holt die Lease zurück.
+
+Grenzen: Zurückgeholt wird nur, solange ein Client läuft. Der Job pflegt `seen` nicht; ohne
+Zurückholen kann die Lease nach 48 h als abgelaufen gelten und von einem anderen Gerät genommen
+werden. Der Client des ursprünglichen Nutzers bekommt dann beim Zurückholen DENIED und vergisst
+den Job ohne Meldung. Die Ergebnisse des Jobs kommen auf dem Rechner nur über SeaDrive an.
+
 ## 8. Verständigung mit zond
 
 zond redet nie mit dem Server. Je Projekt gibt es zwei kleine Dateien (`<kennung>.mode` und
