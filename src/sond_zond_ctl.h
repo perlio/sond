@@ -27,7 +27,8 @@
  * - Modus (vom Client): der gewünschte Zugriff. "rw" lesen und schreiben,
  *   "ro" schreibgeschützt (zond speichert vorher), "lost" schreibgeschützt
  *   ohne Speichern (die Schreibberechtigung ging verloren, das Projekt auf dem
- *   Laufwerk darf nicht mehr beschrieben werden). Fehlt die Datei, gilt "rw".
+ *   Laufwerk darf nicht mehr beschrieben werden). "rw" ist keine Datei: Fehlt
+ *   sie, gilt "rw" (sond_zond_ctl_set_mode(..., "rw") entfernt sie).
  * - Zustand (von zond): alle paar Sekunden erneuert; zeigt, dass zond das
  *   Projekt offen hat, in welchem Modus es läuft und ob es ungespeicherte
  *   Änderungen hat.
@@ -52,12 +53,11 @@ typedef struct {
     gboolean changed;  //ungespeicherte Änderungen
 } SondZondCtlState;
 
-/* Modus setzen (atomar). project_path: voller Pfad der Projektdatei. */
+/* Modus setzen (atomar). project_path: voller Pfad der Projektdatei. "rw" entfernt die Datei. */
 gboolean sond_zond_ctl_set_mode(const gchar *project_path, const gchar *mode,
         GError **error);
 
-/* Gewünschter Modus ("rw", "ro", "lost") oder NULL, wenn keiner gesetzt ist
- * (g_free()) */
+/* Gewünschter Modus ("ro", "lost") oder NULL, wenn keiner gesetzt ist, d. h. "rw" (g_free()) */
 gchar* sond_zond_ctl_get_mode(const gchar *project_path);
 
 /* Von zond: Zustand veröffentlichen bzw. beim Schließen entfernen */

@@ -18,6 +18,7 @@
 
 #include "sond_zond_ctl.h"
 
+#include <errno.h>
 #include <string.h>
 #include <glib/gstdio.h>
 
@@ -86,7 +87,20 @@ gboolean sond_zond_ctl_set_mode(const gchar *project_path, const gchar *mode,
     g_return_val_if_fail(project_path != NULL && mode != NULL, FALSE);
 
     path = ctl_file(project_path, "mode");
-    ok = write_file(path, mode, error);
+
+    //"rw" ist der Normalfall: keine Datei (so bleibt nichts liegen, und ein zond ohne Client
+    //findet nie einen alten Eintrag vor)
+    if (strcmp(mode, SOND_ZOND_MODE_RW) == 0) {
+        if (g_remove(path) != 0 && errno != ENOENT) {
+            g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errno),
+                    "Steuerdatei nicht zu entfernen (%s): %s", path, g_strerror(errno));
+            ok = FALSE;
+        } else {
+            ok = TRUE;
+        }
+    } else {
+        ok = write_file(path, mode, error);
+    }
     g_free(path);
 
     return ok;

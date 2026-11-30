@@ -132,7 +132,8 @@ static gboolean project_ctl_tick(gpointer data) {
 	path = project_ctl_path(zond);
 	mode = sond_zond_ctl_get_mode(path);
 
-	if (mode) {
+	//keine Steuerdatei bedeutet "rw" (auch nach einem Schreibschutz: dann wieder laden)
+	{
 		gboolean will_ro = (g_strcmp0(mode, SOND_ZOND_MODE_RO) == 0 ||
 				g_strcmp0(mode, SOND_ZOND_MODE_LOST) == 0);
 
