@@ -41,15 +41,17 @@
 
 /* --- Zugänge von außen auf der obersten Ebene --- */
 
-/* Fügt Einträge, die auf der obersten Ebene von außen hinzugekommen sind, in den Baum
- * ein. Idempotent: vorhandene Zeilen bleiben unberührt. Löschen oder Umbenennen von
- * außen wird bewusst nicht nachgeführt. TRUE, wenn Einträge hinzukamen. */
+/* Gleicht die Zeilen der obersten Ebene mit dem Verzeichnis ab: Einträge, die von außen
+ * hinzugekommen sind, werden eingefügt, Zeilen ohne Datei (gelöscht, umbenannt, verschoben)
+ * entfernt. Idempotent. Nur die oberste Ebene; tiefer liegende Verzeichnisse zeigen den
+ * Stand beim nächsten Aufklappen. TRUE, wenn Einträge hinzukamen. */
 static gboolean root_add_new(SondTreeviewFM *self) {
 	SondTreeviewFMPrivate *priv = fm_get_priv(self);
 	SondLazyChildren *lazy = fm_lazy_from_model(sond_treeview_get_roots(SOND_TREEVIEW(self)));
 	SondTVFMItem *item_root = NULL;
 	GPtrArray *children = NULL;
 	GHashTable *known = NULL;
+	GHashTable *vorhanden = NULL;
 	GError *error = NULL;
 
 	gboolean added = FALSE;
@@ -66,6 +68,23 @@ static gboolean root_add_new(SondTreeviewFM *self) {
 
 		return FALSE;
 	}
+
+	//Zeilen, deren Datei nicht mehr im Verzeichnis liegt, entfernen (rückwärts wegen des Löschens)
+	vorhanden = g_hash_table_new(g_str_hash, g_str_equal);
+	for (guint i = 0; i < children->len; i++) {
+		gchar const *name = sond_tvfm_item_get_basename(g_ptr_array_index(children, i));
+
+		if (name)
+			g_hash_table_add(vorhanden, (gpointer) name);
+	}
+	for (guint i = lazy->children ? lazy->children->len : 0; i > 0; i--) {
+		SondTVFMItem *zeile = g_ptr_array_index(lazy->children, i - 1);
+		gchar const *name = sond_tvfm_item_get_basename(zeile);
+
+		if (name && !g_hash_table_contains(vorhanden, name))
+			fm_lazy_remove(lazy, zeile);
+	}
+	g_hash_table_unref(vorhanden);
 
 	known = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	for (guint i = 0; lazy->children && i < lazy->children->len; i++) {
@@ -121,6 +140,10 @@ static void root_monitor_changed(GFileMonitor *monitor, GFile *file, GFile *othe
 		//Datei wird noch geschrieben: nur weiter warten, wenn etwas ansteht
 		if (!priv->root_monitor_timer)
 			return;
+		break;
+	case G_FILE_MONITOR_EVENT_DELETED:
+	case G_FILE_MONITOR_EVENT_RENAMED:
+	case G_FILE_MONITOR_EVENT_MOVED_OUT:
 		break;
 	default:
 		return;
