@@ -89,6 +89,17 @@ gchar* sond_lease_idle_text(gint64 seconds);
 /* Anzeigetext "Projekt: ..." zum Stand einer Lease (g_free) */
 gchar* sond_lease_info_text(const SondLeaseInfo *info);
 
+/* Farbe der Anzeige zum Stand der Lease. Die Reihenfolge entspricht den Stilklassen
+ * dim-label, success, error, warning. */
+typedef enum {
+    SOND_LEASE_ANZEIGE_GRAU,   //nicht geholt: frei, abgelaufen oder Stand unbekannt
+    SOND_LEASE_ANZEIGE_GRUEN,  //dieses Gerät hält die Berechtigung
+    SOND_LEASE_ANZEIGE_ROT,    //ein anderes Gerät, ein anderer Nutzer oder ein Index-Job
+    SOND_LEASE_ANZEIGE_ORANGE  //Übergabe läuft oder Warten auf die Freigabe
+} SondLeaseAnzeige;
+
+SondLeaseAnzeige sond_lease_info_anzeige(const SondLeaseInfo *info);
+
 G_END_DECLS
 
 #endif /* SOND_ZOND_LEASE_H */

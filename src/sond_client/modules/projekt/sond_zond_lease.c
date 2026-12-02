@@ -118,6 +118,13 @@ gchar* sond_lease_info_text(const SondLeaseInfo *info) {
     return text;
 }
 
+SondLeaseAnzeige sond_lease_info_anzeige(const SondLeaseInfo *info) {
+    if (!info->found || !info->held || info->expired)
+        return SOND_LEASE_ANZEIGE_GRAU;
+
+    return info->mine ? SOND_LEASE_ANZEIGE_GRUEN : SOND_LEASE_ANZEIGE_ROT;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Starter                                                            */
 /* ------------------------------------------------------------------ */

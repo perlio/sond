@@ -109,10 +109,46 @@ static void info_setzen(ProjektPriv *p, const gchar *kurz, const gchar *gegensta
     gtk_widget_set_visible(p->info_ggs, hat_ggs);
 }
 
-//Zeile zur Schreibberechtigung: nur sichtbar, wenn es etwas zu sagen gibt
-static void lease_text_setzen(ProjektPriv *p, const gchar *text) {
-    gtk_label_set_text(GTK_LABEL(p->lease_label), text);
-    gtk_widget_set_visible(p->lease_label, text && *text);
+//Lampe zur Schreibberechtigung: ein farbiger Kreis (feste Farben, unabhängig vom Theme)
+static void lease_lampe_stil(void) {
+    static gboolean geladen = FALSE;
+    GtkCssProvider *provider = NULL;
+
+    if (geladen)
+        return;
+    geladen = TRUE;
+
+    provider = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(provider,
+            ".lease-lampe {"
+            "  min-width: 20px;"
+            "  min-height: 20px;"
+            "  border-radius: 10px;"
+            "  border: 1px solid rgba(0, 0, 0, 0.35);"
+            "}"
+            ".lease-grau { background-color: #b0b0b0; }"
+            ".lease-gruen { background-color: #2ec27e; }"
+            ".lease-rot { background-color: #e01b24; }"
+            ".lease-orange { background-color: #ff7800; }");
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(),
+            GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_USER);
+    g_object_unref(provider);
+}
+
+//Lampe zur Schreibberechtigung: die Farbe zeigt den Stand, der Tooltip erklärt ihn
+static void lease_anzeige_setzen(ProjektPriv *p, SondLeaseAnzeige anzeige, const gchar *tooltip) {
+    static const gchar *klassen[] = { "lease-grau", "lease-gruen", "lease-rot", "lease-orange" };
+
+    for (guint i = 0; i < G_N_ELEMENTS(klassen); i++)
+        gtk_widget_remove_css_class(p->lease_label, klassen[i]);
+    gtk_widget_add_css_class(p->lease_label, klassen[anzeige]);
+    gtk_widget_set_tooltip_text(p->lease_label, tooltip);
+    gtk_widget_set_visible(p->lease_label, TRUE);
+}
+
+static void lease_anzeige_aus(ProjektPriv *p) {
+    gtk_widget_set_tooltip_text(p->lease_label, NULL);
+    gtk_widget_set_visible(p->lease_label, FALSE);
 }
 
 static void entry_zustand(ProjektPriv *p);
@@ -126,6 +162,7 @@ static gboolean zond_laeuft_fuer_akte(ProjektPriv *p) {
  * ohne Antwort bleibt der lokale Stand. */
 static void anzeige_aktualisieren(ProjektPriv *p) {
     gchar *text = NULL;
+    SondLeaseAnzeige anzeige = SOND_LEASE_ANZEIGE_GRAU;
     gboolean wartet = sond_zond_starter_waiting(p->starter);
 
     gtk_widget_set_sensitive(p->btn_zond, p->doku && !wartet && !zond_laeuft_fuer_akte(p));
@@ -140,7 +177,7 @@ static void anzeige_aktualisieren(ProjektPriv *p) {
 
     //abgelegt: keine Schreibberechtigung, der Hinweis steht im Dokumentenverzeichnis
     if (!p->doku || p->doku_abgelegt) {
-        lease_text_setzen(p, "");
+        lease_anzeige_aus(p);
         gtk_widget_set_visible(p->btn_release, FALSE);
 
         return;
@@ -151,25 +188,33 @@ static void anzeige_aktualisieren(ProjektPriv *p) {
 
     if (sond_zond_starter_message(p->starter, p->doku_akte_id)) {
         text = g_strdup(sond_zond_starter_message(p->starter, p->doku_akte_id));
+        anzeige = SOND_LEASE_ANZEIGE_ORANGE;
     } else if (wartet) {
         text = g_strdup("Projekt: warte auf die Freigabe durch den anderen Rechner ...");
+        anzeige = SOND_LEASE_ANZEIGE_ORANGE;
     } else if (p->doku_akte_id > 0 && sond_client_is_logged_in(p->client)) {
         SondLeaseInfo info = { 0 };
         GError *error = NULL;
         guint alt = sond_client_set_io_timeout(p->client, SERVER_KURZ_TIMEOUT);
 
-        if (sond_akte_lease_get_info(p->lease, p->doku_akte_id, &info, &error))
+        if (sond_akte_lease_get_info(p->lease, p->doku_akte_id, &info, &error)) {
             text = sond_lease_info_text(&info);
+            anzeige = sond_lease_info_anzeige(&info);
+        }
         sond_client_set_io_timeout(p->client, alt);
         sond_akte_lease_info_clear(&info);
         g_clear_error(&error);
     }
 
-    if (!text)
-        text = g_strdup(p->doku_akte_id > 0 && sond_akte_lease_may_write(p->lease, p->doku_akte_id) ?
-                "Projekt: auf diesem Rechner ausgecheckt (Stand ohne Server)" :
+    if (!text) {
+        //ohne Antwort des Servers gilt der lokale Stand
+        gboolean lokal = p->doku_akte_id > 0 && sond_akte_lease_may_write(p->lease, p->doku_akte_id);
+
+        text = g_strdup(lokal ? "Projekt: auf diesem Rechner ausgecheckt (Stand ohne Server)" :
                 "Projekt: Stand unbekannt (Server nicht befragt)");
-    lease_text_setzen(p, text);
+        anzeige = lokal ? SOND_LEASE_ANZEIGE_GRUEN : SOND_LEASE_ANZEIGE_GRAU;
+    }
+    lease_anzeige_setzen(p, anzeige, text);
     g_free(text);
 }
 
@@ -440,6 +485,16 @@ GtkWidget* sond_module_projekt_new(SondClient *client) {
         gtk_box_append(GTK_BOX(zeile), info);
     }
 
+    //Farbpunkt zur Schreibberechtigung (Tooltip mit dem ausführlichen Stand), links von "zond starten"
+    lease_lampe_stil();
+    p->lease_label = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_valign(p->lease_label, GTK_ALIGN_CENTER);
+    gtk_widget_set_halign(p->lease_label, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(p->lease_label, "lease-lampe");
+    gtk_widget_add_css_class(p->lease_label, "lease-grau");
+    gtk_widget_set_visible(p->lease_label, FALSE);
+    gtk_box_append(GTK_BOX(zeile), p->lease_label);
+
     p->btn_zond = gtk_button_new_with_label("zond starten");
     gtk_widget_set_sensitive(p->btn_zond, FALSE);
     g_signal_connect(p->btn_zond, "clicked", G_CALLBACK(on_zond_clicked), p);
@@ -453,14 +508,6 @@ GtkWidget* sond_module_projekt_new(SondClient *client) {
     gtk_widget_set_visible(p->btn_release, FALSE);
     gtk_box_append(GTK_BOX(zeile), p->btn_release);
     gtk_box_append(GTK_BOX(main_box), zeile);
-
-    p->lease_label = gtk_label_new("");
-    gtk_label_set_xalign(GTK_LABEL(p->lease_label), 0.0);
-    gtk_label_set_ellipsize(GTK_LABEL(p->lease_label), PANGO_ELLIPSIZE_END);
-    gtk_widget_add_css_class(p->lease_label, "caption");
-    gtk_widget_add_css_class(p->lease_label, "dim-label");
-    gtk_widget_set_visible(p->lease_label, FALSE);
-    gtk_box_append(GTK_BOX(main_box), p->lease_label);
 
     p->inhalt = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_vexpand(p->inhalt, TRUE);
