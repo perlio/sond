@@ -300,14 +300,15 @@ gint sond_treeviewfm_file_part_visible(SondTreeviewFM *stvfm, GtkTreeIter *iter_
 	return 0;
 }
 
-/* Fügt Einträge, die auf Root-Ebene von außen hinzugekommen sind, in den
- * Baum ein. Idempotent: vorhandene Zeilen (auch von zond selbst angelegte)
- * bleiben unberührt. Löschen/Umbenennen von außen wird bewusst nicht
- * nachgeführt. */
+/* Gleicht die Root-Ebene mit dem Verzeichnis ab: von außen hinzugekommene
+ * Einträge werden eingefügt, Zeilen ohne Datei (gelöscht, umbenannt,
+ * verschoben) entfernt. Idempotent: vorhandene Zeilen (auch von zond selbst
+ * angelegte) bleiben unberührt. Nur die oberste Ebene. */
 static void sond_treeviewfm_root_add_new(SondTreeviewFM *stvfm) {
 	GPtrArray *arr_children = NULL;
 	GError *error = NULL;
 	GHashTable *ht_known = NULL;
+	GHashTable *ht_present = NULL;
 	GtkTreeIter iter = { 0 };
 	gboolean valid = FALSE;
 
@@ -326,6 +327,30 @@ static void sond_treeviewfm_root_add_new(SondTreeviewFM *stvfm) {
 
 		return;
 	}
+
+	//Zeilen entfernen, deren Datei nicht mehr im Verzeichnis liegt
+	ht_present = g_hash_table_new(g_str_hash, g_str_equal);
+	for (guint i = 0; i < arr_children->len; i++) {
+		gchar const *name = sond_tvfm_item_get_basename(
+				g_ptr_array_index(arr_children, i));
+
+		if (name)
+			g_hash_table_add(ht_present, (gpointer) name);
+	}
+	valid = gtk_tree_model_get_iter_first(model, &iter);
+	while (valid) {
+		SondTVFMItem *item = sond_tvfm_item_from_model(model, &iter);
+		gchar const *name = item ? sond_tvfm_item_get_basename(item) : NULL;
+		gboolean weg = (name && !g_hash_table_contains(ht_present, name));
+
+		if (item)
+			g_object_unref(item);
+		if (weg)
+			valid = gtk_tree_store_remove(GTK_TREE_STORE(model), &iter);
+		else
+			valid = gtk_tree_model_iter_next(model, &iter);
+	}
+	g_hash_table_unref(ht_present);
 
 	ht_known = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	for (valid = gtk_tree_model_get_iter_first(model, &iter); valid;
@@ -397,6 +422,10 @@ static void sond_treeviewfm_root_monitor_changed(GFileMonitor *monitor,
 		//Datei wird noch geschrieben: nur weiter warten, wenn etwas ansteht
 		if (!stvfm_priv->root_monitor_timer)
 			return;
+		break;
+	case G_FILE_MONITOR_EVENT_DELETED:
+	case G_FILE_MONITOR_EVENT_RENAMED:
+	case G_FILE_MONITOR_EVENT_MOVED_OUT:
 		break;
 	default:
 		return;
