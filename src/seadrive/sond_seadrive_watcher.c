@@ -28,6 +28,10 @@
 #include "../sond_file_helper.h"
 #include "../sond_log_and_error.h"
 
+//Rescan: nur lokale Dateien, die in den letzten 14 Tagen geändert wurden, werden auf
+//"nicht synchron" geprüft (der Placeholder-Status kostet je Datei ein Handle)
+#define WATCHER_UP_LOOKBACK (14 * 24 * 3600)
+
 /* ------------------------------------------------------------------ */
 /*  Objekt                                                             */
 /* ------------------------------------------------------------------ */
@@ -233,13 +237,16 @@ static gboolean update_status(SondSeadriveWatcher *w, const gchar *path_pending_
             w->not_in_sync = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
                     NULL);
         if (up_pending) {
-            if (g_hash_table_add(w->not_in_sync, g_strdup(path_up)))
+            if (g_hash_table_add(w->not_in_sync, g_strdup(path_up))) {
                 w->pending_up++;
+                changed = TRUE;
+            }
         } else {
-            if (g_hash_table_remove(w->not_in_sync, path_up))
+            if (g_hash_table_remove(w->not_in_sync, path_up)) {
                 w->pending_up--;
+                changed = TRUE;
+            }
         }
-        changed = TRUE;
     }
 
     return changed;
@@ -408,6 +415,13 @@ static gboolean watcher_idle_cb(gpointer user_data)
         //ladend gezählt)
         gboolean badge_changed = FALSE;
         gboolean status_changed = FALSE;
+        gboolean signalled = FALSE;
+        SondSeadriveBadge old_badge = SOND_SEADRIVE_BADGE_NONE;
+
+        //alter Badge vor dem Aktualisieren: nur ein echter Wechsel des Ladezustands
+        //löst hydrated/dehydrated aus (der Handler durchsucht den Baum, das ist teuer)
+        if (d->path_pending_down)
+            old_badge = sond_seadrive_watcher_get_file_badge(w, d->path_pending_down);
 
         if (d->path_pending_down)
             badge_changed = update_file_badge(w, d->path_pending_down,
@@ -421,12 +435,18 @@ static gboolean watcher_idle_cb(gpointer user_data)
         if (badge_changed)
             g_signal_emit(w, signals[SIGNAL_FILE_CHANGED], 0, d->path_pending_down);
 
-        if (d->path_down)
+        if (d->path_down && (old_badge == SOND_SEADRIVE_BADGE_OFFLINE ||
+                old_badge == SOND_SEADRIVE_BADGE_PENDING)) {
             g_signal_emit(w, signals[SIGNAL_HYDRATED], 0, d->path_down);
-        if (d->path_dehydrated)
+            signalled = TRUE;
+        }
+        if (d->path_dehydrated && old_badge != SOND_SEADRIVE_BADGE_OFFLINE) {
             g_signal_emit(w, signals[SIGNAL_DEHYDRATED], 0, d->path_dehydrated);
+            signalled = TRUE;
+        }
 
-        g_signal_emit(w, signals[SIGNAL_CHANGED], 0);
+        if (badge_changed || status_changed || signalled)
+            g_signal_emit(w, signals[SIGNAL_CHANGED], 0);
     }
 
     g_free(d->path_pending_down);
@@ -442,6 +462,16 @@ static gboolean watcher_idle_cb(gpointer user_data)
 /* ------------------------------------------------------------------ */
 /*  Watcher: Initialscan pending_down                                  */
 /* ------------------------------------------------------------------ */
+
+static gint64 watcher_filetime_to_unix(const FILETIME *ft)
+{
+    ULARGE_INTEGER ui;
+
+    ui.LowPart = ft->dwLowDateTime;
+    ui.HighPart = ft->dwHighDateTime;
+
+    return (gint64) (ui.QuadPart / 10000000ULL) - 11644473600LL;
+}
 
 /* Trägt die vollen Pfade aller PINNED+offline Dateien unter dir_utf8
  * (rekursiv) in out_paths ein (Set, Keys = g_strdup'te Pfade - für den
@@ -466,7 +496,7 @@ static gboolean watcher_idle_cb(gpointer user_data)
  * müssen. */
 static void watcher_count_pending_down(const gchar *dir_utf8,
         SondSeadriveWatcher *w, GHashTable *out_paths,
-        GHashTable *out_file_badges,
+        GHashTable *out_file_badges, GHashTable *out_unsynced, gint64 threshold,
         GHashTable *out_dir_counts, guint *out_not_hydrated,
         guint *out_hydrated_pinned, guint *out_total)
 {
@@ -511,7 +541,7 @@ static void watcher_count_pending_down(const gchar *dir_utf8,
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             guint sub_not_hydrated = 0, sub_hydrated_pinned = 0, sub_total = 0;
             watcher_count_pending_down(sub, w, out_paths,
-                    out_file_badges,
+                    out_file_badges, out_unsynced, threshold,
                     out_dir_counts, &sub_not_hydrated, &sub_hydrated_pinned,
                     &sub_total);
             dir_not_hydrated += sub_not_hydrated;
@@ -550,6 +580,15 @@ static void watcher_count_pending_down(const gchar *dir_utf8,
             if (badge == SOND_SEADRIVE_BADGE_PENDING)
                 g_hash_table_add(out_paths, g_strdup(sub));
 
+            /* Nicht synchron kann nur eine lokal vorhandene, zuletzt geänderte Datei
+             * sein (nicht lokale Platzhalter sind per Definition synchron). Das
+             * Schreibdatum liefert die Suche ohne Mehraufwand; nur für diese Dateien
+             * wird der teure Placeholder-Status abgefragt. */
+            if (out_unsynced && !offline &&
+                    watcher_filetime_to_unix(&fd.ftLastWriteTime) >= threshold &&
+                    !sond_seadrive_file_in_sync(sub))
+                g_hash_table_add(out_unsynced, g_strdup(sub));
+
             g_free(sub);
         }
     } while (FindNextFileW(h, &fd));
@@ -575,6 +614,7 @@ typedef struct {
     SondSeadriveWatcher *watcher; /* Referenz */
     GHashTable     *paths;        /* transfer full */
     GHashTable     *file_badges;  /* transfer full */
+    GHashTable     *unsynced;     /* transfer full */
     GHashTable     *dir_counts;   /* transfer full */
 } WatcherRescanData;
 
@@ -586,6 +626,7 @@ static gboolean watcher_rescan_idle_cb(gpointer user_data)
     if (watcher_stop_requested(w)) {
         g_hash_table_destroy(d->paths);
         g_hash_table_destroy(d->file_badges);
+        g_hash_table_destroy(d->unsynced);
         g_hash_table_destroy(d->dir_counts);
     } else {
         /* Ersetzt die Tabellen vollständig. Beim Initialscan sind sie noch leer;
@@ -600,6 +641,12 @@ static gboolean watcher_rescan_idle_cb(gpointer user_data)
         if (w->file_badges)
             g_hash_table_destroy(w->file_badges);
         w->file_badges = d->file_badges;
+
+        //Zähler "nicht synchron" neu aufbauen (Ereignisse während des Scans folgen danach)
+        if (w->not_in_sync)
+            g_hash_table_destroy(w->not_in_sync);
+        w->not_in_sync = d->unsynced;
+        w->pending_up = g_hash_table_size(d->unsynced);
 
         if (w->dir_counts)
             g_hash_table_destroy(w->dir_counts);
@@ -622,17 +669,21 @@ static void watcher_rescan(SondSeadriveWatcher *w, const gchar *root)
     GHashTable *paths = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     GHashTable *file_badges = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
             NULL);
+    GHashTable *unsynced = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+            NULL);
     GHashTable *dir_counts = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
             g_free);
     WatcherRescanData *d = NULL;
 
-    watcher_count_pending_down(root, w, paths, file_badges, dir_counts, NULL, NULL,
-            NULL);
+    watcher_count_pending_down(root, w, paths, file_badges, unsynced,
+            g_get_real_time() / G_USEC_PER_SEC - WATCHER_UP_LOOKBACK, dir_counts,
+            NULL, NULL, NULL);
 
     d = g_new0(WatcherRescanData, 1);
     d->watcher = g_object_ref(w);
     d->paths = paths;
     d->file_badges = file_badges;
+    d->unsynced = unsynced;
     d->dir_counts = dir_counts;
     g_idle_add(watcher_rescan_idle_cb, d);
 }
@@ -644,6 +695,11 @@ static void watcher_rescan(SondSeadriveWatcher *w, const gchar *root)
 /* ------------------------------------------------------------------ */
 /*  Watcher-Thread                                                      */
 /* ------------------------------------------------------------------ */
+
+//Puffer für ReadDirectoryChangesW: groß genug für normale Last; bei einem Massenvorgang
+//soll er überlaufen (ein verzögerter Rescan statt zehntausender Einzelaufrufe im Hauptthread)
+#define WATCHER_BUF_SIZE (64 * 1024)
+#define WATCHER_RESYNC_QUIET_US (2 * G_USEC_PER_SEC) //Ruhezeit vor einem Resync
 
 static gpointer watcher_thread(gpointer user_data)
 {
@@ -683,8 +739,9 @@ static gpointer watcher_thread(gpointer user_data)
         return NULL;
     }
 
-    BYTE buf[32768];
+    BYTE *buf = g_malloc(WATCHER_BUF_SIZE);
     DWORD bytes_returned = 0;
+    gint64 resync_due = 0; //Zeitpunkt des vorgemerkten Resync (µs), 0 = keiner
 
     /* Ersten ReadDirectoryChangesW-Aufruf starten - VOR dem Scan,
      * damit während des Scans entstehende Events nicht verloren gehen.
@@ -692,7 +749,7 @@ static gpointer watcher_thread(gpointer user_data)
      * ohne diesen Filter werden neu angelegte oder gelöschte Dateien vom
      * Watcher gar nicht bemerkt - der pending_down/pending_up-Zähler lief
      * dadurch mit der Zeit auseinander. */
-    if (!ReadDirectoryChangesW(hDir, buf, sizeof(buf), TRUE,
+    if (!ReadDirectoryChangesW(hDir, buf, WATCHER_BUF_SIZE, TRUE,
             FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_LAST_WRITE |
                     FILE_NOTIFY_CHANGE_FILE_NAME,
             NULL, &ov, NULL)) {
@@ -701,6 +758,7 @@ static gpointer watcher_thread(gpointer user_data)
                 root, (unsigned long) GetLastError());
         CloseHandle(ov.hEvent);
         CloseHandle(hDir);
+        g_free(buf);
         g_free(root);
         return NULL;
     }
@@ -724,12 +782,15 @@ static gpointer watcher_thread(gpointer user_data)
                  * 0 Bytes - der interne Puffer ist übergelaufen, ALLE
                  * Ereignisse seit dem letzten erfolgreichen Read sind
                  * verloren (nicht nur die im Puffer nicht mehr unter-
-                 * gebrachten). Einzige sichere Reaktion: kompletter Resync
-                 * (unproblematisch: ~1,5s auch bei ~70.000 Dateien). */
-                LOG_WARN("SeaDrive-Watcher('%s'): ReadDirectoryChangesW-Puffer "
-                        "übergelaufen - Events verloren, erzwinge Resync",
-                        root);
-                watcher_rescan(w, root);
+                 * gebrachten). Einzige sichere Reaktion: kompletter Resync.
+                 * Der Scan dauert ~1,5s und würde bei anhaltendem Ereignissturm
+                 * selbst wieder überlaufen: deshalb nur vormerken und erst nach
+                 * WATCHER_RESYNC_QUIET_US ohne weiteren Überlauf scannen. */
+                if (!resync_due)
+                    LOG_WARN("SeaDrive-Watcher('%s'): ReadDirectoryChangesW-"
+                            "Puffer übergelaufen - Events verloren, Resync "
+                            "folgt nach Ruhe", root);
+                resync_due = g_get_monotonic_time() + WATCHER_RESYNC_QUIET_US;
               } else {
 
                 FILE_NOTIFY_INFORMATION *fni =
@@ -867,7 +928,7 @@ static gpointer watcher_thread(gpointer user_data)
 
             /* Nächsten ReadDirectoryChangesW-Aufruf starten */
             ResetEvent(ov.hEvent);
-            if (!ReadDirectoryChangesW(hDir, buf, sizeof(buf), TRUE,
+            if (!ReadDirectoryChangesW(hDir, buf, WATCHER_BUF_SIZE, TRUE,
                     FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_LAST_WRITE |
                             FILE_NOTIFY_CHANGE_FILE_NAME,
                     NULL, &ov, NULL)) {
@@ -877,12 +938,19 @@ static gpointer watcher_thread(gpointer user_data)
                 break;
             }
         }
+
+        //vorgemerkter Resync, sobald es ruhig geworden ist (auch bei Timeout der Wartezeit)
+        if (resync_due && g_get_monotonic_time() >= resync_due) {
+            resync_due = 0;
+            watcher_rescan(w, root);
+        }
     }
 
     /* Aufräumen */
     CancelIo(hDir);
     CloseHandle(ov.hEvent);
     CloseHandle(hDir);
+    g_free(buf);
     g_free(root);
 
     return NULL;
