@@ -488,6 +488,15 @@ hochgeladene Index-DB abgeglichen hat (Minuten). Vorschlag: die Job-Zeile sagt "
 Abgleich des Index ..." bis index_pruefen (sond_dokumente.c) die neue DB geladen hat, nach 5 Minuten
 "Index hat sich bisher nicht geändert".
 
+### #285 Client-Gerät aufräumen (Verwaltung)
+
+Status: offen, nicht dringend. Der Client legt pro Gerät in client_state.ini Einträge je Akte an
+(Lease-Zustand, Aufträge, Stichtag `clean_<akte_id>` der Upload-Prüfung). Sie bleiben stehen, wenn eine
+Akte archiviert oder auf einem anderen Gerät bearbeitet wird; sie sind klein und schaden nicht. Vorschlag:
+im Modul "Verwaltung" ein Punkt "Client-Gerät aufräumen", der verwaiste Einträge entfernt (Akten ohne
+lokales Projekt, archivierte Akten). Bewusst nicht beim Archivieren selbst (nur der archivierende
+Client würde aufräumen).
+
 ### #276 Indexsuche im Client (mit der GTK4-Umstellung von zond)
 
 Status: zurückgestellt. Der Client kann den Index anzeigen (Symbole), erstellen und löschen; das
