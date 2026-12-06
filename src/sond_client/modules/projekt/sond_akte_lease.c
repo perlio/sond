@@ -103,6 +103,9 @@ struct _SondAkteLease {
     gchar *state_path;
     GHashTable *local; //gint64* akte_id -> LocalLease*
     GHashTable *jobs;  //gint64* akte_id -> LocalJob*: übergebene Index-Jobs
+    //gint64* akte_id -> gint64*: Beginn der letzten Prüfung, die "alles hochgeladen" ergab
+    //(Unix). Was jetzt noch fehlt, muss danach angelegt oder geändert worden sein.
+    GHashTable *clean_since;
     SondJobStatusFunc job_func;
     gpointer job_data;
 
@@ -167,6 +170,14 @@ static void state_save(SondAkteLease *lease) {
         g_free(group);
     }
 
+    g_hash_table_iter_init(&iter, lease->clean_since);
+    while (g_hash_table_iter_next(&iter, &key, &value)) {
+        gchar *group = g_strdup_printf("clean_%" G_GINT64_FORMAT, *(gint64*) key);
+
+        g_key_file_set_int64(kf, group, "since", *(gint64*) value);
+        g_free(group);
+    }
+
     dir = g_path_get_dirname(lease->state_path);
     g_mkdir_with_parents(dir, 0700);
     g_free(dir);
@@ -212,6 +223,19 @@ static void state_load(SondAkteLease *lease) {
                 key = g_new(gint64, 1);
                 *key = akte_id;
                 g_hash_table_replace(lease->jobs, key, j);
+                continue;
+            }
+            if (g_str_has_prefix(*g, "clean_")) {
+                gint64 *since = NULL;
+
+                akte_id = g_ascii_strtoll(*g + 6, NULL, 10);
+                if (akte_id <= 0 || g_key_file_get_int64(kf, *g, "since", NULL) <= 0)
+                    continue;
+                key = g_new(gint64, 1);
+                *key = akte_id;
+                since = g_new(gint64, 1);
+                *since = g_key_file_get_int64(kf, *g, "since", NULL);
+                g_hash_table_replace(lease->clean_since, key, since);
                 continue;
             }
             if (!g_str_has_prefix(*g, "lease_"))
@@ -321,6 +345,8 @@ SondAkteLease* sond_akte_lease_new(SondClient *client) {
             local_lease_free);
     lease->jobs = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free,
             local_job_free);
+    lease->clean_since = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free,
+            g_free);
 
     state_load(lease);
 
@@ -355,6 +381,7 @@ void sond_akte_lease_free(SondAkteLease *lease) {
 
     g_hash_table_destroy(lease->local);
     g_hash_table_destroy(lease->jobs);
+    g_hash_table_destroy(lease->clean_since);
     g_free(lease->device_id);
     g_free(lease->device_name);
     g_free(lease->state_path);
@@ -1262,20 +1289,50 @@ void sond_akte_lease_note_project(SondAkteLease *lease, gint64 akte_id,
     state_save(lease);
 }
 
+//Stichtag, falls noch keine Prüfung "alles hochgeladen" ergab: was länger als das unhochgeladen
+//liegt, ist ein Randfall und wird nicht erfasst
+#define UNSYNCED_LOOKBACK (15 * 24 * 3600)
+
+/* Prüft, welche lokal vorhandenen Dateien, die nach dem Stichtag angelegt oder geändert wurden,
+ * noch nicht hochgeladen sind. Stichtag ist der Beginn der letzten Prüfung ohne Befund: dort war
+ * alles synchron, jede heute fehlende Datei ist also jünger. Ergibt die Prüfung 0, wird der
+ * Beginn dieses Laufs (vor dem Scan, damit Änderungen währenddessen im nächsten Fenster liegen)
+ * der neue Stichtag.
+ * Nicht erfasst: Dateien, die von Hand per Explorer im selben Laufwerk ins Projekt verschoben
+ * wurden und beide Daten (Schreiben, Erstellen) unverändert behalten. Der Import im Client legt
+ * die Zieldatei neu an und ist erfasst. */
 gint sond_akte_lease_unsynced(SondAkteLease *lease, gint64 akte_id) {
     LocalLease *ll = NULL;
     gchar *dir = NULL;
     gint count = -1;
+    gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+    gint64 *clean = NULL;
+    gint64 stichtag = 0;
 
     g_return_val_if_fail(lease != NULL, -1);
 
     ll = local_get(lease, akte_id);
-    if (!ll || !ll->project || ll->since <= 0)
+    if (!ll || !ll->project)
         return -1;
 
+    //eine zurückgestellte Uhr (Stichtag in der Zukunft) gilt als unbrauchbar
+    clean = g_hash_table_lookup(lease->clean_since, &akte_id);
+    stichtag = (clean && *clean > 0 && *clean <= now + CLOCK_BACK_TOLERANCE) ? *clean :
+            now - UNSYNCED_LOOKBACK;
+
     dir = g_path_get_dirname(ll->project);
-    count = sond_seadrive_count_unsynced(dir, ll->since);
+    count = sond_seadrive_count_unsynced(dir, stichtag);
     g_free(dir);
+
+    if (count == 0) {
+        gint64 *key = g_new(gint64, 1);
+        gint64 *wert = g_new(gint64, 1);
+
+        *key = akte_id;
+        *wert = now; //Beginn dieses Laufs (ungefähr: der Lauf selbst dauert nur Sekunden)
+        g_hash_table_replace(lease->clean_since, key, wert);
+        state_save(lease);
+    }
 
     return count;
 }

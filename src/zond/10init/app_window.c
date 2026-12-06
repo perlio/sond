@@ -22,6 +22,7 @@
 #include "../../gtk3/sond_dialoge.h"
 #include "../../gtk3/sond_treeviewfm.h"
 #include "../../seadrive/sond_seadrive_gtk3.h"
+#include "../../seadrive/sond_seadrive_core.h"
 #include "../../sond_log_and_error.h"
 #include "../zond_init.h"
 #include "../../znd/zond_dbase.h"
@@ -62,11 +63,46 @@ static void show_error_message(GtkWidget *window, const gchar *context,
  * CALLBACK-FUNKTIONEN - FENSTER
  * ========================================================================== */
 
+/* Hinweis beim Beenden von zond: SeaDrive lädt noch hoch, der Rechner sollte nicht
+ * ausgeschaltet werden. Prüft direkt die in dieser Sitzung geänderten oder neuen Dateien
+ * unter root; nur bei offenen Uploads erscheint etwas (nicht feststellbar: kein Hinweis). */
+static void hinweis_uploads_offen(Projekt *zond, gchar const *root) {
+#ifdef _WIN32
+	gchar *text = NULL;
+	gint offen = 0;
+
+	if (!root || zond->app.start_time <= 0)
+		return;
+
+	offen = sond_seadrive_count_unsynced(root, zond->app.start_time);
+	if (offen <= 0)
+		return;
+
+	text = g_strdup_printf("SeaDrive hat noch %d geänderte Datei(en) nicht hochgeladen.\n\n"
+			"Bitte den Rechner erst ausschalten, wenn SeaDrive fertig ist.", offen);
+	display_message(zond->win.app_window, "Noch nicht alles hochgeladen\n\n", text, NULL);
+	g_free(text);
+#else
+	(void) zond;
+	(void) root;
+#endif
+}
+
 static gboolean cb_delete_event(GtkWidget *app_window, GdkEvent *event,
 		gpointer user_data) {
 	Projekt *zond = (Projekt*) user_data;
 	GError *error = NULL;
+	gchar *root = NULL;
 	gint rc = 0;
+
+#ifdef _WIN32
+	//Wurzel merken, solange das Projekt offen ist (danach ist der Baum leer)
+	if (zond->trees.treeview[BAUM_FS] &&
+			sond_treeviewfm_is_seadrive_path(
+					SOND_TREEVIEWFM(zond->trees.treeview[BAUM_FS])))
+		root = g_strdup(sond_treeviewfm_get_root(
+				SOND_TREEVIEWFM(zond->trees.treeview[BAUM_FS])));
+#endif
 
 	rc = project_close(zond, &error);
 
@@ -76,10 +112,16 @@ static gboolean cb_delete_event(GtkWidget *app_window, GdkEvent *event,
 				"Bei Aufruf projekt_schliessen:\n",
 				error->message);
 		g_error_free(error);
+		g_free(root);
 		return TRUE;
 	} else if (rc == 1) {
+		g_free(root);
 		return TRUE;
 	}
+
+	//nach dem Speichern des Projekts prüfen: die gespeicherte Datei zählt mit
+	hinweis_uploads_offen(zond, root);
+	g_free(root);
 
 	g_application_quit(G_APPLICATION(
 			gtk_window_get_application(GTK_WINDOW(zond->win.app_window))));

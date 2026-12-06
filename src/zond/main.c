@@ -56,6 +56,8 @@ static GOptionEntry optionen[] = {
 static void cb_startup(GApplication *app, gpointer user_data) {
     Projekt *zond = (Projekt*) user_data;
 
+	zond->app.start_time = g_get_real_time() / G_USEC_PER_SEC;
+
 	//Akten-Modus (Option --akte-projekt): Pfad mit '/' wie bei Dateien, die zond sonst bekommt
 	if (akte_projekt_opt) {
 		zond->app.akte_projekt = g_strdup(akte_projekt_opt);

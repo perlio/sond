@@ -772,21 +772,33 @@ static JobStart job_starten(DokData *d, GPtrArray *dateien_arr, GPtrArray *verze
     }
 
     offen = sond_akte_lease_unsynced(d->lease, d->akte_id);
+#ifdef G_OS_WIN32
+    if (offen != 0) {
+#else
     if (offen > 0) {
+#endif
         gchar *text = NULL;
 
         if (auf_upload_warten) {
-            text = g_strdup_printf("Warte auf den Upload der entsperrten Dateien "
-                    "(%d offen) ...", offen);
+            text = offen > 0 ?
+                    g_strdup_printf("Warte auf den Upload der entsperrten Dateien "
+                            "(%d offen) ...", offen) :
+                    g_strdup("Warte auf den Upload der entsperrten Dateien "
+                            "(Stand nicht feststellbar) ...");
             gtk_label_set_text(GTK_LABEL(d->job_label), text);
             g_free(text);
 
             return JOB_WARTEN;
         }
 
-        text = g_strdup_printf("Es sind noch %d Dateien nicht hochgeladen. Der "
-                "Server sieht Änderungen erst, wenn sie hochgeladen sind. Bitte warten, "
-                "bis die Anzeige \"alles synchron\" zeigt.", offen);
+        text = offen > 0 ?
+                g_strdup_printf("Es sind noch %d Dateien nicht hochgeladen. Der "
+                        "Server sieht Änderungen erst, wenn sie hochgeladen sind. Bitte "
+                        "warten, bis die Anzeige \"alles synchron\" zeigt.", offen) :
+                g_strdup("Ob alle Änderungen hochgeladen sind, lässt sich nicht "
+                        "feststellen. Der Server sieht Änderungen erst, wenn sie "
+                        "hochgeladen sind. Bitte SeaDrive prüfen und später erneut "
+                        "versuchen.");
         meldung(dok_fenster(d), "Noch nicht alles hochgeladen", text);
         g_free(text);
 

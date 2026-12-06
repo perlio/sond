@@ -373,8 +373,9 @@ gboolean sond_seadrive_hydrate(const gchar *full_path, GError **error)
 //Toleranz für Zeitunterschiede zwischen Änderung und Beginn der Berechtigung
 #define SINCE_SLACK 60
 
-//Obergrenze der durchsuchten Einträge, danach "unbekannt"
-#define MAX_ENTRIES 200000
+//Obergrenze der durchsuchten Einträge (Schutz vor Endlosläufen), danach "unbekannt".
+//Der Lauf selbst ist billig (Attribute kommen mit); teuer ist nur die Abfrage je Kandidat.
+#define MAX_ENTRIES 10000000
 
 //Aufbau von CF_PLACEHOLDER_BASIC_INFO (cfapi.h)
 typedef struct {
@@ -476,7 +477,12 @@ static gboolean scan_dir(const gchar *dir,
 
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             ok = scan_dir(path, threshold, visited, unsynced);
-        } else if (filetime_to_unix(&fd.ftLastWriteTime) >= threshold) {
+        } else if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) &&
+                (filetime_to_unix(&fd.ftLastWriteTime) >= threshold ||
+                filetime_to_unix(&fd.ftCreationTime) >= threshold)) {
+            //Kandidat: lokal vorhanden (nicht lokale Platzhalter sind synchron) und
+            //geändert oder neu angelegt; das Erstellungsdatum erfasst auch kopierte
+            //Dateien mit altem Schreibdatum. Entscheidend ist der Platzhalter-Status.
             if (!sond_seadrive_file_in_sync(path))
                 (*unsynced)++;
         }

@@ -132,6 +132,9 @@ typedef struct _ZondApp {
 	gchar *akte_titel;
 	gchar *akte_untertitel;
 
+	//Startzeit von zond (Unix-Sekunden): Stichtag für die Prüfung auf nicht hochgeladene Dateien
+	gint64 start_time;
+
 	/* Chat-Modell (Generierung): anders als wctx/index_ctx nicht an ein
 	 * offenes Projekt gebunden (dasselbe Modell bleibt beim Wechsel des
 	 * Projekts nutzbar) - daher hier auf Anwendungsebene, lazy angelegt

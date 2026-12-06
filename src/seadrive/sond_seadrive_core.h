@@ -188,16 +188,18 @@ gboolean sond_seadrive_file_in_sync(const gchar *path);
 /**
  * sond_seadrive_count_unsynced:
  * @dir: Verzeichnis (UTF-8), rekursiv durchsucht, auch Punkt-Dateien
- * @since_unix: nur Dateien, die seit diesem Zeitpunkt (Unix-Sekunden, mit einer
- *   Minute Toleranz) geändert wurden, kommen in Betracht
+ * @since_unix: nur lokal vorhandene Dateien, deren Schreib- oder Erstellungsdatum
+ *   nach diesem Zeitpunkt (Unix-Sekunden, mit einer Minute Toleranz) liegt, kommen
+ *   in Betracht
  *
- * Zählt die Dateien unter @dir, die seit @since_unix geändert wurden und noch
- * nicht mit dem Server synchron sind. Im Zweifel gilt eine Datei als nicht
+ * Zählt die Dateien unter @dir, die seit @since_unix geändert oder angelegt wurden
+ * und noch nicht mit dem Server synchron sind. Im Zweifel gilt eine Datei als nicht
  * synchron (ein fälschliches "alles hochgeladen" wäre gefährlicher).
  *
  * Returns: Anzahl (0 = alles hochgeladen) oder -1, wenn das nicht ermittelt
  *   werden kann (kein Windows, Cloud-API fehlt, Verzeichnis nicht lesbar,
- *   unverhältnismäßig viele Einträge).
+ *   unverhältnismäßig viele Einträge). Aufrufer dürfen -1 nicht als "alles
+ *   hochgeladen" behandeln.
  */
 gint sond_seadrive_count_unsynced(const gchar *dir, gint64 since_unix);
 

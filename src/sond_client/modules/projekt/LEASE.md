@@ -39,8 +39,19 @@ Pfad):
 - je gehaltene Akte: `epoch`, `node`, `last_ok` (lokale Zeit des letzten erfolgreichen Abgleichs),
   `since` (Beginn der Berechtigung), `name` (Library-Name), `project` (Pfad der Projektdatei)
 - je an einen Index-Job übergebene Akte: `token`, `name`, `at`
+- je Akte nach einer Prüfung ohne Befund (`clean_<id>`): `since`, der Beginn dieser Prüfung. Alles
+  war dort hochgeladen; was heute fehlt, wurde danach angelegt oder geändert. Eine erzwungene Freigabe
+  ("Trotzdem freigeben") verschiebt den Wert nicht, die offenen Dateien bleiben so im Blick.
 
 Der Zustand überlebt den Neustart des Clients.
+
+Die Prüfung "alles hochgeladen" (`sond_akte_lease_unsynced`, bei Freigabe, Übergabe und Index-Job)
+betrachtet lokal vorhandene Dateien, deren Schreib- oder Erstellungsdatum nach dem Stichtag (minus
+einer Minute) liegt, und fragt für sie den Platzhalter-Status ab. Stichtag ist `clean_<id>`, ohne
+einen solchen Wert 15 Tage vor jetzt. Ergibt der Lauf 0, wird sein Beginn der neue Stichtag. Nicht
+feststellbar (-1) gilt unter Windows nicht als erledigt: Freigabe und Index-Job warnen, die automatische
+Übergabe wartet. Nicht erfasst: Dateien, die von Hand im selben Laufwerk ins Projekt verschoben
+werden und beide Daten behalten; der Import im Client legt die Datei neu an und ist erfasst.
 
 ## 2. Eine Operation: immer dieselbe Transaktion (`lease_run`)
 

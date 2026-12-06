@@ -221,11 +221,13 @@ void sond_akte_lease_note_project(SondAkteLease *lease, gint64 akte_id,
 
 /* Gewünschten Modus für zond setzen (SOND_ZOND_MODE_*). Ohne bekanntes Projekt
  * oder ohne laufendes zond ohne Wirkung. */
-/* Wie viele seit Beginn der Berechtigung geänderte Dateien der Akte sind noch
- * nicht hochgeladen? -1: nicht zu ermitteln (kein Windows/SeaDrive, kein
+/* Wie viele Dateien der Akte, die seit der letzten Prüfung ohne Befund (ohne eine solche:
+ * seit 15 Tagen) angelegt oder geändert wurden, sind noch nicht hochgeladen? Ein Ergebnis 0
+ * wird als neuer Stichtag gemerkt. -1: nicht zu ermitteln (kein Windows/SeaDrive, kein
  * Projekt bekannt). Durchsucht das Verzeichnis der Akte, deshalb nicht in jedem
  * Takt aufrufen. */
 gint sond_akte_lease_unsynced(SondAkteLease *lease, gint64 akte_id);
+
 
 gboolean sond_akte_lease_set_zond_mode(SondAkteLease *lease, gint64 akte_id,
         const gchar *mode, GError **error);

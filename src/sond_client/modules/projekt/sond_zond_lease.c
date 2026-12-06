@@ -706,11 +706,16 @@ static void release_akte(SondZondStarter *s, gint64 akte_id, gboolean ignore_uns
         return;
     }
 
-    //hat SeaDrive alle Änderungen hochgeladen? (-1: nicht feststellbar)
+    //hat SeaDrive alle Änderungen hochgeladen? (-1: nicht feststellbar, das gilt nicht als
+    //erledigt; unter Windows ist SeaDrive die Regel, sonst gibt es nichts zu prüfen)
     if (!ignore_unsynced) {
         gint offen = sond_akte_lease_unsynced(s->lease, akte_id);
 
+#ifdef G_OS_WIN32
+        if (offen != 0) {
+#else
         if (offen > 0) {
+#endif
             unsynced_dialog(s, akte_id, offen);
             starter_changed(s);
 
@@ -767,10 +772,16 @@ static void on_unsynced_response(GObject *source, GAsyncResult *result, gpointer
 static void unsynced_dialog(SondZondStarter *s, gint64 akte_id, gint offen) {
     GtkAlertDialog *dialog = gtk_alert_dialog_new("Noch nicht alles hochgeladen");
     const char *buttons[] = { "Trotzdem freigeben", "Abbrechen", NULL };
-    gchar *detail = g_strdup_printf("SeaDrive hat noch %d geänderte Datei(en) "
-            "nicht hochgeladen. Gibt man die Akte jetzt frei, fehlen sie dem "
-            "nächsten Bearbeiter oder erscheinen als Konfliktkopie.\n\nBesser "
-            "warten, bis SeaDrive fertig ist, und dann erneut freigeben.", offen);
+    gchar *detail = offen > 0 ?
+            g_strdup_printf("SeaDrive hat noch %d geänderte Datei(en) "
+                    "nicht hochgeladen. Gibt man die Akte jetzt frei, fehlen sie dem "
+                    "nächsten Bearbeiter oder erscheinen als Konfliktkopie.\n\nBesser "
+                    "warten, bis SeaDrive fertig ist, und dann erneut freigeben.", offen) :
+            g_strdup("Ob SeaDrive alle Änderungen hochgeladen hat, lässt sich nicht "
+                    "feststellen. Gibt man die Akte jetzt frei, fehlen dem nächsten "
+                    "Bearbeiter womöglich Dateien oder sie erscheinen als "
+                    "Konfliktkopie.\n\nBesser SeaDrive prüfen, warten und dann erneut "
+                    "freigeben.");
 
     gtk_alert_dialog_set_detail(dialog, detail);
     gtk_alert_dialog_set_buttons(dialog, buttons);
