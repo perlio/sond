@@ -601,10 +601,16 @@ static void cb_seadrive_status_app_window(SondTreeviewFM *stvfm,
 static void cb_seadrive_status_redraw_other_trees(SondTreeviewFM *stvfm,
 		guint pending_down, guint pending_up, gpointer user_data) {
 	Projekt *zond = user_data;
-	if (zond->trees.treeview[BAUM_INHALT])
+	if (zond->trees.treeview[BAUM_INHALT]) {
+		zond_treeview_seadrive_invalidate(
+				ZOND_TREEVIEW(zond->trees.treeview[BAUM_INHALT]));
 		gtk_widget_queue_draw(GTK_WIDGET(zond->trees.treeview[BAUM_INHALT]));
-	if (zond->trees.treeview[BAUM_AUSWERTUNG])
+	}
+	if (zond->trees.treeview[BAUM_AUSWERTUNG]) {
+		zond_treeview_seadrive_invalidate(
+				ZOND_TREEVIEW(zond->trees.treeview[BAUM_AUSWERTUNG]));
 		gtk_widget_queue_draw(GTK_WIDGET(zond->trees.treeview[BAUM_AUSWERTUNG]));
+	}
 }
 #endif
 

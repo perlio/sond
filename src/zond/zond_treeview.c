@@ -58,7 +58,16 @@
 
 typedef struct {
 	Projekt *zond;
+	GHashTable *seadrive_agg; //node_id -> ZondSeadriveAgg, Cache der Strukturpunkte
 } ZondTreeviewPrivate;
+
+/* SeaDrive-Zusammenfassung unter einem Strukturpunkt: je verschiedener
+ * angebundener Datei ein Zähler. */
+typedef struct {
+	guint total;   //Dateien
+	guint pinned;  //davon gepinnt (Badge PINNED oder PENDING)
+	guint offline; //davon nicht gepinnt und nicht geladen (Badge OFFLINE)
+} ZondSeadriveAgg;
 
 G_DEFINE_TYPE_WITH_PRIVATE(ZondTreeview, zond_treeview, SOND_TYPE_TREEVIEW)
 
@@ -72,6 +81,10 @@ static gint zond_treeview_get_root(ZondTreeview *ztv, gint node_id, gint *root,
 
 static gint zond_treeview_get_filepart_and_section(ZondTreeview *ztv, GtkTreeIter *iter,
 		gchar **file_part, gchar** section, GError **error);
+static gint zond_treeview_get_filepart_for_node(ZondTreeview *ztv, gint node_id,
+		gchar **file_part, gchar** section, GError **error);
+static gboolean zond_treeview_seadrive_agg_get(ZondTreeview *ztv,
+		GtkTreeIter *iter, ZondSeadriveAgg *out);
 
 /* Ermittelt iter_parent für einen Klick in BAUM_AUSWERTUNG - deckt sowohl
  * den direkten Strukturpunkt-Treffer als auch das Hochklettern durch
@@ -348,7 +361,17 @@ static void zond_treeview_render_node_text(GtkTreeViewColumn *column,
 	return;
 }
 
+static void zond_treeview_finalize(GObject *object) {
+	ZondTreeviewPrivate *ztv_priv =
+			zond_treeview_get_instance_private(ZOND_TREEVIEW(object));
+
+	g_clear_pointer(&ztv_priv->seadrive_agg, g_hash_table_destroy);
+
+	G_OBJECT_CLASS(zond_treeview_parent_class)->finalize(object);
+}
+
 static void zond_treeview_class_init(ZondTreeviewClass *klass) {
+	G_OBJECT_CLASS(klass)->finalize = zond_treeview_finalize;
 	SOND_TREEVIEW_CLASS(klass)->render_text_cell =
 			zond_treeview_render_node_text;
 	SOND_TREEVIEW_CLASS(klass)->text_edited = zond_treeview_text_edited;
@@ -527,8 +550,19 @@ static gboolean on_query_tooltip(GtkWidget  *widget,
 		gtk_tooltip_set_markup(tooltip, markup);
 	    g_free(markup);
 	}
-	else
-		return FALSE;
+	else {
+		//Strukturpunkt: SeaDrive-Zusammenfassung der Anbindungen darunter
+		ZondSeadriveAgg agg = { 0 };
+
+		if (!zond_treeview_seadrive_agg_get(ZOND_TREEVIEW(tree_view), &iter, &agg))
+			return FALSE;
+
+		markup = g_strdup_printf("<small>SeaDrive: %u Dateien, davon %u gepinnt "
+				"und %u nur in der Cloud</small>", agg.total, agg.pinned,
+				agg.offline);
+		gtk_tooltip_set_markup(tooltip, markup);
+		g_free(markup);
+	}
 
     return TRUE;
 }
@@ -616,6 +650,132 @@ static SondSeadriveBadge zond_treeview_get_seadrive_badge(ZondTreeview *ztv,
 	return badge;
 }
 
+/* Zählt die Dateien unter node (rekursiv, jede Datei einmal). Eine noch nicht
+ * geladene Link-Zeile hat nur einen Dummy als Kind; dann wird das Original
+ * (das eigentliche Ziel, ggf. in einem anderen Store) ausgewertet. visited
+ * verhindert Endlosschleifen bei Link-Kreisen. */
+static void zond_treeview_seadrive_agg_collect(ZondTreeview *ztv,
+		GtkTreeModel *model, GtkTreeIter *node, GHashTable *seen,
+		GHashTable *visited, ZondSeadriveAgg *agg) {
+	GtkTreeIter start = *node;
+	GtkTreeIter child = { 0 };
+
+	if (zond_tree_store_is_link(&start) && zond_tree_store_link_is_unloaded(&start)) {
+		ZondTreeStore *store_target = NULL;
+
+		zond_tree_store_get_iter_target(node, &start);
+		if (g_hash_table_contains(visited, start.user_data))
+			return;
+		g_hash_table_add(visited, start.user_data);
+
+		store_target = zond_tree_store_get_tree_store(&start);
+		if (!store_target)
+			return;
+		model = GTK_TREE_MODEL(store_target);
+	}
+
+	if (!gtk_tree_model_iter_children(model, &child, &start))
+		return;
+
+	do {
+		gchar *file_part = NULL;
+		GError *error = NULL;
+		gint node_id = 0;
+
+		gtk_tree_model_get(model, &child, 2, &node_id, -1);
+		if (zond_treeview_get_filepart_for_node(ztv, node_id, &file_part, NULL,
+				&error) == -1) {
+			g_clear_error(&error);
+			continue;
+		}
+
+		if (file_part) {
+			const gchar *sep = g_strstr_len(file_part, -1, "//");
+			gchar *rel = sep ? g_strndup(file_part, sep - file_part) :
+					g_strdup(file_part);
+
+			if (!g_hash_table_contains(seen, rel)) {
+				SondSeadriveBadge badge = zond_treeview_get_seadrive_badge(ztv, rel);
+
+				agg->total++;
+				if (badge == SOND_SEADRIVE_BADGE_PINNED ||
+						badge == SOND_SEADRIVE_BADGE_PENDING)
+					agg->pinned++;
+				else if (badge == SOND_SEADRIVE_BADGE_OFFLINE)
+					agg->offline++;
+				g_hash_table_add(seen, rel);
+			} else
+				g_free(rel);
+
+			g_free(file_part);
+		}
+
+		if (gtk_tree_model_iter_has_child(model, &child))
+			zond_treeview_seadrive_agg_collect(ztv, model, &child, seen, visited,
+					agg);
+	} while (gtk_tree_model_iter_next(model, &child));
+}
+
+/* Zusammenfassung für einen Strukturpunkt, aus dem Cache oder neu berechnet.
+ * FALSE, wenn kein SeaDrive-Projekt oder keine Anbindung darunter. */
+static gboolean zond_treeview_seadrive_agg_get(ZondTreeview *ztv,
+		GtkTreeIter *iter, ZondSeadriveAgg *out) {
+	ZondTreeviewPrivate *ztv_priv = zond_treeview_get_instance_private(ztv);
+	GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(ztv));
+	ZondSeadriveAgg *cached = NULL;
+	gint node_id = 0;
+
+	if (!ztv_priv->zond || !ztv_priv->zond->trees.treeview[BAUM_FS] ||
+			!sond_treeviewfm_is_seadrive_path(
+			SOND_TREEVIEWFM(ztv_priv->zond->trees.treeview[BAUM_FS])))
+		return FALSE;
+
+	gtk_tree_model_get(model, iter, 2, &node_id, -1);
+
+	cached = g_hash_table_lookup(ztv_priv->seadrive_agg, GINT_TO_POINTER(node_id));
+	if (!cached) {
+		GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+				NULL);
+		GHashTable *visited = g_hash_table_new(g_direct_hash, g_direct_equal);
+
+		cached = g_new0(ZondSeadriveAgg, 1);
+		g_hash_table_add(visited, iter->user_data);
+		zond_treeview_seadrive_agg_collect(ztv, model, iter, seen, visited, cached);
+		g_hash_table_destroy(visited);
+		g_hash_table_destroy(seen);
+		g_hash_table_insert(ztv_priv->seadrive_agg, GINT_TO_POINTER(node_id),
+				cached);
+	}
+
+	*out = *cached;
+
+	return out->total > 0;
+}
+
+/* Wie bei einem Ordner im Dateibaum: grün, wenn alles gepinnt ist (auch wenn
+ * noch nachgeladen wird), violett, wenn alles nur in der Cloud liegt, grau
+ * bei Mischung; alles geladen aber nicht gepinnt: kein Badge. */
+static SondSeadriveDirStatus zond_treeview_seadrive_agg_status(
+		const ZondSeadriveAgg *agg) {
+	if (agg->total == 0)
+		return SOND_SEADRIVE_DIR_STATUS_NONE;
+	if (agg->pinned == agg->total)
+		return SOND_SEADRIVE_DIR_STATUS_FULL_HYDRATED_PINNED;
+	if (agg->offline == agg->total)
+		return SOND_SEADRIVE_DIR_STATUS_FULL_OFFLINE;
+	if (agg->pinned == 0 && agg->offline == 0)
+		return SOND_SEADRIVE_DIR_STATUS_NONE;
+
+	return SOND_SEADRIVE_DIR_STATUS_MIXED;
+}
+
+void zond_treeview_seadrive_invalidate(ZondTreeview *ztv) {
+	ZondTreeviewPrivate *ztv_priv = zond_treeview_get_instance_private(ztv);
+
+	if (ztv_priv->seadrive_agg)
+		g_hash_table_remove_all(ztv_priv->seadrive_agg);
+}
+
 static void zond_treeview_render_icon(GtkTreeViewColumn *column,
 		GtkCellRenderer *renderer, GtkTreeModel *model, GtkTreeIter *iter,
 		gpointer data) {
@@ -625,6 +785,7 @@ static void zond_treeview_render_icon(GtkTreeViewColumn *column,
 	gchar *section = NULL;
 	SondIndexStatus index_status = SOND_INDEX_STATUS_NONE;
 	SondSeadriveBadge seadrive_badge = SOND_SEADRIVE_BADGE_NONE;
+	SondSeadriveDirStatus agg_status = SOND_SEADRIVE_DIR_STATUS_NONE;
 	SondIconOverlay overlays[2];
 	guint n_overlays = 0;
 	GdkPixbuf *index_pb = NULL;
@@ -644,6 +805,12 @@ static void zond_treeview_render_icon(GtkTreeViewColumn *column,
 				file_part, section);
 		if (file_part)
 			seadrive_badge = zond_treeview_get_seadrive_badge(ztv, file_part);
+		else {
+			ZondSeadriveAgg agg = { 0 };
+
+			if (zond_treeview_seadrive_agg_get(ztv, iter, &agg))
+				agg_status = zond_treeview_seadrive_agg_status(&agg);
+		}
 	}
 	g_free(file_part);
 	g_free(section);
@@ -655,13 +822,15 @@ static void zond_treeview_render_icon(GtkTreeViewColumn *column,
 					(SondIconOverlay) { index_pb, SOND_ICON_CORNER_BOTTOM_LEFT };
 	}
 
-	if (seadrive_badge != SOND_SEADRIVE_BADGE_NONE) {
+	if (seadrive_badge != SOND_SEADRIVE_BADGE_NONE)
 		seadrive_pb = sond_icon_util_seadrive_badge_pixbuf(seadrive_badge,
 				overlay_px);
-		if (seadrive_pb)
-			overlays[n_overlays++] =
-					(SondIconOverlay) { seadrive_pb, SOND_ICON_CORNER_BOTTOM_RIGHT };
-	}
+	else if (agg_status != SOND_SEADRIVE_DIR_STATUS_NONE)
+		seadrive_pb = sond_icon_util_seadrive_dir_badge_pixbuf(agg_status,
+				overlay_px);
+	if (seadrive_pb)
+		overlays[n_overlays++] =
+				(SondIconOverlay) { seadrive_pb, SOND_ICON_CORNER_BOTTOM_RIGHT };
 
 	sond_icon_util_render_with_overlays(GTK_WIDGET(ztv), renderer, icon_name,
 			overlays, n_overlays);
@@ -687,9 +856,31 @@ void zond_treeview_seadrive_set_contextmenu_sensitive(ZondTreeview *ztv,
 	}
 }
 
+/* Jede Änderung am Baum macht die zwischengespeicherten Aggregate ungültig */
+static void zond_treeview_agg_row_changed(GtkTreeModel *model, GtkTreePath *path,
+		GtkTreeIter *iter, gpointer data) {
+	zond_treeview_seadrive_invalidate(ZOND_TREEVIEW(data));
+}
+
+static void zond_treeview_agg_row_deleted(GtkTreeModel *model, GtkTreePath *path,
+		gpointer data) {
+	zond_treeview_seadrive_invalidate(ZOND_TREEVIEW(data));
+}
+
 static void zond_treeview_init(ZondTreeview *ztv) {
+	ZondTreeviewPrivate *ztv_priv = zond_treeview_get_instance_private(ztv);
+
 	//Tree-Model erzeugen und verbinden
 	ZondTreeStore *tree_store = g_object_new( ZOND_TYPE_TREE_STORE, NULL);
+
+	ztv_priv->seadrive_agg = g_hash_table_new_full(g_direct_hash, g_direct_equal,
+			NULL, g_free);
+	g_signal_connect(tree_store, "row-inserted",
+			G_CALLBACK(zond_treeview_agg_row_changed), ztv);
+	g_signal_connect(tree_store, "row-changed",
+			G_CALLBACK(zond_treeview_agg_row_changed), ztv);
+	g_signal_connect(tree_store, "row-deleted",
+			G_CALLBACK(zond_treeview_agg_row_deleted), ztv);
 
 	gtk_tree_view_set_model(GTK_TREE_VIEW(ztv), GTK_TREE_MODEL(tree_store));
 	g_object_unref(tree_store);
@@ -3949,9 +4140,9 @@ gint zond_treeview_load_baum(ZondTreeview *ztv, GError **error) {
 	return 0;
 }
 
-static gint zond_treeview_get_filepart_and_section(ZondTreeview *ztv,
-		GtkTreeIter *iter, gchar **file_part, gchar** section, GError **error) {
-	gint node_id = 0;
+//Wie get_filepart_and_section(), aber für eine Knoten-ID (auch aus einem anderen Store)
+static gint zond_treeview_get_filepart_for_node(ZondTreeview *ztv, gint node_id,
+		gchar **file_part, gchar** section, GError **error) {
 	gint type = 0;
 	gint link = 0;
 	gchar* file_part_local = NULL;
@@ -3959,9 +4150,6 @@ static gint zond_treeview_get_filepart_and_section(ZondTreeview *ztv,
 	gint rc = 0;
 
 	ZondTreeviewPrivate *ztv_priv = zond_treeview_get_instance_private(ztv);
-
-	gtk_tree_model_get(gtk_tree_view_get_model(GTK_TREE_VIEW(ztv)), iter, 2,
-			&node_id, -1);
 
 	rc = zond_dbase_get_node(ztv_priv->zond->proj.dbase_zond->zond_dbase_work, node_id,
 			&type, &link, &file_part_local, &section_local, NULL, NULL, NULL, error);
@@ -3990,6 +4178,17 @@ static gint zond_treeview_get_filepart_and_section(ZondTreeview *ztv,
 		g_free(section_local);
 
 	return node_id;
+}
+
+static gint zond_treeview_get_filepart_and_section(ZondTreeview *ztv,
+		GtkTreeIter *iter, gchar **file_part, gchar** section, GError **error) {
+	gint node_id = 0;
+
+	gtk_tree_model_get(gtk_tree_view_get_model(GTK_TREE_VIEW(ztv)), iter, 2,
+			&node_id, -1);
+
+	return zond_treeview_get_filepart_for_node(ztv, node_id, file_part, section,
+			error);
 }
 
 /* Bündelt die Parameter für zond_treeview_get_selected_fileparts_foreach()

@@ -94,6 +94,10 @@ void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
  * project_set_widgets_sensitive()) - sensitive sollte dabei bereits
  * "aktives Projekt UND BAUM_FS liegt auf einem SeaDrive-Pfad" sein.
  */
+/* Verwirft die zwischengespeicherten SeaDrive-Aggregate der Strukturpunkte
+ * (nach Statusänderung); beim nächsten Zeichnen werden sie neu berechnet. */
+void zond_treeview_seadrive_invalidate(ZondTreeview *ztv);
+
 void zond_treeview_seadrive_set_contextmenu_sensitive(ZondTreeview *ztv,
 		gboolean sensitive);
 
