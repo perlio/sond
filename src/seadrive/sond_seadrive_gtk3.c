@@ -813,6 +813,21 @@ static void apply_pin_state_to_item(SondTVFMItem *stvfm_item, guint pin_state,
 
     is_dir = (sond_tvfm_item_get_item_type(stvfm_item) == SOND_TVFM_ITEM_TYPE_DIR);
 
+    /* Entladen geht nicht mit offenem Dateihandle: die gecachten Handles der
+     * betroffenen ZIP-Dateien vorher schließen */
+    if (pin_state != STVFM_PIN_STATE_PINNED) {
+        const gchar *root = sond_treeviewfm_get_root(
+                sond_tvfm_item_get_stvfm(stvfm_item));
+        const gchar *rel = full_path;
+
+        if (root && g_str_has_prefix(full_path, root)) {
+            rel = full_path + strlen(root);
+            while (*rel == '/')
+                rel++;
+        }
+        sond_file_part_release_handles(rel, is_dir);
+    }
+
     if (!sond_seadrive_set_pin_state(full_path, pin_state, is_dir, &error)) {
         LOG_WARN("SeaDrive set_pin_state('%s'): %s",
                  full_path, error ? error->message : "?");

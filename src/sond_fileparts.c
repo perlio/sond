@@ -1838,6 +1838,55 @@ static void sond_file_part_zip_release_archive(SondFilePartZip* sfp_zip,
 	return;
 }
 
+/* Schließt den gecachten Archiv-Handle (offene Datei) einer ZIP; der
+ * Verzeichnis-Index bleibt. Der nächste Lesezugriff öffnet neu. */
+static void sond_file_part_zip_release_handle(SondFilePartZip* sfp_zip) {
+	SondFilePartZipPrivate* priv =
+			sond_file_part_zip_get_instance_private(sfp_zip);
+
+	if (priv->cached_archive) {
+		zip_discard(priv->cached_archive);
+		priv->cached_archive = NULL;
+	}
+
+	return;
+}
+
+void sond_file_part_release_handles(gchar const* path, gboolean is_dir) {
+	GPtrArray* arr_opened_files = sond_file_part_class()->arr_opened_files;
+	gsize len = 0;
+
+	g_return_if_fail(path);
+
+	if (!arr_opened_files)
+		return;
+
+	len = strlen(path);
+	for (guint i = 0; i < arr_opened_files->len; i++) {
+		SondFilePart* sfp = g_ptr_array_index(arr_opened_files, i);
+		gchar const* sfp_path = NULL;
+		gboolean match = FALSE;
+
+		if (!SOND_IS_FILE_PART_ZIP(sfp))
+			continue;
+
+		sfp_path = sond_file_part_get_path(sfp);
+		if (!sfp_path)
+			continue;
+
+		//eine ZIP-Zeile im Dateibaum ist ein "Verzeichnis", deshalb zählt auch der Pfad selbst
+		match = !g_strcmp0(sfp_path, path);
+		if (is_dir && !match)
+			match = (len == 0) || (g_str_has_prefix(sfp_path, path) &&
+					sfp_path[len] == '/');
+
+		if (match)
+			sond_file_part_zip_release_handle(SOND_FILE_PART_ZIP(sfp));
+	}
+
+	return;
+}
+
 gboolean sond_file_part_zip_entry_is_encrypted(SondFilePart *sfp_zip,
 		gchar const *path) {
 	gboolean encrypted = FALSE;

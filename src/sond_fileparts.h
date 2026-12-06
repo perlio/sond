@@ -52,6 +52,13 @@ void sond_file_part_set_thread_root(gchar const *root);
 
 SondFilePart* sond_file_part_is_open(SondFilePart* sfp, const gchar* path);
 
+/* Schließt die gecachten Dateihandles geöffneter ZIP-Dateien (der Verzeichnis-
+ * Index bleibt, der nächste Zugriff öffnet neu): path ist der Pfad relativ zur
+ * Wurzel, bei is_dir zusätzlich alle ZIPs darunter (leerer Pfad: alle). Nötig vor dem
+ * Entladen einer Cloud-Datei (SeaDrive), das mit offenem Handle nicht geht.
+ * Nur aus dem Hauptthread aufrufen. */
+void sond_file_part_release_handles(gchar const* path, gboolean is_dir);
+
 SondFilePart* sond_file_part_create(SondFilePart* sfp_parent, const gchar* path,
 		GError** error);
 

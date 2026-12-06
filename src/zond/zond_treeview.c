@@ -3802,6 +3802,10 @@ void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 		if (!rel || !*rel)
 			continue;
 
+		//Entladen geht nicht mit offenem Dateihandle (gecachte ZIP-Handles schließen)
+		if (pin_state != STVFM_PIN_STATE_PINNED)
+			sond_file_part_release_handles(rel, FALSE);
+
 		full_path = g_strconcat(root, "/", rel, NULL);
 		if (g_hash_table_contains(ht_paths, full_path))
 			g_free(full_path);
