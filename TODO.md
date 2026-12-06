@@ -497,6 +497,28 @@ im Modul "Verwaltung" ein Punkt "Client-Gerät aufräumen", der verwaiste Eintr�
 lokales Projekt, archivierte Akten). Bewusst nicht beim Archivieren selbst (nur der archivierende
 Client würde aufräumen).
 
+### #286 SeaDrive-Watcher: wofuer er gebraucht wird, wofuer nicht
+
+Status: Notiz, Entscheidung offen. Der Watcher (seadrive/sond_seadrive_watcher.c: Thread mit
+ReadDirectoryChangesW, Tabellen file_badges, dir_counts, pending_down_paths, not_in_sync, pending_up,
+Overflow-Resync, Rescan, Signale changed/status-changed/file-changed/hydrated/dehydrated) dient nur der
+ANZEIGE:
+- Statuszeile/Label (Pfeil runter/hoch, Haken): get_pending_down/get_pending_up, Zaehler.
+- Datei-Badges im Baum (violett, orange, gruen): get_file_badge (GTK3: sond_seadrive_gtk3.c).
+- Verzeichnis-Badges (Zusammenfassung ueber den Teilbaum): get_dir_status (GTK3 und GTK4:
+  gtk4/sond_treeviewfm_cells.c), dazu get_pin_summary (gtk4/sond_treeviewfm_watch.c).
+- Neuzeichnen der Zeilen ueber hydrated/dehydrated/changed.
+NICHT daran haengen (exakt, je Datei): Freigabe, Uebergabe und Index-Job-Start (Akte-Lease) und der
+Hinweis beim Beenden von zond; sie nutzen sond_seadrive_count_unsynced mit CfGetPlaceholderInfo
+(seadrive/sond_seadrive_core.c). Ein falscher Watcher-Zaehler kann also nur Anzeige verfaelschen.
+Idee zur Vereinfachung: Datei-Badges billig aus den Attributen (GetFileAttributesW: PINNED,
+RECALL_ON_DATA_ACCESS, UNPINNED) je sichtbarer Zeile, Aktualisierung ueber die Verzeichnisueberwachung
+des Baums, Verzicht auf Statuszeile und Verzeichnis-Badges; dann koennte der Watcher entfallen.
+Zu pruefen: meldet die Baum-Ueberwachung reine Attributaenderungen durch SeaDrive zuverlaessig; was
+sonst von get_pin_summary und den Zaehlern abhaengt (Menue Offline verfuegbar, Pin-Dialog). Verzeichnis-
+Badges rekursiv beim Anzeigen zu berechnen ist bei 50.000 bis 200.000 Dateien zu teuer. Der Nutzer
+findet die jetzige Anzeige in der Praxis gut (besser als der Explorer), daher kein Eilbedarf.
+
 ### #276 Indexsuche im Client (mit der GTK4-Umstellung von zond)
 
 Status: zurückgestellt. Der Client kann den Index anzeigen (Symbole), erstellen und löschen; das
