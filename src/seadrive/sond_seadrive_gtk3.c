@@ -589,7 +589,11 @@ static gboolean ensure_loaded(GtkWindow *parent, GPtrArray *full_paths,
             gchar *basename = g_path_get_basename(full_path);
 
             entry->label = gtk_label_new(basename);
-            gtk_label_set_line_wrap(GTK_LABEL(entry->label), TRUE);
+            //lange Namen (E-Mail, ZIP) in der Mitte kürzen: ein umbrechendes Etikett
+            //wird höher als gemeldet und schiebt den Balken aus dem Fenster
+            gtk_label_set_ellipsize(GTK_LABEL(entry->label), PANGO_ELLIPSIZE_MIDDLE);
+            gtk_label_set_max_width_chars(GTK_LABEL(entry->label), 50);
+            gtk_widget_set_tooltip_text(entry->label, basename);
             gtk_widget_set_halign(entry->label, GTK_ALIGN_START);
             g_free(basename);
             gtk_box_pack_start(GTK_BOX(vbox), entry->label, FALSE, FALSE, 0);
