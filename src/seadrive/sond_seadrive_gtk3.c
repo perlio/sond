@@ -753,12 +753,26 @@ static void clear_attr_on_parents(const gchar *full_path, const gchar *root,
     g_free(dir);
 }
 
+/* Nach erfolgreichem Setzen von pin_state auf eine Datei: bei Entpinnen das
+ * PINNED-Attribut der Elternverzeichnisse bis root löschen, bei Pinnen das
+ * UNPINNED-Attribut (sonst zeigen die Verzeichnisse einen veralteten Zustand). */
+void sond_seadrive_pin_clear_parents(const gchar *full_path, const gchar *root,
+        guint pin_state)
+{
+    if (!full_path || !root)
+        return;
+
+    clear_attr_on_parents(full_path, root,
+            pin_state != STVFM_PIN_STATE_PINNED ? FILE_ATTRIBUTE_PINNED
+                    : FILE_ATTRIBUTE_UNPINNED);
+}
+
 /* ------------------------------------------------------------------ */
 /*  Internal: apply pin state to one item                             */
 /* ------------------------------------------------------------------ */
 
 static void apply_pin_state_to_item(SondTVFMItem *stvfm_item, guint pin_state,
-        GPtrArray *failed)
+        GPtrArray *failed, guint *skipped)
 {
     SondFilePart *sfp;
     gchar *full_path;
@@ -774,8 +788,20 @@ static void apply_pin_state_to_item(SondTVFMItem *stvfm_item, guint pin_state,
      *   sfp == NULL              -> fs directory
      *   sfp != NULL && path_or_section == NULL -> the file itself on the filesystem
      */
-    if (sfp != NULL && sond_tvfm_item_get_path_or_section(stvfm_item) != NULL)
+    if (sfp != NULL && sond_tvfm_item_get_path_or_section(stvfm_item) != NULL) {
+        if (skipped && pin_state != STVFM_PIN_STATE_PINNED)
+            (*skipped)++;
         return;
+    }
+
+    /* Pin entfernen/Cache leeren wirkt nur auf ganze Dateien: ein Teil in einem
+     * Container (ZIP-Eintrag, Mail-Anhang) würde sonst die ganze Datei treffen. */
+    if (sfp != NULL && pin_state != STVFM_PIN_STATE_PINNED &&
+            sond_file_part_get_parent(sfp)) {
+        if (skipped)
+            (*skipped)++;
+        return;
+    }
 
     full_path = stvfm_item_get_full_path(stvfm_item);
     if (!full_path)
@@ -789,18 +815,11 @@ static void apply_pin_state_to_item(SondTVFMItem *stvfm_item, guint pin_state,
         sond_seadrive_pin_note_failure(failed, full_path, error);
         g_clear_error(&error);
     }
-    else if (pin_state != STVFM_PIN_STATE_PINNED) {
-        // PINNED bei allen Elternverzeichnissen löschen
-        const gchar *root = sond_treeviewfm_get_root(
-                sond_tvfm_item_get_stvfm(stvfm_item));
-        if (root)
-            clear_attr_on_parents(full_path, root, FILE_ATTRIBUTE_PINNED);
-    } else {
-        //PINNED gesetzt - UNPINNED bei allen Elternverzeichnissen löschen
-        const gchar *root = sond_treeviewfm_get_root(
-                sond_tvfm_item_get_stvfm(stvfm_item));
-        if (root)
-            clear_attr_on_parents(full_path, root, FILE_ATTRIBUTE_UNPINNED);
+    else {
+        //bei den Elternverzeichnissen das gegenteilige Attribut löschen
+        sond_seadrive_pin_clear_parents(full_path,
+                sond_treeviewfm_get_root(sond_tvfm_item_get_stvfm(stvfm_item)),
+                pin_state);
     }
 
     g_free(full_path);
@@ -813,6 +832,7 @@ static void apply_pin_state_to_item(SondTVFMItem *stvfm_item, guint pin_state,
 typedef struct {
     guint      pin_state;
     GPtrArray *failed; /* Meldungen gescheiterter Einträge (g_free) */
+    guint      skipped; /* übersprungene Teile (nur bei Pin entfernen/Cache leeren) */
 } PinForeachData;
 
 static gint seadrive_pin_foreach(SondTreeview *stv, GtkTreeIter *iter,
@@ -824,7 +844,7 @@ static gint seadrive_pin_foreach(SondTreeview *stv, GtkTreeIter *iter,
     gtk_tree_model_get(gtk_tree_view_get_model(GTK_TREE_VIEW(stv)),
                        iter, 0, &item, -1);
     if (item) {
-        apply_pin_state_to_item(item, pd->pin_state, pd->failed);
+        apply_pin_state_to_item(item, pd->pin_state, pd->failed, &pd->skipped);
         g_object_unref(item);
     }
     return 0;
@@ -875,7 +895,7 @@ void sond_treeviewfm_seadrive_pin_selection(SondTreeviewFM *stvfm,
         return;
     }
 
-    PinForeachData pd = { pin_state, g_ptr_array_new_with_free_func(g_free) };
+    PinForeachData pd = { pin_state, g_ptr_array_new_with_free_func(g_free), 0 };
 
     gint rc = sond_treeview_selection_foreach(SOND_TREEVIEW(stvfm),
                   seadrive_pin_foreach, &pd, &error);
@@ -885,6 +905,12 @@ void sond_treeviewfm_seadrive_pin_selection(SondTreeviewFM *stvfm,
                         error ? error->message : "", NULL);
         g_clear_error(&error);
     }
+
+    if (pd.skipped > 0)
+        display_message(gtk_widget_get_toplevel(GTK_WIDGET(stvfm)),
+                "Teile von Dateien wurden übersprungen.\n\n"
+                "Pin entfernen und Cache leeren wirken nur auf ganze Dateien.",
+                NULL);
 
     //gescheiterte Einträge gesammelt melden
     sond_seadrive_pin_report_failures(gtk_widget_get_toplevel(GTK_WIDGET(stvfm)),

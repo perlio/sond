@@ -3725,7 +3725,8 @@ static void zond_treeview_action_index_loeschen_auswahl(GSimpleAction *a,
 /* Wendet pin_state auf alle real referenzierten Dateien der aktuellen
  * Auswahl in ztv an. Nutzt dieselbe Aggregation wie die Indexsuche
  * (zond_treeview_get_selected_fileparts()) - Seitenbereiche werden dabei
- * ignoriert (Pinnen ist dateiweise), mehrere Anbindungen auf dieselbe
+ * ignoriert (Pinnen ist dateiweise; Pin entfernen und Cache leeren wirken
+ * nur auf ganze Dateien, Teile werden übersprungen), mehrere Anbindungen auf dieselbe
  * Datei ergeben durch die dortige Interning-basierte Map ohnehin nur
  * einen SondFilePart*. Verschachtelte Fileparts (Seite in PDF, ZIP-
  * Eintrag, Mail-Anhang) werden auf ihren Dateisystem-Vorfahren
@@ -3741,6 +3742,8 @@ void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 	GHashTable *ht_paths = NULL;
 	GHashTableIter iter;
 	gpointer key = NULL;
+	gpointer value = NULL;
+	guint skipped = 0;
 	GError *error = NULL;
 
 	if (!zond->trees.treeview[BAUM_FS])
@@ -3775,10 +3778,22 @@ void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 	ht_paths = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 
 	g_hash_table_iter_init(&iter, ht_fileparts);
-	while (g_hash_table_iter_next(&iter, &key, NULL)) {
+	while (g_hash_table_iter_next(&iter, &key, &value)) {
 		SondFilePart *top = SOND_FILE_PART(key);
+		SondPageRange *range = value;
 		const gchar *rel = NULL;
 		gchar *full_path = NULL;
+
+		/* Pin entfernen/Cache leeren nur für ganze Dateien: Teile eines
+		 * Containers und Seitenbereiche (auch der Message-Header) auslassen.
+		 * Die angebundene PDF (Seitenbaum) und die angebundene Mail (Header
+		 * und Inline-Teile) stehen für die Datei selbst. */
+		if (pin_state != STVFM_PIN_STATE_PINNED &&
+				(sond_file_part_get_parent(top) ||
+				(range && !range->pdf_pagetree_only && !range->gmessage_message))) {
+			skipped++;
+			continue;
+		}
 
 		while (sond_file_part_get_parent(top))
 			top = sond_file_part_get_parent(top);
@@ -3794,6 +3809,12 @@ void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 			g_hash_table_add(ht_paths, full_path);
 	}
 	g_hash_table_destroy(ht_fileparts);
+
+	if (skipped > 0)
+		display_message(zond->win.app_window,
+				"Teile von Dateien wurden übersprungen.\n\n"
+				"Pin entfernen und Cache leeren wirken nur auf ganze Dateien.",
+				NULL);
 
 	{
 		GHashTableIter piter;
@@ -3811,7 +3832,9 @@ void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 				sond_seadrive_pin_note_failure(failed, (const gchar*) pkey,
 						path_error);
 				g_clear_error(&path_error);
-			}
+			} else
+				sond_seadrive_pin_clear_parents((const gchar*) pkey, root,
+						pin_state);
 		}
 
 		//gescheiterte Dateien gesammelt melden
@@ -3819,6 +3842,17 @@ void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 		g_ptr_array_unref(failed);
 	}
 	g_hash_table_destroy(ht_paths);
+
+	/* Entpinnen ändert das Attribut sofort: alle drei Bäume neu zeichnen */
+	if (pin_state != STVFM_PIN_STATE_PINNED) {
+		gtk_widget_queue_draw(GTK_WIDGET(zond->trees.treeview[BAUM_FS]));
+		for (gint b = BAUM_INHALT; b <= BAUM_AUSWERTUNG; b++) {
+			if (!zond->trees.treeview[b])
+				continue;
+			zond_treeview_seadrive_invalidate(ZOND_TREEVIEW(zond->trees.treeview[b]));
+			gtk_widget_queue_draw(GTK_WIDGET(zond->trees.treeview[b]));
+		}
+	}
 }
 
 static void zond_treeview_action_sd_pin_sel(GSimpleAction *a, GVariant *p,
