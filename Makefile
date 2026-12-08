@@ -40,7 +40,7 @@ SRCS += $(filter-out $(SRC_DIRS)/viewer/stand_alone.c $(SRC_DIRS)/zond/zond_chat
 	$(SRC_DIRS)/tvfm/sond_tvfm_item.c $(SRC_DIRS)/tvfm/sond_tvfm_owner.c $(SRC_DIRS)/tvfm/sond_tvfm_search.c $(SRC_DIRS)/tvfm/sond_tvfm_load.c $(SRC_DIRS)/tvfm/sond_tvfm_preflight.c $(SRC_DIRS)/tvfm/sond_tvfm_fileparts.c $(SRC_DIRS)/tvfm/sond_tvfm_status.c $(SRC_DIRS)/tvfm/sond_tvfm_unlock.c \
 	$(SRC_DIRS)/sond_renderer.c $(SRC_DIRS)/sond_render_doc.c $(SRC_DIRS)/sond_gtk_compat.c $(SRC_DIRS)/sond_ocr.c $(SRC_DIRS)/sond_log_and_error.c \
 	$(SRC_DIRS)/sond_pdf_helper.c $(SRC_DIRS)/sond_gmessage_helper.c $(SRC_DIRS)/sond_mime.c \
-	$(SRC_DIRS)/sond_file_helper.c $(SRC_DIRS)/sond_process_file.c $(SRC_DIRS)/sond_index.c \
+	$(SRC_DIRS)/sond_file_helper.c $(SRC_DIRS)/sond_process_file.c $(SRC_DIRS)/sond_index.c $(SRC_DIRS)/sond_index_nodes.c \
 	$(SRC_DIRS)/sond_text_extract.c \
 	$(SRC_DIRS)/sond_result_view.c $(SRC_DIRS)/seadrive/sond_seadrive_gtk3.c $(SRC_DIRS)/seadrive/sond_seadrive_core.c $(SRC_DIRS)/seadrive/sond_seadrive_watcher.c \
 	$(SRC_DIRS)/sond_icon_util.c \
@@ -75,7 +75,7 @@ ifneq (,$(findstring $(MAKECMDGOALS), sond_server))
 SRCS += $(shell find $(SRC_DIRS)/sond_server -name '*.c') $(SRC_DIRS)/sond_log_and_error.c \
 	$(shell find $(SRC_DIRS)/sond_graph -name '*.c') $(SRC_DIRS)/sond_ocr.c \
 	$(SRC_DIRS)/sond_pdf_helper.c $(SRC_DIRS)/sond_gmessage_helper.c $(SRC_DIRS)/sond_file_helper.c \
-	$(SRC_DIRS)/sond_process_file.c $(SRC_DIRS)/sond_index.c $(SRC_DIRS)/sond_text_extract.c \
+	$(SRC_DIRS)/sond_process_file.c $(SRC_DIRS)/sond_index.c $(SRC_DIRS)/sond_index_nodes.c $(SRC_DIRS)/sond_text_extract.c \
 	$(SRC_DIRS)/sond_fileparts.c $(SRC_DIRS)/sond_mime.c \
 	$(SRC_DIRS)/sond_password.c $(SRC_DIRS)/sond_tmpfiles.c $(SRC_DIRS)/sond_zond_schema.c \
 	$(SRC_DIRS)/sond_akte_name.c
@@ -96,7 +96,7 @@ SRCS += $(shell find $(SRC_DIRS)/sond_client -name '*.c') \
 	$(SRC_DIRS)/sond_icon_util.c $(SRC_DIRS)/icons.c \
 	$(SRC_DIRS)/tvfm/sond_tvfm_item.c $(SRC_DIRS)/tvfm/sond_tvfm_owner.c $(SRC_DIRS)/tvfm/sond_tvfm_search.c $(SRC_DIRS)/tvfm/sond_tvfm_load.c $(SRC_DIRS)/tvfm/sond_tvfm_preflight.c $(SRC_DIRS)/tvfm/sond_tvfm_fileparts.c $(SRC_DIRS)/tvfm/sond_tvfm_status.c $(SRC_DIRS)/tvfm/sond_tvfm_unlock.c $(SRC_DIRS)/tvfm/sond_tvfm_index_sync.c \
 	$(SRC_DIRS)/sond_fileparts.c \
-	$(SRC_DIRS)/sond_index.c $(SRC_DIRS)/sond_text_extract.c $(SRC_DIRS)/sond_ocr.c \
+	$(SRC_DIRS)/sond_index.c $(SRC_DIRS)/sond_index_nodes.c $(SRC_DIRS)/sond_text_extract.c $(SRC_DIRS)/sond_ocr.c \
 	$(SRC_DIRS)/sond_mime.c $(SRC_DIRS)/sond_password.c $(SRC_DIRS)/sond_pdf_helper.c \
 	$(SRC_DIRS)/sond_gmessage_helper.c $(SRC_DIRS)/sond_tmpfiles.c \
 	$(SRC_DIRS)/znd/zond_dbase.c $(SRC_DIRS)/znd/dbase_zond.c $(SRC_DIRS)/znd/anbindung.c $(SRC_DIRS)/znd/sond_projekt_index.c $(SRC_DIRS)/znd/sond_projekt_auswahl.c \
@@ -147,6 +147,7 @@ SRCS += $(SRC_DIRS)/tests/test_main.c \
 	$(SRC_DIRS)/tests/test_tvfm_status.c \
 	$(SRC_DIRS)/tests/test_fileparts_root.c \
 	$(SRC_DIRS)/tests/test_projekt_index.c \
+	$(SRC_DIRS)/tests/test_index_nodes.c \
 	$(SRC_DIRS)/znd/sond_projekt_index.c \
 	$(SRC_DIRS)/znd/sond_projekt_auswahl.c \
 	$(SRC_DIRS)/tests/test_tvfm_fileparts.c \
@@ -163,7 +164,7 @@ SRCS += $(SRC_DIRS)/tests/test_main.c \
 	$(SRC_DIRS)/tvfm/sond_tvfm_preflight.c \
 	$(SRC_DIRS)/tvfm/sond_tvfm_unlock.c \
 	$(SRC_DIRS)/znd/dbase_zond_index.c \
-	$(SRC_DIRS)/sond_index.c \
+	$(SRC_DIRS)/sond_index.c $(SRC_DIRS)/sond_index_nodes.c \
 	$(SRC_DIRS)/sond_process_file.c \
 	$(SRC_DIRS)/sond_ocr.c \
 	$(SRC_DIRS)/viewer/zond_pdf_document.c \

@@ -18,6 +18,9 @@
 
 #include "sond_tvfm_index_sync.h"
 
+#include "../sond_index_nodes.h"
+#include "../sond_process_file.h"
+
 gboolean sond_tvfm_index_sync_prepare_insert(SondIndexCtx *ctx, gchar const *new_rel,
 		gchar const *root_dir, GError **error) {
 	gboolean batch = FALSE;
@@ -30,7 +33,14 @@ gboolean sond_tvfm_index_sync_prepare_insert(SondIndexCtx *ctx, gchar const *new
 	if (!batch)
 		return FALSE;
 
-	ok = sond_index_ctx_coverage_invalidate(ctx, new_rel, root_dir, error);
+	{
+		g_autofree gchar *abs = root_dir ? g_build_filename(root_dir, new_rel, NULL) : NULL;
+		gboolean is_dir = abs && g_file_test(abs, G_FILE_TEST_IS_DIR);
+
+		ok = sond_index_nodes_added(ctx, new_rel,
+				is_dir ? SOND_NODE_KIND_DIR : SOND_NODE_KIND_FILE,
+				!sond_file_name_not_indexable(new_rel), NULL, error);
+	}
 	sond_index_ctx_batch_end(ctx, ok);
 
 	return ok;
@@ -46,7 +56,9 @@ gboolean sond_tvfm_index_sync_moved(SondIndexCtx *ctx, gchar const *old_rel,
 	if (!sond_index_ctx_batch_begin(ctx, error))
 		return FALSE;
 
-	ok = sond_index_ctx_rename_file(ctx, old_rel, new_rel, error);
+	ok = sond_index_nodes_remove(ctx, new_rel, error) &&
+			sond_index_ctx_rename_file(ctx, old_rel, new_rel, error) &&
+			sond_index_nodes_moved(ctx, old_rel, new_rel, error);
 	sond_index_ctx_batch_end(ctx, ok);
 
 	return ok;
@@ -61,11 +73,9 @@ gboolean sond_tvfm_index_sync_deleted(SondIndexCtx *ctx, gchar const *rel, GErro
 	if (!sond_index_ctx_batch_begin(ctx, error))
 		return FALSE;
 
-	/* Der Pfad selbst existiert nicht mehr; ein abdeckender Vorfahre bleibt gültig (Löschen
-	 * kann seine Aussage nicht verletzen), nur Einträge für diesen Pfad räumen wir weg, damit
-	 * nicht später ein ganz anderer Pfad gleichen Namens als "schon abgedeckt" gilt. */
+	//Der Pfad selbst existiert nicht mehr: Index und Zeilen entfernen, Vorfahren neu bewerten
 	ok = sond_index_ctx_clear_file(ctx, rel, error) &&
-			sond_index_ctx_coverage_clear(ctx, rel, error);
+			sond_index_nodes_removed(ctx, rel, error);
 	sond_index_ctx_batch_end(ctx, ok);
 
 	return ok;

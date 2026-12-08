@@ -62,7 +62,21 @@ typedef struct _SondIndexCtx {
      * damit sich der Aufbau für Dateien, die nur auf db zugreifen, nicht
      * ändert. */
     sqlite3_stmt *stmt_insert_chunk;
+    /* Auflistung der Kinder eines Knotens für sond_index_nodes (s.
+     * sond_index_ctx_set_node_source), NULL: Geschwister werden nicht erfasst */
+    gboolean    (*node_list)(gpointer, gchar const*, GPtrArray*, GError**);
+    gpointer      node_list_data;
 } SondIndexCtx;
+
+/**
+ * sond_index_ctx_set_node_source:
+ *
+ * Legt fest, wie sond_index_nodes_mark() die Kinder eines Pfads auflistet (Verzeichnis,
+ * Container-Inhalt), um die Geschwister im Knotenstatus zu erfassen (sond_index_nodes.h). list
+ * trägt SondNodeChild-Strukturen in das GPtrArray ein. list NULL: keine Auflistung.
+ */
+void sond_index_ctx_set_node_source(SondIndexCtx *ctx,
+        gboolean (*list)(gpointer, gchar const*, GPtrArray*, GError**), gpointer data);
 
 /* =======================================================================
  * SondIndexCtx - Lebenszyklus
@@ -212,87 +226,16 @@ gint sond_index_ctx_get_page_count(SondIndexCtx *ctx, gchar const *filename);
  *
  * Entfernt den Eintrag für filename sowie alles darunter (LIKE
  * 'filename/%', deckt sowohl Unterverzeichnisse als auch eingebettete
- * ("//") Teile ab - s. Konvention bei sond_index_ctx_coverage_mark()).
+ * ("//") Teile ab).
  * Aufzurufen, wenn eine Datei komplett aus dem Index entfernt wird
  * (sond_index_ctx_clear_file(), sond_index_ctx_delete_index() bei
- * ganzer Datei) - NICHT bei bloßem Coalescing/Decoalescing der
- * coverage-Tabelle, das lässt die Seitenzahl unberührt.
+ * ganzer Datei).
  *
  * Returns: FALSE bei Datenbankfehler.
  */
 gboolean sond_index_ctx_clear_page_count(SondIndexCtx *ctx,
                                           gchar const  *filename,
                                           GError      **error);
-
-/**
- * sond_index_ctx_set_entry_count:
- * @ctx:           SondIndexCtx
- * @filename:      Pfad des Containers (ZIP-Archiv, E-Mail, PDF mit
- *                 Einbettungen)
- * @total_entries: aktuelle Anzahl der internen Einträge
- * @error:         GError
- *
- * Setzt/überschreibt die in container_entrycount gemerkte Einträge-
- * Anzahl (INSERT OR REPLACE) - dieselbe Rolle wie
- * sond_index_ctx_set_page_count(), nur für Container statt PDF-Seiten.
- * Aufzurufen, sobald zond die interne Einträgeliste eines Containers
- * ohnehin ermittelt (Indizieren). Keine mtime/Größe nötig - s.
- * Kommentar an container_entrycount (sond_index.c).
- *
- * Returns: FALSE bei Datenbankfehler (kein Fehler, wenn ctx/filename
- *          fehlen - dann No-Op).
- */
-gboolean sond_index_ctx_set_entry_count(SondIndexCtx *ctx,
-                                         gchar const  *filename,
-                                         gint          total_entries,
-                                         GError      **error);
-
-/**
- * sond_index_ctx_get_entry_count:
- * @ctx:      SondIndexCtx
- * @filename: Pfad des Containers
- *
- * Returns: zuletzt bekannte Anzahl interner Einträge, oder -1 wenn
- *          unbekannt (nie erfasst - z.B. Container noch nie indiziert).
- */
-gint sond_index_ctx_get_entry_count(SondIndexCtx *ctx, gchar const *filename);
-
-/**
- * sond_index_ctx_clear_entry_count:
- * @ctx:      SondIndexCtx
- * @filename: Datei- oder Verzeichnispfad
- * @error:    GError
- *
- * Entfernt den Eintrag für filename sowie alles darunter (LIKE
- * 'filename/%', deckt sowohl Unterverzeichnisse als auch eingebettete
- * ("//") Teile ab, s. sond_index_ctx_clear_page_count()). Aufzurufen,
- * wenn eine Datei/ein Verzeichnis komplett aus dem Index entfernt wird.
- *
- * Returns: FALSE bei Datenbankfehler.
- */
-gboolean sond_index_ctx_clear_entry_count(SondIndexCtx *ctx,
-                                           gchar const  *filename,
-                                           GError      **error);
-
-/**
- * sond_index_ctx_count_nested_indexed:
- * @ctx:  SondIndexCtx
- * @path: Pfad des Containers (ZIP/E-Mail/PDF mit Einbettungen)
- *
- * Zählt, wie viele verschiedene DIREKTE Kinder von path (eine Ebene,
- * Konvention "path//kind") irgendeinen Hinweis auf Indizierung haben -
- * noch einzelne Zeilen in "pages" (teilweise/gerade indiziert) oder
- * schon zu einem eigenen coverage-Eintrag kollabiert (vollständig
- * indiziert). Ein Treffer, der noch tiefer verschachtelt ist
- * ("path//kind//enkel..."), zählt dabei als Beleg für "kind", nicht als
- * eigener Eintrag - was sich in einem indizierten Kind selbst verbirgt,
- * ist für die Coverage-Aussage über path unerheblich. Zusammen mit
- * sond_index_ctx_get_entry_count() ergibt das "X von Y Einträgen fehlen"
- * für Container, ohne sie zu öffnen.
- *
- * Returns: Anzahl, oder -1 bei Datenbankfehler bzw. fehlendem ctx/path.
- */
-gint sond_index_ctx_count_nested_indexed(SondIndexCtx *ctx, gchar const *path);
 
 /**
  * sond_index_ctx_clear_page:
@@ -415,21 +358,6 @@ gboolean sond_index_ctx_should_process_page(SondIndexCtx *ctx,
                                              gint          requested_mode);
 
 /**
- * sond_index_ctx_coverage_get:
- * @ctx:  SondIndexCtx
- * @path: Datei- oder Verzeichnispfad
- *
- * Liefert den Modus, mit dem path oder der nächstgelegene abdeckende
- * Vorfahre als vollständig indiziert vermerkt ist (coalescierte
- * "coverage"-Tabelle, eine Ebene oberhalb von "pages" - siehe
- * SQL_CREATE_COVERAGE in sond_index.c).
- *
- * Returns: SondOcrMode-Wert, oder -1, wenn path nicht (auch nicht über
- * einen Vorfahren) als abgedeckt vermerkt ist.
- */
-gint sond_index_ctx_coverage_get(SondIndexCtx *ctx, gchar const *path);
-
-/**
  * SondIndexStatus:
  *
  * Ternärer Indizierungs-Status eines "Punkts" (Datei, Verzeichnis, oder
@@ -441,30 +369,6 @@ typedef enum {
     SOND_INDEX_STATUS_PARTIAL,    /* teilweise indiziert */
     SOND_INDEX_STATUS_FULL        /* vollständig indiziert */
 } SondIndexStatus;
-
-/**
- * sond_index_ctx_get_file_status:
- * @ctx:        SondIndexCtx
- * @filename:   Dateipfad (filepart-Konvention, wie in coverage/pages
- *              gespeichert)
- * @von_seite:  erste Seite einer Anbindung (0-basiert), oder -1 für
- *              "ganze Datei" (auch für Nicht-PDF-Formate)
- * @bis_seite:  letzte Seite einer Anbindung (0-basiert, inklusive),
- *              ignoriert wenn @von_seite == -1
- *
- * Rein DB-basiert, ohne die Datei zu öffnen: bei "ganze Datei" reicht für
- * NONE/PARTIAL die reine Existenzfrage ("gibt es überhaupt eine indizierte
- * Seite"), FULL kommt ausschließlich aus der coalescierten coverage-
- * Tabelle. Bei einer Anbindung (expliziter Seitenbereich) wird zusätzlich
- * gezählt, wie viele der angeforderten Seiten schon einen pages-Eintrag
- * haben.
- *
- * Returns: SondIndexStatus.
- */
-SondIndexStatus sond_index_ctx_get_file_status(SondIndexCtx *ctx,
-                                                gchar const  *filename,
-                                                gint          von_seite,
-                                                gint          bis_seite);
 
 /**
  * sond_index_ctx_record_gmessage_structure:
@@ -490,13 +394,12 @@ gboolean sond_index_ctx_batch_begin(SondIndexCtx *ctx, GError **error);
 void sond_index_ctx_batch_end(SondIndexCtx *ctx, gboolean ok);
 
 /**
- * sond_index_ctx_set_pdf_embedded:
+ * sond_index_ctx_record_pdf_structure:
  *
- * Hält die Adressen der eingebetteten Dateien einer PDF fest (s.
- * pdf_emb_addresses_new()) - Grundlage, um ihre Coverage ohne Öffnen der
- * PDF in Seiten und Anhänge aufzulösen bzw. wieder zusammenzufassen.
+ * Legt Seiten ("x.pdf//") und eingebettete Dateien einer PDF (Adressen, s.
+ * pdf_emb_addresses_new()) im Knotenstatus an. Ist die PDF schon FULL, gelten auch sie als FULL.
  */
-gboolean sond_index_ctx_set_pdf_embedded(SondIndexCtx *ctx,
+gboolean sond_index_ctx_record_pdf_structure(SondIndexCtx *ctx,
         gchar const *filename, GPtrArray *addresses, GError **error);
 
 /**
@@ -512,274 +415,19 @@ gboolean sond_index_ctx_update_gmessage_index(SondIndexCtx *ctx,
         gchar const *prefix, gint index, gboolean into, GError **error);
 
 /**
- * sond_index_ctx_clear_gmessage_structure:
- *
- * Verwirft die Strukturangaben einer Mail (container_entrycount,
- * gmessage_inline) nach Änderungen an ihren Mimeparts - sie werden bei der
- * nächsten Indizierung neu ermittelt.
- */
-gboolean sond_index_ctx_clear_gmessage_structure(SondIndexCtx *ctx,
-        gchar const *filename, GError **error);
-
-/**
- * sond_index_ctx_gmessage_message_parts:
- *
- * Bestandteile einer angebundenen E-Mail (BAUM_INHALT/_AUSWERTUNG: Header +
- * Inline-Teile) als Index-Pfade: "@filename//header" und je
- * Inline-Teil "@filename//N". Die Inline-Teile kennt die Index-DB, sobald
- * die Mail einmal indiziert wurde (gmessage_inline); vorher nur der Header,
- * *known (darf NULL sein) ist dann FALSE. Ohne Dateizugriff.
- *
- * Returns: (transfer full) GPtrArray von gchar*.
- */
-GPtrArray* sond_index_ctx_gmessage_message_parts(SondIndexCtx *ctx,
-        gchar const *filename, gboolean *known);
-
-/**
- * sond_index_ctx_get_gmessage_message_status:
- *
- * Status aus den Bestandteilen (s.o.): alle vollständig -> FULL, einige ->
- * PARTIAL, keiner -> NONE.
- */
-SondIndexStatus sond_index_ctx_get_gmessage_message_status(SondIndexCtx *ctx,
-        gchar const *filename);
-
-/**
- * sond_index_ctx_get_dir_status:
- * @ctx:  SondIndexCtx
- * @path: Verzeichnispfad (filepart-Konvention)
- *
- * Aggregiert über alle Dateien unterhalb von @path per Präfix-Abfrage
- * (schnell, da "pages.filename" bzw. "coverage.path" jeweils führende
- * Spalte ihres Primärschlüssels sind - kein Tabellen-Scan). FULL kommt aus
- * der coverage-Tabelle (path selbst oder ein Vorfahre abgedeckt); sonst
- * PARTIAL, wenn irgendetwas unterhalb von path einen pages- oder
- * coverage-Eintrag hat, sonst NONE.
- *
- * Returns: SondIndexStatus.
- */
-SondIndexStatus sond_index_ctx_get_dir_status(SondIndexCtx *ctx,
-                                               gchar const  *path);
-
-/**
- * sond_index_ctx_coverage_mark:
- * @ctx:      SondIndexCtx
- * @path:     Datei- oder Verzeichnispfad
- * @ocr_mode: SondOcrMode-Wert
- * @error:    GError
- *
- * Markiert path als vollständig mit ocr_mode indiziert (Coalescing).
- * Löscht dabei automatisch überflüssig gewordene, feinere Einträge
- * unterhalb von path (sowohl in "coverage" als auch in "pages").
- *
- * Returns: FALSE bei Datenbankfehler.
- */
-gboolean sond_index_ctx_coverage_mark(SondIndexCtx *ctx, gchar const *path,
-                                       gint ocr_mode, GError **error);
-
-/**
- * sond_index_ctx_coverage_clear:
- * @ctx:   SondIndexCtx
- * @path:  Datei- oder Verzeichnispfad, der gerade GELÖSCHT wurde
- * @error: GError
- *
- * Entfernt jeden coverage-Eintrag für genau path sowie für alles, was
- * (per einfachem "/"-Präfix) darunter liegt - reine Fall-1-Bereinigung,
- * OHNE einen eventuell abdeckenden VORFAHREN anzutasten.
- *
- * Bewusst kein Aufbrechen eines Vorfahren-Eintrags (im Unterschied zu
- * sond_index_ctx_coverage_invalidate()): reines Löschen von Inhalt kann
- * die Aussage "unter Vorfahre X ist alles mindestens Modus M" niemals
- * verletzen - es verschwindet nur Inhalt, es kommt kein neuer,
- * ungeprüfter Inhalt hinzu. Diese Funktion ist also nur eine
- * Vorsichtsmaßnahme gegen später am selben Pfad neu auftauchenden,
- * komplett anderen Inhalt (der sonst fälschlich als "schon abgedeckt"
- * gälte).
- *
- * Returns: FALSE bei Datenbankfehler.
- */
-gboolean sond_index_ctx_coverage_clear(SondIndexCtx *ctx,
-                                        gchar const *path,
-                                        GError **error);
-
-/**
- * sond_index_ctx_coverage_expand_to_pages:
- * @ctx:              SondIndexCtx
- * @filename:         Dateiname, der einen eigenen oder über einen Vorfahren
- *                     (z.B. Verzeichnis) abdeckenden coverage-Eintrag hat
- *                     oder haben könnte
- * @pages_to_write:   Seiten (0-basiert = page_akt), die einzeln
- *                     eingetragen werden sollen - typischerweise alle
- *                     aktuell noch existierenden (nicht gelöschten)
- *                     Seiten AUSSER den gerade neu eingefügten
- * @n_pages_to_write: Anzahl Einträge in pages_to_write
- * @error:            GError
- *
- * Gegenstück zu sond_index_ctx_coverage_mark(): hat filename einen
- * eigenen coverage-Eintrag (Modus M), werden für jede Seite in
- * pages_to_write individuelle "pages"-Zeilen mit Modus M angelegt - der
- * bisher durch Kollabieren "verdichtete" Seiten-Fortschritt wird also vor
- * dem Verwerfen des Datei-Eintrags (s. sond_index_ctx_coverage_invalidate(),
- * im Anschluss aufzurufen) gerettet, statt verloren zu gehen.
- *
- * Bewusst eine explizite Seitenliste statt "Gesamtzahl + Ausschlussliste":
- * gelöschte Seiten bleiben im Viewer als stabile "Karteileichen" im
- * Seiten-Array stehen (keine Kompaktierung mehr) - die rohe Seitenzahl
- * (zond_pdf_document_get_number_of_pages()) ist deshalb NICHT die Anzahl
- * tatsächlich noch existierender Seiten. Der Aufrufer muss die Liste
- * daher unter Berücksichtigung von PdfDocumentPage->deleted selbst bilden.
- *
- * Ist filename weder selbst noch über einen Vorfahren abgedeckt, passiert
- * nichts. Bei Abdeckung über einen Vorfahren muss das hier geschehen:
- * coverage_invalidate() trägt danach nur die Geschwister neu ein, nicht
- * filename selbst.
- *
- * Returns: FALSE bei Datenbankfehler.
- */
-gboolean sond_index_ctx_coverage_expand_to_pages(SondIndexCtx *ctx,
-                                                  gchar const  *filename,
-                                                  gint const   *pages_to_write,
-                                                  guint         n_pages_to_write,
-                                                  GError      **error);
-
-/**
- * sond_index_ctx_coverage_invalidate:
- * @ctx:      SondIndexCtx
- * @path:     Datei- oder Verzeichnispfad, unter dem gerade NEUER, noch nicht
- *            geprüfter Inhalt auftaucht (Datei/Verzeichnis wird hierher
- *            verschoben, Seiten werden in eine Datei eingefügt, ...)
- * @root_dir: absolute Projektwurzel (zond->project_dir) - wird nur
- *            gebraucht, um aus den relativen Verzeichnis-Keys der
- *            Geschwister-Neueintragung (Fall 2) echte Dateisystempfade für
- *            g_dir_open() zu bauen, wie bei
- *            sond_index_ctx_coverage_try_collapse(). Darf NULL sein, wenn
- *            path selbst einen eigenen coverage-Eintrag hat (Fall 1) -
- *            dann wird kein Verzeichnis geöffnet.
- * @error:    GError
- *
- * Entwertet path: danach hat path keinen coverage-Eintrag mehr (weder
- * direkt noch über einen Vorfahren). War path nur indirekt über einen
- * Vorfahren abgedeckt, wird dieser aufgelöst und auf jeder Zwischenebene
- * werden die (weiterhin gültigen) Geschwister per flachem
- * Verzeichnis-Listing neu eingetragen - kein rekursiver Scan.
- *
- * Im Unterschied zu sond_index_ctx_coverage_clear(): hier kommt neuer,
- * ungeprüfter Inhalt unter path hinzu, der die Aussage eines abdeckenden
- * Vorfahren ("alles darunter ist mindestens Modus M") tatsächlich
- * verletzen kann - deshalb muss der Vorfahre hier aufgelöst werden.
- *
- * Bekannte Einschränkung: setzt echte Dateisystem-Verzeichnisse zwischen
- * Vorfahre und path voraus (BAUM_FS) - eingebettete ("//"-)Pfade und die
- * Seiten-Ebene innerhalb einer bereits gemeinsam abgedeckten Datei sind
- * noch nicht vorgesehen.
- *
- * Returns: FALSE bei Datenbankfehler.
- */
-gboolean sond_index_ctx_coverage_invalidate(SondIndexCtx *ctx,
-                                             gchar const *path,
-                                             gchar const *root_dir,
-                                             GError **error);
-
-/**
- * sond_index_ctx_coverage_try_collapse:
- * @ctx:      SondIndexCtx
- * @path:     Datei- oder Verzeichnispfad (projektrelativ), gerade per
- *            coverage_mark abgedeckt
- * @root_dir: absolute Projektwurzel (zond->project_dir) - wird nur
- *            gebraucht, um aus einem relativen Verzeichnis-Key einen
- *            echten Dateisystempfad für g_dir_open() zu bauen
- * @error:    GError
- *
- * Prüft von path aus schrittweise nach oben, ob jeweils alle Geschwister
- * (flaches Verzeichnis-Listing) irgendeinen coverage-Eintrag haben, und
- * fasst sie ggf. zu einem Eintrag für das Elternverzeichnis zusammen -
- * dessen ocr_mode ist dabei der MINDESTMODUS aller Geschwister (nicht der
- * Modus der zuletzt verarbeiteten Datei), s. coverage_mark-Kommentar zur
- * Mindestmodus-Konvention.
- *
- * Stoppt spätestens, wenn ein Eintrag bereits direkt im
- * Projektverzeichnis liegt - es wird nie zu einem einzigen
- * projektweiten Eintrag zusammengefasst (root_dir selbst wird nie als
- * coverage-Key verwendet).
- *
- * Returns: FALSE bei Datenbankfehler.
- */
-gboolean sond_index_ctx_coverage_try_collapse(SondIndexCtx *ctx,
-                                               gchar const *path,
-                                               gchar const *root_dir,
-                                               GError **error);
-
-/**
- * SondIndexListDirFunc:
- * @dir:   projektrelatives Verzeichnis ("/"-Konvention, ohne führenden "/")
- * @user_data: Daten des Aufrufers
- * @error: GError
- *
- * Listet die Einträge (Dateien und Verzeichnisse, nur Namen) eines Verzeichnisses.
- *
- * Returns: (transfer full) GPtrArray mit Namen (g_free) oder NULL, wenn das Verzeichnis
- *          nicht gelesen werden kann (dann wird nicht weiter zusammengefasst).
- */
-typedef GPtrArray* (*SondIndexListDirFunc)(gchar const *dir, gpointer user_data,
-                                           GError **error);
-
-/**
- * sond_index_ctx_coverage_try_collapse_listing:
- *
- * Wie sond_index_ctx_coverage_try_collapse(), aber ohne Dateisystem: die Auflistung der
- * Verzeichnisse liefert @list_func (z.B. der Server aus Seafile).
- *
- * Returns: FALSE bei Datenbankfehler.
- */
-gboolean sond_index_ctx_coverage_try_collapse_listing(SondIndexCtx *ctx,
-                                                       gchar const *path,
-                                                       SondIndexListDirFunc list_func,
-                                                       gpointer list_data,
-                                                       GError **error);
-
-/**
  * sond_index_ctx_delete_index:
  * @ctx:       SondIndexCtx
- * @path:      Datei- oder Verzeichnispfad (filepart-Konvention,
- *             projektrelativ)
+ * @path:      Datei- oder Verzeichnispfad (filepart-Konvention, projektrelativ)
  * @von_seite: erste zu löschende Seite (0-basiert), oder -1 für "ganze
  *             Datei/ganzes Verzeichnis" (dann wird @bis_seite ignoriert)
  * @bis_seite: letzte zu löschende Seite (0-basiert), nur relevant wenn
  *             @von_seite >= 0
- * @root_dir:  absolute Projektwurzel (zond->project_dir) - wird an
- *             sond_index_ctx_coverage_invalidate() durchgereicht
  * @error:     GError
  *
- * Löscht Index-Daten (chunks/pages, NICHT die Datei selbst), ohne dass
- * sich am Dateisystem etwas ändert - im Unterschied zu
- * sond_index_ctx_coverage_clear() (dort ist der Pfad bereits gelöscht,
- * die Vorfahren-Abdeckung bleibt also gültig) kann path danach wieder
- * neuen, ungeprüften (weil: nicht mehr indizierten) Inhalt "haben" -
- * ein eventuell abdeckender Vorfahre muss deshalb wie bei
- * coverage_invalidate() aufgelöst werden.
- *
- * @von_seite < 0 (ganze Datei/Verzeichnis, z.B. "Gesamtes Projekt" oder
- * eine Auswahl ohne Anbindung): entfernt chunks/pages für path selbst
- * sowie alles darunter (Unterverzeichnisse, eingebettete Teile), löst
- * einen abdeckenden Vorfahren auf (coverage_invalidate) und entfernt
- * verbliebene coverage-Einträge für path/darunter (coverage_clear).
- *
- * @von_seite >= 0 (Seitenbereich innerhalb EINER Datei, z.B. eine
- * Anbindung aus BAUM_INHALT/BAUM_AUSWERTUNG): rettet zunächst per
- * sond_index_ctx_coverage_expand_to_pages() den Fortschritt der
- * verbleibenden Seiten - normalerweise aus der "pages"-Tabelle bekannt;
- * war path bereits zu einem eigenen coverage-Eintrag kollabiert (keine
- * einzelnen "pages"-Zeilen mehr), wird ersatzweise auf
- * sond_index_ctx_get_page_count() zurückgegriffen (coalescing-
- * unabhängig gemerkte Gesamtseitenzahl, s. dort), um "0..total_pages-1
- * außerhalb [von_seite,bis_seite]" korrekt zu rekonstruieren, ohne die
- * Datei erneut zu öffnen (SeaDrive-Hydrierung vermeiden). Nur wenn
- * auch das unbekannt ist (Datei vor Einführung von file_pagecount
- * indiziert), geht der übrige Seiten-Fortschritt der Datei verloren -
- * dieselbe akzeptierte Restriktion wie bei Fall 1 in
- * coverage_invalidate(). Danach wird ein eigener oder abdeckender
- * Vorfahren-Eintrag aufgelöst (coverage_invalidate), und gezielt nur
- * die Seiten im angegebenen Bereich aus chunks/pages gelöscht.
+ * Löscht Index-Daten (chunks/pages, NICHT die Datei selbst). Der Knoten
+ * von path samt allem darunter wird offen (sond_index_nodes_invalidated()),
+ * bei einem Seitenbereich nur dann, wenn keine Seite mehr indiziert ist,
+ * sonst teilweise (sond_index_nodes_partial()).
  *
  * Returns: FALSE bei Datenbankfehler.
  */
@@ -787,7 +435,6 @@ gboolean sond_index_ctx_delete_index(SondIndexCtx *ctx,
                                       gchar const *path,
                                       gint von_seite,
                                       gint bis_seite,
-                                      gchar const *root_dir,
                                       GError **error);
 
 /**
@@ -795,7 +442,7 @@ gboolean sond_index_ctx_delete_index(SondIndexCtx *ctx,
  * @ctx:   SondIndexCtx
  * @error: GError
  *
- * Löscht den GESAMTEN Index (chunks, pages, coverage) - "Index löschen"
+ * Löscht den GESAMTEN Index (chunks, pages, node_status) - "Index löschen"
  * für "Gesamtes Projekt". Einfacher/schneller Sonderfall von
  * sond_index_ctx_delete_index() (dort müsste man dafür den kompletten
  * Baum ablaufen, um alle Top-Level-Pfade einzeln zu invalidieren): hier

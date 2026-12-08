@@ -52,7 +52,7 @@ gboolean zond_treeviewfm_file_part_busy(SondFilePart*);
  * erstellen (Gesamtes Projekt)". Nur bei selected_only == FALSE wirksam
  * (nur dort steigt zond_treeviewfm_item_get_fileparts_readdir() rekursiv
  * über "wirkliche" Verzeichnis-Äste ab): ein Ast, der laut
- * sond_index_ctx_get_dir_status() bereits VOLLSTÄNDIG indiziert ist, wird
+ * sond_index_nodes_status() bereits VOLLSTÄNDIG indiziert ist, wird
  * gar nicht erst per readdir aufgeschlüsselt - erneutes Indizieren wäre
  * per Definition von "Coverage" ein No-Op. Der Aufrufer muss dafür sorgen,
  * dass dies NICHT gesetzt wird, wenn der OCR-Modus "erzwingen" ist (dort
@@ -76,9 +76,8 @@ GHashTable* zond_treeviewfm_get_fileparts(ZondTreeviewFM*, gboolean,
  * SondFilePart*-Keys angelegt sein.
  *
  * skip_fully_covered: s. Kommentar an zond_treeviewfm_get_fileparts()
- * oben - bei rel_dir == NULL (Projektwurzel) ohne Wirkung (Coverage wird
- * nie über die oberste Ebene hinaus zusammengefasst, s.
- * sond_index_ctx_coverage_try_collapse()). Von handle_coverage_gaps()
+ * oben - bei rel_dir == NULL (Projektwurzel) ohne Wirkung (Top-Level-Knoten
+ * haben kein Eltern-Aggregat). Von handle_coverage_gaps()
  * bewusst mit FALSE aufgerufen: der dortige Ast ist per Definition schon
  * als Lücke bekannt, ein erneuter Coverage-Check wäre sinnlos. */
 gint zond_treeviewfm_item_get_fileparts_readdir(SondTreeviewFM*,

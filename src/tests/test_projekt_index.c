@@ -25,6 +25,7 @@
 #include <glib/gstdio.h>
 
 #include "../sond_fileparts.h"
+#include "../sond_index_nodes.h"
 #include "../znd/sond_projekt_index.h"
 
 typedef struct {
@@ -66,7 +67,7 @@ static void idx_free(Idx *i) {
 static void markiere(Idx *i, gchar const *pfad) {
 	GError *error = NULL;
 
-	g_assert_true(sond_index_ctx_coverage_mark(i->ctx, pfad, 1, &error));
+	g_assert_true(sond_index_nodes_mark(i->ctx, pfad, 1, &error));
 	g_assert_no_error(error);
 }
 
@@ -140,10 +141,10 @@ static void test_loeschen_ganze_datei(void) {
 	markiere(i, "b.pdf");
 	trage_ein(ht, "a.pdf", NULL);
 
-	g_assert_cmpint(sond_projekt_index_loeschen(i->ctx, ht, i->dir), ==, 0);
-	g_assert_cmpint(sond_index_ctx_get_file_status(i->ctx, "a.pdf", 0, 99999), ==,
+	g_assert_cmpint(sond_projekt_index_loeschen(i->ctx, ht), ==, 0);
+	g_assert_cmpint(sond_index_nodes_status(i->ctx, "a.pdf", 0, 99999), ==,
 			SOND_INDEX_STATUS_NONE);
-	g_assert_cmpint(sond_index_ctx_get_file_status(i->ctx, "b.pdf", 0, 99999), ==,
+	g_assert_cmpint(sond_index_nodes_status(i->ctx, "b.pdf", 0, 99999), ==,
 			SOND_INDEX_STATUS_FULL);
 
 	g_hash_table_destroy(ht);
@@ -157,7 +158,7 @@ static void test_loeschen_seitenbereich(void) {
 	markiere(i, "a.pdf");
 	trage_ein(ht, "a.pdf", sond_page_range_new(1, 2));
 
-	g_assert_cmpint(sond_projekt_index_loeschen(i->ctx, ht, i->dir), ==, 0);
+	g_assert_cmpint(sond_projekt_index_loeschen(i->ctx, ht), ==, 0);
 	g_assert_cmpint(sond_projekt_index_status_abschnitt(i->ctx, "a.pdf", "{{1,0}{2,99999}}"), ==,
 			SOND_INDEX_STATUS_NONE);
 
@@ -173,10 +174,10 @@ static void test_loeschen_mail_header(void) {
 	markiere(i, "x.eml//0");
 	trage_ein(ht, "x.eml", sond_page_range_new_gmessage_header());
 
-	g_assert_cmpint(sond_projekt_index_loeschen(i->ctx, ht, i->dir), ==, 0);
-	g_assert_cmpint(sond_index_ctx_get_file_status(i->ctx, "x.eml//header", -1, -1), ==,
+	g_assert_cmpint(sond_projekt_index_loeschen(i->ctx, ht), ==, 0);
+	g_assert_cmpint(sond_index_nodes_status(i->ctx, "x.eml//header", -1, -1), ==,
 			SOND_INDEX_STATUS_NONE);
-	g_assert_cmpint(sond_index_ctx_get_file_status(i->ctx, "x.eml//0", -1, -1), ==,
+	g_assert_cmpint(sond_index_nodes_status(i->ctx, "x.eml//0", -1, -1), ==,
 			SOND_INDEX_STATUS_FULL);
 
 	g_hash_table_destroy(ht);
@@ -188,9 +189,9 @@ static void test_loeschen_leer(void) {
 	GHashTable *ht = ht_neu();
 
 	markiere(i, "a.pdf");
-	g_assert_cmpint(sond_projekt_index_loeschen(i->ctx, ht, i->dir), ==, 0);
-	g_assert_cmpint(sond_projekt_index_loeschen(NULL, ht, i->dir), ==, 0);
-	g_assert_cmpint(sond_index_ctx_get_file_status(i->ctx, "a.pdf", 0, 99999), ==,
+	g_assert_cmpint(sond_projekt_index_loeschen(i->ctx, ht), ==, 0);
+	g_assert_cmpint(sond_projekt_index_loeschen(NULL, ht), ==, 0);
+	g_assert_cmpint(sond_index_nodes_status(i->ctx, "a.pdf", 0, 99999), ==,
 			SOND_INDEX_STATUS_FULL);
 
 	g_hash_table_destroy(ht);

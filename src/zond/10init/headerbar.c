@@ -716,7 +716,7 @@ static void zond_index_loeschen_ht(Projekt *zond, GHashTable *ht_index) {
 	}
 
 	wait_cursor_set(zond->win.app_window);
-	sond_projekt_index_loeschen(zond->proj.wctx->index_ctx, ht_index, zond->proj.project_dir);
+	sond_projekt_index_loeschen(zond->proj.wctx->index_ctx, ht_index);
 	wait_cursor_reset(zond->win.app_window);
 
 	g_hash_table_destroy(ht_index);

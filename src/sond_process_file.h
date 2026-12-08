@@ -90,7 +90,19 @@ typedef struct _SondProcessFileCtx {
     /* Zahl der Vermerke in locked seit Programmstart, auch der schon bekannten
      * (Differenz zeigt, ob unter einem Container etwas übersprungen wurde). */
     guint locked_events;
+    /* Geöffnete ZIPs des laufenden Teils (ZipFrame*, innerstes zuletzt): Quelle für die
+     * Auflistung virtueller ZIP-Ordner im Knotenstatus (sond_index_nodes.h). */
+    GPtrArray *zip_frames;
+    /* Auflistung eines Verzeichnisses außerhalb von Containern (SondNodeChild-Strukturen), wo
+     * das Projektverzeichnis nicht lokal liegt (Server); NULL: project_dir lesen. */
+    gboolean (*fs_list)(gpointer, gchar const*, GPtrArray*, GError**);
+    gpointer fs_list_data;
 } SondProcessFileCtx;
+
+/* Schaltet die Erfassung der Geschwister im Knotenstatus für wctx->index_ctx ein
+ * (sond_index_ctx_set_node_source). Nach dem Setzen von index_ctx und fs_list aufrufen;
+ * sond_process_file_create_wctx() tut das selbst. */
+void sond_process_file_install_node_source(SondProcessFileCtx* wctx);
 
 /**
  * SondPageRange:

@@ -1424,7 +1424,7 @@ static void index_loeschen_ausfuehren(DokData *d, GHashTable *auswahl) {
         return;
     }
 
-    fehler = sond_projekt_index_loeschen(d->index_schreib, auswahl, d->lib_dir);
+    fehler = sond_projekt_index_loeschen(d->index_schreib, auswahl);
     hook_write_end(d);
 
     //Index-DB neu lesen und die Symbole auffrischen

@@ -26,6 +26,7 @@
 #include <mupdf/fitz.h>
 
 #include "../sond_index.h"
+#include "../sond_index_nodes.h"
 #include "../sond_fileparts.h"
 #include "../sond_process_file.h"
 #include "tvfm_test_support.h"
@@ -62,7 +63,7 @@ static void teile_indizieren(gchar const *const *namen) {
 	sond_process_fileparts(&wctx, ht);
 
 	for (gchar const *const *n = namen; *n; n++)
-		g_assert_cmpint(sond_index_ctx_coverage_get(ictx, *n), >=, 1);
+		g_assert_cmpint(sond_index_nodes_covered_mode(ictx, *n), >=, 1);
 
 	g_hash_table_destroy(ht);
 	sond_file_part_set_thread_root(NULL);

@@ -31,6 +31,7 @@
 #include "../sond_log_and_error.h"
 #include "../sond_process_file.h"
 #include "../sond_index.h"
+#include "../sond_index_nodes.h"
 #include "../sond_mime.h"
 #include "../sond_password.h"
 #include "../sond_icon_util.h"
@@ -591,12 +592,9 @@ static SondIndexStatus zond_treeview_get_index_status_for_filepart(
 	if (!index_ctx)
 		return SOND_INDEX_STATUS_NONE;
 
-	if (!sond_index_mime_type_supported(mime_from_extension(file_part)))
-		return SOND_INDEX_STATUS_NONE;
-
 	/* angebundene E-Mail: Header + Inline-Teile */
 	if (!section && !g_strcmp0(mime_from_extension(file_part), "message/rfc822"))
-		return sond_index_ctx_get_gmessage_message_status(index_ctx, file_part);
+		return sond_index_nodes_message_status(index_ctx, file_part);
 
 	if (section) {
 		Anbindung anbindung = { 0 };
@@ -606,8 +604,7 @@ static SondIndexStatus zond_treeview_get_index_status_for_filepart(
 		bis_seite = anbindung_bis_seite(anbindung);
 	}
 
-	return sond_index_ctx_get_file_status(index_ctx, file_part, von_seite,
-			bis_seite);
+	return sond_index_nodes_status(index_ctx, file_part, von_seite, bis_seite);
 }
 
 /* SeaDrive-Badge (unten rechts) für einen BAUM_INHALT/BAUM_AUSWERTUNG-Knoten.

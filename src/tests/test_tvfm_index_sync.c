@@ -25,6 +25,7 @@
 #include <glib.h>
 
 #include "../sond_index.h"
+#include "../sond_index_nodes.h"
 #include "../tvfm/sond_tvfm_index_sync.h"
 #include "tvfm_test_support.h"
 
@@ -58,7 +59,7 @@ static void ctx_free(Ctx *c) {
 static void indiziert(Ctx *c, gchar const *rel, gint seiten) {
 	GError *error = NULL;
 
-	g_assert_true(sond_index_ctx_coverage_mark(c->ctx, rel, 1, &error));
+	g_assert_true(sond_index_nodes_mark(c->ctx, rel, 1, &error));
 	g_assert_no_error(error);
 	g_assert_true(sond_index_ctx_set_page_count(c->ctx, rel, seiten, &error));
 	g_assert_no_error(error);
@@ -86,7 +87,7 @@ static void test_ohne_pfad(void) {
 	g_assert_true(sond_tvfm_index_sync_moved(c->ctx, "a.pdf", NULL, &error));
 	g_assert_true(sond_tvfm_index_sync_deleted(c->ctx, NULL, &error));
 	g_assert_no_error(error);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "a.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "a.pdf"), >=, 1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "a.pdf"), ==, 3);
 	ctx_free(c);
 }
@@ -103,10 +104,10 @@ static void test_geloescht_datei(void) {
 
 	g_assert_true(sond_tvfm_index_sync_deleted(c->ctx, "d/a.pdf", &error));
 	g_assert_no_error(error);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d/a.pdf"), <, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d/a.pdf"), <, 1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "d/a.pdf"), ==, -1);
 	//das Geschwister bleibt
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d/b.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d/b.pdf"), >=, 1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "d/b.pdf"), ==, 2);
 	ctx_free(c);
 }
@@ -122,11 +123,11 @@ static void test_geloescht_ordner(void) {
 
 	g_assert_true(sond_tvfm_index_sync_deleted(c->ctx, "d", &error));
 	g_assert_no_error(error);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d/a.pdf"), <, 1);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d/tief/b.pdf"), <, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d/a.pdf"), <, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d/tief/b.pdf"), <, 1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "d/a.pdf"), ==, -1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "d/tief/b.pdf"), ==, -1);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "dx/c.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "dx/c.pdf"), >=, 1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "dx/c.pdf"), ==, 4);
 	ctx_free(c);
 }
@@ -135,14 +136,17 @@ static void test_geloescht_unter_abdeckendem_vorfahren(void) {
 	Ctx *c = ctx_new();
 	GError *error = NULL;
 
-	//der Ordner ist als Ganzes indiziert: das Löschen einer Datei kann die Aussage nicht verletzen
-	g_assert_true(sond_index_ctx_coverage_mark(c->ctx, "d", 1, &error));
+	//der Ordner ist als Ganzes indiziert: das Löschen einer Datei ändert daran nichts, solange
+	//die übrigen Kinder vollständig sind
+	indiziert(c, "d/a.pdf", 1);
+	indiziert(c, "d/b.pdf", 1);
+	g_assert_true(sond_index_nodes_mark(c->ctx, "d", 1, &error));
 	g_assert_no_error(error);
 
 	g_assert_true(sond_tvfm_index_sync_deleted(c->ctx, "d/a.pdf", &error));
 	g_assert_no_error(error);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d"), >=, 1);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d/b.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d/b.pdf"), >=, 1);
 	ctx_free(c);
 }
 
@@ -151,13 +155,12 @@ static void test_geloescht_container_inhalt(void) {
 	GError *error = NULL;
 
 	indiziert(c, "arch.zip", 0);
-	g_assert_true(sond_index_ctx_set_entry_count(c->ctx, "arch.zip", 3, &error));
-	g_assert_no_error(error);
 	indiziert(c, "arch.zip//x.pdf", 2);
 
 	g_assert_true(sond_tvfm_index_sync_deleted(c->ctx, "arch.zip", &error));
 	g_assert_no_error(error);
-	g_assert_cmpint(sond_index_ctx_get_entry_count(c->ctx, "arch.zip"), ==, -1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "arch.zip"), <, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "arch.zip//x.pdf"), <, 1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "arch.zip//x.pdf"), ==, -1);
 	ctx_free(c);
 }
@@ -173,9 +176,9 @@ static void test_verschoben_datei(void) {
 
 	g_assert_true(sond_tvfm_index_sync_moved(c->ctx, "a.pdf", "neu/b.pdf", &error));
 	g_assert_no_error(error);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "a.pdf"), <, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "a.pdf"), <, 1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "a.pdf"), ==, -1);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "neu/b.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "neu/b.pdf"), >=, 1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "neu/b.pdf"), ==, 3);
 	ctx_free(c);
 }
@@ -192,8 +195,8 @@ static void test_verschoben_ordner(void) {
 	g_assert_no_error(error);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "e/a.pdf"), ==, 5);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "e/tief/b.pdf"), ==, 2);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "e/a.pdf"), >=, 1);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "e/tief/b.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "e/a.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "e/tief/b.pdf"), >=, 1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "d/a.pdf"), ==, -1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "d/tief/b.pdf"), ==, -1);
 	//Ordner mit gleichem Anfang bleibt unberührt
@@ -207,15 +210,14 @@ static void test_verschoben_container_inhalt(void) {
 	GError *error = NULL;
 
 	indiziert(c, "arch.zip", 0);
-	g_assert_true(sond_index_ctx_set_entry_count(c->ctx, "arch.zip", 3, &error));
-	g_assert_no_error(error);
 	indiziert(c, "arch.zip//x.pdf", 2);
 
 	g_assert_true(sond_tvfm_index_sync_moved(c->ctx, "arch.zip", "neu.zip", &error));
 	g_assert_no_error(error);
-	g_assert_cmpint(sond_index_ctx_get_entry_count(c->ctx, "neu.zip"), ==, 3);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "neu.zip"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "neu.zip//x.pdf"), >=, 1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "neu.zip//x.pdf"), ==, 2);
-	g_assert_cmpint(sond_index_ctx_get_entry_count(c->ctx, "arch.zip"), ==, -1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "arch.zip"), <, 1);
 	g_assert_cmpint(sond_index_ctx_get_page_count(c->ctx, "arch.zip//x.pdf"), ==, -1);
 	ctx_free(c);
 }
@@ -223,24 +225,27 @@ static void test_verschoben_container_inhalt(void) {
 /* ---------------------------------------------------------------------------------------- */
 /* Einfügen: abdeckende Aussage auflösen                                                    */
 
-static void test_einfuegen_loest_abdeckung_auf(void) {
+static void test_einfuegen_macht_ordner_teilweise(void) {
 	Ctx *c = ctx_new();
 	GError *error = NULL;
 
 	schreibe(c->fix, "d/a.pdf", "A");
 	schreibe(c->fix, "d/b.pdf", "B");
-	g_assert_true(sond_index_ctx_coverage_mark(c->ctx, "d", 1, &error));
+	indiziert(c, "d/a.pdf", 1);
+	indiziert(c, "d/b.pdf", 1);
+	g_assert_true(sond_index_nodes_mark(c->ctx, "d", 1, &error));
 	g_assert_no_error(error);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d/a.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d"), >=, 1);
 
-	//neuer, ungeprüfter Inhalt unter d: der Ordner gilt nicht mehr als indiziert, die
-	//vorhandenen Dateien einzeln weiterhin; die neue ist nicht abgedeckt
+	//neuer, ungeprüfter Inhalt unter d: der Ordner ist nur noch teilweise indiziert, die
+	//vorhandenen Dateien weiterhin vollständig; die neue ist offen
 	g_assert_true(sond_tvfm_index_sync_prepare_insert(c->ctx, "d/neu.pdf", c->fix->dir, &error));
 	g_assert_no_error(error);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d"), <, 1);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d/a.pdf"), >=, 1);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d/b.pdf"), >=, 1);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d/neu.pdf"), <, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d"), <, 1);
+	g_assert_cmpint(sond_index_nodes_status(c->ctx, "d", -1, -1), ==, SOND_INDEX_STATUS_PARTIAL);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d/a.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d/b.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d/neu.pdf"), <, 1);
 	ctx_free(c);
 }
 
@@ -253,8 +258,8 @@ static void test_einfuegen_ohne_abdeckung(void) {
 
 	g_assert_true(sond_tvfm_index_sync_prepare_insert(c->ctx, "d/neu.pdf", c->fix->dir, &error));
 	g_assert_no_error(error);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d/a.pdf"), >=, 1);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d/neu.pdf"), <, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d/a.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d/neu.pdf"), <, 1);
 	ctx_free(c);
 }
 
@@ -268,7 +273,7 @@ static void test_einfuegen_ersetzt_abgedeckte_datei(void) {
 	//an den Pfad einer indizierten Datei kommt anderer Inhalt: ihre Abdeckung gilt nicht mehr
 	g_assert_true(sond_tvfm_index_sync_prepare_insert(c->ctx, "d/a.pdf", c->fix->dir, &error));
 	g_assert_no_error(error);
-	g_assert_cmpint(sond_index_ctx_coverage_get(c->ctx, "d/a.pdf"), <, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(c->ctx, "d/a.pdf"), <, 1);
 	ctx_free(c);
 }
 
@@ -283,7 +288,7 @@ void test_tvfm_index_sync_register(void) {
 	g_test_add_func("/tvfm_index_sync/verschoben_datei", test_verschoben_datei);
 	g_test_add_func("/tvfm_index_sync/verschoben_ordner", test_verschoben_ordner);
 	g_test_add_func("/tvfm_index_sync/verschoben_container_inhalt", test_verschoben_container_inhalt);
-	g_test_add_func("/tvfm_index_sync/einfuegen_loest_abdeckung_auf", test_einfuegen_loest_abdeckung_auf);
+	g_test_add_func("/tvfm_index_sync/einfuegen_macht_ordner_teilweise", test_einfuegen_macht_ordner_teilweise);
 	g_test_add_func("/tvfm_index_sync/einfuegen_ohne_abdeckung", test_einfuegen_ohne_abdeckung);
 	g_test_add_func("/tvfm_index_sync/einfuegen_ersetzt_abgedeckte_datei",
 			test_einfuegen_ersetzt_abgedeckte_datei);

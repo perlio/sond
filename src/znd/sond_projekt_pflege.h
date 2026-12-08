@@ -124,10 +124,8 @@ gint sond_projekt_pflege_tx_begin(SondProjektPflege*, gboolean dual, gboolean wi
 		GError **error);
 
 /* Vormerken für den Abschluss, erst unmittelbar vor dem garantierten Erfolg der Vorbereitung:
- * der gelöschte Pfad (Coverage des Elternverzeichnisses nach der physischen Löschung neu
- * zusammenfassen; NULL: nichts) bzw. alter/neuer absoluter Pfad einer Verschiebung und ob sie
- * physisch im Dateisystem stattfand (NULL-Pfade: nichts). */
-void sond_projekt_pflege_delete_merken(SondProjektPflege*, gchar const *path);
+ * alter/neuer absoluter Pfad einer Verschiebung und ob sie physisch im Dateisystem stattfand
+ * (NULL-Pfade: nichts). */
 void sond_projekt_pflege_move_merken(SondProjektPflege*, gchar const *path_old,
 		gchar const *path_new, gboolean physical);
 

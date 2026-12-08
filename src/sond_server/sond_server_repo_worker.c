@@ -23,6 +23,7 @@
 #include "../sond_ocr.h"
 #include "../sond_process_file.h"
 #include "../sond_index.h"
+#include "../sond_index_nodes.h"
 #include "../sond_fileparts.h"
 
 #include <glib/gstdio.h>
@@ -1560,14 +1561,14 @@ typedef struct {
 } ListDirCtx;
 
 /**
- * seafile_list_dir_names:
+ * seafile_list_dir_impl:
  *
  * Namen der Einträge (Dateien und Verzeichnisse) eines Verzeichnisses (nicht
- * rekursiv), als Auflistung für sond_index_ctx_coverage_try_collapse_listing().
+ * rekursiv), mit den Namen der Verzeichnisse in dirs (darf NULL sein).
  * dir ist projektrelativ ohne führenden "/".
  */
-static GPtrArray* seafile_list_dir_names(gchar const *dir, gpointer user_data,
-                                         GError **error) {
+static GPtrArray* seafile_list_dir_impl(gchar const *dir, gpointer user_data,
+                                        GHashTable *dirs, GError **error) {
     ListDirCtx *lctx = user_data;
     gchar *seafile_path = g_strdup_printf("/%s", dir);
     gchar *encoded_path = g_uri_escape_string(seafile_path, "/", FALSE);
@@ -1605,9 +1606,14 @@ static GPtrArray* seafile_list_dir_names(gchar const *dir, gpointer user_data,
             for (guint i = 0; i < json_array_get_length(array); i++) {
                 JsonObject *obj = json_array_get_object_element(array, i);
 
-                if (obj && json_object_has_member(obj, "name"))
-                    g_ptr_array_add(names,
-                            g_strdup(json_object_get_string_member(obj, "name")));
+                if (obj && json_object_has_member(obj, "name")) {
+                    gchar const *name = json_object_get_string_member(obj, "name");
+
+                    g_ptr_array_add(names, g_strdup(name));
+                    if (dirs && json_object_has_member(obj, "type") &&
+                            !g_strcmp0(json_object_get_string_member(obj, "type"), "dir"))
+                        g_hash_table_add(dirs, g_strdup(name));
+                }
             }
         }
         g_object_unref(parser);
@@ -1621,6 +1627,38 @@ static GPtrArray* seafile_list_dir_names(gchar const *dir, gpointer user_data,
     g_object_unref(msg);
 
     return names;
+}
+
+/* Auflistung für den Knotenstatus (sond_process_file_install_node_source): Kinder eines
+ * Verzeichnisses der Bibliothek als SondNodeChild. */
+static gboolean seafile_node_list(gpointer data, gchar const *path, GPtrArray *out,
+                                  GError **error) {
+    GHashTable *dirs = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    GPtrArray *names = seafile_list_dir_impl(path, data, dirs, error);
+
+    for (guint i = 0; names && i < names->len; i++) {
+        gchar const *name = g_ptr_array_index(names, i);
+        SondNodeChild *kid = NULL;
+
+        if (!g_strcmp0(name, ".sond"))
+            continue;
+
+        kid = g_new0(SondNodeChild, 1);
+        kid->path = g_strdup_printf("%s/%s", path, name);
+        if (g_hash_table_contains(dirs, name))
+            kid->kind = SOND_NODE_KIND_DIR;
+        else {
+            kid->kind = SOND_NODE_KIND_FILE;
+            kid->indexable = !sond_file_name_not_indexable(kid->path);
+        }
+        g_ptr_array_add(out, kid);
+    }
+
+    if (names)
+        g_ptr_array_unref(names);
+    g_hash_table_destroy(dirs);
+
+    return TRUE;
 }
 
 /**
@@ -2061,6 +2099,13 @@ static gpointer seafile_repo_worker_thread(gpointer user_data) {
     		.ocr_mode = job_info->ocr_mode,
     };
 
+    /* Knotenstatus: Geschwister über Seafile auflisten */
+    ListDirCtx node_list_ctx = { &config, session };
+
+    wctx.fs_list = seafile_node_list;
+    wctx.fs_list_data = &node_list_ctx;
+    sond_process_file_install_node_source(&wctx);
+
     /* Abbruch auch innerhalb einer Datei: /ocr/cancel setzt wctx.cancel über diesen Zeiger. Ein
      * Abbruch, der schon vor der Anmeldung kam, gilt sofort. */
     g_mutex_lock(&job_info->mutex);
@@ -2180,10 +2225,6 @@ static gpointer seafile_repo_worker_thread(gpointer user_data) {
     job_info->total_files = file_count;
     g_mutex_unlock(&job_info->mutex);
 
-    /* Verzeichnis -> ein darin verarbeiteter Schlüssel, von dem aus zusammengefasst wird */
-    GHashTable *collapse_groups = g_hash_table_new_full(g_str_hash, g_str_equal,
-            g_free, g_free);
-
     /* Verarbeite jede Datei */
     guint i = 0;
     for (GList *l = files; l != NULL; l = l->next) {
@@ -2238,7 +2279,7 @@ static gpointer seafile_repo_worker_thread(gpointer user_data) {
          * Namen als nicht indizierbar erkennen lassen, bleiben außen vor. */
         if (!should_process && wctx.index_ctx) {
             gchar const *key = (file->path[0] == '/') ? file->path + 1 : file->path;
-            gint abdeckung = sond_index_ctx_coverage_get(wctx.index_ctx, key);
+            gint abdeckung = sond_index_nodes_covered_mode(wctx.index_ctx, key);
 
             if (!sond_file_name_not_indexable(key) &&
                     (abdeckung < 0 || abdeckung < wctx.ocr_mode))
@@ -2286,19 +2327,6 @@ static gpointer seafile_repo_worker_thread(gpointer user_data) {
         /* Bei einem Abbruch in dieser Datei ist sie nur teilweise bearbeitet */
         gboolean abgebrochen = g_atomic_int_get(&job_info->cancel) != 0;
 
-        /* Ordner zusammenfassen: einmal je Verzeichnis nach dem Lauf vormerken */
-        if (index_ctx && sond_index_ctx_coverage_get(index_ctx, index_key) >= wctx.ocr_mode) {
-            gchar const *slash = strrchr(index_key, '/');
-
-            if (slash) {
-                gchar *group = g_strndup(index_key, (gsize) (slash - index_key));
-
-                if (!g_hash_table_contains(collapse_groups, group))
-                    g_hash_table_insert(collapse_groups, group, g_strdup(index_key));
-                else
-                    g_free(group);
-            }
-        }
         g_free(data);
 
         /* PDF Count aktualisieren */
@@ -2377,29 +2405,6 @@ static gpointer seafile_repo_worker_thread(gpointer user_data) {
         ocr_log_add_message(log_entry, "%u passwortgeschützte Teile übersprungen",
                 wctx.locked->len);
     }
-
-    /* Ordner zusammenfassen (Auflistung über Seafile statt Dateisystem) */
-    if (index_ctx) {
-        ListDirCtx list_ctx = { &config, session };
-        GHashTableIter iter;
-        gpointer key = NULL;
-        gpointer value = NULL;
-
-        g_hash_table_iter_init(&iter, collapse_groups);
-        while (g_hash_table_iter_next(&iter, &key, &value)) {
-            GError *collapse_error = NULL;
-
-            if (!sond_index_ctx_coverage_try_collapse_listing(index_ctx,
-                    (gchar const*) value, seafile_list_dir_names, &list_ctx,
-                    &collapse_error)) {
-                ocr_log_add_message(log_entry, "coverage_try_collapse '%s': %s",
-                        (gchar const*) value,
-                        collapse_error ? collapse_error->message : "unknown");
-                g_clear_error(&collapse_error);
-            }
-        }
-    }
-    g_hash_table_destroy(collapse_groups);
 
     /* Log aktualisieren */
     if (log_entry->last_run) {

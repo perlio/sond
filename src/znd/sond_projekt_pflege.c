@@ -24,6 +24,7 @@
 #include "anbindung.h"
 #include "zond_error.h"
 #include "../sond_process_file.h"
+#include "../sond_index_nodes.h"
 
 struct _SondProjektPflege {
 	SondProjektKontext kontext;
@@ -42,15 +43,12 @@ struct _SondProjektPflege {
 	GPtrArray *pending_sibling_old;
 	GPtrArray *pending_sibling_new;
 
-	/* Von der Vorbereitung (vor Löschen/Verschieben) an den Abschluss (tx_ende) übergeben:
-	 * - Pfad der gelöschten Datei: nach der physischen Löschung ist zu prüfen, ob das
-	 *   Elternverzeichnis dadurch vollständig abgedeckt ist (Coverage zusammenfassen)
-	 * - alter/neuer absoluter Pfad einer Verschiebung samt Kennzeichnung, ob sie physisch im
-	 *   Dateisystem stattfand (nur dann kann ein gescheiterter Commit per Umbenennen mit
-	 *   vertauschten Pfaden zurückgenommen werden)
+	/* Von der Vorbereitung (vor Verschieben) an den Abschluss (tx_ende) übergeben: alter/neuer
+	 * absoluter Pfad einer Verschiebung samt Kennzeichnung, ob sie physisch im Dateisystem
+	 * stattfand (nur dann kann ein gescheiterter Commit per Umbenennen mit vertauschten Pfaden
+	 * zurückgenommen werden)
 	 * Gesetzt erst unmittelbar vor dem garantierten Erfolg der Vorbereitung, damit bei einem
 	 * Fehlerweg (der Abschluss kommt dann nicht) nichts hängen bleibt. */
-	gchar *pending_delete_path;
 	gchar *pending_move_old;
 	gchar *pending_move_new;
 	gboolean pending_move_physical;
@@ -73,7 +71,6 @@ void sond_projekt_pflege_free(SondProjektPflege *pflege) {
 
 	sond_projekt_pflege_emb_sibling_clear(pflege);
 	sond_projekt_pflege_structure_clear(pflege);
-	g_free(pflege->pending_delete_path);
 	g_free(pflege->pending_move_old);
 	g_free(pflege->pending_move_new);
 	g_free(pflege);
@@ -143,8 +140,6 @@ void sond_projekt_pflege_tx_abort(SondProjektPflege *pflege) {
 gint sond_projekt_pflege_gmessage_index_renumber(SondProjektPflege *pflege, gchar const *prefix,
 		gint index, gboolean into, GError **error) {
 	SondIndexCtx *index_ctx = NULL;
-	gchar const *boundary = NULL;
-	g_autofree gchar *mail = NULL;
 	GError *idx_err = NULL;
 
 	index_ctx = sond_projekt_pflege_index_tx(pflege);
@@ -152,12 +147,6 @@ gint sond_projekt_pflege_gmessage_index_renumber(SondProjektPflege *pflege, gcha
 		return 0;
 
 	if (!sond_index_ctx_update_gmessage_index(index_ctx, prefix, index, into, &idx_err))
-		goto err;
-
-	//Mail = alles vor dem letzten "//"
-	boundary = g_strrstr(prefix, "//");
-	mail = boundary ? g_strndup(prefix, boundary - prefix) : g_strdup(prefix);
-	if (!sond_index_ctx_clear_gmessage_structure(index_ctx, mail, &idx_err))
 		goto err;
 
 	return 0;
@@ -336,16 +325,13 @@ gint sond_projekt_pflege_move(SondProjektPflege *pflege, SondProjektMove const *
 		SondIndexCtx *index_tx = sond_projekt_pflege_index_tx(pflege);
 		GError *idx_err = NULL;
 
-		/* Gilt der Zielpfad (direkt oder über einen Vorfahren) schon als abgedeckt, ist das VOR dem
-		 * Umbenennen aufzulösen: hierher kommt neuer, ungeprüfter Inhalt. Reihenfolge wichtig, sonst
-		 * würde der gerade umbenannte, korrekte eigene Eintrag gleich wieder mitgelöscht. Nicht beim
-		 * Umbenennen an Ort und Stelle (index_to -1): der Inhalt bleibt, ein abdeckender Vorfahre
-		 * bliebe sonst aufgelöst. */
+		/* Was am Zielpfad schon steht, wird durch den neuen Inhalt ersetzt: seine Zeilen vorher
+		 * entfernen, sonst kollidieren sie beim Umbenennen. Nicht beim Umbenennen an Ort und
+		 * Stelle (index_to -1): der Inhalt bleibt. */
 		if (!m->rename_in_gmessage && m->index_to != -1 &&
-				!sond_index_ctx_coverage_invalidate(index_tx, m->prefix_new, m->project_dir,
-				&idx_err)) {
+				!sond_index_nodes_remove(index_tx, m->prefix_new, &idx_err)) {
 			sond_projekt_pflege_tx_abort(pflege);
-			set_idx_error(error, __func__, "sond_index_ctx_coverage_invalidate", &idx_err);
+			set_idx_error(error, __func__, "sond_index_nodes_remove", &idx_err);
 
 			return -1;
 		}
@@ -354,6 +340,15 @@ gint sond_projekt_pflege_move(SondProjektPflege *pflege, SondProjektMove const *
 				!sond_index_ctx_rename_file(index_tx, m->prefix_old, m->prefix_new, &idx_err)) {
 			sond_projekt_pflege_tx_abort(pflege);
 			set_idx_error(error, __func__, "sond_index_ctx_rename_file", &idx_err);
+
+			return -1;
+		}
+
+		//Vorfahren von alter und neuer Stelle aus den Zeilen neu bewerten
+		if (!m->rename_in_gmessage &&
+				!sond_index_nodes_moved(index_tx, m->prefix_old, m->prefix_new, &idx_err)) {
+			sond_projekt_pflege_tx_abort(pflege);
+			set_idx_error(error, __func__, "sond_index_nodes_moved", &idx_err);
 
 			return -1;
 		}
@@ -404,6 +399,11 @@ gint sond_projekt_pflege_move(SondProjektPflege *pflege, SondProjektMove const *
 			if (!sond_index_ctx_rename_file(sond_projekt_pflege_index_tx(pflege), m->prefix_new,
 					path_final, &idx_err)) {
 				set_idx_error(error, __func__, "sond_index_ctx_rename_file", &idx_err);
+				rc = -1;
+			}
+			else if (!sond_index_nodes_settle(sond_projekt_pflege_index_tx(pflege), path_final,
+					NULL, &idx_err)) {
+				set_idx_error(error, __func__, "sond_index_nodes_settle", &idx_err);
 				rc = -1;
 			}
 		}
@@ -463,11 +463,6 @@ gint sond_projekt_pflege_tx_begin(SondProjektPflege *pflege, gboolean dual, gboo
 	}
 
 	return 0;
-}
-
-void sond_projekt_pflege_delete_merken(SondProjektPflege *pflege, gchar const *path) {
-	g_free(pflege->pending_delete_path);
-	pflege->pending_delete_path = g_strdup(path);
 }
 
 void sond_projekt_pflege_move_merken(SondProjektPflege *pflege, gchar const *path_old,
@@ -532,52 +527,11 @@ static void write_commit_failure_report(gchar const *project_dir, gchar const *p
 
 //Vormerkungen verwerfen (nach jedem Abschluss)
 static void pending_clear(SondProjektPflege *pflege) {
-	g_clear_pointer(&pflege->pending_delete_path, g_free);
 	g_clear_pointer(&pflege->pending_move_old, g_free);
 	g_clear_pointer(&pflege->pending_move_new, g_free);
 	pflege->pending_move_physical = FALSE;
 	sond_projekt_pflege_emb_sibling_clear(pflege);
 	sond_projekt_pflege_structure_clear(pflege);
-}
-
-/* Ist das Elternverzeichnis von path (echtes Dateisystemverzeichnis unterhalb von project_dir) leer?
- * Dann ist es nur im leeren Sinn "vollständig abgedeckt": die Coverage entfernen, damit es nicht grün
- * bleibt. Rückgabe TRUE, wenn das Verzeichnis leer war (der Aufrufer fasst dann nichts zusammen),
- * auch wenn das Entfernen scheitert. Verzeichnisse in Containern (mit "//"), die Projektwurzel und
- * nicht lesbare Verzeichnisse: FALSE, nichts zu tun. */
-static gboolean coverage_leeres_verzeichnis(SondIndexCtx *index_ctx, gchar const *path,
-		gchar const *project_dir) {
-	g_autofree gchar *parent = NULL;
-	g_autofree gchar *parent_abs = NULL;
-	gchar const *slash = NULL;
-	GDir *dir = NULL;
-	gboolean leer = FALSE;
-	GError *idx_err = NULL;
-
-	if (!project_dir || strstr(path, "//"))
-		return FALSE;
-
-	slash = strrchr(path, '/');
-	if (!slash)
-		return FALSE;
-
-	parent = g_strndup(path, slash - path);
-	parent_abs = g_build_filename(project_dir, parent, NULL);
-
-	dir = g_dir_open(parent_abs, 0, NULL);
-	if (!dir)
-		return FALSE;
-
-	leer = g_dir_read_name(dir) == NULL;
-	g_dir_close(dir);
-
-	if (leer && !sond_index_ctx_coverage_clear(index_ctx, parent, &idx_err)) {
-		LOG_WARN("%s: sond_index_ctx_coverage_clear('%s'): %s", __func__, parent,
-				idx_err ? idx_err->message : "?");
-		g_clear_error(&idx_err);
-	}
-
-	return leer;
 }
 
 SondProjektTxErgebnis sond_projekt_pflege_tx_ende(SondProjektPflege *pflege, gboolean suc,
@@ -597,24 +551,6 @@ SondProjektTxErgebnis sond_projekt_pflege_tx_ende(SondProjektPflege *pflege, gbo
 		pending_clear(pflege);
 
 		return SOND_PROJEKT_TX_OK;
-	}
-
-	/* Löschung war erfolgreich: ist das Elternverzeichnis jetzt - und nur jetzt, weil der Knoten
-	 * physisch weg ist - vollständig abgedeckt (die gelöschte, nicht indizierte Datei war ggf. der
-	 * einzige "Lückenfüller")? Dann wieder zu einem Ordner-Eintrag zusammenfassen. Vor dem Commit,
-	 * damit der Eintrag Teil derselben Transaktion ist. Ist das Verzeichnis dadurch leer geworden,
-	 * verliert es stattdessen seine Coverage (ein leerer Ordner soll nicht grün bleiben). */
-	if (pflege->pending_delete_path && sond_projekt_pflege_index_tx(pflege) &&
-			!coverage_leeres_verzeichnis(sond_projekt_pflege_index_tx(pflege),
-					pflege->pending_delete_path, project_dir)) {
-		GError *collapse_error = NULL;
-
-		if (!sond_index_ctx_coverage_try_collapse(sond_projekt_pflege_index_tx(pflege),
-				pflege->pending_delete_path, project_dir, &collapse_error)) {
-			LOG_WARN("%s: sond_index_ctx_coverage_try_collapse('%s'): %s", __func__,
-					pflege->pending_delete_path, collapse_error ? collapse_error->message : "?");
-			g_clear_error(&collapse_error);
-		}
 	}
 
 	if (tx_ueber_store(dbase, dual) ? dbase_zond_commit(dbase, &error_int) :
@@ -670,12 +606,24 @@ void sond_projekt_pflege_insert(SondProjektPflege *pflege, gchar const *prefix_n
 		gchar const *project_dir, SondFilePart *container) {
 	SondIndexCtx *index_ctx = pflege_index_ctx(pflege);
 	GError *idx_err = NULL;
+	SondNodeKind kind = SOND_NODE_KIND_FILE;
+	gboolean indexable = TRUE;
 
 	if (!index_ctx)
 		return;
 
-	if (!sond_index_ctx_coverage_invalidate(index_ctx, prefix_new, project_dir, &idx_err)) {
-		LOG_WARN("%s: sond_index_ctx_coverage_invalidate('%s'): %s", __func__, prefix_new,
+	if (!strstr(prefix_new, "//")) {
+		g_autofree gchar *abs = project_dir ? g_build_filename(project_dir, prefix_new, NULL) : NULL;
+
+		if (abs && g_file_test(abs, G_FILE_TEST_IS_DIR))
+			kind = SOND_NODE_KIND_DIR;
+		else
+			indexable = !sond_file_name_not_indexable(prefix_new);
+	}
+
+	//Der neue Knoten ist offen, die Vorfahren werden aus den Zeilen neu bewertet
+	if (!sond_index_nodes_added(index_ctx, prefix_new, kind, indexable, NULL, &idx_err)) {
+		LOG_WARN("%s: sond_index_nodes_added('%s'): %s", __func__, prefix_new,
 				idx_err ? idx_err->message : "?");
 		g_clear_error(&idx_err);
 	}
@@ -722,13 +670,10 @@ gint sond_projekt_pflege_delete(SondProjektPflege *pflege, SondProjektDelete con
 			return -1;
 		}
 
-		/* Einen eigenen coverage-Eintrag für genau diesen Pfad (oder darunter) entfernen, damit nicht
-		 * später ein neuer, ganz anderer Pfad gleichen Namens fälschlich als schon abgedeckt gilt.
-		 * Ein abdeckender Vorfahre bleibt unberührt: Löschen von Inhalt kann seine Aussage nicht
-		 * verletzen. */
-		if (!sond_index_ctx_coverage_clear(index_tx, d->path, &idx_err)) {
+		//Zeilen des Pfads entfernen, die Vorfahren aus den übrigen neu bewerten
+		if (!sond_index_nodes_removed(index_tx, d->path, &idx_err)) {
 			sond_projekt_pflege_tx_abort(pflege);
-			set_idx_error(error, __func__, "sond_index_ctx_coverage_clear", &idx_err);
+			set_idx_error(error, __func__, "sond_index_nodes_removed", &idx_err);
 
 			return -1;
 		}
@@ -763,13 +708,8 @@ gint sond_projekt_pflege_delete(SondProjektPflege *pflege, SondProjektDelete con
 		return -1;
 	}
 
-	/* Erst jetzt, unmittelbar vor dem garantierten Erfolg, für den Abschluss vormerken: nach der
-	 * physischen Löschung kann das Elternverzeichnis vollständig abgedeckt sein (die gelöschte
-	 * Datei war ggf. der einzige "Lückenfüller"). Eine Löschung ist nie eine physische Verschiebung:
-	 * die Vormerkung einer früheren Verschiebung verwerfen, sonst würde ein gescheiterter Commit sie
-	 * versehentlich zurückdrehen. */
-	sond_projekt_pflege_delete_merken(pflege,
-			(pflege_index_ctx(pflege) && !d->section) ? d->path : NULL);
+	/* Eine Löschung ist nie eine physische Verschiebung: die Vormerkung einer früheren Verschiebung
+	 * verwerfen, sonst würde ein gescheiterter Commit sie versehentlich zurückdrehen. */
 	sond_projekt_pflege_move_merken(pflege, NULL, NULL, FALSE);
 
 	//Struktur der PDF/Mail nach dem Löschen neu einlesen

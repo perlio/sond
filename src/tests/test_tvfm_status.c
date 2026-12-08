@@ -34,6 +34,8 @@
 #endif
 
 #include "../sond_index.h"
+#include "../sond_index_nodes.h"
+#include "../sond_process_file.h"
 #include "../tvfm/sond_tvfm_load.h"
 #include "../tvfm/sond_tvfm_item_private.h"
 #include "../tvfm/sond_tvfm_status.h"
@@ -482,7 +484,7 @@ static void idx_free(Idx *i) {
 static void markiere(Idx *i, gchar const *pfad) {
 	GError *error = NULL;
 
-	g_assert_true(sond_index_ctx_coverage_mark(i->ctx, pfad, 1, &error));
+	g_assert_true(sond_index_nodes_mark(i->ctx, pfad, 1, &error));
 	g_assert_no_error(error);
 }
 
@@ -520,11 +522,17 @@ static void test_indexstatus_nicht_indizierbar(void) {
 
 static void test_indexstatus_ordner(void) {
 	Idx *i = idx_new();
+	SondProcessFileCtx wctx = { 0 };
 	SondTVFMItem *dir = NULL;
 
 	schreibe(i->fix, "d/a.txt", TESTTEXT);
 	schreibe(i->fix, "d/b.txt", TESTTEXT);
 	dir = verzeichnis(i->fix, "d");
+
+	//Auflistung des Dateisystems, damit beim Markieren die Geschwister erfasst werden
+	wctx.index_ctx = i->ctx;
+	wctx.project_dir = i->fix->dir;
+	sond_process_file_install_node_source(&wctx);
 
 	g_assert_cmpint(sond_tvfm_item_index_status(dir, i->ctx), ==, SOND_INDEX_STATUS_NONE);
 	markiere(i, "d/a.txt");

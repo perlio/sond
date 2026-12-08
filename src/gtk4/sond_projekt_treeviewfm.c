@@ -447,10 +447,6 @@ static gint on_before_move(SondTreeviewFM *tree, SondTVFMItem *item, SondTVFMIte
 		sond_projekt_pflege_move_merken(priv->pflege, alt_abs, neu_abs, TRUE);
 	}
 
-	//Wird der Eintrag aus seinem Verzeichnis genommen, kann dieses vollständig abgedeckt sein
-	sond_projekt_pflege_delete_merken(priv->pflege,
-			(index != -1 && kontext_index_ctx(priv)) ? alt : NULL);
-
 	g_free(alt);
 	g_free(neu);
 	oc->pflege = TRUE;

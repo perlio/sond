@@ -27,6 +27,7 @@
 
 #include "sond_ocr.h"
 #include "sond_index.h"
+#include "sond_index_nodes.h"
 #include "sond_fileparts.h"
 #include "sond_gmessage_helper.h"
 #include "sond_pdf_helper.h"
@@ -282,113 +283,226 @@ static void process_add_locked(SondProcessFileCtx* wctx,
 				"'%s': passwortgeschützt - übersprungen", filepart);
 }
 
-//Ein ZIP-Eintrag gilt als erledigt, wenn er nichts zu indizieren hat oder abgedeckt ist
-static gboolean zip_entry_done(SondProcessFileCtx* wctx,
+/* Ein ZIP-Eintrag, der am Namen indizierbar aussah, es dem Inhalt nach aber nicht ist, hat
+ * nichts zu indizieren: irrelevant statt offen, sonst bliebe das ZIP ewig unvollständig. */
+static void zip_entry_settle(SondProcessFileCtx* wctx,
 		gchar const* entry_filename, guchar const* data, gsize size) {
 	g_autofree gchar* mime = NULL;
+	SondNodeState state = SOND_NODE_STATE_OFFEN;
 
 	if (!wctx->index_ctx)
-		return TRUE;
+		return;
 
 	mime = mime_guess_content_type(data, size, entry_filename, NULL);
-	if (!mime)
-		return FALSE;
+	if (!mime || !g_strcmp0(mime, "application/zip") ||
+			!g_strcmp0(mime, "application/x-zip-compressed") ||
+			sond_index_mime_type_supported(mime))
+		return;
 
-	if (g_strcmp0(mime, "application/zip") &&
-			g_strcmp0(mime, "application/x-zip-compressed") &&
-			!sond_index_mime_type_supported(mime))
-		return TRUE;
-
-	return sond_index_ctx_coverage_get(wctx->index_ctx, entry_filename) >=
-			wctx->ocr_mode;
+	if (sond_index_nodes_get(wctx->index_ctx, entry_filename, &state, NULL,
+			NULL) && state == SOND_NODE_STATE_OFFEN &&
+			sond_index_nodes_set(wctx->index_ctx, entry_filename,
+					SOND_NODE_STATE_IRRELEVANT, 0, -1, NULL))
+		sond_index_nodes_settle(wctx->index_ctx, entry_filename, NULL, NULL);
 }
 
-static gint zip_prefix_cmp(gconstpointer a, gconstpointer b) {
-	gsize la = strlen(*(gchar* const*) a);
-	gsize lb = strlen(*(gchar* const*) b);
+/* Ein geöffnetes ZIP: Name im Index und die Namen seiner Einträge. */
+typedef struct {
+	gchar* filename;
+	GHashTable* names; //Eintragsname ohne abschließendes "/"
+} ZipFrame;
 
-	return (la > lb) - (la < lb);
+static void zip_frame_free(gpointer data) {
+	ZipFrame* frame = data;
+
+	g_free(frame->filename);
+	g_hash_table_destroy(frame->names);
+	g_free(frame);
 }
 
-static void zip_add_dir_prefixes(GHashTable* set, gchar const* name) {
-	for (gchar const* slash = strchr(name, '/'); slash;
-			slash = strchr(slash + 1, '/'))
-		if (slash > name)
-			g_hash_table_add(set, g_strndup(name, slash - name));
-}
-
-static void zip_mark(SondProcessFileCtx* wctx, gchar const* filename,
-		gchar const* key_rel) {
-	GError* error = NULL;
-	g_autofree gchar* key = key_rel ?
-			g_strdup_printf("%s//%s", filename, key_rel) : g_strdup(filename);
-
-	if (!sond_index_ctx_coverage_mark(wctx->index_ctx, key, wctx->ocr_mode,
-			&error) && wctx->log_func)
-		wctx->log_func(wctx->log_func_data, "ZIP '%s': coverage_mark: %s", key,
-				error ? error->message : "?");
-	g_clear_error(&error);
-}
-
-/* Trägt ein ZIP ganz als abgedeckt ein, wenn jeder Eintrag erledigt ist, sonst
- * jeden Ordner, unter dem alles erledigt ist (oberste Ebene reicht). */
-static void zip_mark_coverage(SondProcessFileCtx* wctx, zip_t* archive,
-		gchar const* filename, GPtrArray* undone) {
-	GHashTable* bad = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
-			NULL);
-	GHashTable* cand = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
-			NULL);
-	GPtrArray* dirs = g_ptr_array_new();
-	GPtrArray* marked = g_ptr_array_new();
-	GHashTableIter iter;
-	gpointer key = NULL;
+static ZipFrame* zip_frame_new(zip_t* archive, gchar const* filename) {
+	ZipFrame* frame = g_new0(ZipFrame, 1);
 	zip_int64_t num_entries = zip_get_num_entries(archive, 0);
 
-	if (undone->len == 0) {
-		zip_mark(wctx, filename, NULL);
-		goto out;
-	}
-
-	for (guint i = 0; i < undone->len; i++)
-		zip_add_dir_prefixes(bad, g_ptr_array_index(undone, i));
+	frame->filename = g_strdup(filename);
+	frame->names = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	for (zip_int64_t i = 0; i < num_entries; i++) {
 		gchar const* name = zip_get_name(archive, (zip_uint64_t) i,
 				ZIP_FL_ENC_UTF_8);
+		gsize len = name ? strlen(name) : 0;
 
-		//Verzeichniseinträge selbst nicht: ein Ordner ohne Dateien hat nichts
-		//zu indizieren und soll kein Badge bekommen
-		if (name && !g_str_has_suffix(name, "/"))
-			zip_add_dir_prefixes(cand, name);
+		while (len > 0 && name[len - 1] == '/')
+			len--;
+		if (len > 0)
+			g_hash_table_add(frame->names, g_strndup(name, len));
 	}
 
-	g_hash_table_iter_init(&iter, cand);
-	while (g_hash_table_iter_next(&iter, &key, NULL))
-		if (!g_hash_table_contains(bad, key))
-			g_ptr_array_add(dirs, key);
-	g_ptr_array_sort(dirs, zip_prefix_cmp);
+	return frame;
+}
 
-	for (guint i = 0; i < dirs->len; i++) {
-		gchar const* dir = g_ptr_array_index(dirs, i);
-		gboolean covered = FALSE;
+static void zip_frame_push(SondProcessFileCtx* wctx, zip_t* archive,
+		gchar const* filename) {
+	ZipFrame* frame = zip_frame_new(archive, filename);
 
-		for (guint k = 0; k < marked->len && !covered; k++) {
-			gchar const* m = g_ptr_array_index(marked, k);
-			gsize lm = strlen(m);
+	if (!wctx->zip_frames)
+		wctx->zip_frames = g_ptr_array_new_with_free_func(zip_frame_free);
+	g_ptr_array_add(wctx->zip_frames, frame);
+}
 
-			covered = !strncmp(dir, m, lm) && dir[lm] == '/';
+static void zip_frame_pop(SondProcessFileCtx* wctx) {
+	if (wctx->zip_frames && wctx->zip_frames->len > 0)
+		g_ptr_array_remove_index(wctx->zip_frames, wctx->zip_frames->len - 1);
+}
+
+static void node_child_add(GPtrArray* out, gchar* path, SondNodeKind kind,
+		gboolean indexable) {
+	SondNodeChild* kid = g_new0(SondNodeChild, 1);
+
+	kid->path = path;
+	kid->kind = kind;
+	kid->indexable = indexable;
+	g_ptr_array_add(out, kid);
+}
+
+/* Kinder eines Pfads innerhalb eines geöffneten ZIPs: path ist das ZIP selbst oder
+ * "zip//ordner". Die Ordner sind virtuell und ergeben sich aus den Namen. */
+static void zip_node_list(ZipFrame const* frame, gchar const* path,
+		GPtrArray* out) {
+	gsize flen = strlen(frame->filename);
+	gchar const* dir = path[flen] ? path + flen + 2 : ""; //hinter "//"
+	gsize dlen = strlen(dir);
+	g_autoptr(GHashTable) seen = g_hash_table_new_full(g_str_hash, g_str_equal,
+			g_free, NULL);
+	GHashTableIter iter = { 0 };
+	gpointer key = NULL;
+
+	g_hash_table_iter_init(&iter, frame->names);
+	while (g_hash_table_iter_next(&iter, &key, NULL)) {
+		gchar const* name = key;
+		gchar const* rest = name;
+		gchar const* slash = NULL;
+		g_autofree gchar* child_name = NULL;
+		gchar* child_path = NULL;
+
+		if (dlen > 0) {
+			if (strncmp(name, dir, dlen) || name[dlen] != '/')
+				continue;
+			rest = name + dlen + 1;
 		}
-		if (covered)
-			continue;
 
-		zip_mark(wctx, filename, dir);
-		g_ptr_array_add(marked, (gpointer) dir);
+		slash = strchr(rest, '/');
+		if (slash) { //tiefer: virtueller Ordner, einmal erfassen
+			child_name = g_strndup(name, (rest - name) + (slash - rest));
+			if (g_hash_table_contains(seen, child_name))
+				continue;
+			g_hash_table_add(seen, g_strdup(child_name));
+			child_path = g_strdup_printf("%s//%s", frame->filename, child_name);
+			node_child_add(out, child_path, SOND_NODE_KIND_DIR, FALSE);
+		}
+		else {
+			child_path = g_strdup_printf("%s//%s", frame->filename, name);
+			node_child_add(out, child_path, SOND_NODE_KIND_FILE,
+					!sond_file_name_not_indexable(name));
+		}
+	}
+}
+
+/* Kinder eines Verzeichnisses im Projektverzeichnis (projektrelativer Pfad). */
+static gboolean fs_node_list(SondProcessFileCtx* wctx, gchar const* path,
+		GPtrArray* out) {
+	g_autofree gchar* abs = NULL;
+	GDir* dir = NULL;
+	gchar const* name = NULL;
+
+	if (!wctx->project_dir)
+		return TRUE;
+
+	abs = g_build_filename(wctx->project_dir, path, NULL);
+	dir = g_dir_open(abs, 0, NULL);
+	if (!dir)
+		return TRUE;
+
+	while ((name = g_dir_read_name(dir))) {
+		g_autofree gchar* child_abs = g_build_filename(abs, name, NULL);
+		gchar* child = g_strdup_printf("%s/%s", path, name);
+
+		if (!g_strcmp0(name, ".sond")) {
+			g_free(child);
+			continue;
+		}
+
+		if (g_file_test(child_abs, G_FILE_TEST_IS_DIR))
+			node_child_add(out, child, SOND_NODE_KIND_DIR, FALSE);
+		else
+			node_child_add(out, child, SOND_NODE_KIND_FILE,
+					!sond_file_name_not_indexable(child));
+	}
+	g_dir_close(dir);
+
+	return TRUE;
+}
+
+/* Auflistung für sond_index_ctx_set_node_source(): Teile in einem geöffneten ZIP aus dessen
+ * Namen, sonst das Dateisystem. Mail- und PDF-Teile haben ihre Zeilen schon
+ * (sond_process_file_record_structure) und werden hier nicht aufgelistet. */
+static gboolean process_node_list(gpointer data, gchar const* path,
+		GPtrArray* out, GError** error) {
+	SondProcessFileCtx* wctx = data;
+	ZipFrame const* best = NULL;
+
+	(void) error;
+
+	for (guint i = 0; wctx->zip_frames && i < wctx->zip_frames->len; i++) {
+		ZipFrame const* frame = g_ptr_array_index(wctx->zip_frames, i);
+		gsize flen = strlen(frame->filename);
+
+		if (!strncmp(path, frame->filename, flen) &&
+				(!path[flen] || !strncmp(path + flen, "//", 2)) &&
+				(!best || flen > strlen(best->filename)))
+			best = frame;
 	}
 
-out:
-	g_ptr_array_unref(marked);
-	g_ptr_array_unref(dirs);
-	g_hash_table_destroy(cand);
-	g_hash_table_destroy(bad);
+	if (best) {
+		zip_node_list(best, path, out);
+
+		return TRUE;
+	}
+
+	//Container-Inhalt ohne geöffnetes Archiv: nicht auflistbar (FALSE ohne Fehler: unbekannt)
+	if (strstr(path, "//"))
+		return FALSE;
+
+	if (wctx->fs_list)
+		return wctx->fs_list(wctx->fs_list_data, path, out, error);
+
+	if (wctx->project_dir) {
+		g_autofree gchar* abs = g_build_filename(wctx->project_dir, path, NULL);
+
+		if (g_file_test(abs, G_FILE_TEST_IS_REGULAR)) {
+			if (g_str_has_suffix(path, ".zip") || g_str_has_suffix(path, ".ZIP")) {
+				zip_t* archive = zip_open(abs, ZIP_RDONLY, NULL);
+
+				if (archive) {
+					ZipFrame* frame = zip_frame_new(archive, path);
+
+					zip_node_list(frame, path, out);
+					zip_frame_free(frame);
+					zip_close(archive);
+
+					return TRUE;
+				}
+			}
+
+			return FALSE;
+		}
+	}
+
+	return fs_node_list(wctx, path, out);
+}
+
+void sond_process_file_install_node_source(SondProcessFileCtx* wctx) {
+	if (wctx && wctx->index_ctx)
+		sond_index_ctx_set_node_source(wctx->index_ctx, process_node_list, wctx);
 }
 
 static gint process_zip_for_ocr(guchar* data, gsize size,
@@ -399,7 +513,6 @@ static gint process_zip_for_ocr(guchar* data, gsize size,
 	zip_source_t* src = NULL;
 	zip_t* archive = NULL;
 	gboolean modified = FALSE;
-	GPtrArray* undone = NULL;
 	gboolean incomplete = FALSE;
 
 	/* Eigene Kopie des Puffers, da libzip Eigentuemer wird (freep=1) */
@@ -437,29 +550,7 @@ static gint process_zip_for_ocr(guchar* data, gsize size,
 
 	zip_int64_t num_entries = zip_get_num_entries(archive, 0);
 
-	/* Für die Index-Suche (check_coverage_one() in zond_indexsuche.c): Zahl
-	 * der direkten Einträge dieses Containers DB-seitig festhalten, ohne
-	 * dass dafür je wieder in die ZIP hineingesehen werden müsste. Nur
-	 * eine Ebene - was sich innerhalb eines Eintrags, der selbst wieder
-	 * ein Container ist, verbirgt, zählt hier bewusst nicht mit.
-	 * Unabhängig von "modified" setzen: die Zahl der
-	 * Einträge ist auch dann bekannt, wenn keiner von ihnen tatsächlich
-	 * verändert wurde. */
-	if (wctx->index_ctx) {
-		GError *error_entrycount = NULL;
-
-		if (!sond_index_ctx_set_entry_count(wctx->index_ctx, filename,
-				(gint) num_entries, &error_entrycount)) {
-			if (wctx->log_func)
-				wctx->log_func(wctx->log_func_data,
-						"ZIP '%s': entry_count nicht gespeichert: %s",
-						filename, error_entrycount ?
-								error_entrycount->message : "?");
-			g_clear_error(&error_entrycount);
-		}
-	}
-
-	undone = g_ptr_array_new_with_free_func(g_free);
+	zip_frame_push(wctx, archive, filename);
 
 	for (zip_int64_t i = 0; i < num_entries; i++) {
 		if (g_atomic_int_get(&wctx->cancel)) {
@@ -480,7 +571,6 @@ static gint process_zip_for_ocr(guchar* data, gsize size,
 		zip_stat_t zstat = { 0 };
 		if (zip_stat_index(archive, (zip_uint64_t)i, 0, &zstat) != 0 ||
 				!(zstat.valid & ZIP_STAT_SIZE)) {
-			g_ptr_array_add(undone, g_strdup(entry_name));
 			continue;
 		}
 
@@ -493,7 +583,6 @@ static gint process_zip_for_ocr(guchar* data, gsize size,
 
 			process_add_locked(wctx, entry_locked, SOND_LOCKED_ZIP_ENTRY, NULL);
 			g_free(entry_locked);
-			g_ptr_array_add(undone, g_strdup(entry_name));
 
 			continue;
 		}
@@ -506,7 +595,6 @@ static gint process_zip_for_ocr(guchar* data, gsize size,
 					"ZIP '%s': Eintrag '%s' zu groß (%" G_GUINT64_FORMAT
 					" Byte) - übersprungen", filename, entry_name,
 					(guint64) zstat.size);
-			g_ptr_array_add(undone, g_strdup(entry_name));
 			continue;
 		}
 
@@ -517,7 +605,6 @@ static gint process_zip_for_ocr(guchar* data, gsize size,
 					"ZIP '%s': Eintrag '%s' (%" G_GUINT64_FORMAT " Byte): "
 					"nicht genug Speicher - übersprungen", filename,
 					entry_name, (guint64) zstat.size);
-			g_ptr_array_add(undone, g_strdup(entry_name));
 			continue;
 		}
 
@@ -529,7 +616,6 @@ static gint process_zip_for_ocr(guchar* data, gsize size,
 					filename, entry_name,
 					zip_error_strerror(zip_get_error(archive)));
 			g_free(entry_data);
-			g_ptr_array_add(undone, g_strdup(entry_name));
 			continue;
 		}
 
@@ -542,7 +628,6 @@ static gint process_zip_for_ocr(guchar* data, gsize size,
 					"ZIP '%s': Fehler beim Lesen von Eintrag '%s'",
 					filename, entry_name);
 			g_free(entry_data);
-			g_ptr_array_add(undone, g_strdup(entry_name));
 			continue;
 		}
 
@@ -552,10 +637,7 @@ static gint process_zip_for_ocr(guchar* data, gsize size,
 
 		sond_process_file_do_rec(wctx, entry_data, (gsize)bytes_read, entry_filename,
 				&processed_data, &processed_size, out_pdf_count, NULL);
-		if (!g_str_has_suffix(entry_name, "/") &&
-				!zip_entry_done(wctx, entry_filename, entry_data,
-						(gsize) bytes_read))
-			g_ptr_array_add(undone, g_strdup(entry_name));
+		zip_entry_settle(wctx, entry_filename, entry_data, (gsize) bytes_read);
 		g_free(entry_data);
 		g_free(entry_filename);
 
@@ -594,9 +676,17 @@ static gint process_zip_for_ocr(guchar* data, gsize size,
 		modified = TRUE;
 	}
 
-	if (wctx->index_ctx && !incomplete)
-		zip_mark_coverage(wctx, archive, filename, undone);
-	g_ptr_array_unref(undone);
+	if (wctx->index_ctx && !incomplete) {
+		GError* error_refresh = NULL;
+
+		//auch ein ZIP, aus dem nichts zu indizieren war, hat jetzt einen Zustand
+		if (!sond_index_nodes_refresh(wctx->index_ctx, filename, &error_refresh) &&
+				wctx->log_func)
+			wctx->log_func(wctx->log_func_data, "ZIP '%s': Knotenstatus: %s",
+					filename, error_refresh ? error_refresh->message : "?");
+		g_clear_error(&error_refresh);
+	}
+	zip_frame_pop(wctx);
 
 	if (!modified) {
 		zip_discard(archive);
@@ -799,7 +889,7 @@ static gboolean gmessage_process_part(GMimeObject* object,
 					g_strdup_printf("%s//0", eml_filename);
 
 			if (wctx->index_ctx && ctype_str && g_str_has_prefix(ctype_str, "text/"))
-				sond_index_ctx_coverage_mark(wctx->index_ctx, empty_filename,
+				sond_index_nodes_mark(wctx->index_ctx, empty_filename,
 						wctx->ocr_mode, NULL);
 			g_free(empty_filename);
 			g_free(ctype_str);
@@ -1117,7 +1207,7 @@ static gint process_pdf_for_ocr(guchar* data, gsize size,
 		g_hash_table_iter_init(&iter, process_data.addresses);
 		while (g_hash_table_iter_next(&iter, NULL, &value))
 			g_ptr_array_add(list, value);
-		if (!sond_index_ctx_set_pdf_embedded(wctx->index_ctx, filename, list,
+		if (!sond_index_ctx_record_pdf_structure(wctx->index_ctx, filename, list,
 				&error_emb)) {
 			if (wctx->log_func)
 				wctx->log_func(wctx->log_func_data, "pdf_embedded '%s': %s",
@@ -1404,7 +1494,7 @@ gint sond_process_file_record_structure(SondIndexCtx* index_ctx,
 		if (!addresses)
 			return -1;
 
-		ok = sond_index_ctx_set_pdf_embedded(index_ctx, filepart, addresses,
+		ok = sond_index_ctx_record_pdf_structure(index_ctx, filepart, addresses,
 				error);
 		g_ptr_array_unref(addresses);
 
@@ -1438,11 +1528,11 @@ static gboolean gmessage_message_covered(SondProcessFileCtx* wctx,
 		gchar const* file_part) {
 	gboolean known = FALSE;
 	gboolean covered = TRUE;
-	GPtrArray* parts = sond_index_ctx_gmessage_message_parts(wctx->index_ctx,
+	GPtrArray* parts = sond_index_nodes_message_parts(wctx->index_ctx,
 			file_part, &known);
 
 	for (guint i = 0; covered && i < parts->len; i++)
-		if (sond_index_ctx_coverage_get(wctx->index_ctx,
+		if (sond_index_nodes_covered_mode(wctx->index_ctx,
 				g_ptr_array_index(parts, i)) < wctx->ocr_mode)
 			covered = FALSE;
 	g_ptr_array_unref(parts);
@@ -1489,29 +1579,6 @@ static gboolean file_part_not_indexable(SondFilePart* sfp,
 	return sond_file_name_not_indexable(file_part);
 }
 
-/* Gruppe, in der try_collapse beim Zusammenfassen listet: der Container
- * (Teil vor dem letzten "//") bzw. das Verzeichnis. NULL ohne "/" im Schlüssel. */
-static gchar* collapse_group(gchar const* key) {
-	gchar const* sep = NULL;
-	gchar const* p = NULL;
-	gsize len = strlen(key);
-
-	while (len > 0 && key[len - 1] == '/')
-		len--;
-
-	for (p = key; p + 1 < key + len; p++)
-		if (p[0] == '/' && p[1] == '/')
-			sep = p; /* letztes "//" */
-	if (sep)
-		return g_strndup(key, sep - key);
-
-	for (p = key + len; p > key; p--)
-		if (p[-1] == '/')
-			return g_strndup(key, p - 1 - key);
-
-	return NULL;
-}
-
 /* Projektrelative Pfade der realen Dateien (bei Teilen in Containern die
  * oberste Datei, ohne Doppelte), die sond_process_fileparts() für files
  * tatsächlich lesen würde. Wendet dieselben Vorab-Prüfungen an wie dort
@@ -1545,7 +1612,7 @@ GPtrArray* sond_process_fileparts_roots_to_read(SondProcessFileCtx* wctx,
 		if (wctx->index_ctx && wctx->ocr_mode != SOND_OCR_MODE_FORCE &&
 				(gmessage_message ?
 						gmessage_message_covered(wctx, file_part) :
-						sond_index_ctx_coverage_get(wctx->index_ctx, coverage_key)
+						sond_index_nodes_covered_mode(wctx->index_ctx, coverage_key)
 								>= wctx->ocr_mode))
 			skip = TRUE;
 		else if (file_part_not_indexable(sfp, file_part))
@@ -1580,8 +1647,6 @@ void sond_process_fileparts(SondProcessFileCtx* wctx, GHashTable* files) {
 	GHashTableIter iter = { 0 };
 	gpointer key = NULL;
 	gpointer value = NULL;
-	GHashTable* collapse_groups = g_hash_table_new_full(g_str_hash,
-			g_str_equal, g_free, g_free);
 
 	//Sperrliste gehört zu diesem Lauf
 	if (wctx->locked)
@@ -1612,7 +1677,6 @@ void sond_process_fileparts(SondProcessFileCtx* wctx, GHashTable* files) {
 		 * auch eine Abdeckung der ganzen Datei "x.pdf". */
 		gboolean pages_key = range && !gmessage_header_only &&
 				(pdf_pagetree_only || range->von >= 0);
-		gchar const *collapse_key = NULL;
 
 		if (g_atomic_int_get(&wctx->cancel))
 			break;
@@ -1650,22 +1714,8 @@ void sond_process_fileparts(SondProcessFileCtx* wctx, GHashTable* files) {
 		if (wctx->index_ctx && wctx->ocr_mode != SOND_OCR_MODE_FORCE &&
 				(gmessage_message ?
 						gmessage_message_covered(wctx, file_part) :
-						sond_index_ctx_coverage_get(wctx->index_ctx, coverage_key)
+						sond_index_nodes_covered_mode(wctx->index_ctx, coverage_key)
 								>= wctx->ocr_mode)) {
-			/* Auch eine übersprungene, schon abgedeckte Datei ist zum Zusammenfassen
-			 * vorzumerken: ist sie die letzte noch nicht zusammengefasste, wird das
-			 * Verzeichnis sonst nie vollständig abgedeckt (z.B. nachdem die nicht
-			 * indizierte Datei daraus entfernt wurde). */
-			if (wctx->project_dir && sond_index_ctx_coverage_get(wctx->index_ctx,
-					coverage_key) >= wctx->ocr_mode) {
-				gchar *group = collapse_group(coverage_key);
-
-				if (group && !g_hash_table_contains(collapse_groups, group))
-					g_hash_table_insert(collapse_groups, group, g_strdup(coverage_key));
-				else
-					g_free(group);
-			}
-
 			if (coverage_key != file_part) g_free(coverage_key);
 			g_free(file_part);
 			continue;
@@ -1806,52 +1856,10 @@ void sond_process_fileparts(SondProcessFileCtx* wctx, GHashTable* files) {
 			}
 		}
 
-		/* Coverage-Zusammenfassen mit den Geschwistern: das Markieren der
-		 * Datei als vollständig abgedeckt passiert in sond_index() selbst
-		 * (dort ist die wahre Gesamtseitenzahl bekannt). Hier per
-		 * coverage_get() nachsehen, ob das gerade geschehen ist, und wenn
-		 * ja, den Schlüssel für das Zusammenfassen vormerken. Auch für
-		 * gmessage_header_only zulässig: try_collapse() erkennt
-		 * "file_part//header" als E-Mail-internes Kind (container_entrycount
-		 * statt sond_dir_open()). Bei pages_key vom Seiten-Eintrag "x.pdf//"
-		 * aus: try_collapse() fasst Seiten und Anhänge (pdf_embedded) zu
-		 * "x.pdf" zusammen bzw. geht gleich von "x.pdf" weiter, wenn das
-		 * schon abgedeckt ist. */
-		collapse_key = coverage_key;
-
-		/* Das Zusammenfassen listet das Verzeichnis bzw. zählt den Container:
-		 * nur einmal je Gruppe nach dem Lauf, nicht nach jeder Datei. */
-		if (wctx->index_ctx && wctx->project_dir &&
-				sond_index_ctx_coverage_get(wctx->index_ctx, collapse_key)
-						>= wctx->ocr_mode) {
-			gchar *group = collapse_group(collapse_key);
-
-			if (group && !g_hash_table_contains(collapse_groups, group))
-				g_hash_table_insert(collapse_groups, group,
-						g_strdup(collapse_key));
-			else
-				g_free(group);
-		}
-
 		if (coverage_key != file_part) g_free(coverage_key);
 		g_free(file_part);
 	}
 
-	g_hash_table_iter_init(&iter, collapse_groups);
-	while (g_hash_table_iter_next(&iter, &key, &value)) {
-		GError *coverage_error = NULL;
-
-		if (!sond_index_ctx_coverage_try_collapse(wctx->index_ctx,
-				(gchar const*) value, wctx->project_dir, &coverage_error)) {
-			if (wctx->log_func)
-				wctx->log_func(wctx->log_func_data,
-						"sond_process_fileparts: coverage_try_collapse '%s': %s",
-						(gchar const*) value,
-						coverage_error ? coverage_error->message : "?");
-			g_clear_error(&coverage_error);
-		}
-	}
-	g_hash_table_unref(collapse_groups);
 
 	if (wctx->locked && wctx->locked->len && wctx->log_func)
 		wctx->log_func(wctx->log_func_data,
@@ -1906,6 +1914,7 @@ SondProcessFileCtx* sond_process_file_create_wctx(
 
 		return NULL;
 	}
+	sond_process_file_install_node_source(wctx);
 
 	return wctx;
 }
@@ -1920,6 +1929,8 @@ void sond_process_file_destroy_wctx(SondProcessFileCtx *wctx) {
 	g_free(wctx->project_dir);
 	if (wctx->locked)
 		g_ptr_array_unref(wctx->locked);
+	if (wctx->zip_frames)
+		g_ptr_array_unref(wctx->zip_frames);
 
 	g_free(wctx);
 

@@ -27,6 +27,7 @@
 #include <string.h>
 
 #include "../sond_index.h"
+#include "../sond_index_nodes.h"
 #include "../tvfm/sond_tvfm_fileparts.h"
 #include "../znd/sond_projekt_auswahl.h"
 #include "tvfm_test_support.h"
@@ -162,7 +163,7 @@ static void test_skip_fully_covered(void) {
 	pfad = g_build_filename(f->dir, "index.db", NULL);
 	ctx = sond_index_ctx_new(pfad, NULL, 0, 0, &error);
 	g_assert_no_error(error);
-	g_assert_true(sond_index_ctx_coverage_mark(ctx, "sub", 1, &error));
+	g_assert_true(sond_index_nodes_mark(ctx, "sub", 1, &error));
 	g_assert_no_error(error);
 
 	opts_fuer(f, &regeln, &opts);

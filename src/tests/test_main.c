@@ -44,6 +44,7 @@ void test_tvfm_passwort_register(void);
 void test_tvfm_status_register(void);
 void test_akte_lease_register(void);
 void test_projekt_index_register(void);
+void test_index_nodes_register(void);
 void test_tvfm_fileparts_register(void);
 void test_process_teile_register(void);
 void test_akten_merkliste_register(void);
@@ -73,6 +74,7 @@ main(int argc, char *argv[])
     test_tvfm_status_register();
     test_akte_lease_register();
     test_projekt_index_register();
+    test_index_nodes_register();
     test_tvfm_fileparts_register();
     test_process_teile_register();
     test_akten_merkliste_register();

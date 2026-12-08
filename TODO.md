@@ -2,11 +2,11 @@
 
 Offene Punkte für zond. Erledigtes steht in [HISTORY.md](HISTORY.md), Hinweise zum Bauen in [BUILD.md](BUILD.md).
 
-Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #286.
+Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #288.
 
 ## Inhalt
 
-Offen: #245, #247, #256, #258, #276, #280, #283
+Offen: #245, #247, #256, #258, #276, #280, #283, #285, #286
 Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #251, #252, #253, #259, #260, #262, #284
 Ideen: #167, #169, #205, #232, #233
 

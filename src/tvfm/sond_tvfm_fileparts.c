@@ -25,6 +25,7 @@
 #include "../sond_file_helper.h"
 #include "../sond_log_and_error.h"
 #include "../sond_mime.h"
+#include "../sond_index_nodes.h"
 #include "sond_tvfm_load.h"
 
 /* Reiner readdir-Scanner für Verzeichnisse des Dateisystems (nicht in Containern). Er nutzt nur
@@ -53,7 +54,7 @@ static gint readdir_rek(gchar const *rel_dir, GHashTable *ht, SondTVFMFilepartsO
 	 * Ebene hinaus zusammengefasst. Der Aufrufer setzt skip_fully_covered nicht, wenn erneut
 	 * indiziert werden soll. */
 	if (opts->skip_fully_covered && opts->index_ctx && rel_dir
-			&& sond_index_ctx_get_dir_status(opts->index_ctx, rel_dir) == SOND_INDEX_STATUS_FULL)
+			&& sond_index_nodes_status(opts->index_ctx, rel_dir, -1, -1) == SOND_INDEX_STATUS_FULL)
 		return 0;
 
 	path_dir = rel_dir ? g_strconcat(opts->root, "/", rel_dir, NULL) : g_strdup(opts->root);

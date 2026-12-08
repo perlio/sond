@@ -17,6 +17,7 @@
  */
 
 #include "sond_index.h"
+#include "sond_index_nodes.h"
 
 #include <glib.h>
 #include <gio/gio.h>
@@ -116,43 +117,13 @@ static const gchar *SQL_CREATE_PAGES =
            * erneuten Läufen anhand des zuletzt angewandten OCR-Modus
            * vermieden werden kann. */
 
-static const gchar *SQL_CREATE_COVERAGE =
-    "CREATE TABLE IF NOT EXISTS coverage ("
-    "  path      TEXT    PRIMARY KEY,"
-    "  ocr_mode  INTEGER NOT NULL"
-    ");"; /* Coalescierte Abdeckungs-Angaben, eine Ebene oberhalb von
-           * "pages": ein Eintrag "path -> ocr_mode" bedeutet "path (Datei
-           * oder Verzeichnis) und alles darunter ist vollständig mit
-           * mindestens diesem Modus indiziert". Sobald alle Seiten einer
-           * Datei (pages) bzw. alle Elemente eines Verzeichnisses
-           * (coverage) denselben oder einen stärkeren Modus erreicht
-           * haben, werden ihre feineren Einzeleinträge gelöscht und durch
-           * einen einzigen Eintrag hier ersetzt (Coalescing) - dieselbe
-           * Hierarchie wie Seite -> Datei -> Verzeichnis -> Projekt, nur
-           * aus praktischen Gründen (unterschiedliche natürliche
-           * Schlüssel: Seitenzahl vs. Pfad) auf zwei Tabellen verteilt.
-           * "erzwingen" (SOND_OCR_MODE_FORCE) fragt diese Tabelle nie ab
-           * (reindiziert immer bedingungslos, s.
-           * sond_index_ctx_should_process_page) - ein einzelner
-           * (schwächster gemeinsamer) Modus pro Eintrag reicht daher aus,
-           * ohne Information zu verlieren, die für NONE/CHECK-Anfragen
-           * relevant wäre. */
-
 static const gchar *SQL_CREATE_PAGECOUNT =
     "CREATE TABLE IF NOT EXISTS file_pagecount ("
     "  filename    TEXT    PRIMARY KEY,"
     "  total_pages INTEGER NOT NULL"
-    ");"; /* Zuletzt bekannte GESAMTE Seitenzahl einer PDF-Datei -
-           * unabhängig vom Coalescing-Zustand von "coverage"/"pages"
-           * (wird NIE automatisch durch coverage_mark()/_try_collapse()
-           * gelöscht oder verändert, im Unterschied zu diesen beiden).
-           * Einzige Quelle, um nach vollständigem Coalescing (einzelne
-           * "pages"-Zeilen sind dann weg) noch zu wissen, wie viele
-           * Seiten eine Datei hat, ohne sie erneut zu öffnen (SeaDrive-
-           * Hydrierung vermeiden) - wird gebraucht, um beim Löschen
-           * einzelner Seiten aus dem Index (sond_index_ctx_delete_index())
-           * die ÜBRIGEN Seiten korrekt als weiterhin indiziert
-           * wiederherzustellen. Befüllt bei vollständiger Indizierung
+    ");"; /* Zuletzt bekannte GESAMTE Seitenzahl einer PDF-Datei. Damit
+           * lässt sich ohne Öffnen der Datei (SeaDrive-Hydrierung
+           * vermeiden) sagen, ob alle Seiten indiziert sind. Befüllt bei vollständiger Indizierung
            * (sond_index(), echte Seitenzahl aus sond_text_extract_pdf(),
            * NICHT die Anzahl gelieferter Segmente - Seiten ohne
            * extrahierbaren Text liefern kein Segment), aktualisiert bei
@@ -160,48 +131,6 @@ static const gchar *SQL_CREATE_PAGECOUNT =
            * nur wenn die Datei komplett aus dem Index entfernt wird
            * (sond_index_ctx_clear_file()/delete_index() bei ganzer
            * Datei). */
-
-static const gchar *SQL_CREATE_ENTRYCOUNT =
-    "CREATE TABLE IF NOT EXISTS container_entrycount ("
-    "  filename      TEXT    PRIMARY KEY,"
-    "  total_entries INTEGER NOT NULL"
-    ");"; /* Zuletzt bekannte Anzahl der internen Einträge eines Container-
-           * Formats (ZIP-Archiv, E-Mail mit Anhängen, PDF mit eingebetteten
-           * Dateien) - dieselbe Rolle wie file_pagecount, nur "Eintrag"
-           * statt "Seite" als Einheit. Das Durchsuchen des Index
-           * soll nie eine Datei öffnen müssen (SeaDrive-Hydrierung) - ohne
-           * diese Tabelle gäbe es keine Möglichkeit, "X von Y Einträgen
-           * fehlen" für einen Container zu ermitteln. Befüllt beim
-           * Indizieren (s. sond_index_ctx_set_entry_count()). Keine
-           * mtime/Größe nötig: Änderungen an Container-Interna finden nur
-           * über zond selbst statt und werden dabei über die bestehende
-           * Invalidierung erfasst - der DB-Stand gilt daher immer als
-           * aktuell. Eigene Tabelle statt gemeinsam mit file_pagecount:
-           * unterschiedliche Einheit (Seiten vs. Einträge). */
-
-static const gchar *SQL_CREATE_GMSG_INLINE =
-    "CREATE TABLE IF NOT EXISTS gmessage_inline ("
-    "  filename TEXT PRIMARY KEY,"
-    "  parts    TEXT NOT NULL"
-    ");"; /* Inline-Teile einer E-Mail (alle Mimeparts ohne Content-
-           * Disposition "attachment", die sich indizieren lassen), als
-           * "\n"-getrennte Pfade relativ zur Mail ("0", "0/1"). Leerer
-           * String: keine. Eine angebundene Mail (BAUM_INHALT/_AUSWERTUNG)
-           * steht für Header + diese Teile - Badge und
-           * Index durchsuchen brauchen die Liste, ohne die Mail zu öffnen.
-           * Befüllt bei jeder Indizierung einer Mail (sond_index()),
-           * gelöscht mit container_entrycount. */
-
-static const gchar *SQL_CREATE_PDF_EMBEDDED =
-    "CREATE TABLE IF NOT EXISTS pdf_embedded ("
-    "  filename  TEXT PRIMARY KEY,"
-    "  addresses TEXT NOT NULL"
-    ");"; /* Adressen der eingebetteten Dateien einer PDF ("\n"-getrennt, s.
-           * pdf_emb_addresses_new()), leerer String: keine. Damit kann die
-           * Coverage einer PDF in Seiten ("x.pdf//") und Anhänge aufgelöst
-           * und wieder zu "x.pdf" zusammengefasst werden, ohne die PDF zu
-           * öffnen. Befüllt, sobald irgendein Teil der PDF
-           * verarbeitet wird, und nach jeder Änderung an ihren Anhängen. */
 
 /* =======================================================================
  * Schema initialisieren
@@ -274,14 +203,6 @@ static gboolean db_init_schema(SondIndexCtx *ctx, GError **error) {
         return FALSE;
     }
 
-    rc = sqlite3_exec(ctx->db, SQL_CREATE_COVERAGE, NULL, NULL, &errmsg);
-    if (rc != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                    "db_init_schema: CREATE coverage: %s", errmsg);
-        sqlite3_free(errmsg);
-        return FALSE;
-    }
-
     rc = sqlite3_exec(ctx->db, SQL_CREATE_PAGECOUNT, NULL, NULL, &errmsg);
     if (rc != SQLITE_OK) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
@@ -290,29 +211,22 @@ static gboolean db_init_schema(SondIndexCtx *ctx, GError **error) {
         return FALSE;
     }
 
-    rc = sqlite3_exec(ctx->db, SQL_CREATE_ENTRYCOUNT, NULL, NULL, &errmsg);
+    /* Tabellen des früheren Abdeckungsmodells: ihre Aussage steht jetzt in node_status. Ein
+     * Index aus der Zeit davor behält Chunks und Seiten, die Knoten entstehen beim nächsten Lauf. */
+    rc = sqlite3_exec(ctx->db,
+            "DROP TABLE IF EXISTS coverage;"
+            "DROP TABLE IF EXISTS container_entrycount;"
+            "DROP TABLE IF EXISTS gmessage_inline;"
+            "DROP TABLE IF EXISTS pdf_embedded;", NULL, NULL, &errmsg);
     if (rc != SQLITE_OK) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                    "db_init_schema: CREATE container_entrycount: %s", errmsg);
+                    "db_init_schema: DROP alte Tabellen: %s", errmsg);
         sqlite3_free(errmsg);
         return FALSE;
     }
 
-    rc = sqlite3_exec(ctx->db, SQL_CREATE_GMSG_INLINE, NULL, NULL, &errmsg);
-    if (rc != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                    "db_init_schema: CREATE gmessage_inline: %s", errmsg);
-        sqlite3_free(errmsg);
+    if (!sond_index_nodes_init(ctx->db, error))
         return FALSE;
-    }
-
-    rc = sqlite3_exec(ctx->db, SQL_CREATE_PDF_EMBEDDED, NULL, NULL, &errmsg);
-    if (rc != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                    "db_init_schema: CREATE pdf_embedded: %s", errmsg);
-        sqlite3_free(errmsg);
-        return FALSE;
-    }
 
     return TRUE;
 }
@@ -604,7 +518,7 @@ SondIndexCtx* sond_index_ctx_new_readonly(gchar const *db_path, GError **error) 
     sqlite3_busy_timeout(ctx->db, 2000);
 
     //Ist es eine Index-DB (und gerade lesbar)? Sonst keinen Kontext herausgeben.
-    rc = sqlite3_prepare_v2(ctx->db, "SELECT 1 FROM coverage LIMIT 1;", -1, &stmt, NULL);
+    rc = sqlite3_prepare_v2(ctx->db, "SELECT 1 FROM node_status LIMIT 1;", -1, &stmt, NULL);
     if (rc != SQLITE_OK) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
                     "sond_index_ctx_new_readonly: '%s' nicht lesbar: %s",
@@ -694,10 +608,9 @@ gboolean sond_index_ctx_clear_file(SondIndexCtx *ctx,
         return FALSE;
     }
 
-    /* Datei existiert nicht mehr im Index - die zuletzt bekannte
-     * interne Einträgeanzahl (container_entrycount), falls filename ein
-     * Container war, ist damit ebenfalls hinfällig. */
-    if (!sond_index_ctx_clear_entry_count(ctx, filename, error))
+    /* Der Index der Datei ist weg: ihr Knoten (und alles darunter) gilt als offen. Wer die Datei
+     * selbst entfernt, ruft zusätzlich sond_index_nodes_removed(). */
+    if (!sond_index_nodes_invalidated(ctx, filename, error))
         return FALSE;
 
     /* Datei existiert nicht mehr im Index - die zuletzt bekannte
@@ -788,379 +701,150 @@ gboolean sond_index_ctx_clear_page_count(SondIndexCtx *ctx,
 }
 
 /* =======================================================================
- * sond_index_ctx_set_entry_count / _get_entry_count / _clear_entry_count
- * ======================================================================= */
-
-gboolean sond_index_ctx_set_entry_count(SondIndexCtx *ctx, gchar const *filename,
-        gint total_entries, GError **error) {
-    sqlite3_stmt *stmt = NULL;
-
-    if (!ctx || !filename)
-        return TRUE;
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "INSERT INTO container_entrycount(filename, total_entries) VALUES(?, ?)"
-            " ON CONFLICT(filename) DO UPDATE SET total_entries = excluded.total_entries",
-            -1, &stmt, NULL) != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: prepare: %s", __func__, sqlite3_errmsg(ctx->db));
-        return FALSE;
-    }
-    sqlite3_bind_text(stmt, 1, filename, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int (stmt, 2, total_entries);
-    if (sqlite3_step(stmt) != SQLITE_DONE) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: step: %s", __func__, sqlite3_errmsg(ctx->db));
-        sqlite3_finalize(stmt);
-        return FALSE;
-    }
-    sqlite3_finalize(stmt);
-
-    return TRUE;
-}
-
-gint sond_index_ctx_get_entry_count(SondIndexCtx *ctx, gchar const *filename) {
-    sqlite3_stmt *stmt   = NULL;
-    gint          result = -1;
-
-    if (!ctx || !filename)
-        return -1;
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "SELECT total_entries FROM container_entrycount WHERE filename = ?",
-            -1, &stmt, NULL) != SQLITE_OK)
-        return -1;
-
-    sqlite3_bind_text(stmt, 1, filename, -1, SQLITE_TRANSIENT);
-    if (sqlite3_step(stmt) == SQLITE_ROW)
-        result = sqlite3_column_int(stmt, 0);
-    sqlite3_finalize(stmt);
-
-    return result;
-}
-
-gboolean sond_index_ctx_clear_entry_count(SondIndexCtx *ctx,
-        gchar const *filename, GError **error) {
-    sqlite3_stmt *stmt = NULL;
-
-    if (!ctx || !filename)
-        return TRUE;
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "DELETE FROM container_entrycount WHERE filename = ?1 OR "
-            SQL_UNDER("filename"),
-            -1, &stmt, NULL) != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: prepare: %s", __func__, sqlite3_errmsg(ctx->db));
-        return FALSE;
-    }
-    sqlite3_bind_text(stmt, 1, filename, -1, SQLITE_TRANSIENT);
-    if (sqlite3_step(stmt) != SQLITE_DONE) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: step: %s", __func__, sqlite3_errmsg(ctx->db));
-        sqlite3_finalize(stmt);
-        return FALSE;
-    }
-    sqlite3_finalize(stmt);
-
-    //Inline-Teile einer Mail, Anhänge einer PDF: gleiche Lebensdauer wie
-    //container_entrycount
-    {
-        static gchar const *sql[] = {
-            "DELETE FROM gmessage_inline WHERE filename = ?1 OR "
-            "SUBSTR(filename, 1, LENGTH(?1) + 1) = ?1 || '/'",
-            "DELETE FROM pdf_embedded WHERE filename = ?1 OR "
-            "SUBSTR(filename, 1, LENGTH(?1) + 1) = ?1 || '/'"
-        };
-
-        for (guint i = 0; i < G_N_ELEMENTS(sql); i++) {
-            if (sqlite3_prepare_v2(ctx->db, sql[i], -1, &stmt, NULL)
-                    != SQLITE_OK) {
-                g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                        "%s: prepare: %s", __func__, sqlite3_errmsg(ctx->db));
-                return FALSE;
-            }
-            sqlite3_bind_text(stmt, 1, filename, -1, SQLITE_TRANSIENT);
-            if (sqlite3_step(stmt) != SQLITE_DONE) {
-                g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                        "%s: step: %s", __func__, sqlite3_errmsg(ctx->db));
-                sqlite3_finalize(stmt);
-                return FALSE;
-            }
-            sqlite3_finalize(stmt);
-        }
-    }
-
-    return TRUE;
-}
-
-/* =======================================================================
  * Anhänge einer PDF
  * ======================================================================= */
 
-gboolean sond_index_ctx_set_pdf_embedded(SondIndexCtx *ctx,
-        gchar const *filename, GPtrArray *addresses, GError **error) {
-    sqlite3_stmt *stmt   = NULL;
-    GString      *joined = g_string_new(NULL);
+/* Zustand, mit dem neue Teile eines Containers beginnen: ist der Container schon FULL, gelten
+ * auch seine (bisher unbekannten) Teile als abgedeckt, sonst sind sie offen. */
+static void node_inherit(SondIndexCtx *ctx, gchar const *container,
+        SondNodeState *state, gint *mode) {
+    SondNodeState st = SOND_NODE_STATE_OFFEN;
+    gint          md = 0;
 
-    if (!ctx || !filename)
-        return TRUE;
-
-    for (guint i = 0; addresses && i < addresses->len; i++) {
-        if (i)
-            g_string_append_c(joined, '\n');
-        g_string_append(joined, g_ptr_array_index(addresses, i));
+    if (sond_index_nodes_get(ctx, container, &st, &md, NULL) &&
+            st == SOND_NODE_STATE_FULL) {
+        *state = SOND_NODE_STATE_FULL;
+        *mode  = md;
     }
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "INSERT INTO pdf_embedded(filename, addresses) VALUES(?, ?)"
-            " ON CONFLICT(filename) DO UPDATE SET addresses = excluded.addresses",
-            -1, &stmt, NULL) != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: prepare: %s", __func__, sqlite3_errmsg(ctx->db));
-        g_string_free(joined, TRUE);
-        return FALSE;
+    else {
+        *state = SOND_NODE_STATE_OFFEN;
+        *mode  = 0;
     }
-    sqlite3_bind_text(stmt, 1, filename, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 2, joined->str, -1, SQLITE_TRANSIENT);
-    g_string_free(joined, TRUE);
-    if (sqlite3_step(stmt) != SQLITE_DONE) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: step: %s", __func__, sqlite3_errmsg(ctx->db));
-        sqlite3_finalize(stmt);
-        return FALSE;
-    }
-    sqlite3_finalize(stmt);
-
-    return TRUE;
 }
 
-/* Adressen der Anhänge von filename, NULL wenn unbekannt */
-static GPtrArray* pdf_embedded_get(SondIndexCtx *ctx, gchar const *filename) {
-    sqlite3_stmt *stmt      = NULL;
-    GPtrArray    *addresses = NULL;
+/* Teile einer PDF (Seiten "x.pdf//" und Anhänge "x.pdf//adresse") im Knotenstatus anlegen.
+ * Fehler dort lassen die Strukturangabe selbst gelten. */
+static void pdf_embedded_record_nodes(SondIndexCtx *ctx, gchar const *filename,
+        GPtrArray *addresses) {
+    SondNodeState state = SOND_NODE_STATE_OFFEN;
+    gint          mode  = 0;
+    g_autofree gchar *pages = g_strdup_printf("%s//", filename);
+    GError       *error = NULL;
 
-    if (sqlite3_prepare_v2(ctx->db,
-            "SELECT addresses FROM pdf_embedded WHERE filename = ?",
-            -1, &stmt, NULL) != SQLITE_OK)
-        return NULL;
+    node_inherit(ctx, filename, &state, &mode);
 
-    sqlite3_bind_text(stmt, 1, filename, -1, SQLITE_TRANSIENT);
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
-        gchar const *joined = (gchar const *) sqlite3_column_text(stmt, 0);
+    if (!sond_index_nodes_ensure(ctx, pages, state, mode, SOND_NODE_ROLE_NONE, &error)) {
+        g_warning("%s: '%s': %s", __func__, pages, error ? error->message : "?");
+        g_clear_error(&error);
+        return;
+    }
+    for (guint i = 0; addresses && i < addresses->len; i++) {
+        g_autofree gchar *path = g_strdup_printf("%s//%s", filename,
+                (gchar const *) g_ptr_array_index(addresses, i));
 
-        addresses = g_ptr_array_new_with_free_func(g_free);
-        if (joined && *joined) {
-            gchar **v = g_strsplit(joined, "\n", -1);
-
-            for (gchar **p = v; *p; p++)
-                g_ptr_array_add(addresses, g_strdup(*p));
-            g_strfreev(v);
+        if (!sond_index_nodes_ensure(ctx, path, state, mode, SOND_NODE_ROLE_ATTACHMENT,
+                &error)) {
+            g_warning("%s: '%s': %s", __func__, path, error ? error->message : "?");
+            g_clear_error(&error);
+            return;
         }
     }
-    sqlite3_finalize(stmt);
 
-    return addresses;
+    if (!sond_index_nodes_settle(ctx, pages, NULL, &error)) {
+        g_warning("%s: settle '%s': %s", __func__, pages, error ? error->message : "?");
+        g_clear_error(&error);
+    }
+}
+
+gboolean sond_index_ctx_record_pdf_structure(SondIndexCtx *ctx,
+        gchar const *filename, GPtrArray *addresses, GError **error) {
+    (void) error;
+
+    if (ctx && filename)
+        pdf_embedded_record_nodes(ctx, filename, addresses);
+
+    return TRUE;
 }
 
 /* =======================================================================
  * Inline-Teile einer E-Mail
  * ======================================================================= */
 
-static gboolean gmessage_inline_set(SondIndexCtx *ctx, gchar const *filename,
-        GPtrArray *parts, GError **error) {
-    sqlite3_stmt *stmt   = NULL;
-    GString      *joined = g_string_new(NULL);
+/* Teile einer Mail im Knotenstatus anlegen, Pfade wie bei gmessage_collect_inline(). Multiparts
+ * sind Zwischenknoten, Blätter mit unterstütztem Typ (auch Anhänge, ZIP) bekommen eine Zeile mit
+ * ihrer Rolle. Liefert, ob unter object etwas Indizierbares steht. Die Zwischenknoten werden
+ * nach den Blättern angelegt; ihren Zustand leitet sond_index_nodes_settle() aus den Kindern ab. */
+static gboolean gmessage_record_nodes(SondIndexCtx *ctx, gchar const *filename,
+        GMimeObject *object, gchar const *internal_path, SondNodeState state, gint mode,
+        GPtrArray *leaves) {
+    g_autofree gchar *path = g_strdup_printf("%s//%s", filename,
+            internal_path ? internal_path : "0");
+    gboolean has = FALSE;
 
-    for (guint i = 0; i < parts->len; i++) {
-        if (i)
-            g_string_append_c(joined, '\n');
-        g_string_append(joined, g_ptr_array_index(parts, i));
-    }
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "INSERT INTO gmessage_inline(filename, parts) VALUES(?, ?)"
-            " ON CONFLICT(filename) DO UPDATE SET parts = excluded.parts",
-            -1, &stmt, NULL) != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: prepare: %s", __func__, sqlite3_errmsg(ctx->db));
-        g_string_free(joined, TRUE);
-        return FALSE;
-    }
-    sqlite3_bind_text(stmt, 1, filename, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 2, joined->str, -1, SQLITE_TRANSIENT);
-    g_string_free(joined, TRUE);
-    if (sqlite3_step(stmt) != SQLITE_DONE) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: step: %s", __func__, sqlite3_errmsg(ctx->db));
-        sqlite3_finalize(stmt);
-        return FALSE;
-    }
-    sqlite3_finalize(stmt);
-
-    return TRUE;
-}
-
-GPtrArray* sond_index_ctx_gmessage_message_parts(SondIndexCtx *ctx,
-        gchar const *filename, gboolean *known) {
-    sqlite3_stmt *stmt  = NULL;
-    GPtrArray    *parts = g_ptr_array_new_with_free_func(g_free);
-
-    if (known)
-        *known = FALSE;
-
-    g_ptr_array_add(parts, g_strdup_printf("%s//header", filename));
-
-    if (!ctx || sqlite3_prepare_v2(ctx->db,
-            "SELECT parts FROM gmessage_inline WHERE filename = ?",
-            -1, &stmt, NULL) != SQLITE_OK)
-        return parts;
-
-    sqlite3_bind_text(stmt, 1, filename, -1, SQLITE_TRANSIENT);
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
-        gchar const *joined = (gchar const *) sqlite3_column_text(stmt, 0);
-
-        if (known)
-            *known = TRUE;
-
-        if (joined && *joined) {
-            gchar **v = g_strsplit(joined, "\n", -1);
-
-            for (gchar **p = v; *p; p++)
-                g_ptr_array_add(parts, g_strdup_printf("%s//%s", filename, *p));
-            g_strfreev(v);
-        }
-    }
-    sqlite3_finalize(stmt);
-
-    return parts;
-}
-
-SondIndexStatus sond_index_ctx_get_gmessage_message_status(SondIndexCtx *ctx,
-        gchar const *filename) {
-    GPtrArray *parts = sond_index_ctx_gmessage_message_parts(ctx, filename, NULL);
-    guint      full  = 0;
-    gboolean   any   = FALSE;
-
-    for (guint i = 0; i < parts->len; i++) {
-        SondIndexStatus st = sond_index_ctx_get_file_status(ctx,
-                g_ptr_array_index(parts, i), -1, -1);
-
-        if (st == SOND_INDEX_STATUS_FULL)
-            full++;
-        if (st != SOND_INDEX_STATUS_NONE)
-            any = TRUE;
-    }
-
-    {
-        guint n = parts->len;
-
-        g_ptr_array_unref(parts);
-
-        if (full == n)
-            return SOND_INDEX_STATUS_FULL;
-        return any ? SOND_INDEX_STATUS_PARTIAL : SOND_INDEX_STATUS_NONE;
-    }
-}
-
-/* Inline-Teile (s. SQL_CREATE_GMSG_INLINE) rekursiv sammeln - Pfade nach
- * derselben Konvention wie gmessage_process_part() (sond_process_file.c):
- * Kinder eines Multiparts "i" bzw. "eltern/i", ein Nicht-Multipart als
- * Wurzel "0" */
-static void gmessage_collect_inline(GMimeObject *object,
-        gchar const *internal_path, GPtrArray *out) {
     if (GMIME_IS_MULTIPART(object)) {
         GMimeMultipart *mp = GMIME_MULTIPART(object);
 
         for (gint i = 0; i < g_mime_multipart_get_count(mp); i++) {
-            gchar *child = internal_path ?
-                    g_strdup_printf("%s/%d", internal_path, i) :
-                    g_strdup_printf("%d", i);
+            g_autofree gchar *child = internal_path ?
+                    g_strdup_printf("%s/%d", internal_path, i) : g_strdup_printf("%d", i);
 
-            gmessage_collect_inline(g_mime_multipart_get_part(mp, i), child, out);
-            g_free(child);
+            if (gmessage_record_nodes(ctx, filename, g_mime_multipart_get_part(mp, i), child,
+                    state, mode, leaves))
+                has = TRUE;
         }
+
+        sond_index_nodes_ensure(ctx, path, has ? state : SOND_NODE_STATE_IRRELEVANT,
+                has ? mode : 0, SOND_NODE_ROLE_NONE, NULL);
+
+        return has;
     }
     else {
-        GMimeContentDisposition *disp =
-                g_mime_object_get_content_disposition(object);
-        gchar const *dval = disp ?
-                g_mime_content_disposition_get_disposition(disp) : NULL;
-        gchar *mime = NULL;
-
-        if (dval && !g_ascii_strcasecmp(dval, "attachment"))
-            return;
-
-        mime = g_mime_content_type_get_mime_type(
+        GMimeContentDisposition *disp = g_mime_object_get_content_disposition(object);
+        gchar const *dval = disp ? g_mime_content_disposition_get_disposition(disp) : NULL;
+        gboolean attachment = dval && !g_ascii_strcasecmp(dval, "attachment");
+        g_autofree gchar *mime = g_mime_content_type_get_mime_type(
                 g_mime_object_get_content_type(object));
-        if (sond_index_mime_type_supported(mime))
-            g_ptr_array_add(out, g_strdup(internal_path ? internal_path : "0"));
-        g_free(mime);
+
+        if (!sond_index_mime_type_supported(mime) &&
+                g_strcmp0(mime, "application/zip") &&
+                g_strcmp0(mime, "application/x-zip-compressed"))
+            return FALSE;
+
+        sond_index_nodes_ensure(ctx, path, state, mode,
+                attachment ? SOND_NODE_ROLE_ATTACHMENT : SOND_NODE_ROLE_INLINE, NULL);
+        g_ptr_array_add(leaves, g_strdup(path));
+
+        return TRUE;
     }
 }
 
-/* =======================================================================
- * sond_index_ctx_count_nested_indexed
- * ======================================================================= */
+/* Header und Teile einer Mail im Knotenstatus anlegen (Fehler dort sind nicht fatal). */
+static void gmessage_record_node_tree(SondIndexCtx *ctx, gchar const *filename,
+        GMimeObject *root) {
+    SondNodeState state = SOND_NODE_STATE_OFFEN;
+    gint          mode  = 0;
+    g_autofree gchar *header = g_strdup_printf("%s//header", filename);
+    g_autoptr(GPtrArray) leaves = g_ptr_array_new_with_free_func(g_free);
+    GError       *error = NULL;
 
-gint sond_index_ctx_count_nested_indexed(SondIndexCtx *ctx, gchar const *path) {
-    sqlite3_stmt *stmt       = NULL;
-    gsize         prefix_len = 0;
-    GHashTable   *ht_children = NULL;
-    gint          result     = -1;
+    node_inherit(ctx, filename, &state, &mode);
 
-    if (!ctx || !path)
-        return -1;
+    sond_index_nodes_ensure(ctx, header, state, mode, SOND_NODE_ROLE_INLINE, NULL);
+    if (root)
+        gmessage_record_nodes(ctx, filename, root, NULL, state, mode, leaves);
 
-    prefix_len = strlen(path) + 2; /* Länge von "path//" */
-
-    /* Nested Pfade (Konvention "path//..."), die IRGENDEINEN Hinweis auf
-     * Indizierung haben - entweder noch einzelne Zeilen in "pages"
-     * (teilweise/gerade erst indiziert) oder schon zu einem eigenen
-     * coverage-Eintrag kollabiert (vollständig indiziert, s.
-     * coverage_mark()/_try_collapse()). Rein aus der DB, kein
-     * Dateizugriff.
-     *
-     * Auf DIREKTE Kinder (eine Ebene) reduziert: ein Treffer, der noch
-     * tiefer verschachtelt ist ("path//kind//enkel...", z.B. ein PDF
-     * innerhalb eines bereits als embedded file indizierten Zip-Eintrags),
-     * zählt als Beleg für "kind", nicht als eigener Eintrag - passend zu
-     * total_entries (container_entrycount), das ebenfalls nur eine Ebene
-     * zählt. */
-    if (sqlite3_prepare_v2(ctx->db,
-            "SELECT DISTINCT filename AS p FROM pages WHERE "
-            SQL_UNDER_EMB("filename")
-            "  UNION"
-            "  SELECT DISTINCT path AS p FROM coverage WHERE "
-            SQL_UNDER_EMB("path"),
-            -1, &stmt, NULL) != SQLITE_OK)
-        return -1;
-
-    sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
-
-    ht_children = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
-        gchar const *p = (gchar const *) sqlite3_column_text(stmt, 0);
-        gchar const *rest = NULL;
-        gchar const *next_sep = NULL;
-        gchar *child = NULL;
-
-        if (!p || strlen(p) <= prefix_len)
-            continue;
-
-        rest     = p + prefix_len;
-        next_sep = strstr(rest, "//");
-        child    = next_sep ? g_strndup(p, (gsize) (next_sep - p)) : g_strdup(p);
-
-        g_hash_table_add(ht_children, child);
+    //Zwischenknoten und die Mail selbst aus den Kindern ableiten
+    if (!sond_index_nodes_settle(ctx, header, NULL, &error)) {
+        g_warning("%s: settle '%s': %s", __func__, header, error ? error->message : "?");
+        g_clear_error(&error);
     }
-    sqlite3_finalize(stmt);
-
-    result = (gint) g_hash_table_size(ht_children);
-    g_hash_table_destroy(ht_children);
-
-    return result;
+    for (guint i = 0; i < leaves->len; i++)
+        if (!sond_index_nodes_settle(ctx, g_ptr_array_index(leaves, i), NULL, &error)) {
+            g_warning("%s: settle '%s': %s", __func__,
+                    (gchar const *) g_ptr_array_index(leaves, i),
+                    error ? error->message : "?");
+            g_clear_error(&error);
+        }
 }
 
 /* =======================================================================
@@ -1377,511 +1061,16 @@ gboolean sond_index_ctx_should_process_page(SondIndexCtx *ctx,
     return (requested_mode > applied_mode);
 }
 
-/* =======================================================================
- * coverage: coalescierte Abdeckungs-Angaben (Datei-/Verzeichnis-Ebene)
- * ======================================================================= */
-
-/*
- * coverage_get_exact:
- *
- * Wie sond_index_ctx_coverage_get(), aber OHNE den Ahnen-Walk - liefert
- * nur den Modus, wenn path SELBST einen coverage-Eintrag hat, sonst -1.
- * Für das GMessage-bewusste Collapse/Invalidate unten gebraucht: dort werden
- * gezielt die erwarteten Kind-Pfade
- * ("x.eml//header", "x.eml//0", ...) einzeln geprüft - ein Ahnen-Walk
- * würde dabei (bei verschachtelten Containern) unter Umständen fälschlich
- * bei einem GANZ ANDEREN, weiter oben liegenden Vorfahren landen (derselbe
- * Mechanismus, der den ursprünglichen Bug verursacht hat, s.
- * sond_index_ctx_coverage_invalidate()-Kommentar) - hier ist aber
- * ausschließlich der EXAKTE Zustand des jeweiligen Kindes von Interesse.
- */
-static gint coverage_get_exact(SondIndexCtx *ctx, gchar const *path) {
-    sqlite3_stmt *stmt   = NULL;
-    gint          result = -1;
-
-    if (!ctx || !path)
-        return -1;
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "SELECT ocr_mode FROM coverage WHERE path = ?", -1, &stmt, NULL)
-            != SQLITE_OK)
-        return -1;
-
-    sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
-    if (sqlite3_step(stmt) == SQLITE_ROW)
-        result = sqlite3_column_int(stmt, 0);
-    sqlite3_finalize(stmt);
-
-    return result;
-}
-
-/*
- * gmessage_container_boundary:
- *
- * Sucht das LETZTE "//"-Vorkommen in path (die Container-Grenze der
- * unmittelbar umgebenden E-Mail, s. Konvention bei
- * sond_file_part_get_filepart()). Liefert NULL, wenn path kein "//"
- * enthält (reiner Dateisystem-Pfad).
- */
-static gchar* gmessage_find_last_boundary(gchar const *path) {
-    gchar *last = NULL;
-    gchar *p    = (gchar *) path;
-
-    while ((p = strstr(p, "//"))) {
-        last = p;
-        p += 2;
-    }
-    return last;
-}
-
-/*
- * is_gmessage_child_segment:
- *
- * Prüft, ob segment (der Teil NACH dem letzten "//" in einem coverage-
- * Pfad) zur E-Mail-Adressierung passt: entweder wörtlich "header" oder
- * eine reine, vorzeichenlose Dezimalzahl (ein direkter, root-naher
- * Mimepart-Index, s. gmessage_container_child_keys()). Ein Segment mit
- * "/" (tiefer verschachteltes Multipart, z.B. "0/1") oder mit
- * beliebigen anderen Zeichen (ein echter, per Namen adressierter Eintrag
- * z.B. innerhalb eines ZIP-Containers, dessen "//"-Konvention NICHTS mit
- * der E-Mail-Header/Mimepart-Zählung hier zu tun hat) liefert FALSE -
- * das GMessage-bewusste Collapse/Invalidate greift dann bewusst NICHT,
- * die Verarbeitung fällt auf das bisherige (unveränderte) Verhalten
- * zurück. Tiefer verschachtelte Multiparts sind damit (noch) nicht
- * Teil des Collapse - bewusste Einschränkung. */
-static gboolean is_gmessage_child_segment(gchar const *segment) {
-    if (!segment || !*segment)
-        return FALSE;
-
-    if (!g_strcmp0(segment, "header"))
-        return TRUE;
-
-    for (gchar const *p = segment; *p; p++)
-        if (!g_ascii_isdigit(*p))
-            return FALSE;
-
-    return TRUE;
-}
-
-/*
- * gmessage_container_child_keys:
- *
- * Liefert die vollständige, erwartete Liste der Kind-coverage-Pfade eines
- * GMessage-Containers (container, OHNE trailing "//..."): ein virtueller
- * "container//header"-Slot plus je ein
- * "container//0" .. "container//(N-1)" für die N direkten Mimeparts, N =
- * container_entrycount(container) - 1 (die dort hinterlegte Gesamtzahl
- * zählt den Header-Slot mit, s. gmessage_count_root_entries() in
- * sond_index()). NULL, wenn container_entrycount für container (noch)
- * nicht bekannt ist - dann kann nicht sicher aufgezählt werden.
- */
-static GPtrArray* gmessage_container_child_keys(SondIndexCtx *ctx,
-        gchar const *container) {
-    gint total_entries = sond_index_ctx_get_entry_count(ctx, container);
-    GPtrArray *keys = NULL;
-
-    if (total_entries < 1)
-        return NULL;
-
-    keys = g_ptr_array_new_with_free_func(g_free);
-    g_ptr_array_add(keys, g_strdup_printf("%s//header", container));
-    for (gint i = 0; i < total_entries - 1; i++)
-        g_ptr_array_add(keys, g_strdup_printf("%s//%d", container, i));
-
-    return keys;
-}
-
-/*
- * sond_index_ctx_coverage_get:
- *
- * Liefert den Modus, mit dem path (oder der nächstgelegene abdeckende
- * Vorfahre - path selbst muß keinen eigenen Eintrag haben) als vollständig
- * indiziert vermerkt ist, oder -1, wenn nichts gefunden wird (weder path
- * selbst noch irgendein Vorfahre ist abgedeckt).
- *
- * Geht dazu von path aus schrittweise nach oben (an '/' getrennt) und
- * prüft bei jeder Ebene per Primärschlüssel-Lookup, ob ein coverage-
- * Eintrag existiert - kein SQL-Prefix-Scan nötig, da die Pfadtiefe klein
- * und beschränkt ist.
- */
-gint sond_index_ctx_coverage_get(SondIndexCtx *ctx, gchar const *path) {
-    sqlite3_stmt *stmt   = NULL;
-    gchar        *probe  = NULL;
-    gint          result = -1;
-
-    if (!ctx || !path)
-        return -1;
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "SELECT ocr_mode FROM coverage WHERE path = ?", -1, &stmt, NULL)
-            != SQLITE_OK)
-        return -1;
-
-    probe = g_strdup(path);
-    for (;;) {
-        gchar *slash = NULL;
-
-        sqlite3_reset(stmt);
-        sqlite3_bind_text(stmt, 1, probe, -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            result = sqlite3_column_int(stmt, 0);
-            break;
-        }
-
-        slash = strrchr(probe, '/');
-        if (!slash)
-            break; /* oberste Ebene erreicht, nichts gefunden */
-        *slash = '\0';
-    }
-
-    g_free(probe);
-    sqlite3_finalize(stmt);
-    return result;
-}
-
-SondIndexStatus sond_index_ctx_get_file_status(SondIndexCtx *ctx,
-        gchar const *filename, gint von_seite, gint bis_seite) {
-    if (!ctx || !filename)
-        return SOND_INDEX_STATUS_NONE;
-
-    if (sond_index_ctx_coverage_get(ctx, filename) >= 0)
-        return SOND_INDEX_STATUS_FULL;
-
-    /* Seiten-Eintrag "filename//" (PDF, nur Seiten - s. sond_index()):
-     * Status der Seiten bzw. eines Seitenbereichs, nicht der Einbettungen. */
-    {
-        gchar *pages_path = g_strdup_printf("%s//", filename);
-        gint mode = coverage_get_exact(ctx, pages_path);
-
-        g_free(pages_path);
-        if (mode >= 0)
-            return SOND_INDEX_STATUS_FULL;
-    }
-
-    if (von_seite < 0) {
-        /* Ganze Datei (auch Nicht-PDF, dort page_nr immer -1): ohne die
-         * Datei zu öffnen reicht hier die Existenzfrage, um NONE von
-         * PARTIAL zu unterscheiden - FULL wurde oben bereits über die
-         * coverage-Tabelle ausgeschlossen bzw. bestätigt. */
-        sqlite3_stmt *stmt = NULL;
-        gboolean any = FALSE;
-
-        if (sqlite3_prepare_v2(ctx->db,
-                "SELECT 1 FROM pages WHERE filename = ? LIMIT 1",
-                -1, &stmt, NULL) == SQLITE_OK) {
-            sqlite3_bind_text(stmt, 1, filename, -1, SQLITE_TRANSIENT);
-            any = (sqlite3_step(stmt) == SQLITE_ROW);
-            sqlite3_finalize(stmt);
-        }
-
-        return any ? SOND_INDEX_STATUS_PARTIAL : SOND_INDEX_STATUS_NONE;
-    }
-
-    /* Anbindung mit explizitem Seitenbereich: zählen, wie viele der
-     * angeforderten Seiten schon einen pages-Eintrag haben. */
-    {
-        GArray     *indexed = sond_index_ctx_get_pages_for_file(ctx, filename);
-        GHashTable *set     = g_hash_table_new(NULL, NULL);
-        gint        found   = 0;
-        gint        total   = bis_seite - von_seite + 1;
-
-        for (guint i = 0; i < indexed->len; i++)
-            g_hash_table_add(set,
-                    GINT_TO_POINTER(g_array_index(indexed, gint, i)));
-
-        for (gint p = von_seite; p <= bis_seite; p++)
-            if (g_hash_table_contains(set, GINT_TO_POINTER(p)))
-                found++;
-
-        g_hash_table_destroy(set);
-        g_array_free(indexed, TRUE);
-
-        if (found <= 0)
-            return SOND_INDEX_STATUS_NONE;
-        if (total > 0 && found >= total)
-            return SOND_INDEX_STATUS_FULL;
-        return SOND_INDEX_STATUS_PARTIAL;
-    }
-}
-
-SondIndexStatus sond_index_ctx_get_dir_status(SondIndexCtx *ctx,
-        gchar const *path) {
-    sqlite3_stmt *stmt = NULL;
-    gboolean      any  = FALSE;
-
-    if (!ctx || !path)
-        return SOND_INDEX_STATUS_NONE;
-
-    if (sond_index_ctx_coverage_get(ctx, path) >= 0)
-        return SOND_INDEX_STATUS_FULL;
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "SELECT EXISTS(SELECT 1 FROM pages WHERE " SQL_UNDER("filename") ")"
-            " OR EXISTS(SELECT 1 FROM coverage WHERE " SQL_UNDER("path") ")",
-            -1, &stmt, NULL) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) == SQLITE_ROW)
-            any = (sqlite3_column_int(stmt, 0) != 0);
-        sqlite3_finalize(stmt);
-    }
-
-    return any ? SOND_INDEX_STATUS_PARTIAL : SOND_INDEX_STATUS_NONE;
-}
-
-/*
- * sond_index_ctx_coverage_mark:
- *
- * Markiert path (Datei oder Verzeichnis) als vollständig mit ocr_mode
- * indiziert. Löscht dabei automatisch:
- *  - alle jetzt überflüssigen, feineren coverage-Einträge UNTERHALB von
- *    path (falls path ein Verzeichnis ist, dessen Kinder vorher einzeln
- *    eingetragen waren),
- *  - alle pages-Einträge für path selbst bzw. für Pfade, die mit
- *    path + "//" beginnen (eingebettete Inhalte, z.B. Anhänge einer .eml -
- *    dieselbe Konvention wie in sond_index_ctx_clear_file()), falls path
- *    eine Datei ist, deren Seiten vorher einzeln in "pages" standen.
- *
- * Ersetzt einen eventuell schon vorhandenen Eintrag für path selbst
- * (INSERT OR REPLACE).
- */
 static gboolean db_savepoint(SondIndexCtx *ctx, GError **error);
 static void db_savepoint_end(SondIndexCtx *ctx, gboolean ok);
 
-static gboolean coverage_mark_impl(SondIndexCtx *ctx, gchar const *path,
-        gint ocr_mode, GError **error);
+void sond_index_ctx_set_node_source(SondIndexCtx *ctx,
+        gboolean (*list)(gpointer, gchar const*, GPtrArray*, GError**), gpointer data) {
+    if (!ctx)
+        return;
 
-gboolean sond_index_ctx_coverage_mark(SondIndexCtx *ctx, gchar const *path,
-        gint ocr_mode, GError **error) {
-    gboolean ok = FALSE;
-
-    if (!ctx || !path)
-        return coverage_mark_impl(ctx, path, ocr_mode, error);
-
-    /* Löschen der feineren Einträge und Eintragen von path nur zusammen */
-    if (!db_savepoint(ctx, error))
-        return FALSE;
-    ok = coverage_mark_impl(ctx, path, ocr_mode, error);
-    db_savepoint_end(ctx, ok);
-
-    return ok;
-}
-
-static gboolean coverage_mark_impl(SondIndexCtx *ctx, gchar const *path,
-        gint ocr_mode, GError **error) {
-    sqlite3_stmt *stmt = NULL;
-    gint          rc   = 0;
-
-    if (!ctx || !path) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: ctx/path fehlt", __func__);
-        return FALSE;
-    }
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "DELETE FROM coverage WHERE path = ?1 OR " SQL_UNDER("path"),
-            -1, &stmt, NULL) != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: prepare DELETE coverage: %s", __func__,
-                sqlite3_errmsg(ctx->db));
-        return FALSE;
-    }
-    sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
-    rc = sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
-    stmt = NULL;
-    if (rc != SQLITE_DONE) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: DELETE coverage '%s': %s", __func__, path,
-                sqlite3_errmsg(ctx->db));
-        return FALSE;
-    }
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "DELETE FROM pages WHERE filename = ?1 OR "
-            SQL_UNDER_EMB("filename"),
-            -1, &stmt, NULL) != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: prepare DELETE pages: %s", __func__,
-                sqlite3_errmsg(ctx->db));
-        return FALSE;
-    }
-    sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
-    rc = sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
-    stmt = NULL;
-    if (rc != SQLITE_DONE) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: DELETE pages '%s': %s", __func__, path,
-                sqlite3_errmsg(ctx->db));
-        return FALSE;
-    }
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "INSERT INTO coverage(path, ocr_mode) VALUES(?, ?)"
-            " ON CONFLICT(path) DO UPDATE SET ocr_mode = excluded.ocr_mode",
-            -1, &stmt, NULL) != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: prepare INSERT coverage: %s", __func__,
-                sqlite3_errmsg(ctx->db));
-        return FALSE;
-    }
-    sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int (stmt, 2, ocr_mode);
-    if (sqlite3_step(stmt) != SQLITE_DONE) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: INSERT coverage '%s': %s", __func__, path,
-                sqlite3_errmsg(ctx->db));
-        sqlite3_finalize(stmt);
-        return FALSE;
-    }
-    sqlite3_finalize(stmt);
-
-    return TRUE;
-}
-
-/*
- * sond_index_ctx_coverage_clear:
- *
- * Reine Fall-1-Bereinigung für Löschen: entfernt jeden coverage-Eintrag
- * für path selbst und alles darunter (per "/"-Präfix) - rührt einen
- * eventuell abdeckenden VORFAHREN nicht an, s. Kommentar in sond_index.h.
- */
-gboolean sond_index_ctx_coverage_clear(SondIndexCtx *ctx, gchar const *path,
-        GError **error) {
-    sqlite3_stmt *stmt = NULL;
-
-    if (!ctx || !path) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: ctx/path fehlt", __func__);
-        return FALSE;
-    }
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "DELETE FROM coverage WHERE path = ?1 OR " SQL_UNDER("path"),
-            -1, &stmt, NULL) != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: prepare DELETE coverage: %s", __func__,
-                sqlite3_errmsg(ctx->db));
-        return FALSE;
-    }
-    sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
-    if (sqlite3_step(stmt) != SQLITE_DONE) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: step DELETE coverage: %s", __func__,
-                sqlite3_errmsg(ctx->db));
-        sqlite3_finalize(stmt);
-        return FALSE;
-    }
-    sqlite3_finalize(stmt);
-
-    return TRUE;
-}
-
-/*
- * sond_index_ctx_coverage_expand_to_pages:
- *
- * Gegenstück zu coverage_mark(): hat filename einen eigenen coverage-
- * Eintrag, wird für jede Seite in pages_to_write eine einzelne
- * pages-Zeile mit demselben Modus angelegt - rettet den Seiten-
- * Fortschritt vor dem anschließenden Verwerfen des Datei-Eintrags (s.
- * Kommentar in sond_index.h). Bewusst eine explizite Seitenliste (statt
- * "Gesamtzahl + Ausschlussliste"): der Aufrufer kennt die tatsächlich
- * noch existierenden Seiten (page_akt bleibt für gelöschte Seiten
- * dauerhaft, aber stabil, im Array stehen - "Karteileichen"; die rohe
- * Array-Länge ist NICHT die aktuelle Seitenzahl).
- */
-gboolean sond_index_ctx_coverage_expand_to_pages(SondIndexCtx *ctx,
-        gchar const *filename, gint const *pages_to_write,
-        guint n_pages_to_write, GError **error) {
-    sqlite3_stmt *stmt = NULL;
-    gint          mode = -1;
-
-    if (!ctx || !filename) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: ctx/filename fehlt", __func__);
-        return FALSE;
-    }
-
-    /* Eigener Eintrag oder abdeckender Vorfahre (z.B. das Verzeichnis nach
-     * dem Zusammenfassen): in beiden Fällen sind die Seiten als indiziert
-     * vermerkt und müssen einzeln gerettet werden, bevor der Eintrag
-     * aufgelöst wird (coverage_invalidate() trägt nur die Geschwister neu
-     * ein, nicht filename selbst). */
-    mode = sond_index_ctx_coverage_get(ctx, filename);
-
-    /* Sonst ggf. der Seiten-Eintrag "filename//" (PDF, nur Seiten - s.
-     * sond_index()): auch er steht für "alle Seiten abgedeckt". */
-    if (mode < 0) {
-        gchar *pages_path = g_strdup_printf("%s//", filename);
-
-        mode = coverage_get_exact(ctx, pages_path);
-        g_free(pages_path);
-    }
-
-    if (mode < 0)
-        return TRUE; /* nicht abgedeckt - nichts zu tun */
-
-    if (sqlite3_prepare_v2(ctx->db,
-            "INSERT INTO pages(filename, page_nr, ocr_mode) VALUES(?,?,?)"
-            " ON CONFLICT(filename, page_nr) DO UPDATE SET ocr_mode = excluded.ocr_mode",
-            -1, &stmt, NULL) != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: prepare INSERT pages: %s", __func__,
-                sqlite3_errmsg(ctx->db));
-        return FALSE;
-    }
-
-    for (guint i = 0; i < n_pages_to_write; i++) {
-        gint page = pages_to_write[i];
-
-        sqlite3_reset(stmt);
-        sqlite3_bind_text(stmt, 1, filename, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int (stmt, 2, page);
-        sqlite3_bind_int (stmt, 3, mode);
-        if (sqlite3_step(stmt) != SQLITE_DONE) {
-            g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                    "%s: INSERT pages '%s' Seite %d: %s", __func__,
-                    filename, page, sqlite3_errmsg(ctx->db));
-            sqlite3_finalize(stmt);
-            return FALSE;
-        }
-    }
-    sqlite3_finalize(stmt);
-
-    return TRUE;
-}
-
-/*
- * sond_index_ctx_coverage_invalidate:
- *
- * Entwertet path (Datei oder Verzeichnis): danach hat path selbst keinen
- * coverage-Eintrag mehr (weder direkt noch über einen Vorfahren).
- *
- * Fall 1: path selbst hat einen eigenen coverage-Eintrag -> einfach
- * löschen.
- *
- * Fall 2: path ist nur indirekt über einen Vorfahren-Eintrag abgedeckt ->
- * dieser Vorfahre wird aufgelöst und auf jeder Ebene zwischen Vorfahre und
- * path werden die jeweiligen Geschwister (die weiterhin gültig sind) neu
- * eingetragen, mit demselben Modus, den der Vorfahre hatte. Auf einer
- * echten Dateisystem-Ebene ("/"-getrennt) per flachem Verzeichnis-Listing
- * (kein rekursiver Scan); an einer E-Mail-Container-Grenze ("//", Header
- * oder ein nummerierter Mimepart, s. is_gmessage_child_segment()) über die
- * per container_entrycount errechneten erwarteten Kind-Schlüssel, OHNE
- * die Mail zu öffnen.
- *
- * Bekannte Einschränkung: für andere "//"-Container als E-Mail (z.B.
- * ZIP-interne Pfade) sowie für tiefer verschachtelte Multiparts
- * (z.B. "x.eml//0/1") ist die Geschwister-Rekonstruktion nicht
- * vorgesehen. Ebenso unbehandelt: die
- * Seiten-Ebene innerhalb einer bereits gemeinsam abgedeckten Datei (dort
- * gibt es kein "Verzeichnis" zum Auflisten).
- */
-/* Endung ".pdf" (ohne sond_mime.c, das der Server nicht linkt) */
-static gboolean path_is_pdf(gchar const *path) {
-    gsize len = path ? strlen(path) : 0;
-
-    return len >= 4 && !g_ascii_strcasecmp(path + len - 4, ".pdf");
+    ctx->node_list = list;
+    ctx->node_list_data = data;
 }
 
 /* Savepoint statt BEGIN: verschachtelbar. Die Funktionen unten ändern
@@ -1909,631 +1098,56 @@ static void db_savepoint_end(SondIndexCtx *ctx, gboolean ok) {
             "ROLLBACK TO sond_sp; RELEASE sond_sp;", NULL, NULL, NULL);
 }
 
-static gboolean coverage_invalidate_impl(SondIndexCtx *ctx,
-        gchar const *path, gchar const *root_dir, GError **error);
-
-gboolean sond_index_ctx_coverage_invalidate(SondIndexCtx *ctx,
-        gchar const *path, gchar const *root_dir, GError **error) {
-    gboolean ok = FALSE;
-
-    if (!ctx || !path)
-        return coverage_invalidate_impl(ctx, path, root_dir, error);
-
-    if (!db_savepoint(ctx, error))
-        return FALSE;
-    ok = coverage_invalidate_impl(ctx, path, root_dir, error);
-    db_savepoint_end(ctx, ok);
-
-    return ok;
-}
-
-static gboolean coverage_invalidate_impl(SondIndexCtx *ctx,
-        gchar const *path, gchar const *root_dir, GError **error) {
-    sqlite3_stmt *stmt     = NULL;
-    gchar        *ancestor = NULL;
-    gint          mode     = 0;
-
-    if (!ctx || !path) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: ctx/path fehlt", __func__);
-        return FALSE;
-    }
-
-    /* Der Seiten-Eintrag "path//" (PDF, nur Seiten - s. sond_index())
-     * gehört zu path und wird mit entwertet. Für andere Pfade gibt es ihn
-     * nicht. */
-    {
-        gchar *pages_path = g_strdup_printf("%s//", path);
-
-        if (sqlite3_prepare_v2(ctx->db,
-                "DELETE FROM coverage WHERE path = ?", -1, &stmt, NULL)
-                == SQLITE_OK) {
-            sqlite3_bind_text(stmt, 1, pages_path, -1, SQLITE_TRANSIENT);
-            sqlite3_step(stmt);
-            sqlite3_finalize(stmt);
-        }
-        stmt = NULL;
-        g_free(pages_path);
-    }
-
-    /* Abdeckenden Vorfahren (oder path selbst) suchen - wie
-     * sond_index_ctx_coverage_get(), aber wir merken uns, WELCHE Ebene
-     * getroffen hat. */
-    ancestor = g_strdup(path);
-    if (sqlite3_prepare_v2(ctx->db,
-            "SELECT ocr_mode FROM coverage WHERE path = ?", -1, &stmt, NULL)
-            != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: prepare SELECT coverage: %s", __func__,
-                sqlite3_errmsg(ctx->db));
-        g_free(ancestor);
-        return FALSE;
-    }
-    for (;;) {
-        gchar *slash = NULL;
-
-        sqlite3_reset(stmt);
-        sqlite3_bind_text(stmt, 1, ancestor, -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            mode = sqlite3_column_int(stmt, 0);
-            break;
-        }
-
-        slash = strrchr(ancestor, '/');
-        if (!slash) {
-            /* Weder path noch irgendein Vorfahre abgedeckt - nichts zu tun */
-            sqlite3_finalize(stmt);
-            g_free(ancestor);
-            return TRUE;
-        }
-        *slash = '\0';
-    }
-    sqlite3_finalize(stmt);
-    stmt = NULL;
-
-    /* Vorfahren-Eintrag (bzw. path selbst, falls Fall 1) löschen */
-    if (sqlite3_prepare_v2(ctx->db,
-            "DELETE FROM coverage WHERE path = ?", -1, &stmt, NULL)
-            != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: prepare DELETE coverage: %s", __func__,
-                sqlite3_errmsg(ctx->db));
-        g_free(ancestor);
-        return FALSE;
-    }
-    sqlite3_bind_text(stmt, 1, ancestor, -1, SQLITE_TRANSIENT);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
-    stmt = NULL;
-
-    if (!g_strcmp0(ancestor, path)) {
-        /* Fall 1: path hatte selbst den Eintrag - fertig, kein Runterbrechen
-         * auf Geschwister nötig. */
-        g_free(ancestor);
-        return TRUE;
-    }
-
-     /* Fall 2: von ancestor aus Richtung path absteigen, auf jeder
-      * Zwischenebene die Geschwister außer dem jeweils weiterführenden Kind
-      * mit mode neu eintragen. Zwei Arten von Zwischenebenen, je nachdem,
-      * welcher Trenner im ORIGINALEN path an dieser Stelle stand:
-     *  - "/"  : echtes Dateisystem-Verzeichnis -> Geschwister per
-     *           sond_dir_open()-Listing (unverändertes Verhalten).
-     *  - "//" : Grenze in einen Container hinein. Nur für E-Mail-Kinder
-     *           ("header" oder ein reiner Mimepart-Index, s.
-     *           is_gmessage_child_segment()) bekannt: Geschwister sind die
-     *           per container_entrycount errechneten erwarteten Kind-
-     *           Schlüssel (s. gmessage_container_child_keys()), OHNE
-     *           Dateizugriff. Für alle anderen "//"-Fälle (z.B. ZIP-interne
-     *           Pfade) bewusst UNVERÄNDERTES (eingeschränktes) Verhalten:
-     *           sond_dir_open() auf einen Container schlägt fehl (ist keine
-     *           Verzeichnis), die Rekonstruktion bricht dort einfach ab -
-     *           exakt die schon vorher dokumentierte Einschränkung oben,
-     *           jetzt nur nicht mehr fälschlich mit einfachem "/" statt
-     *           "//" beim Wiedereintragen vermischt. */
-    {
-        gsize      ancestor_len = strlen(ancestor);
-        gchar const *p          = path + ancestor_len; /* zeigt auf den Trenner */
-        GPtrArray *seg_names    = g_ptr_array_new_with_free_func(g_free);
-        GArray    *seg_is_cont  = g_array_new(FALSE, FALSE, sizeof(gboolean));
-        gchar     *current_dir  = g_strdup(ancestor);
-
-        /* Segmente + jeweiligen Trenner-Typ aus dem ORIGINALEN path
-         * herauslösen (statt wie bisher pauschal an "/" zu splitten). */
-        while (*p) {
-            gboolean is_container;
-            gchar const *seg_start;
-
-            if (p[0] == '/' && p[1] == '/') {
-                is_container = TRUE;
-                p += 2;
-            } else if (p[0] == '/') {
-                is_container = FALSE;
-                p += 1;
-            } else {
-                break; /* sollte nicht vorkommen */
-            }
-
-            seg_start = p;
-            while (*p && *p != '/')
-                p++;
-
-            g_ptr_array_add(seg_names, g_strndup(seg_start, p - seg_start));
-            g_array_append_val(seg_is_cont, is_container);
-        }
-
-        /* Lauft ueber JEDES Segment, auch das letzte (der direkte Eltern-
-         * ordner von path) - dort muessen die Geschwister genauso markiert
-         * werden. Das Weiter-Absteigen danach ist beim letzten Segment
-         * harmlos (current_dir wird nur noch nicht mehr benutzt). */
-        for (guint i = 0; i < seg_names->len; i++) {
-            gchar const *segment     = g_ptr_array_index(seg_names, i);
-            gboolean     is_container = g_array_index(seg_is_cont, gboolean, i);
-            gchar       *next_dir     = NULL;
-
-            if (is_container && is_gmessage_child_segment(segment)) {
-                GPtrArray *child_keys = gmessage_container_child_keys(ctx, current_dir);
-
-                if (!child_keys)
-                    break; /* container_entrycount unbekannt - s.o., nicht fatal */
-
-                for (guint k = 0; k < child_keys->len; k++) {
-                    gchar const *child_key = g_ptr_array_index(child_keys, k);
-                    gchar *expected_this = g_strdup_printf("%s//%s",
-                            current_dir, segment);
-
-                    if (g_strcmp0(child_key, expected_this))
-                        sond_index_ctx_coverage_mark(ctx, child_key, mode, NULL);
-                    g_free(expected_this);
-                }
-                g_ptr_array_unref(child_keys);
-
-                next_dir = g_strdup_printf("%s//%s", current_dir, segment);
-            } else if (is_container && path_is_pdf(current_dir)) {
-                /* In eine PDF hinein (eingebettete Datei oder - bei leerem
-                 * segment - ihr Seiten-Eintrag selbst): Seiten und übrige
-                 * Anhänge bleiben gültig, ausgenommen der, in dessen Richtung
-                 * entwertet wird. Die Anhänge kennt pdf_embedded; fehlt die
-                 * Liste, verlieren sie ihre Abdeckung. */
-                GPtrArray *addresses = pdf_embedded_get(ctx, current_dir);
-
-                if (*segment) {
-                    gchar *pages_path = g_strdup_printf("%s//", current_dir);
-
-                    sond_index_ctx_coverage_mark(ctx, pages_path, mode, NULL);
-                    g_free(pages_path);
-                }
-
-                for (guint k = 0; addresses && k < addresses->len; k++) {
-                    gchar const *address = g_ptr_array_index(addresses, k);
-                    gchar *emb_path = NULL;
-
-                    if (!g_strcmp0(address, segment))
-                        continue;
-
-                    emb_path = g_strdup_printf("%s//%s", current_dir, address);
-                    sond_index_ctx_coverage_mark(ctx, emb_path, mode, NULL);
-                    g_free(emb_path);
-                }
-                if (addresses)
-                    g_ptr_array_unref(addresses);
-
-                next_dir = g_strdup_printf("%s//%s", current_dir, segment);
-            } else {
-                SondDir *dir   = NULL;
-                GError *dir_error = NULL;
-                gchar const *entry_name = NULL;
-                /* current_dir ist - wie alle coverage-Keys - projektrelativ;
-                 * fürs Öffnen wird der echte Dateisystempfad gebraucht (wie
-                 * bei sond_index_ctx_coverage_try_collapse()). Ohne diesen
-                 * Präfix schlägt das Öffnen praktisch immer fehl (relativ zum
-                 * Prozess-CWD, nicht zur Projektwurzel). sond_dir_open()
-                 * statt g_dir_open(): Long-Path-sicher (Windows), wie überall
-                 * sonst im Code für Dateisystemzugriffe (sond_file_helper.c). */
-                if (!root_dir) {
-                    if (error && !*error)
-                        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                                "%s: root_dir fehlt", __func__);
-                    break;
-                }
-
-                {
-                    gchar *current_dir_abs = g_strconcat(root_dir, "/",
-                            current_dir, NULL);
-                    dir = sond_dir_open(current_dir_abs, &dir_error);
-                    g_free(current_dir_abs);
-                }
-                if (!dir) {
-                    if (error && !*error)
-                        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                                "%s: Verzeichnis '%s' (unter '%s') nicht "
-                                "lesbar: %s", __func__, current_dir, root_dir,
-                                dir_error ? dir_error->message : "?");
-                    g_clear_error(&dir_error);
-                    break; /* nicht fatal fuer die Invalidierung selbst -
-                            * path ist bereits nicht mehr abgedeckt (s.o.),
-                            * es fehlen hoechstens Geschwister-Eintraege. */
-                }
-
-                while ((entry_name = sond_dir_read_name(dir))) {
-                    gchar *sibling_path = NULL;
-
-                    if (!g_strcmp0(entry_name, segment))
-                        continue; /* das ist die Richtung zu path - hier nicht eintragen */
-
-                    /* coverage-Keys sind - wie ueberall im Code - "/"-getrennt
-                     * (nicht g_build_filename(), das unter Windows "\" liefern
-                     * wuerde und die Keys damit inkompatibel zu allen anderen,
-                     * mit "/" gebildeten Lookups machen wuerde, s. Konvention
-                     * bei sond_index_ctx_coverage_try_collapse()). */
-                    sibling_path = g_strconcat(current_dir, "/", entry_name, NULL);
-                    sond_index_ctx_coverage_mark(ctx, sibling_path, mode, NULL);
-                    g_free(sibling_path);
-                }
-                sond_dir_close(dir);
-
-                next_dir = g_strconcat(current_dir, "/", segment, NULL);
-            }
-
-            g_free(current_dir);
-            current_dir = next_dir;
-        }
-
-        g_free(current_dir);
-        g_ptr_array_unref(seg_names);
-        g_array_free(seg_is_cont, TRUE);
-    }
-
-    g_free(ancestor);
-    return TRUE;
-}
-
-/*
- * sond_index_ctx_coverage_try_collapse:
- *
- * Nach dem path (Datei, Verzeichnis oder E-Mail-Kind wie "x.eml//header")
- * soeben abgedeckt wurde (coverage_mark() ist für path bereits erfolgt),
- * wird von hier aus schrittweise nach oben geprüft. Zwei Ebenen-Arten:
- *  - Liegt current an einer E-Mail-Container-Grenze ("//", Header oder
- *    ein nummerierter Mimepart, s. is_gmessage_child_segment()): sind
- *    ALLE per container_entrycount erwarteten Geschwister (Header + jeder
- *    Mimepart, s. gmessage_container_child_keys()) einzeln abgedeckt -
- *    ohne Dateizugriff -, wird die ganze E-Mail zu EINEM Eintrag
- *    zusammengefasst ("x.eml" bedeutet dann "Header UND alle Mimeparts
- *    vollständig"), danach geht es mit der .eml-Datei selbst normal in
- *    ihrem echten Dateisystem-Verzeichnis weiter.
- *  - Sonst (reine "/"-Ebene): hat auf der jeweils nächsthöheren
- * Ebene JEDES Geschwister (echtes, flaches Verzeichnis-Listing)
- * IRGENDEINEN coverage-Eintrag (per sond_index_ctx_coverage_get() - egal
- * mit welchem Modus, s. Mindestmodus-Konvention)? Wenn ja, wird die ganze
- * Ebene zu einem Eintrag für das Elternverzeichnis zusammengefasst
- * (coverage_mark() löscht dabei automatisch die Kind-Einträge), dessen
- * ocr_mode der MINDESTMODUS aller Geschwister ist - NICHT der Modus der
- * zuletzt verarbeiteten Datei, sonst würde z.B. ein mit "prüfen"
- * abgedecktes Geschwister ein Coalescing verhindern, nur weil die
- * gerade fertig gewordene Datei mit "erzwingen" liefen. Die Prüfung
- * setzt sich dann beim nächsten Elternverzeichnis fort. Stoppt, sobald
- * eine Ebene nicht vollständig abgedeckt ist, die oberste Ebene direkt
- * im Projektverzeichnis erreicht ist, oder ein Verzeichnis nicht
- * gelesen werden kann.
- *
- * path/root_dir: path ist - wie alle coverage-Keys - projektrelativ
- * (Konvention wie überall sonst im Code: "/"-getrennt, kein
- * g_build_filename/g_path_get_dirname-Ergebnis als Key verwenden, da das
- * unter Windows "\" liefern würde). root_dir ist der ABSOLUTE
- * Projektwurzelpfad (zond->project_dir) - wird NUR gebraucht, um aus
- * einem relativen Verzeichnis-Key einen echten Dateisystempfad für
- * g_dir_open() zu bauen.
- *
- * Es wird absichtlich NIE über die oberste Ebene direkt im
- * Projektverzeichnis hinaus zusammengefasst (also nie ein einziger
- * Eintrag für das gesamte Projekt gebildet): von außen (nicht über zond)
- * hinzugefügte Dateien landen laut Vorgabe immer nur direkt im
- * Projektverzeichnis selbst, nie tiefer. Solange die obersten Einträge
- * einzeln stehen bleiben, bleibt die coverage-Tabelle auch bei solchen
- * externen Änderungen gültig, ohne daß wir Verzeichnisänderungen von
- * außen erkennen müssten.
- *
- * Bekannte Einschränkung: jede Datei/jeder Unterordner in einem
- * Verzeichnis muss einen coverage-Eintrag haben, damit die Ebene als
- * vollständig gilt - Dateien, die (noch) nie indiziert wurden oder die
- * grundsätzlich nicht indiziert werden (z.B. projektfremde Beidateien),
- * verhindern das Coalescing auf dieser Ebene dauerhaft. Kein Fehler,
- * lediglich eine verpasste Optimierung.
- */
-static gboolean coverage_try_collapse_impl(SondIndexCtx *ctx,
-        gchar const *path, gchar const *root_dir, SondIndexListDirFunc list_func,
-        gpointer list_data, GError **error);
-
-gboolean sond_index_ctx_coverage_try_collapse(SondIndexCtx *ctx,
-        gchar const *path, gchar const *root_dir, GError **error) {
-    gboolean ok = FALSE;
-
-    if (!ctx || !path)
-        return TRUE;
-
-    if (!db_savepoint(ctx, error))
-        return FALSE;
-    ok = coverage_try_collapse_impl(ctx, path, root_dir, NULL, NULL, error);
-    db_savepoint_end(ctx, ok);
-
-    return ok;
-}
-
-gboolean sond_index_ctx_coverage_try_collapse_listing(SondIndexCtx *ctx,
-        gchar const *path, SondIndexListDirFunc list_func, gpointer list_data,
-        GError **error) {
-    gboolean ok = FALSE;
-
-    if (!ctx || !path)
-        return TRUE;
-
-    if (!db_savepoint(ctx, error))
-        return FALSE;
-    ok = coverage_try_collapse_impl(ctx, path, NULL, list_func, list_data, error);
-    db_savepoint_end(ctx, ok);
-
-    return ok;
-}
-
-static gboolean coverage_try_collapse_impl(SondIndexCtx *ctx,
-        gchar const *path, gchar const *root_dir, SondIndexListDirFunc list_func,
-        gpointer list_data, GError **error) {
-    gchar *current = NULL;
-
-    if (!ctx || !path)
-        return TRUE;
-
-    current = g_strdup(path);
-
-    for (;;) {
-        gchar       *parent      = NULL; /* projektrelativ, "/"-Konvention */
-        gchar       *parent_abs  = NULL; /* echter Pfad, nur zum Öffnen */
-        SondDir     *dir         = NULL;
-        GError      *dir_error   = NULL;
-        gchar const *entry_name  = NULL;
-        gboolean     all_covered = TRUE;
-        gint         min_mode    = G_MAXINT;
-        gchar       *slash       = NULL;
-        gchar       *boundary    = NULL;
-
-         /* GMessage-Container-Grenze ("//") hat Vorrang vor einer
-          * Dateisystem-Ebene ("/"): current ist dann ein E-Mail-internes
-          * Kind (Header oder Mimepart), dessen "Elternverzeichnis" die
-          * E-Mail selbst ist - kein echtes Verzeichnis, das sond_dir_open()
-          * lesen könnte. */
-        boundary = gmessage_find_last_boundary(current);
-
-        /* Innerhalb einer PDF (Seiten "x.pdf//" oder Anhang "x.pdf//adr"):
-         * sind die Seiten und alle Anhänge laut pdf_embedded einzeln
-         * abgedeckt, wird daraus "x.pdf" (Mindestmodus), danach weiter mit
-         * der PDF in ihrem Verzeichnis. Ist "x.pdf" schon selbst abgedeckt
-         * (PDF ohne Anhänge), gleich dort weiter. */
-        if (boundary) {
-            gchar *container = g_strndup(current, boundary - current);
-
-            if (path_is_pdf(container)) {
-                GPtrArray *addresses = NULL;
-                gchar *pages_path = NULL;
-                gint entry_mode = 0;
-
-                if (coverage_get_exact(ctx, container) >= 0) {
-                    g_free(current);
-                    current = container;
-                    continue;
-                }
-
-                addresses = pdf_embedded_get(ctx, container);
-                if (!addresses) { //Anhänge unbekannt - nicht zusammenfassbar
-                    g_free(container);
-                    break;
-                }
-
-                pages_path = g_strdup_printf("%s//", container);
-                entry_mode = coverage_get_exact(ctx, pages_path);
-                g_free(pages_path);
-                if (entry_mode < 0)
-                    all_covered = FALSE;
-                else
-                    min_mode = entry_mode;
-
-                for (guint i = 0; all_covered && i < addresses->len; i++) {
-                    gchar *emb_path = g_strdup_printf("%s//%s", container,
-                            (gchar const*) g_ptr_array_index(addresses, i));
-
-                    entry_mode = coverage_get_exact(ctx, emb_path);
-                    g_free(emb_path);
-                    if (entry_mode < 0)
-                        all_covered = FALSE;
-                    else if (entry_mode < min_mode)
-                        min_mode = entry_mode;
-                }
-                g_ptr_array_unref(addresses);
-
-                if (!all_covered) {
-                    g_free(container);
-                    break;
-                }
-
-                if (!sond_index_ctx_coverage_mark(ctx, container, min_mode, error)) {
-                    g_free(container);
-                    g_free(current);
-                    return FALSE;
-                }
-
-                g_free(current);
-                current = container;
-                continue;
-            }
-            g_free(container);
-        }
-
-        if (boundary && is_gmessage_child_segment(boundary + 2)) {
-            gchar *container = g_strndup(current, boundary - current);
-            GPtrArray *child_keys = gmessage_container_child_keys(ctx, container);
-
-            if (!child_keys) {
-                /* container_entrycount für container unbekannt - kann
-                 * nicht sicher aufgezählt werden (kein Fehler, nur keine
-                 * weitere Zusammenfassung möglich, analog zu einem nicht
-                 * lesbaren Verzeichnis unten). */
-                g_free(container);
-                g_free(current);
-                current = NULL;
-                break;
-            }
-
-            for (guint i = 0; i < child_keys->len; i++) {
-                gchar const *child_key = g_ptr_array_index(child_keys, i);
-                gint entry_mode = coverage_get_exact(ctx, child_key);
-
-                if (entry_mode < 0) {
-                    all_covered = FALSE;
-                    break;
-                }
-                if (entry_mode < min_mode)
-                    min_mode = entry_mode;
-            }
-            g_ptr_array_unref(child_keys);
-
-            if (!all_covered) {
-                g_free(container);
-                g_free(current);
-                current = NULL;
-                break;
-            }
-
-            if (!sond_index_ctx_coverage_mark(ctx, container, min_mode, error)) {
-                g_free(container);
-                g_free(current);
-                return FALSE;
-            }
-
-            /* Weiter mit der E-Mail-Datei selbst als current - die liegt
-             * (anders als ihre internen Kinder) wieder in einem echten
-             * Dateisystem-Verzeichnis und wird von der Schleife im
-             * nächsten Durchlauf ganz normal über den "/"-Zweig unten
-             * weiterbehandelt. */
-            g_free(current);
-            current = container;
-            continue;
-        }
-
-        slash = strrchr(current, '/');
-        if (!slash) {
-            /* current liegt bereits direkt im Projektverzeichnis - hier
-             * wird absichtlich gestoppt, s. Doc-Kommentar oben. */
-            break;
-        }
-
-        parent = g_strndup(current, slash - current);
-
-        if (list_func) {
-            /* Auflistung von außen (Server: Seafile statt Dateisystem) */
-            GPtrArray *names = list_func(parent, list_data, &dir_error);
-
-            if (!names) {
-                g_clear_error(&dir_error);
-                g_free(parent);
-                break;
-            }
-
-            for (guint i = 0; i < names->len; i++) {
-                gchar *entry_path = g_strconcat(parent, "/",
-                        (gchar const*) g_ptr_array_index(names, i), NULL);
-                gint   entry_mode = sond_index_ctx_coverage_get(ctx, entry_path);
-
-                g_free(entry_path);
-                if (entry_mode < 0) {
-                    all_covered = FALSE;
-                    break;
-                }
-                if (entry_mode < min_mode)
-                    min_mode = entry_mode;
-            }
-            g_ptr_array_unref(names);
-        } else {
-            parent_abs = g_strconcat(root_dir, "/", parent, NULL);
-
-            /* sond_dir_open() statt g_dir_open(): Long-Path-sicher (Windows),
-             * wie überall sonst im Code für Dateisystemzugriffe (s.
-             * sond_file_helper.c) - bei tief verschachtelten (z.B. SeaDrive-
-             * synchronisierten) Projektverzeichnissen kann der reale Pfad
-             * sonst am klassischen MAX_PATH-Limit scheitern. */
-            dir = sond_dir_open(parent_abs, &dir_error);
-            g_free(parent_abs);
-            if (!dir) {
-                /* nicht fatal fuer den bereits erfolgten coverage_mark(path,...)
-                 * - lediglich keine weitere Zusammenfassung nach oben moeglich */
-                g_clear_error(&dir_error);
-                g_free(parent);
-                break;
-            }
-
-            while ((entry_name = sond_dir_read_name(dir))) {
-                gchar *entry_path = g_strconcat(parent, "/", entry_name, NULL);
-                gint   entry_mode = sond_index_ctx_coverage_get(ctx, entry_path);
-
-                g_free(entry_path);
-                if (entry_mode < 0) {
-                    all_covered = FALSE;
-                    break;
-                }
-                if (entry_mode < min_mode)
-                    min_mode = entry_mode;
-            }
-            sond_dir_close(dir);
-        }
-
-        if (!all_covered) {
-            g_free(parent);
-            break;
-        }
-
-        if (!sond_index_ctx_coverage_mark(ctx, parent, min_mode, error)) {
-            g_free(parent);
-            g_free(current);
-            return FALSE;
-        }
-
-        g_free(current);
-        current = parent;
-    }
-
-    g_free(current);
-    return TRUE;
-}
-
 /* =======================================================================
  * sond_index_ctx_delete_index / sond_index_ctx_delete_all
  * ======================================================================= */
 
 static gboolean delete_index_impl(SondIndexCtx *ctx, gchar const *path,
-        gint von_seite, gint bis_seite, gchar const *root_dir,
-        GError **error);
+        gint von_seite, gint bis_seite, GError **error);
 
 gboolean sond_index_ctx_delete_index(SondIndexCtx *ctx, gchar const *path,
-        gint von_seite, gint bis_seite, gchar const *root_dir,
-        GError **error) {
+        gint von_seite, gint bis_seite, GError **error) {
     gboolean ok = FALSE;
 
     if (!ctx || !path)
-        return delete_index_impl(ctx, path, von_seite, bis_seite, root_dir,
-                error);
+        return delete_index_impl(ctx, path, von_seite, bis_seite, error);
 
     if (!db_savepoint(ctx, error))
         return FALSE;
-    ok = delete_index_impl(ctx, path, von_seite, bis_seite, root_dir, error);
+    ok = delete_index_impl(ctx, path, von_seite, bis_seite, error);
     db_savepoint_end(ctx, ok);
 
     return ok;
 }
 
-static gboolean delete_index_impl(SondIndexCtx *ctx, gchar const *path,
-        gint von_seite, gint bis_seite, gchar const *root_dir,
-        GError **error) {
+static gboolean delete_rows(SondIndexCtx *ctx, gchar const *sql, gchar const *path,
+        gint von_seite, gint bis_seite, GError **error) {
     sqlite3_stmt *stmt = NULL;
+    gint rc = 0;
 
+    if (sqlite3_prepare_v2(ctx->db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                "%s: prepare DELETE: %s", __func__, sqlite3_errmsg(ctx->db));
+        return FALSE;
+    }
+    sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
+    if (von_seite >= 0) {
+        sqlite3_bind_int(stmt, 2, von_seite);
+        sqlite3_bind_int(stmt, 3, bis_seite);
+    }
+    rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                "%s: DELETE '%s': %s", __func__, path, sqlite3_errmsg(ctx->db));
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+static gboolean delete_index_impl(SondIndexCtx *ctx, gchar const *path,
+        gint von_seite, gint bis_seite, GError **error) {
     if (!ctx || !path) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
                 "%s: ctx/path fehlt", __func__);
@@ -2541,142 +1155,30 @@ static gboolean delete_index_impl(SondIndexCtx *ctx, gchar const *path,
     }
 
     if (von_seite >= 0) {
-        /* Seitenbereich innerhalb einer Datei (Anbindung). Fortschritt der
-         * verbleibenden Seiten zuerst retten, dann einen eigenen oder
-         * abdeckenden Vorfahren-Eintrag auflösen - exakt das Muster aus
-         * viewer_save.c beim Einfügen neuer Seiten. */
-        GArray *known_pages = sond_index_ctx_get_pages_for_file(ctx, path);
-        GArray *pages_to_keep = g_array_new(FALSE, FALSE, sizeof(gint));
-
-        if (known_pages->len > 0) {
-            /* Normalfall: path ist (noch) nicht zu einem eigenen
-             * coverage-Eintrag kollabiert - einzelne "pages"-Zeilen
-             * geben die exakt bekannten Seiten vor. */
-            for (guint i = 0; i < known_pages->len; i++) {
-                gint page_nr = g_array_index(known_pages, gint, i);
-
-                if (page_nr < von_seite || page_nr > bis_seite)
-                    g_array_append_val(pages_to_keep, page_nr);
-            }
-        } else {
-            /* path WAR komplett zu einem eigenen coverage-Eintrag
-             * kollabiert (keine einzelnen "pages"-Zeilen mehr) - ohne
-             * file_pagecount ginge hier sonst der gesamte übrige
-             * Seiten-Fortschritt der Datei verloren (Fall 1, s.
-             * coverage_invalidate()-Kommentar). Mit bekannter
-             * Gesamtseitenzahl lassen sich stattdessen alle NICHT zu
-             * löschenden Seiten (0..total_pages-1 außerhalb
-             * [von_seite,bis_seite]) korrekt rekonstruieren, ohne die
-             * Datei erneut zu öffnen (SeaDrive-Hydrierung vermeiden). */
-            gint total_pages = sond_index_ctx_get_page_count(ctx, path);
-
-            if (total_pages >= 0) {
-                for (gint p = 0; p < total_pages; p++)
-                    if (p < von_seite || p > bis_seite)
-                        g_array_append_val(pages_to_keep, p);
-            }
-            /* sonst (total_pages < 0 - Gesamtseitenzahl nie erfasst,
-             * z.B. Datei vor Einführung von file_pagecount indiziert):
-             * pages_to_keep bleibt leer - bekannte, dokumentierte
-             * Einschränkung (Fall 1). */
-        }
-        g_array_unref(known_pages);
-
-        if (!sond_index_ctx_coverage_expand_to_pages(ctx, path,
-                (gint const*) pages_to_keep->data, pages_to_keep->len,
-                error)) {
-            g_array_unref(pages_to_keep);
-            return FALSE;
-        }
-        g_array_unref(pages_to_keep);
-
-        if (!sond_index_ctx_coverage_invalidate(ctx, path, root_dir, error))
+        /* Seitenbereich innerhalb einer Datei (Anbindung): pages hält die übrigen Seiten fest,
+         * der Knoten ist danach nur noch teilweise oder gar nicht indiziert. */
+        if (!delete_rows(ctx, "DELETE FROM chunks WHERE filename = ?1 AND page_nr "
+                "BETWEEN ?2 AND ?3", path, von_seite, bis_seite, error) ||
+                !delete_rows(ctx, "DELETE FROM pages WHERE filename = ?1 AND page_nr "
+                "BETWEEN ?2 AND ?3", path, von_seite, bis_seite, error))
             return FALSE;
 
-        static gchar const *sql_range[] = {
-            "DELETE FROM chunks WHERE filename = ?1 AND page_nr "
-            "BETWEEN ?2 AND ?3",
-            "DELETE FROM pages WHERE filename = ?1 AND page_nr "
-            "BETWEEN ?2 AND ?3"
-        };
-
-        for (guint i = 0; i < G_N_ELEMENTS(sql_range); i++) {
-            gint rc = 0;
-
-            if (sqlite3_prepare_v2(ctx->db, sql_range[i], -1, &stmt, NULL)
-                    != SQLITE_OK) {
-                g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                        "%s: prepare DELETE: %s", __func__,
-                        sqlite3_errmsg(ctx->db));
-                return FALSE;
-            }
-            sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int (stmt, 2, von_seite);
-            sqlite3_bind_int (stmt, 3, bis_seite);
-            rc = sqlite3_step(stmt);
-            sqlite3_finalize(stmt);
-            stmt = NULL;
-            if (rc != SQLITE_DONE) {
-                g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                        "%s: DELETE '%s': %s", __func__, path,
-                        sqlite3_errmsg(ctx->db));
-                return FALSE;
-            }
-        }
-
-        return TRUE;
+        return sond_index_nodes_pages_changed(ctx, path, error);
     }
 
     /* Ganze Datei/ganzes Verzeichnis: path selbst sowie alles darunter
-     * (Unterverzeichnisse, eingebettete Teile - "path/%" deckt per
-     * Konvention beides ab, s. Kommentar bei coverage_mark). */
-    {
-        static gchar const *sql[] = {
-            "DELETE FROM chunks WHERE filename = ?1 OR " SQL_UNDER("filename"),
-            "DELETE FROM pages WHERE filename = ?1 OR " SQL_UNDER("filename")
-        };
-
-        for (guint i = 0; i < G_N_ELEMENTS(sql); i++) {
-            gint rc = 0;
-
-            if (sqlite3_prepare_v2(ctx->db, sql[i], -1, &stmt, NULL)
-                    != SQLITE_OK) {
-                g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                        "%s: prepare DELETE: %s", __func__,
-                        sqlite3_errmsg(ctx->db));
-                return FALSE;
-            }
-            sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
-            rc = sqlite3_step(stmt);
-            sqlite3_finalize(stmt);
-            stmt = NULL;
-            if (rc != SQLITE_DONE) {
-                g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                        "%s: DELETE '%s': %s", __func__, path,
-                        sqlite3_errmsg(ctx->db));
-                return FALSE;
-            }
-        }
-    }
-
-    if (!sond_index_ctx_coverage_invalidate(ctx, path, root_dir, error))
+     * (Unterverzeichnisse, eingebettete Teile). */
+    if (!delete_rows(ctx, "DELETE FROM chunks WHERE filename = ?1 OR "
+            SQL_UNDER("filename"), path, -1, -1, error) ||
+            !delete_rows(ctx, "DELETE FROM pages WHERE filename = ?1 OR "
+            SQL_UNDER("filename"), path, -1, -1, error))
         return FALSE;
 
-    if (!sond_index_ctx_coverage_clear(ctx, path, error))
+    if (!sond_index_nodes_invalidated(ctx, path, error))
         return FALSE;
 
-    /* Ganze Datei(en)/Verzeichnis gelöscht - zuletzt bekannte
-     * Einträgeanzahl(en) etwaiger Container darunter sind damit
-     * hinfällig. */
-    if (!sond_index_ctx_clear_entry_count(ctx, path, error))
-        return FALSE;
-
-    /* Ganze Datei(en) gelöscht - zuletzt bekannte Seitenzahl(en) sind
-     * damit hinfällig. */
-    if (!sond_index_ctx_clear_page_count(ctx, path, error))
-        return FALSE;
-
-    return TRUE;
+    /* Die zuletzt bekannte Seitenzahl(en) sind damit hinfällig. */
+    return sond_index_ctx_clear_page_count(ctx, path, error);
 }
 
 static gboolean delete_all_impl(SondIndexCtx *ctx, GError **error);
@@ -2720,10 +1222,10 @@ static gboolean delete_all_impl(SondIndexCtx *ctx, GError **error) {
         return FALSE;
     }
 
-    if (sqlite3_exec(ctx->db, "DELETE FROM coverage;", NULL, NULL, &errmsg)
+    if (sqlite3_exec(ctx->db, "DELETE FROM node_status;", NULL, NULL, &errmsg)
             != SQLITE_OK) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: DELETE coverage: %s", __func__, errmsg);
+                "%s: DELETE node_status: %s", __func__, errmsg);
         sqlite3_free(errmsg);
         return FALSE;
     }
@@ -2732,30 +1234,6 @@ static gboolean delete_all_impl(SondIndexCtx *ctx, GError **error) {
             != SQLITE_OK) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
                 "%s: DELETE file_pagecount: %s", __func__, errmsg);
-        sqlite3_free(errmsg);
-        return FALSE;
-    }
-
-    if (sqlite3_exec(ctx->db, "DELETE FROM container_entrycount;", NULL, NULL, &errmsg)
-            != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: DELETE container_entrycount: %s", __func__, errmsg);
-        sqlite3_free(errmsg);
-        return FALSE;
-    }
-
-    if (sqlite3_exec(ctx->db, "DELETE FROM gmessage_inline;", NULL, NULL, &errmsg)
-            != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: DELETE gmessage_inline: %s", __func__, errmsg);
-        sqlite3_free(errmsg);
-        return FALSE;
-    }
-
-    if (sqlite3_exec(ctx->db, "DELETE FROM pdf_embedded;", NULL, NULL, &errmsg)
-            != SQLITE_OK) {
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                "%s: DELETE pdf_embedded: %s", __func__, errmsg);
         sqlite3_free(errmsg);
         return FALSE;
     }
@@ -2780,9 +1258,7 @@ gboolean sond_index_ctx_rename_file(SondIndexCtx *ctx,
         gchar const *column;
     } targets[] = {
         { "chunks", "filename" }, { "pages", "filename" },
-        { "file_pagecount", "filename" }, { "container_entrycount", "filename" },
-        { "gmessage_inline", "filename" }, { "pdf_embedded", "filename" },
-        { "coverage", "path" }
+        { "file_pagecount", "filename" }, { "node_status", "path" }
     };
 
     for (guint t = 0; t < G_N_ELEMENTS(targets); t++) {
@@ -2819,7 +1295,7 @@ gboolean sond_index_ctx_rename_file(SondIndexCtx *ctx,
 }
 
 /* =======================================================================
- * sond_index_ctx_update_gmessage_index / _clear_gmessage_structure
+ * sond_index_ctx_update_gmessage_index
  * ======================================================================= */
 
 /* Segment direkt hinter ?1 (bis zum nächsten "/") bzw. der Rest danach */
@@ -2834,8 +1310,7 @@ gboolean sond_index_ctx_update_gmessage_index(SondIndexCtx *ctx,
         gchar const *column;
     } targets[] = {
         { "chunks", "filename" }, { "pages", "filename" },
-        { "file_pagecount", "filename" }, { "container_entrycount", "filename" },
-        { "gmessage_inline", "filename" }, { "coverage", "path" }
+        { "file_pagecount", "filename" }, { "node_status", "path" }
     };
 
     if (!ctx || !prefix)
@@ -2896,37 +1371,6 @@ gboolean sond_index_ctx_update_gmessage_index(SondIndexCtx *ctx,
         }
         g_free(sql[0]);
         g_free(sql[1]);
-    }
-
-    return TRUE;
-}
-
-gboolean sond_index_ctx_clear_gmessage_structure(SondIndexCtx *ctx,
-        gchar const *filename, GError **error) {
-    static gchar const *sql[] = {
-        "DELETE FROM container_entrycount WHERE filename = ?",
-        "DELETE FROM gmessage_inline WHERE filename = ?"
-    };
-
-    if (!ctx || !filename)
-        return TRUE;
-
-    for (guint i = 0; i < G_N_ELEMENTS(sql); i++) {
-        sqlite3_stmt *stmt = NULL;
-
-        if (sqlite3_prepare_v2(ctx->db, sql[i], -1, &stmt, NULL) != SQLITE_OK) {
-            g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                    "%s: prepare: %s", __func__, sqlite3_errmsg(ctx->db));
-            return FALSE;
-        }
-        sqlite3_bind_text(stmt, 1, filename, -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) != SQLITE_DONE) {
-            g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                    "%s: step: %s", __func__, sqlite3_errmsg(ctx->db));
-            sqlite3_finalize(stmt);
-            return FALSE;
-        }
-        sqlite3_finalize(stmt);
     }
 
     return TRUE;
@@ -3790,24 +2234,15 @@ gboolean sond_index_mime_type_supported(gchar const *mime_type) {
 }
 
 /*
- * gmessage_count_root_entries:
+ * sond_index_ctx_record_gmessage_structure:
  *
- * Anzahl der direkten Mimeparts einer E-Mail (Wurzel-Multipart-Anzahl,
- * oder 1 bei einem Wurzel-Leaf/-MessagePart ohne Multipart) - für
- * container_entrycount (s.u.), rein aus dem bereits im Speicher
- * vorliegenden Puffer ermittelt (kein zusätzlicher Dateizugriff, also
- * SeaDrive-unbedenklich - der Puffer liegt an dieser Stelle ohnehin
- * schon vor, s. sond_process_fileparts()). -1 bei Öffnen-Fehler.
- *
- * Mit der Header/Mimepart-Trennung gibt es einzeln abgedeckte E-Mail-Kinder
- * ("x.eml//header", "x.eml//0", ...), die für das GMessage-bewusste
- * Collapse/Invalidate gezählt werden müssen, ohne die Mail dafür zu öffnen.
+ * Legt Header und Mimeparts einer Mail im Knotenstatus an (gmessage_record_node_tree), aus dem
+ * bereits im Speicher liegenden Puffer (kein zusätzlicher Dateizugriff, SeaDrive-unbedenklich).
  */
 gboolean sond_index_ctx_record_gmessage_structure(SondIndexCtx *ctx,
         gchar const *filename, guchar const *buf, gsize size, GError **error) {
     GMimeMessage *message      = NULL;
     GMimeObject  *root         = NULL;
-    GPtrArray    *inline_parts = NULL;
     gboolean      ok           = TRUE;
 
     if (!ctx || !filename)
@@ -3817,7 +2252,7 @@ gboolean sond_index_ctx_record_gmessage_structure(SondIndexCtx *ctx,
     if (!message)
         return TRUE; //nicht lesbar - nichts festzuhalten
 
-    //Entry-Count und Inline-Teile gemeinsam oder gar nicht
+    //Struktur ganz oder gar nicht
     if (!db_savepoint(ctx, error)) {
         g_object_unref(message);
 
@@ -3826,23 +2261,8 @@ gboolean sond_index_ctx_record_gmessage_structure(SondIndexCtx *ctx,
 
     root = g_mime_message_get_mime_part(message);
 
-    /* Zahl der direkten Mimeparts +1 für den virtuellen "header"-Slot, der
-     * beim GMessage-bewussten Collapse/Invalidate neben den nummerierten
-     * Mimeparts mitgezählt wird */
-    if (root)
-        ok = sond_index_ctx_set_entry_count(ctx, filename,
-                (GMIME_IS_MULTIPART(root) ?
-                        g_mime_multipart_get_count(GMIME_MULTIPART(root)) : 1) + 1,
-                error);
-
-    //Inline-Teile für die angebundene Mail (Header + Inline, #197)
-    if (ok) {
-        inline_parts = g_ptr_array_new_with_free_func(g_free);
-        if (root)
-            gmessage_collect_inline(root, NULL, inline_parts);
-        ok = gmessage_inline_set(ctx, filename, inline_parts, error);
-        g_ptr_array_unref(inline_parts);
-    }
+    if (ok)
+        gmessage_record_node_tree(ctx, filename, root);
 
     db_savepoint_end(ctx, ok);
     g_object_unref(message);
@@ -3872,7 +2292,7 @@ void sond_index(fz_context* ctx,
      * allen anderen MIME-Typen wird das Flag ignoriert. Der Header-Teil
      * einer Mail bekommt einen EIGENEN, von der ganzen Datei
      * unterscheidbaren Pfad ("<filename>//header"), unter dem
-     * should_process_page/clear_page/Chunks/coverage_mark unten arbeiten -
+     * should_process_page/clear_page/Chunks/nodes_mark unten arbeiten -
      * so bleibt diese Teil-Indizierung unabhängig davon, ob/wie vollständig
      * der Rest der Mail (die einzelnen Mimeparts) bereits indiziert ist. */
     gboolean is_header_only = gmessage_header_only &&
@@ -3952,8 +2372,7 @@ void sond_index(fz_context* ctx,
         return;
     }
 
-    /* container_entrycount und Inline-Teile für die GANZE Mail (filename,
-     * nicht idx_filename) auffrischen - unabhängig von gmessage_header_only,
+    /* Teile der GANZEN Mail (filename, nicht idx_filename) im Knotenstatus auffrischen - unabhängig von gmessage_header_only,
      * da der Puffer hier so oder so schon im Speicher liegt. Innerhalb der
      * Datei-Transaktion: ein Commit für alles. */
     if (!g_strcmp0(mime_type, "message/rfc822")) {
@@ -4145,10 +2564,10 @@ void sond_index(fz_context* ctx,
     if (full_done) {
         GError *coverage_error = NULL;
 
-        if (!sond_index_ctx_coverage_mark(sond_index_ctx, coverage_path, ocr_mode,
+        if (!sond_index_nodes_mark(sond_index_ctx, coverage_path, ocr_mode,
                 &coverage_error)) {
             if (log_func)
-                log_func(log_func_data, "sond_index: coverage_mark '%s': %s",
+                log_func(log_func_data, "sond_index: Knotenstatus '%s': %s",
                         coverage_path,
                         coverage_error ? coverage_error->message : "?");
             g_clear_error(&coverage_error);
@@ -4169,6 +2588,17 @@ void sond_index(fz_context* ctx,
                 g_clear_error(&pagecount_error);
             }
         }
+    }
+
+    /* Nur ein Teil der Datei (Seitenbereich, Abbruch, nicht lesbare Seiten): der Knoten ist
+     * teilweise indiziert, sobald irgendeine Seite im Index steht. */
+    if (!full_done) {
+        GArray *indexed = sond_index_ctx_get_pages_for_file(sond_index_ctx, idx_filename);
+
+        if (indexed && indexed->len > 0)
+            sond_index_nodes_partial(sond_index_ctx, idx_filename, NULL);
+        if (indexed)
+            g_array_unref(indexed);
     }
 
     /* Bei Abbruch mitten in der Datei: bislang fertig indizierte Seiten

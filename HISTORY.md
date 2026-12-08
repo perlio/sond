@@ -6543,3 +6543,29 @@ Dialog nur im Hauptthread (Callback von zond, Modul password_dialog.c).
    Aktion des Nutzers. Im Hintergrund zeigt der Client bei abgelaufener Sitzung nichts an (Job-Zeile:
    "Status nicht abrufbar, neuer Versuch").
 ```
+
+## Index-Abdeckung pro Knoten statt Zusammenfassen (08.12.2026) (#287)
+
+```text
+ Die Tabelle node_status (sond_index_nodes.c/.h) ersetzt coverage, container_entrycount,
+ gmessage_inline und pdf_embedded; die alte Logik (Zusammenfassen, Vorfahren-Abdeckung) ist
+ entfernt, pages und file_pagecount bleiben. Alte Index-DBs verlieren die vier Tabellen beim
+ Öffnen, chunks und pages bleiben, die Knoten entstehen beim nächsten Lauf neu.
+ Modell: Zustand je Knoten (OFFEN, PARTIAL, FULL, IRRELEVANT) mit ocr_mode und Rolle (Inline,
+ Anhang). Keine Zeile = unbekannt, kein Badge. Ein Knoten mit Zeile hat Zeilen für alle
+ indizierbaren Geschwister (Invariante); Elternknoten leiten sich aus den Kindern ab. "Fertig"
+ wirkt nach unten, Entwerten behält die Struktur. Verschachtelte Multiparts werden dadurch
+ nicht mehr zusammengefasst.
+ Auflistung der Kinder über eine Quelle im Kontext (sond_index_ctx_set_node_source):
+ Dateisystem, geöffnete ZIPs, ein Top-Level-ZIP ohne geöffnetes Archiv (selbst geöffnet), im
+ Server Seafile. FALSE ohne Fehler heißt "nicht auflistbar": der Container bekommt keine Zeile.
+ Mail und PDF legen ihre Zeilen beim Festhalten der Struktur an.
+ Umgestellt: Indexer, Server-Worker, Pflege, sond_tvfm_index_sync, viewer_host, Indexsuche,
+ sond_tvfm_fileparts, sond_projekt_index, Anzeige (sond_tvfm_status, zond_treeview; Endungsprüfung
+ und Mail-Sonderfall entfallen). Anzeige: PageTree zeigt "x.pdf//", Message den Header, ein
+ Seitenbereich die tatsächlich indizierten Seiten. Seiten einer PDF mit Anhängen löschen ändert
+ nur "x.pdf//", die Anhänge bleiben.
+ Tests umgeschrieben (test_index_nodes neu), alle 288 laufen. Lücken: viewer_host setzt keine
+ Quelle (Geschwister erst beim nächsten Lauf); sond_tvfm_index_sync_* ist noch nicht ganz in der
+ Pflege aufgegangen. Hinweis: make test linkt nicht (libmupdf-Pfad, sond_seadrive_core.c fehlt).
+```

@@ -52,7 +52,7 @@ struct _SondTreeviewFMClass {
 	 *
 	 * Die Unterklasse liefert den fertigen SondIndexStatus direkt statt
 	 * zweier Ints (von_seite/bis_seite), die die BASISKLASSE dann selbst als
-	 * PDF-artigen Seitenbereich an sond_index_ctx_get_file_status()
+	 * PDF-artigen Seitenbereich an sond_index_nodes_status()
 	 * weiterreichen müsste: "Section = Seitenbereich" ist eine
 	 * zond/PDF-spezifische Annahme (bei zond immer zutreffend, weil
 	 * path_or_section bei einem LEAF_SECTION-Knoten in BAUM_FS immer eine

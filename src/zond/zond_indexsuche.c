@@ -26,6 +26,7 @@
 #include "../gtk3/sond_dialoge.h"
 #include "../gtk3/sond_wait_cursor.h"
 #include "../sond_index.h"
+#include "../sond_index_nodes.h"
 #include "../sond_mime.h"
 #include "../sond_result_view.h"
 #include "../sond_fileparts.h"
@@ -303,7 +304,7 @@ gmessage_parts(SondIndexCtx *index_ctx, gchar const *fp,
     GPtrArray *parts = NULL;
 
     if (range->gmessage_message)
-        return sond_index_ctx_gmessage_message_parts(index_ctx, fp, NULL);
+        return sond_index_nodes_message_parts(index_ctx, fp, NULL);
 
     parts = g_ptr_array_new_with_free_func(g_free);
     g_ptr_array_add(parts, g_strdup_printf("%s//header", fp));
@@ -343,19 +344,13 @@ gmessage_parts(SondIndexCtx *index_ctx, gchar const *fp,
  * indizierbar und bekommen bei vollständiger Verarbeitung immer einen
  * eigenen pages-Eintrag unter ihrem eigenen Dateinamen (s.
  * sond_process_file_do_rec()) - für beide reicht daher die normale
- * Logik weiter unten bzw. oben, ohne container_entrycount zu befragen.
+ * Logik weiter unten bzw. oben.
  * Nur ZIP-Archive haben KEINEN eigenen indizierbaren Inhalt (nie ein
  * pages-Eintrag unter ihrem eigenen Namen) und können trotzdem über eine
  * frühere explizite Auswahl innerhalb des Archivs bereits teilweise
- * indizierten Inhalt enthalten - dafür container_entrycount (Gesamtzahl
- * interner Einträge, gemerkt beim Indizieren, s. process_zip_for_ocr())
- * und ein Präfix-Treffer in pages/coverage, ebenfalls ohne das Archiv zu
- * öffnen (s. sond_index_ctx_count_nested_indexed()). Ist
- * container_entrycount für eine ZIP-Datei noch nie gesetzt worden (das
- * Archiv wurde noch nie als Ganzes/über "Gesamtes Verzeichnis"
- * verarbeitet), reicht die schlichte Aussage "nicht erfaßt" - eine genaue
- * Zahl wäre nur durch Öffnen des Archivs zu ermitteln und ist laut
- * Vorgabe nicht nötig.
+ * indizierten Inhalt enthalten - dafür gibt es die Zeile des Knotens, ohne
+ * das Archiv zu öffnen. Für ein ZIP genügt die schlichte Aussage "nicht erfaßt"; eine
+ * genaue Zahl wäre nur durch Öffnen des Archivs zu ermitteln.
  *
  * PDF-Erkennung erfolgt zusätzlich über die Endung (nicht nur über
  * SOND_IS_FILE_PART_PDF()), da Fileparts aus dem readdir-Scanner für
@@ -404,7 +399,7 @@ check_coverage_one(Projekt *zond, SondFilePart *sfp, SondPageRange *range,
         GPtrArray *parts = gmessage_parts(index_ctx, fp, range);
 
         for (guint i = 0; i < parts->len; i++)
-            if (sond_index_ctx_get_file_status(index_ctx,
+            if (sond_index_nodes_status(index_ctx,
                     g_ptr_array_index(parts, i), -1, -1) != SOND_INDEX_STATUS_FULL)
                 missing++;
 
@@ -422,7 +417,7 @@ check_coverage_one(Projekt *zond, SondFilePart *sfp, SondPageRange *range,
      * großen, bereits vollständig indizierten Projektverzeichnissen den
      * Großteil der Arbeit. Deckt auch den Fall ab, dass ein
      * Container (ZIP/E-Mail) komplett bis hierhin kollabiert ist. */
-    if (sond_index_ctx_coverage_get(index_ctx, fp) >= 0) {
+    if (sond_index_nodes_covered_mode(index_ctx, fp) >= 0) {
         g_free(fp);
         *out_missing = 0;
         *out_total   = 1;
@@ -433,7 +428,7 @@ check_coverage_one(Projekt *zond, SondFilePart *sfp, SondPageRange *range,
      * "fp//" genügt. */
     if (is_pdf && range && !range->gmessage_header_only) {
         gchar *pages_key = g_strdup_printf("%s//", fp);
-        gint mode = sond_index_ctx_coverage_get(index_ctx, pages_key);
+        gint mode = sond_index_nodes_covered_mode(index_ctx, pages_key);
 
         g_free(pages_key);
         if (mode >= 0) {
@@ -451,48 +446,18 @@ check_coverage_one(Projekt *zond, SondFilePart *sfp, SondPageRange *range,
      * (mime_from_extension(), keine Dateizugriffe) reicht für diesen
      * Vorab-Check. */
     if (!is_pdf && !sond_index_mime_type_supported(mime_from_extension(fp))) {
-        /* Ausnahme: Container (ZIP - message/rfc822 und PDF sind über
-         * is_pdf bzw. sond_index_mime_type_supported() bereits als "ganze
-         * Datei" indizierbar und daher hier nicht mehr relevant). Auch
-         * ohne dass fp selbst indizierbar ist, kann darin - über eine
-         * frühere explizite Auswahl innerhalb des Containers - bereits
-         * etwas indiziert worden sein (z.B. genau eine PDF in einem
-         * ZIP-Archiv - das ist keineswegs selten). Rein per DB
-         * geprüft (container_entrycount + Präfix-Treffer in
-         * pages/coverage), der Container wird dafür nie geöffnet. */
-        gint total_entries = sond_index_ctx_get_entry_count(index_ctx, fp);
-
-        if (total_entries >= 0) {
-            gint nested_indexed =
-                    sond_index_ctx_count_nested_indexed(index_ctx, fp);
-
-            if (nested_indexed < 0)
-                nested_indexed = 0;
-
-            g_free(fp);
-            *out_missing = total_entries - nested_indexed;
-            if (*out_missing < 0) /* Verteidigung gegen Inkonsistenzen */
-                *out_missing = 0;
-            *out_total = total_entries;
-            return TRUE;
-        }
-
-        /* container_entrycount noch nie gesetzt: entweder ist fp gar kein
-         * Container, sondern schlicht ein nicht indizierbarer Dateityp
-         * (Bild, .db, .znd, ...) - der soll wie bisher gar nicht erst als
-         * Lücke auftauchen. Oder fp IST ein Container (aktuell: ZIP -
-         * process_zip_for_ocr() in sond_process_file.c setzt
-         * container_entrycount immer, sobald die ZIP auch nur einmal
-         * geöffnet wurde), wurde aber noch NIE als Ganzes verarbeitet -
-         * z.B. weil bisher nur ein einzelner Eintrag darin gezielt über
-         * BAUM_FS ausgewählt und indiziert wurde. In diesem Fall reicht
-         * laut Vorgabe die schlichte Aussage "nicht erfaßt", ohne
-         * Anspruch auf eine genaue Zahl - dafür
-         * wie bei einer normalen, noch nie indizierten Datei behandelt
-         * (missing = total = 1, s. format_gap_line()). */
+        /* Ausnahme: ein ZIP hat keinen eigenen indizierbaren Inhalt, aber Einträge, die ganz oder
+         * teilweise indiziert sein können. Der Knoten sagt es ohne Dateizugriff: FULL ist oben
+         * schon erledigt, "nichts zu indizieren" (irrelevant) braucht keinen Lauf, alles andere
+         * (offen, teilweise, noch nie gesehen) wird als "nicht erfaßt" gemeldet - eine genaue
+         * Zahl gäbe nur das Öffnen des Archivs. */
         if (!g_strcmp0(mime_from_extension(fp), "application/zip")) {
+            SondNodeState state = SOND_NODE_STATE_OFFEN;
+            gboolean irrelevant = sond_index_nodes_get(index_ctx, fp, &state, NULL, NULL) &&
+                    state == SOND_NODE_STATE_IRRELEVANT;
+
             g_free(fp);
-            *out_missing = 1;
+            *out_missing = irrelevant ? 0 : 1;
             *out_total   = 1;
             return TRUE;
         }
@@ -618,11 +583,11 @@ check_coverage(Projekt *zond, GHashTable *ht_fileparts) {
  * aufzurufen (bei einem großen, größtenteils schon indizierten
  * Projektverzeichnis mehrere Minuten allein für den Abgleich), wird pro
  * Verzeichnis-Ebene zuerst EINE Abfrage
- * (sond_index_ctx_get_dir_status() - coverage_get() + eine
- * LIKE-Existenzprüfung auf pages/coverage, rein DB-seitig) genutzt, um zu
+ * (sond_index_nodes_status(), die Zeile des Verzeichnisses, rein
+ * DB-seitig) genutzt, um zu
  * entscheiden:
  * - FULL: der ganze Ast ist schon abgedeckt - gar nicht erst per readdir
- *   hineinlesen, keine Lücke.
+ *   hineinlesen, keine Lücke. Ein Ast ohne Indizierbares (irrelevant) ebenso.
  * - NONE: nirgends im Ast irgendein Indizierungs-Hinweis - NICHT einzeln
  *   jede Datei darin auflisten (Pfad reicht, keine
  *   Dateizahl - eine Zählung würde wieder ein volles Listing erfordern),
@@ -634,21 +599,15 @@ check_coverage(Projekt *zond, GHashTable *ht_fileparts) {
  *   dieselbe dreiteilige Prüfung je Kind-Verzeichnis wiederholen, bis die
  *   Mischgrenze gefunden ist. Reale Dateien auf einer solchen
  *   (Misch-)Ebene werden weiterhin einzeln über check_coverage_one()
- *   geprüft, exakt wie bisher (inkl. PDF-Seitenbereich-Feinheiten,
- *   container_entrycount etc.) - frisch angelegte Fileparts werden dafür
+ *   geprüft, exakt wie bisher (inkl. PDF-Seitenbereich-Feinheiten) - frisch angelegte Fileparts werden dafür
  *   zusätzlich in ht_owner eingetragen (transfer full), damit sie so
  *   lange leben wie die gaps (der Aufrufer zerstört ht_owner, nachdem er
  *   mit gaps fertig ist - analog zur bisherigen ht_coverage-Lebensdauer
  *   bei check_coverage()).
  *
  * Die oberste Ebene (rel_dir == NULL, das Projektverzeichnis selbst) wird
- * NIE pauschal per get_dir_status() geprüft, sondern immer direkt per
- * readdir aufgeklappt: Coverage wird laut bestehender Vereinbarung nie
- * über die oberste Ebene hinaus zusammengefasst (s.
- * sond_index_ctx_coverage_try_collapse()) - ein einzelner coverage-
- * Eintrag für das ganze Projekt existiert also nie, ein get_dir_status()
- * für den Wurzelpfad wäre daher sinnlos (und wegen der LIKE-Muster-
- * Konstruktion dort auch technisch nicht auf die Wurzel anwendbar).
+ * NIE pauschal über eine Zeile geprüft, sondern immer direkt per
+ * readdir aufgeklappt: für das Projekt selbst gibt es keine Zeile.
  *
  * Kein Dateizugriff in diesem gesamten Ablauf, nur Verzeichnis-Metadaten
  * (sond_dir_open()/sond_stat()) und DB-Abfragen.
@@ -664,10 +623,15 @@ scan_coverage_gaps_fs(Projekt *zond, SondTreeviewFM *stvfm,
     gchar const  *filename  = NULL;
 
     if (rel_dir) {
-        SondIndexStatus status = sond_index_ctx_get_dir_status(index_ctx, rel_dir);
+        SondNodeState state = SOND_NODE_STATE_OFFEN;
+        SondIndexStatus status = sond_index_nodes_status(index_ctx, rel_dir, -1, -1);
 
         if (status == SOND_INDEX_STATUS_FULL)
             return 0; /* ganzer Ast abgedeckt - nichts zu tun */
+
+        if (sond_index_nodes_get(index_ctx, rel_dir, &state, NULL, NULL) &&
+                state == SOND_NODE_STATE_IRRELEVANT)
+            return 0; /* nichts Indizierbares darunter */
 
         if (status == SOND_INDEX_STATUS_NONE) {
             SondIndexCoverageGap *gap = g_new0(SondIndexCoverageGap, 1);

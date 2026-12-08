@@ -397,13 +397,6 @@ static gint zond_treeviewfm_before_move(SondTreeviewFM* stvfm,
 				!sond_tvfm_item_get_sond_file_part(stvfm_item_parent));
 	}
 
-	/* Wird der Eintrag aus seinem Verzeichnis herausgenommen, kann dieses dadurch vollständig
-	 * abgedeckt sein (die herausgenommene, nicht indizierte Datei war der einzige "Lückenfüller"):
-	 * wie beim Löschen nach der physischen Aktion wieder zusammenfassen. Nicht beim Umbenennen. */
-	sond_projekt_pflege_delete_merken(ztvfm_priv->pflege,
-			(index_to != -1 && !rename_in_gmessage && ztvfm_priv->zond->proj.wctx &&
-			ztvfm_priv->zond->proj.wctx->index_ctx) ? prefix_old : NULL);
-
 	//Struktur von Quell- und Ziel-PDF/Mail danach neu einlesen
 	structure_pending_clear(ztvfm_priv);
 	structure_pending_add(ztvfm_priv, structure_container_of_item(stvfm_item));

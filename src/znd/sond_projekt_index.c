@@ -19,6 +19,7 @@
 #include "sond_projekt_index.h"
 
 #include "anbindung.h"
+#include "../sond_index_nodes.h"
 #include "../sond_fileparts.h"
 #include "../sond_log_and_error.h"
 
@@ -31,16 +32,15 @@ SondIndexStatus sond_projekt_index_status_abschnitt(SondIndexCtx *index_ctx,
 
 	anbindung_parse_file_section(section, &anbindung);
 
-	return sond_index_ctx_get_file_status(index_ctx, filepart, anbindung.von.seite,
+	return sond_index_nodes_status(index_ctx, filepart, anbindung.von.seite,
 			anbindung_bis_seite(anbindung));
 }
 
 /* Löscht einen Teil des Index: file_part mit Seitenbereich von bis (-1 = ganze Datei). */
-static gboolean loesche_bereich(SondIndexCtx *ctx, gchar const *file_part, gint von, gint bis,
-		gchar const *project_dir) {
+static gboolean loesche_bereich(SondIndexCtx *ctx, gchar const *file_part, gint von, gint bis) {
 	GError *error = NULL;
 
-	if (sond_index_ctx_delete_index(ctx, file_part, von, bis, project_dir, &error))
+	if (sond_index_ctx_delete_index(ctx, file_part, von, bis, &error))
 		return TRUE;
 
 	LOG_WARN("%s: sond_index_ctx_delete_index('%s'): %s", __func__, file_part,
@@ -50,7 +50,7 @@ static gboolean loesche_bereich(SondIndexCtx *ctx, gchar const *file_part, gint 
 	return FALSE;
 }
 
-gint sond_projekt_index_loeschen(SondIndexCtx *ctx, GHashTable *ht, gchar const *project_dir) {
+gint sond_projekt_index_loeschen(SondIndexCtx *ctx, GHashTable *ht) {
 	GHashTableIter iter = { 0 };
 	gpointer key = NULL;
 	gpointer value = NULL;
@@ -73,10 +73,10 @@ gint sond_projekt_index_loeschen(SondIndexCtx *ctx, GHashTable *ht, gchar const 
 
 		//angebundene E-Mail: Header und Inline-Teile einzeln löschen, Anhänge bleiben
 		if (range && range->gmessage_message) {
-			GPtrArray *parts = sond_index_ctx_gmessage_message_parts(ctx, file_part_raw, NULL);
+			GPtrArray *parts = sond_index_nodes_message_parts(ctx, file_part_raw, NULL);
 
 			for (guint i = 0; parts && i < parts->len; i++) {
-				if (!loesche_bereich(ctx, g_ptr_array_index(parts, i), -1, -1, project_dir))
+				if (!loesche_bereich(ctx, g_ptr_array_index(parts, i), -1, -1))
 					fehler++;
 			}
 			if (parts)
@@ -105,10 +105,10 @@ gint sond_projekt_index_loeschen(SondIndexCtx *ctx, GHashTable *ht, gchar const 
 		if (range && !range->pdf_pagetree_only && range->von >= 0) {
 			for (gint r = 0; r < sond_page_range_count(range); r++) {
 				sond_page_range_get(range, r, &von, &bis);
-				if (!loesche_bereich(ctx, file_part, von, bis, project_dir))
+				if (!loesche_bereich(ctx, file_part, von, bis))
 					fehler++;
 			}
-		} else if (!loesche_bereich(ctx, file_part, von, bis, project_dir)) {
+		} else if (!loesche_bereich(ctx, file_part, von, bis)) {
 			fehler++;
 		}
 

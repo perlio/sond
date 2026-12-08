@@ -27,6 +27,7 @@
 #include "../sond_log_and_error.h"
 #include "../sond_fileparts.h"
 #include "../sond_index.h"
+#include "../sond_index_nodes.h"
 #include "../sond_process_file.h"
 #include "../seadrive/sond_seadrive_gtk3.h"
 
@@ -308,8 +309,7 @@ static void viewer_host_update_index_for_save(Projekt *zond, DisplayedDocument *
 					g_clear_error(&error);
 				}
 
-				if (!sond_index_ctx_coverage_invalidate(index_ctx, filename,
-						zond->proj.project_dir, &error)) {
+				if (!sond_index_nodes_pages_changed(index_ctx, filename, &error)) {
 					LOG_WARN("%s\n", error->message);
 					g_clear_error(&error);
 				}
@@ -327,48 +327,8 @@ static void viewer_host_update_index_for_save(Projekt *zond, DisplayedDocument *
 		}
 
 		if (inserted_pages->len > 0) {
-			/* Vor dem Verwerfen eines eventuell bestehenden Datei-Eintrags
-			 * erst den Seiten-Fortschritt der ÜBRIGEN (weder gelöschten
-			 * noch neu eingefügten) Seiten retten. ACHTUNG: nicht einfach
-			 * "0..Seitenzahl minus eingefügte", weil gelöschte Seiten als
-			 * stabile "Karteileichen" im Seiten-Array stehen bleiben (keine
-			 * Kompaktierung mehr) - die rohe Seitenzahl zählt sie mit. */
-			GPtrArray *arr_pages = zond_pdf_document_get_arr_pages(
-					dd->zpdfd_part->zond_pdf_document);
-			GArray *pages_to_write = g_array_new(FALSE, FALSE, sizeof(gint));
-
-			for (guint i = 0; i < arr_pages->len; i++) {
-				PdfDocumentPage *pdfp = g_ptr_array_index(arr_pages, i);
-				gint page_nr = (gint) i;
-				gboolean is_new = FALSE;
-
-				if (!pdfp || pdfp->deleted)
-					continue;
-
-				for (guint u = 0; u < inserted_pages->len; u++) {
-					if (g_array_index(inserted_pages, gint, u) == page_nr) {
-						is_new = TRUE;
-						break;
-					}
-				}
-				if (is_new)
-					continue;
-
-				//in den Index kommt die Zählung der Datei auf der Platte
-				page_nr = viewer_host_page_platte(dd->zpdfd_part->zond_pdf_document, page_nr);
-				g_array_append_val(pages_to_write, page_nr);
-			}
-
-			if (!sond_index_ctx_coverage_expand_to_pages(index_ctx, filename,
-					(gint const*) pages_to_write->data, pages_to_write->len,
-					&error)) {
-				LOG_WARN("%s\n", error->message);
-				g_clear_error(&error);
-			}
-			g_array_unref(pages_to_write);
-
-			if (!sond_index_ctx_coverage_invalidate(index_ctx, filename,
-					zond->proj.project_dir, &error)) {
+			//die übrigen Seiten bleiben in pages stehen; die neuen sind noch nicht indiziert
+			if (!sond_index_nodes_pages_changed(index_ctx, filename, &error)) {
 				LOG_WARN("%s\n", error->message);
 				g_clear_error(&error);
 			}
@@ -441,10 +401,9 @@ static void viewer_host_update_index_for_save(Projekt *zond, DisplayedDocument *
 	}
 
 	/* Nach dem Renumerieren prüfen, ob jetzt ALLE nach dem Speichern in der Datei stehenden
-	 * (nicht gelöschten) Seiten individuell indiziert sind (keine Lücke mehr, z.B. weil gerade die
-	 * letzte, bisher nicht indizierte Seite gelöscht wurde) - falls ja, zur Datei-Ebene
-	 * kollabieren (Mindestmodus-Prinzip wie bei coverage_try_collapse), statt die pages-Tabelle
-	 * dauerhaft fein-granular stehen zu lassen.
+	 * (nicht gelöschten) Seiten indiziert sind (keine Lücke mehr, z.B. weil gerade die letzte,
+	 * bisher nicht indizierte Seite gelöscht wurde) - falls ja, gilt die Datei als vollständig
+	 * (Mindestmodus), sonst als teilweise.
 	 * Der Index zählt wie die Datei nach dem Speichern, das Seiten-Array live: gelöschte Seiten
 	 * bleiben als stabile "Karteileichen" stehen, eingefügte Seiten außerhalb dieses Teils sind
 	 * noch nicht in der Datei. Deshalb wird hier nach der Zählung der Datei durchgezählt. */
@@ -478,13 +437,8 @@ static void viewer_host_update_index_for_save(Projekt *zond, DisplayedDocument *
 			n_erwartet++;
 		}
 
-		/* file_pagecount (coalescing-unabhängige Gesamtseitenzahl, s.
-		 * sond_index.h) auf den aktuellen Stand bringen - unabhängig
-		 * davon, ob unten überhaupt (wieder) auf Datei-Ebene kollabiert
-		 * werden kann. Sonst bliebe nach Seiten-Einfügen/-Löschen eine
-		 * veraltete Zahl stehen, die z.B. sond_index_ctx_delete_index()
-		 * beim Rekonstruieren der übrigen Seiten fälschlich zugrunde
-		 * legen würde. */
+		/* file_pagecount (Gesamtseitenzahl, s. sond_index.h) auf den aktuellen Stand bringen,
+		 * sonst bliebe nach Seiten-Einfügen/-Löschen eine veraltete Zahl stehen. */
 		if (!sond_index_ctx_set_page_count(index_ctx, filename, n_erwartet, &error)) {
 			LOG_WARN("%s\n", error->message);
 			g_clear_error(&error);
@@ -513,16 +467,14 @@ static void viewer_host_update_index_for_save(Projekt *zond, DisplayedDocument *
 			complete = FALSE;
 
 		if (complete) {
-			if (!sond_index_ctx_coverage_mark(index_ctx, filename, min_mode, &error)) {
+			if (!sond_index_nodes_mark(index_ctx, filename, min_mode, &error)) {
 				LOG_WARN("%s\n", error->message);
 				g_clear_error(&error);
-			} else if (zond->proj.project_dir) {
-				if (!sond_index_ctx_coverage_try_collapse(index_ctx, filename,
-						zond->proj.project_dir, &error)) {
-					LOG_WARN("%s\n", error->message);
-					g_clear_error(&error);
-				}
 			}
+		}
+		else if (!sond_index_nodes_pages_changed(index_ctx, filename, &error)) {
+			LOG_WARN("%s\n", error->message);
+			g_clear_error(&error);
 		}
 		g_array_unref(pages_now);
 	}

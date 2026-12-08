@@ -22,6 +22,7 @@
 
 #include "sond_tvfm_item_private.h"
 #include "../sond_mime.h"
+#include "../sond_index_nodes.h"
 #include "../seadrive/sond_seadrive_core.h"
 
 #ifdef G_OS_WIN32
@@ -221,6 +222,13 @@ static gchar* coverage_path_of(SondTVFMItemPrivate *priv,
 
 			return g_strconcat(zip_fp, "//", priv->path_or_section, NULL);
 		}
+		else if (priv->path_or_section &&
+				SOND_IS_FILE_PART_GMESSAGE(priv->sond_file_part)) { //Multipart in Mail
+			g_autofree gchar *mail_fp =
+					sond_file_part_get_filepart(priv->sond_file_part);
+
+			return g_strconcat(mail_fp, "//", priv->path_or_section, NULL);
+		}
 		else //Container (z.B. Zip/GMessage) als "Verzeichnis" dargestellt
 			return sond_file_part_get_filepart(priv->sond_file_part);
 	}
@@ -249,57 +257,39 @@ SondIndexStatus sond_tvfm_item_index_status(SondTVFMItem *stvfm_item,
 		return SOND_INDEX_STATUS_NONE;
 
 	if (is_dir)
-		status = sond_index_ctx_get_dir_status(index_ctx, coverage_path);
-	else {
-		/* Nicht indizierbare Dateitypen (.db, .znd, Bilder, ...) gar nicht
-		 * erst prüfen - sonst zeigt jede solche Datei dauerhaft "nicht
-		 * indiziert" an, obwohl sie nie indiziert werden wird.
-		 *
-		 * Der MIME-Typ wird bevorzugt vom SondFilePart selbst geholt statt
-		 * ihn aus der Endung von coverage_path zu raten. Bei einem
-		 * SondFilePartLeaf ist das der beim Erzeugen per echtem
-		 * Content-Sniffing ermittelte und gespeicherte Typ (s.
-		 * sond_file_part_create()). Das betrifft v.a. eingebettete
-		 * Container-Einträge ohne aussagekräftige Endung - z.B. einzelne
-		 * MIME-Parts einer E-Mail (eine HTML-Alternative, ein
-		 * Inline-Bild): deren "Pfad" ist ein interner, von der
-		 * MIME-Bibliothek vergebener Name ohne (oder mit irreführender)
-		 * Endung - der echte Typ ("text/html" etc.) steht aber auf dem
-		 * SondFilePartLeaf. PDF und GMessage (E-Mail) als LEAF (kein
-		 * Multipart/keine Einbettungen) sind unabhängig von der Endung
-		 * immer unterstützt. */
-		/* Message-Knoten einer E-Mail: eindeutig erkennbar wie in
-		 * zond_treeviewfm_item_get_fileparts() - LEAF ohne path_or_section,
-		 * dessen sond_file_part derselbe wie der der ganzen eml ist (kein
-		 * eigener Mimepart-Kind-sfp). coverage_path ist dafür bewusst der
-		 * BARE Dateiname ("mail.eml", s. coverage_path_of()) -
-		 * der Header wird aber gezielt unter "mail.eml//header" abgedeckt,
-		 * nicht unter "mail.eml" selbst. Badge zeigt FULL, wenn ENTWEDER
-		 * der Header gezielt indiziert ist ODER die ganze Mail als ein
-		 * Block/per Collapse unter "mail.eml" selbst abgedeckt ist - beides
-		 * bedeutet "Header ist durchsucht". Sonst der jeweils bessere
-		 * Teilstatus (NONE < PARTIAL < FULL), damit ein begonnener, aber
-		 * noch nicht abgeschlossener Zustand nicht fälschlich als "gar
-		 * nichts" erscheint. */
-		if (priv->type == SOND_TVFM_ITEM_TYPE_LEAF && !priv->path_or_section &&
-				SOND_IS_FILE_PART_GMESSAGE(priv->sond_file_part)) {
-			gchar *header_path = g_strconcat(coverage_path, "//header", NULL);
-			SondIndexStatus header_status =
-					sond_index_ctx_get_file_status(index_ctx, header_path, -1, -1);
-			SondIndexStatus whole_status =
-					sond_index_ctx_get_file_status(index_ctx, coverage_path, -1, -1);
+		status = sond_index_nodes_status(index_ctx, coverage_path, -1, -1);
+	else if (priv->is_content_root_marker && SOND_IS_FILE_PART_PDF(priv->sond_file_part)) {
+		//PageTree einer PDF mit Anhängen: nur die Seiten ("x.pdf//"), nicht die Anhänge
+		g_autofree gchar *pages_path = g_strconcat(coverage_path, "//", NULL);
+		SondNodeState state = SOND_NODE_STATE_OFFEN;
 
-			g_free(header_path);
-			status = MAX(header_status, whole_status);
+		if (sond_index_nodes_get(index_ctx, pages_path, &state, NULL, NULL))
+			status = state == SOND_NODE_STATE_FULL ? SOND_INDEX_STATUS_FULL :
+					state == SOND_NODE_STATE_PARTIAL ? SOND_INDEX_STATUS_PARTIAL :
+					SOND_INDEX_STATUS_NONE;
+		else
+			status = sond_index_nodes_status(index_ctx, coverage_path, -1, -1);
+	}
+	else if (priv->type == SOND_TVFM_ITEM_TYPE_LEAF && !priv->path_or_section &&
+			SOND_IS_FILE_PART_GMESSAGE(priv->sond_file_part)) {
+		//Message-Knoten einer E-Mail: nur der Header
+		g_autofree gchar *header_path = g_strconcat(coverage_path, "//header", NULL);
+
+		status = sond_index_nodes_status(index_ctx, header_path, -1, -1);
+		//Mail als Ganzes abgedeckt, Struktur (Header-Zeile) noch nicht bekannt
+		if (status == SOND_INDEX_STATUS_NONE &&
+				!sond_index_nodes_get(index_ctx, header_path, NULL, NULL, NULL) &&
+				sond_index_nodes_covered_mode(index_ctx, coverage_path) >= 1)
+			status = SOND_INDEX_STATUS_FULL;
+	}
+	else {
+		//Nicht indizierbare Dateitypen (.db, .znd, Bilder, ...) bekommen nie ein Badge
+		if (!sond_tvfm_file_part_indexable(priv->sond_file_part, coverage_path)) {
+			g_free(coverage_path);
+
+			return SOND_INDEX_STATUS_NONE;
 		}
-		else {
-			if (!sond_tvfm_file_part_indexable(priv->sond_file_part,
-					coverage_path)) {
-				g_free(coverage_path);
-				return SOND_INDEX_STATUS_NONE;
-			}
-			status = sond_index_ctx_get_file_status(index_ctx, coverage_path, -1, -1);
-		}
+		status = sond_index_nodes_status(index_ctx, coverage_path, -1, -1);
 	}
 
 	g_free(coverage_path);

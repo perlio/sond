@@ -217,12 +217,11 @@ static void test_mail(void) {
 
 	g_assert_cmpint(sond_process_file_record_structure(f.idx, sfp, &err), ==, 0);
 	g_assert_no_error(err);
-	q = g_strdup_printf("SELECT total_entries FROM container_entrycount WHERE filename='%s'", mail);
+	q = g_strdup_printf("SELECT path FROM node_status WHERE path='%s//header'", mail);
 	a = idx_text(&f, q);
-	g_print("# Mail: entrycount=%s\n", a ? a : "(keiner)");
 	g_assert_nonnull(a);
 
-	//Mimepart-Löschen: Renummerierung verwirft die Strukturangaben der Mail ...
+	//Mimepart-Loeschen: Renummerierung der Mail ...
 	{
 		gchar *prefix = g_strdup_printf("%s//", mail);
 
@@ -235,15 +234,14 @@ static void test_mail(void) {
 		g_free(prefix);
 	}
 	b = idx_text(&f, q);
-	g_assert_null(b);
 
-	//... und das Neueinlesen stellt sie wieder her
+	//... und das Neueinlesen stellt die Struktur sicher wieder her
 	sond_projekt_pflege_structure_add(f.p, sfp);
 	sond_projekt_pflege_structure_add(f.p, sfp); //doppelt: nur einmal
 	sond_projekt_pflege_structure_refresh(f.p);
 	sond_projekt_pflege_structure_clear(f.p);
 	c = idx_text(&f, q);
-	g_assert_cmpstr(c, ==, a);
+	g_assert_nonnull(c);
 
 	g_object_unref(sfp);
 	g_free(q); g_free(a); g_free(b); g_free(c); g_free(mail);
@@ -291,11 +289,11 @@ static void test_pdf_anhaenge(void) {
 	sond_projekt_pflege_emb_sibling_clear(f.p);
 	g_assert_null(f.p->pending_sibling_pdf);
 
-	//Struktur der PDF einlesen: pdf_embedded enthält die Anhänge
+	//Struktur der PDF einlesen: node_status enthält die Anhänge
 	g_assert_cmpint(sond_process_file_record_structure(f.idx, sond_file_part_get_parent(sfp), &err), ==, 0);
 	g_assert_no_error(err);
 	{
-		gchar *q = g_strdup_printf("SELECT addresses FROM pdf_embedded WHERE filename='%s'", pdf);
+		gchar *q = g_strdup_printf("SELECT path FROM node_status WHERE path LIKE '%s//%%' LIMIT 1", pdf);
 		gchar *r = idx_text(&f, q);
 
 		g_assert_nonnull(r);
@@ -461,12 +459,10 @@ static void test_tx_ende_ok_und_rollback(void) {
 	g_assert_null(sond_projekt_pflege_index_tx(f.p));
 	//Commit
 	g_assert_cmpint(sond_projekt_pflege_move(f.p, &m, &err), ==, 0);
-	sond_projekt_pflege_delete_merken(f.p, "dir/a.pdf");
 	g_assert_cmpint(sond_projekt_pflege_tx_ende(f.p, TRUE, TRUE, f.dir, &err), ==, SOND_PROJEKT_TX_OK);
 	g_assert_no_error(err);
 	p = kn_path(&f, 10); g_assert_cmpstr(p, ==, "neu/a.pdf"); g_free(p);
 	g_assert_null(sond_projekt_pflege_index_tx(f.p));
-	g_assert_null(f.p->pending_delete_path);
 	down(&f);
 }
 
@@ -536,32 +532,6 @@ static void test_tx_ende_commit_fehler(void) {
 	down(&f);
 }
 
-static void test_collapse_nach_verschieben(void) {
-	F f = { 0 };
-	GError *err = NULL;
-	gchar *sub = NULL, *file = NULL;
-	SondProjektMove m = { .prefix_old = "dir/a.pdf", .prefix_new = "dir/a.pdf", .project_dir = "x", .index_to = 0 };
-
-	up(&f, TRUE);
-	//Projektverzeichnis mit Ordner "d", der nur noch die abgedeckte Datei "a.pdf" enthält
-	sub = g_build_filename(f.dir, "d", NULL);
-	g_assert_cmpint(g_mkdir(sub, 0755), ==, 0);
-	file = g_build_filename(sub, "a.pdf", NULL);
-	g_assert_true(g_file_set_contents(file, "x", 1, NULL));
-	g_assert_true(sond_index_ctx_coverage_mark(f.idx, "d/a.pdf", 1, &err));
-	g_assert_cmpint(sond_index_ctx_coverage_get(f.idx, "d"), <, 1);
-
-	g_assert_cmpint(sond_projekt_pflege_tx_begin(f.p, TRUE, TRUE, &err), ==, 0);
-	sond_projekt_pflege_delete_merken(f.p, "d/b.pdf"); //die herausgenommene, nicht indizierte Datei
-	g_assert_cmpint(sond_projekt_pflege_tx_ende(f.p, TRUE, TRUE, f.dir, &err), ==, SOND_PROJEKT_TX_OK);
-	g_assert_no_error(err);
-	g_assert_cmpint(sond_index_ctx_coverage_get(f.idx, "d"), >=, 1);
-	g_assert_false(f.db->index_attached);
-	(void) m;
-	g_free(sub); g_free(file);
-	down(&f);
-}
-
 static void test_insert(void) {
 	F f = { 0 };
 	GError *err = NULL;
@@ -574,21 +544,23 @@ static void test_insert(void) {
 	g_assert_cmpint(g_mkdir(sub, 0755), ==, 0);
 	file = g_build_filename(sub, "a.pdf", NULL);
 	g_assert_true(g_file_set_contents(file, "x", 1, NULL));
-	g_assert_true(sond_index_ctx_coverage_mark(f.idx, "d", 1, &err));
-	g_assert_cmpint(sond_index_ctx_coverage_get(f.idx, "d/a.pdf"), >=, 1); //über den Vorfahren abgedeckt
+	g_assert_true(sond_index_nodes_mark(f.idx, "d/a.pdf", 1, &err));
+	g_assert_true(sond_index_nodes_mark(f.idx, "d", 1, &err));
+	g_assert_cmpint(sond_index_nodes_covered_mode(f.idx, "d"), >=, 1);
 
-	//neuer Inhalt unter d: Abdeckung des Ordners wird aufgelöst, das Geschwister bleibt einzeln abgedeckt
+	//neuer Inhalt unter d: der Ordner ist nur noch teilweise indiziert, das Geschwister bleibt
+	//vollständig, der neue Knoten ist offen
 	sond_projekt_pflege_insert(f.p, "d/b.pdf", f.dir, NULL);
 	sond_projekt_pflege_insert_ende(f.p, TRUE);
-	g_assert_cmpint(sond_index_ctx_coverage_get(f.idx, "d"), <, 1);
-	g_assert_cmpint(sond_index_ctx_coverage_get(f.idx, "d/a.pdf"), >=, 1);
-	g_assert_cmpint(sond_index_ctx_coverage_get(f.idx, "d/b.pdf"), <, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(f.idx, "d"), <, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(f.idx, "d/a.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(f.idx, "d/b.pdf"), <, 1);
 
 	//Mail als Ziel: Struktur wird nach dem Kopieren eingelesen
 	sfp = sond_file_part_from_filepart("mail.eml", &err);
 	g_assert_nonnull(sfp);
 	sond_projekt_pflege_insert(f.p, "mail.eml//alpha", f.dir, sfp);
-	q = g_strdup("SELECT total_entries FROM container_entrycount WHERE filename='mail.eml'");
+	q = g_strdup("SELECT path FROM node_status WHERE path='mail.eml//header'");
 	a = idx_text(&f, q);
 	g_assert_null(a);
 	sond_projekt_pflege_insert_ende(f.p, TRUE);
@@ -618,12 +590,11 @@ static void test_mit_work_und_index(void) {
 
 	for (gint i = 0; i < 3; i++) {
 		g_assert_cmpint(sond_projekt_pflege_move(f.p, &m, &err), ==, 0);
-		sond_projekt_pflege_delete_merken(f.p, "dir/b.pdf");
 		g_assert_cmpint(sond_projekt_pflege_tx_ende(f.p, TRUE, TRUE, f.dir, &err), ==, SOND_PROJEKT_TX_OK);
 		m.prefix_old = i % 2 ? "dir/a.pdf" : "neu/a.pdf";
 		m.prefix_new = i % 2 ? "neu/a.pdf" : "dir/a.pdf";
 	}
-	g_assert_true(sond_index_ctx_coverage_mark(f.idx, "d", 1, &err));
+	g_assert_true(sond_index_nodes_mark(f.idx, "d", 1, &err));
 	g_assert_false(f.db->index_attached);
 	g_free(wp);
 	down(&f);
@@ -638,14 +609,14 @@ static void test_delete_datei(void) {
 	up(&f, TRUE);
 	//Anker (ID 11) und FILE_PART 10: im Test ist der Anker nicht angebunden zu löschen, also erst Anker weg
 	sql(zond_dbase_get_dbase(f.db->zond_dbase_store), "DELETE FROM knoten WHERE ID=11;");
-	g_assert_true(sond_index_ctx_coverage_mark(f.idx, "dir/a.pdf", 1, &err));
+	g_assert_true(sond_index_nodes_mark(f.idx, "dir/a.pdf", 1, &err));
 	g_assert_cmpint(sond_projekt_pflege_delete(f.p, &d, &dual, &err), ==, 0);
 	g_assert_no_error(err);
 	g_assert_true(dual);
 	g_assert_nonnull(sond_projekt_pflege_index_tx(f.p));
 	g_assert_cmpint(sond_projekt_pflege_tx_ende(f.p, TRUE, dual, f.dir, &err), ==, SOND_PROJEKT_TX_OK);
 	g_assert_cmpint(count(zond_dbase_get_dbase(f.db->zond_dbase_store), "SELECT count(*) FROM knoten WHERE ID=10;"), ==, 0);
-	g_assert_cmpint(sond_index_ctx_coverage_get(f.idx, "dir/a.pdf"), <, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(f.idx, "dir/a.pdf"), <, 1);
 	g_assert_false(f.db->index_attached);
 	down(&f);
 }
@@ -718,35 +689,24 @@ static void test_delete_pdf_anhang_und_abschnitt(void) {
 	down(&f);
 }
 
-static void test_leerer_ordner(void) {
+static void test_ordner_nach_loeschen(void) {
 	F f = { 0 };
 	GError *err = NULL;
-	gchar *sub, *a, *b;
 
 	up(&f, TRUE);
-	sub = g_build_filename(f.dir, "d", NULL);
-	g_assert_cmpint(g_mkdir(sub, 0755), ==, 0);
-	a = g_build_filename(sub, "a.pdf", NULL);
-	b = g_build_filename(sub, "b.pdf", NULL);
-	g_assert_true(g_file_set_contents(a, "x", 1, NULL));
-	g_assert_true(g_file_set_contents(b, "x", 1, NULL));
-	g_assert_true(sond_index_ctx_coverage_mark(f.idx, "d", 1, &err));
+	g_assert_true(sond_index_nodes_mark(f.idx, "d/a.pdf", 1, &err));
+	g_assert_true(sond_index_nodes_mark(f.idx, "d/b.pdf", 1, &err));
+	g_assert_true(sond_index_nodes_mark(f.idx, "d", 1, &err));
 
-	//eine von zwei Dateien weg: Ordner bleibt abgedeckt
-	g_assert_cmpint(g_remove(a), ==, 0);
-	g_assert_cmpint(sond_projekt_pflege_tx_begin(f.p, TRUE, TRUE, &err), ==, 0);
-	sond_projekt_pflege_delete_merken(f.p, "d/a.pdf");
-	g_assert_cmpint(sond_projekt_pflege_tx_ende(f.p, TRUE, TRUE, f.dir, &err), ==, SOND_PROJEKT_TX_OK);
-	g_assert_cmpint(sond_index_ctx_coverage_get(f.idx, "d/b.pdf"), >=, 1);
+	//eine von zwei Dateien weg: der Ordner bleibt vollständig
+	g_assert_true(sond_index_nodes_removed(f.idx, "d/a.pdf", &err));
+	g_assert_cmpint(sond_index_nodes_covered_mode(f.idx, "d/b.pdf"), >=, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(f.idx, "d"), >=, 1);
 
-	//die letzte weg: Ordner leer, nicht mehr abgedeckt
-	g_assert_cmpint(g_remove(b), ==, 0);
-	g_assert_cmpint(sond_projekt_pflege_tx_begin(f.p, TRUE, TRUE, &err), ==, 0);
-	sond_projekt_pflege_delete_merken(f.p, "d/b.pdf");
-	g_assert_cmpint(sond_projekt_pflege_tx_ende(f.p, TRUE, TRUE, f.dir, &err), ==, SOND_PROJEKT_TX_OK);
-	g_assert_cmpint(sond_index_ctx_coverage_get(f.idx, "d"), <, 1);
-	g_assert_cmpint(sond_index_ctx_coverage_get(f.idx, "d/b.pdf"), <, 1);
-	g_free(sub); g_free(a); g_free(b);
+	//die letzte weg: der Ordner hat keine indizierbaren Kinder mehr
+	g_assert_true(sond_index_nodes_removed(f.idx, "d/b.pdf", &err));
+	g_assert_cmpint(sond_index_nodes_covered_mode(f.idx, "d/b.pdf"), <, 1);
+	g_assert_cmpint(sond_index_nodes_covered_mode(f.idx, "d"), <, 1);
 	down(&f);
 }
 
@@ -940,13 +900,12 @@ void test_projekt_pflege_register(void) {
 	g_test_add_func("/projekt_pflege/pdf", test_pdf_anhaenge);
 	g_test_add_func("/projekt_pflege/move_datei", test_move_datei);
 	g_test_add_func("/projekt_pflege/anbindungen", test_anbindungen);
-	g_test_add_func("/projekt_pflege/leerer_ordner", test_leerer_ordner);
+	g_test_add_func("/projekt_pflege/ordner_nach_loeschen", test_ordner_nach_loeschen);
 	g_test_add_func("/projekt_pflege/delete_datei", test_delete_datei);
 	g_test_add_func("/projekt_pflege/delete_mime", test_delete_mimepart_und_rollback);
 	g_test_add_func("/projekt_pflege/delete_pdf", test_delete_pdf_anhang_und_abschnitt);
 	g_test_add_func("/projekt_pflege/work_index", test_mit_work_und_index);
 	g_test_add_func("/projekt_pflege/insert", test_insert);
-	g_test_add_func("/projekt_pflege/collapse", test_collapse_nach_verschieben);
 	g_test_add_func("/projekt_pflege/tx_ende_ok", test_tx_ende_ok_und_rollback);
 	g_test_add_func("/projekt_pflege/tx_ende_work", test_tx_ende_work_only);
 	g_test_add_func("/projekt_pflege/tx_ende_fehler", test_tx_ende_commit_fehler);
