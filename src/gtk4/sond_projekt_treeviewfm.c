@@ -536,9 +536,13 @@ static void on_after(SondTreeviewFM *tree, gboolean erfolg, gpointer ctx, gpoint
 					sond_tvfm_index_sync_moved(idx, oc->op->alt, oc->op->neu, &error) :
 					sond_tvfm_index_sync_deleted(idx, oc->op->alt, &error);
 
-			if (!ok)
+			if (!ok) {
 				g_warning("Index nicht nachgeführt (%s): %s", oc->op->alt,
 						error ? error->message : "?");
+				melden(priv, "Index nicht nachgeführt",
+						"Die Datei ist geändert, der Volltextindex konnte aber nicht angepasst "
+						"werden. Bitte den Index neu erstellen.");
+			}
 			g_clear_error(&error);
 		}
 	}

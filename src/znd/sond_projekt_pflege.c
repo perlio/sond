@@ -328,27 +328,11 @@ gint sond_projekt_pflege_move(SondProjektPflege *pflege, SondProjektMove const *
 		/* Was am Zielpfad schon steht, wird durch den neuen Inhalt ersetzt: seine Zeilen vorher
 		 * entfernen, sonst kollidieren sie beim Umbenennen. Nicht beim Umbenennen an Ort und
 		 * Stelle (index_to -1): der Inhalt bleibt. */
-		if (!m->rename_in_gmessage && m->index_to != -1 &&
-				!sond_index_nodes_remove(index_tx, m->prefix_new, &idx_err)) {
-			sond_projekt_pflege_tx_abort(pflege);
-			set_idx_error(error, __func__, "sond_index_nodes_remove", &idx_err);
-
-			return -1;
-		}
-
 		if (!m->rename_in_gmessage &&
-				!sond_index_ctx_rename_file(index_tx, m->prefix_old, m->prefix_new, &idx_err)) {
+				!sond_index_nodes_move_path(index_tx, m->prefix_old, m->prefix_new,
+						m->index_to != -1, &idx_err)) {
 			sond_projekt_pflege_tx_abort(pflege);
-			set_idx_error(error, __func__, "sond_index_ctx_rename_file", &idx_err);
-
-			return -1;
-		}
-
-		//Vorfahren von alter und neuer Stelle aus den Zeilen neu bewerten
-		if (!m->rename_in_gmessage &&
-				!sond_index_nodes_moved(index_tx, m->prefix_old, m->prefix_new, &idx_err)) {
-			sond_projekt_pflege_tx_abort(pflege);
-			set_idx_error(error, __func__, "sond_index_nodes_moved", &idx_err);
+			set_idx_error(error, __func__, "sond_index_nodes_move_path", &idx_err);
 
 			return -1;
 		}
@@ -606,24 +590,13 @@ void sond_projekt_pflege_insert(SondProjektPflege *pflege, gchar const *prefix_n
 		gchar const *project_dir, SondFilePart *container) {
 	SondIndexCtx *index_ctx = pflege_index_ctx(pflege);
 	GError *idx_err = NULL;
-	SondNodeKind kind = SOND_NODE_KIND_FILE;
-	gboolean indexable = TRUE;
 
 	if (!index_ctx)
 		return;
 
-	if (!strstr(prefix_new, "//")) {
-		g_autofree gchar *abs = project_dir ? g_build_filename(project_dir, prefix_new, NULL) : NULL;
-
-		if (abs && g_file_test(abs, G_FILE_TEST_IS_DIR))
-			kind = SOND_NODE_KIND_DIR;
-		else
-			indexable = !sond_file_name_not_indexable(prefix_new);
-	}
-
 	//Der neue Knoten ist offen, die Vorfahren werden aus den Zeilen neu bewertet
-	if (!sond_index_nodes_added(index_ctx, prefix_new, kind, indexable, NULL, &idx_err)) {
-		LOG_WARN("%s: sond_index_nodes_added('%s'): %s", __func__, prefix_new,
+	if (!sond_index_nodes_insert_path(index_ctx, prefix_new, project_dir, &idx_err)) {
+		LOG_WARN("%s: sond_index_nodes_insert_path('%s'): %s", __func__, prefix_new,
 				idx_err ? idx_err->message : "?");
 		g_clear_error(&idx_err);
 	}
@@ -663,17 +636,10 @@ gint sond_projekt_pflege_delete(SondProjektPflege *pflege, SondProjektDelete con
 	if (index_tx) {
 		GError *idx_err = NULL;
 
-		if (!sond_index_ctx_clear_file(index_tx, d->path, &idx_err)) {
+		//Index-Daten und Zeilen des Pfads entfernen, die Vorfahren aus den übrigen neu bewerten
+		if (!sond_index_nodes_delete_path(index_tx, d->path, &idx_err)) {
 			sond_projekt_pflege_tx_abort(pflege);
-			set_idx_error(error, __func__, "sond_index_ctx_clear_file", &idx_err);
-
-			return -1;
-		}
-
-		//Zeilen des Pfads entfernen, die Vorfahren aus den übrigen neu bewerten
-		if (!sond_index_nodes_removed(index_tx, d->path, &idx_err)) {
-			sond_projekt_pflege_tx_abort(pflege);
-			set_idx_error(error, __func__, "sond_index_nodes_removed", &idx_err);
+			set_idx_error(error, __func__, "sond_index_nodes_delete_path", &idx_err);
 
 			return -1;
 		}

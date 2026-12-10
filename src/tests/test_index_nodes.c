@@ -476,6 +476,51 @@ static void test_quelle_in_transaktionskopie(void) {
 	fx_free(fx);
 }
 
+//Die gemeinsamen Schritte von Pflege und Dateibaum: Einfügen, Verschieben (mit und ohne
+//Ersetzen des Ziels) und Löschen eines Pfads
+static void test_pfadschritte(void) {
+	Fx *fx = fx_new();
+	GError *error = NULL;
+	gint vorher = 0;
+
+	fx_add(fx, "d", "d/a.pdf", SOND_NODE_KIND_FILE, TRUE);
+	fx_add(fx, "d", "d/b.pdf", SOND_NODE_KIND_FILE, TRUE);
+	done(fx, "d/a.pdf", 1);
+	done(fx, "d/b.pdf", 1);
+	g_assert_cmpint(state_of(fx, "d"), ==, SOND_NODE_STATE_FULL);
+
+	//neuer Inhalt: OFFEN, das Verzeichnis nur noch teilweise; ein Bild bekommt keine Zeile
+	g_assert_true(sond_index_nodes_insert_path(fx->ctx, "d/neu.pdf", NULL, &error));
+	g_assert_true(sond_index_nodes_insert_path(fx->ctx, "d/neu.png", NULL, &error));
+	g_assert_no_error(error);
+	g_assert_cmpint(state_of(fx, "d/neu.pdf"), ==, SOND_NODE_STATE_OFFEN);
+	g_assert_cmpint(state_of(fx, "d/neu.png"), ==, 0);
+	g_assert_cmpint(state_of(fx, "d"), ==, SOND_NODE_STATE_PARTIAL);
+
+	//löschen: Zeile weg, das Verzeichnis wieder vollständig
+	g_assert_true(sond_index_nodes_delete_path(fx->ctx, "d/neu.pdf", &error));
+	g_assert_no_error(error);
+	g_assert_cmpint(state_of(fx, "d/neu.pdf"), ==, 0);
+	g_assert_cmpint(state_of(fx, "d"), ==, SOND_NODE_STATE_FULL);
+
+	//verschieben an einen freien Pfad
+	g_assert_true(sond_index_nodes_move_path(fx->ctx, "d/a.pdf", "d/c.pdf", FALSE, &error));
+	g_assert_no_error(error);
+	g_assert_cmpint(state_of(fx, "d/a.pdf"), ==, 0);
+	g_assert_cmpint(state_of(fx, "d/c.pdf"), ==, SOND_NODE_STATE_FULL);
+
+	//verschieben auf einen besetzten Pfad: dessen Zeile wird ersetzt
+	vorher = rows(fx);
+	g_assert_true(sond_index_nodes_move_path(fx->ctx, "d/c.pdf", "d/b.pdf", TRUE, &error));
+	g_assert_no_error(error);
+	g_assert_cmpint(state_of(fx, "d/c.pdf"), ==, 0);
+	g_assert_cmpint(state_of(fx, "d/b.pdf"), ==, SOND_NODE_STATE_FULL);
+	g_assert_cmpint(rows(fx), ==, vorher - 1);
+	g_assert_cmpint(state_of(fx, "d"), ==, SOND_NODE_STATE_FULL);
+
+	fx_free(fx);
+}
+
 void test_index_nodes_register(void) {
 	g_test_add_func("/index_nodes/verzeichnis", test_verzeichnis);
 	g_test_add_func("/index_nodes/verschachtelt", test_verschachtelt);
@@ -490,4 +535,5 @@ void test_index_nodes_register(void) {
 	g_test_add_func("/index_nodes/unbekannter_container", test_unbekannter_container);
 	g_test_add_func("/index_nodes/bereich_bei_teilweiser_datei", test_bereich_bei_teilweiser_datei);
 	g_test_add_func("/index_nodes/quelle_in_transaktionskopie", test_quelle_in_transaktionskopie);
+	g_test_add_func("/index_nodes/pfadschritte", test_pfadschritte);
 }

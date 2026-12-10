@@ -139,6 +139,19 @@ gboolean sond_index_nodes_moved(SondIndexCtx *ctx, gchar const *old_path, gchar 
 /* path wurde gelöscht: Zeilen entfernen, Vorfahren neu bewerten. */
 gboolean sond_index_nodes_removed(SondIndexCtx *ctx, gchar const *path, GError **error);
 
+/* Gemeinsame Index-Schritte von Pflege (in der Transaktion) und Dateibaum ohne Projektdatei.
+ * delete_path: path ist gelöscht, Index-Daten und Zeilen entfernen, Vorfahren neu bewerten.
+ * move_path: Index-Daten und Zeilen von old_path nach new_path umhängen; replace_target entfernt
+ * vorher, was unter new_path stand (nicht beim Umbenennen an Ort und Stelle).
+ * insert_path: unter new_path entsteht neuer Inhalt (kopiert oder verschoben): Knoten OFFEN,
+ * Vorfahren neu bewerten. project_dir (absolut, darf NULL sein) dient nur der Unterscheidung
+ * Datei oder Verzeichnis. Alle ohne eigene Transaktion, der Aufrufer klammert (Batch, Savepoint). */
+gboolean sond_index_nodes_delete_path(SondIndexCtx *ctx, gchar const *path, GError **error);
+gboolean sond_index_nodes_move_path(SondIndexCtx *ctx, gchar const *old_path,
+		gchar const *new_path, gboolean replace_target, GError **error);
+gboolean sond_index_nodes_insert_path(SondIndexCtx *ctx, gchar const *new_path,
+		gchar const *project_dir, GError **error);
+
 /* Modus, mit dem path selbst FULL ist, sonst -1. Kein Blick auf Vorfahren; nur der
  * Seiten-Eintrag "x.pdf//" ohne eigene Zeile folgt der Datei "x.pdf". */
 gint sond_index_nodes_covered_mode(SondIndexCtx *ctx, gchar const *path);

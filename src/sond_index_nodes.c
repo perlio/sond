@@ -21,6 +21,8 @@
 #include <gio/gio.h>
 #include <string.h>
 
+#include "sond_process_file.h"
+
 #define NODES_MAX_DEPTH 64
 
 /* parent ist der Pfad ohne letzte Komponente und ohne die Trenner davor (wie node_parent());
@@ -506,6 +508,41 @@ gboolean sond_index_nodes_added(SondIndexCtx *ctx, gchar const *path, SondNodeKi
 	sond_index_ctx_batch_end(ctx, ok);
 
 	return ok;
+}
+
+gboolean sond_index_nodes_delete_path(SondIndexCtx *ctx, gchar const *path, GError **error) {
+	g_return_val_if_fail(ctx && path, FALSE);
+
+	return sond_index_ctx_clear_file(ctx, path, error) &&
+			sond_index_nodes_removed(ctx, path, error);
+}
+
+gboolean sond_index_nodes_move_path(SondIndexCtx *ctx, gchar const *old_path,
+		gchar const *new_path, gboolean replace_target, GError **error) {
+	g_return_val_if_fail(ctx && old_path && new_path, FALSE);
+
+	return (!replace_target || sond_index_nodes_remove(ctx, new_path, error)) &&
+			sond_index_ctx_rename_file(ctx, old_path, new_path, error) &&
+			sond_index_nodes_moved(ctx, old_path, new_path, error);
+}
+
+gboolean sond_index_nodes_insert_path(SondIndexCtx *ctx, gchar const *new_path,
+		gchar const *project_dir, GError **error) {
+	SondNodeKind kind = SOND_NODE_KIND_FILE;
+	gboolean indexable = TRUE;
+
+	g_return_val_if_fail(ctx && new_path, FALSE);
+
+	if (!strstr(new_path, "//")) {
+		g_autofree gchar *abs = project_dir ? g_build_filename(project_dir, new_path, NULL) : NULL;
+
+		if (abs && g_file_test(abs, G_FILE_TEST_IS_DIR))
+			kind = SOND_NODE_KIND_DIR;
+		else
+			indexable = !sond_file_name_not_indexable(new_path);
+	}
+
+	return sond_index_nodes_added(ctx, new_path, kind, indexable, NULL, error);
 }
 
 gboolean sond_index_nodes_invalidated(SondIndexCtx *ctx, gchar const *path, GError **error) {
