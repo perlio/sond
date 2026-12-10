@@ -18,61 +18,15 @@ G_BEGIN_DECLS
 
 #if defined(_WIN32)
 
-/*
- * Returns TRUE if full_path lies inside a CF-API sync root
- * (i.e. is a SeaDrive, OneDrive or similar cloud directory).
- * Use this to decide whether SeaDrive operations make sense.
- */
-gboolean sond_seadrive_is_seadrive_path(const gchar *full_path);
+/* sond_seadrive_is_seadrive_path(), get/set_pin_state(), pin_note_failure(), hydrate() und
+ * needs_hydration(): s. sond_seadrive_core.h */
 
 /*
- * Get the current PinState of a file/directory.
- * Returns STVFM_PIN_STATE_UNSPECIFIED if cldapi.dll is not available
- * or the file is not a cloud file.
+ * Sammelmeldung für gescheiterte Pin-Aufrufe ("Cache leeren", "Immer verfügbar" auf mehrere
+ * Einträge): zeigt am Ende einen einzigen Dialog (Namen und Ursache, die ersten fünf).
+ * Gesammelt wird mit sond_seadrive_pin_note_failure() (s. sond_seadrive_core.h).
  */
-guint sond_seadrive_get_pin_state(const gchar *full_path);
-
-/*
- * Set the PinState on a single file or directory.
- * If recurse is TRUE and full_path is a directory, all children
- * are also set (using CfSetPinState with CF_SET_PIN_FLAG_RECURSE).
- * Returns TRUE on success.
- */
-gboolean sond_seadrive_set_pin_state(const gchar *full_path,
-                                     guint        pin_state,
-                                     gboolean     recurse,
-                                     GError     **error);
-
-/*
- * Sammelmeldung für gescheiterte sond_seadrive_set_pin_state()-Aufrufe
- * ("Cache leeren", "Immer verfügbar" auf mehrere Einträge): note_failure
- * merkt einen Fehlschlag in failed (GPtrArray mit g_free), report_failures
- * zeigt am Ende einen einzigen Dialog (Namen und Ursache, die ersten fünf).
- */
-void sond_seadrive_pin_note_failure(GPtrArray *failed, const gchar *full_path,
-                                    GError *error);
 void sond_seadrive_pin_report_failures(GtkWidget *parent, GPtrArray *failed);
-
-/*
- * Stößt die Hydrierung (den Download) einer noch nicht lokal vorhandenen
- * Cloud-Datei über die offizielle CfHydratePlaceholder()-API an. Der Trick
- * CreateFileW(GENERIC_READ)+ReadFile() schlägt unter aktuellem Windows
- * zuverlässig mit ERROR_CLOUD_FILE_ACCESS_DENIED fehl (s. ausführlichen
- * Doc-Kommentar an der Implementierung, sond_treeviewfm_seadrive.c).
- * TRUE (No-Op), wenn die Datei schon lokal ist. FALSE mit gesetztem error
- * bei echtem Fehlschlag (z.B. CF-API nicht verfügbar).
- */
-gboolean sond_seadrive_hydrate(const gchar *full_path, GError **error);
-
-/*
- * Schneller, nicht-blockierender Vorab-Check (nur GetFileAttributesW):
- * TRUE, wenn full_path ein noch nicht lokal vorhandener Cloud-Platzhalter
- * ist (Hydrierung nötig), FALSE wenn die Datei schon lokal ist oder ihre
- * Attribute nicht gelesen werden konnten. Erlaubt es Aufrufern (s.
- * sond_treeviewfm_open()), bei bereits lokalen Dateien direkt normal zu
- * öffnen, statt unnötig einen Hydrier-Hintergrund-Thread zu starten.
- */
-gboolean sond_seadrive_needs_hydration(const gchar *full_path);
 
 /*
  * Wie sond_seadrive_hydrate(), aber nicht-blockierend: stößt die
@@ -150,63 +104,10 @@ void sond_treeviewfm_seadrive_item_dehydrated(SondTreeviewFM *stvfm, const gchar
 #else /* !_WIN32 */
 
 /* Stub inlines for Linux - compile to nothing */
-static inline guint
-sond_seadrive_get_pin_state(const gchar *full_path)
-{
-    (void)full_path;
-    return STVFM_PIN_STATE_UNSPECIFIED;
-}
-
-static inline gboolean
-sond_seadrive_set_pin_state(const gchar *full_path,
-                            guint        pin_state,
-                            gboolean     recurse,
-                            GError     **error)
-{
-    (void)full_path; (void)pin_state; (void)recurse; (void)error;
-    return FALSE;
-}
-
-static inline void
-sond_seadrive_pin_note_failure(GPtrArray *failed, const gchar *full_path,
-                               GError *error)
-{
-    (void)failed; (void)full_path; (void)error;
-}
-
 static inline void
 sond_seadrive_pin_report_failures(GtkWidget *parent, GPtrArray *failed)
 {
     (void)parent; (void)failed;
-}
-
-static inline GPtrArray*
-sond_seadrive_pin_items_new(void)
-{
-    return g_ptr_array_new();
-}
-
-static inline void
-sond_seadrive_pin_items_add(GPtrArray *items, const gchar *full_path,
-                            gboolean is_dir, gboolean part)
-{
-    (void)items; (void)full_path; (void)is_dir; (void)part;
-}
-
-static inline guint
-sond_seadrive_pin_apply(GPtrArray *items, guint pin_state, const gchar *root,
-                        void (*release)(gchar const *rel, gboolean is_dir),
-                        GPtrArray *failed)
-{
-    (void)items; (void)pin_state; (void)root; (void)release; (void)failed;
-    return 0;
-}
-
-static inline gboolean
-sond_seadrive_hydrate(const gchar *full_path, GError **error)
-{
-    (void)full_path; (void)error;
-    return TRUE;
 }
 
 static inline void
@@ -222,19 +123,6 @@ sond_seadrive_hydrate_async_notify(const gchar *full_path, GtkWindow *parent)
 }
 
 static inline gboolean
-sond_seadrive_is_hydrating(const gchar *full_path)
-{
-    (void)full_path;
-    return FALSE;
-}
-
-static inline void
-sond_seadrive_hydrate_cancel(const gchar *full_path)
-{
-    (void)full_path;
-}
-
-static inline gboolean
 sond_seadrive_load_sync(GtkWindow *parent, GPtrArray *full_paths)
 {
     (void)parent; (void)full_paths;
@@ -246,13 +134,6 @@ sond_seadrive_load_file_sync(GtkWindow *parent, const gchar *full_path)
 {
     (void)parent; (void)full_path;
     return TRUE;
-}
-
-static inline gboolean
-sond_seadrive_is_offline(const gchar *full_path)
-{
-    (void)full_path;
-    return FALSE;
 }
 
 static inline void

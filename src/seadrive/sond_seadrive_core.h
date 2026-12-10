@@ -211,6 +211,79 @@ gpointer sond_seadrive_core_placeholder_info(void);
 /* Gilt die Datei als zum Server synchron (hochgeladen)? Im Zweifel nicht. */
 gboolean sond_seadrive_file_in_sync(const gchar *path);
 
+#else /* !_WIN32 */
+
+/* Ohne Windows gibt es keine Cloud-Dateien: die GTK-freien Funktionen sind Stubs */
+static inline guint
+sond_seadrive_get_pin_state(const gchar *full_path)
+{
+    (void)full_path;
+    return STVFM_PIN_STATE_UNSPECIFIED;
+}
+
+static inline gboolean
+sond_seadrive_set_pin_state(const gchar *full_path, guint pin_state,
+        gboolean recurse, GError **error)
+{
+    (void)full_path; (void)pin_state; (void)recurse; (void)error;
+    return FALSE;
+}
+
+static inline void
+sond_seadrive_pin_note_failure(GPtrArray *failed, const gchar *full_path,
+        GError *error)
+{
+    (void)failed; (void)full_path; (void)error;
+}
+
+static inline GPtrArray*
+sond_seadrive_pin_items_new(void)
+{
+    return g_ptr_array_new();
+}
+
+static inline void
+sond_seadrive_pin_items_add(GPtrArray *items, const gchar *full_path,
+        gboolean is_dir, gboolean part)
+{
+    (void)items; (void)full_path; (void)is_dir; (void)part;
+}
+
+static inline guint
+sond_seadrive_pin_apply(GPtrArray *items, guint pin_state, const gchar *root,
+        void (*release)(gchar const *rel, gboolean is_dir), GPtrArray *failed)
+{
+    (void)items; (void)pin_state; (void)root; (void)release; (void)failed;
+    return 0;
+}
+
+static inline gchar*
+sond_seadrive_pin_failures_text(GPtrArray *failed)
+{
+    (void)failed;
+    return NULL;
+}
+
+static inline gboolean
+sond_seadrive_hydrate(const gchar *full_path, GError **error)
+{
+    (void)full_path; (void)error;
+    return TRUE;
+}
+
+static inline gboolean
+sond_seadrive_is_hydrating(const gchar *full_path)
+{
+    (void)full_path;
+    return FALSE;
+}
+
+static inline void
+sond_seadrive_hydrate_cancel(const gchar *full_path)
+{
+    (void)full_path;
+}
+
 #endif /* _WIN32 */
 
 /**
