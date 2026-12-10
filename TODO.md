@@ -6,116 +6,24 @@ Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #290.
 
 ## Inhalt
 
-Offen: #245, #247, #256, #258, #276, #280, #283, #285, #286
-Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #251, #252, #253, #259, #260, #262, #284, #289
+Offen: #256
+Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #245, #247, #251, #252, #253, #259, #260, #289, #283, #284, #285, #286, #276, #262
 Ideen: #167, #169, #205, #232, #233
 
 ## Offen
 
-### #245 Containerprüfung in der Konsistenzprüfung (Rest von #231)
-
-Status: offen (Idee, aufwendig)
-
-```text
- Die Prüfung auf fehlende Dateien (#231, Regel E4) prüft nur den Pfad der obersten
- Datei. Einträge innerhalb von Containern (ZIP-Dateien, E-Mails, PDF-Anhänge)
- werden nicht geprüft: ob ein Eintrag "x.zip//a.pdf" im Container noch vorhanden ist,
- zeigt erst das Öffnen des Containers.
- Vorschlag (Nutzer): zusätzliches Häkchen "Container prüfen", sichtbar, wenn die
- Dateiprüfung gewählt ist, mit Unterwahl "gesperrte öffnen".
- Aufwand/Fragen: Container müssen geöffnet werden, bei SeaDrive vorher laden (Hydrierung,
- Fortschritt und Abbruch wie bei E4); gesperrte ZIP/PDF brauchen das Passwort-Konzept
- (bisher nur die Anzeige gebaut); zuerst klären, ob die Index-DB (container_entrycount,
- pdf_embedded) das Öffnen erspart. Befunde: fehlender Eintrag im vorhandenen Container;
- Aktionen wie bei E4 (Löschen, wenn nichts darauf verweist).
-```
-
-### #247 Einfügen von Teilen in eine E-Mail (BAUM_FS)
-
-Status: offen (nicht implementiert)
-
-```text
- Einfügen (Kopieren oder Verschieben, auch Umsortieren innerhalb derselben
- E-Mail) in eine E-Mail scheitert in sond_file_part_insert() (sond_fileparts.c)
- mit "Einfügen in E-Mail noch nicht unterstützt". Es gibt keine Datenschäden:
- beim Kopieren bricht paste_clipboard_foreach vor der Baumänderung ab, beim
- Ausschneiden rollt zond_treeviewfm_after(FALSE) zurück.
- Bereits vorbereitet, aber heute nie erreicht: Platzhalter "alpha" und Renummerierung
- der Mimepart-Indizes (zond_treeviewfm_before_move(), gmessage_index_renumber(),
- dbase_zond_update_gmessage_index()), Nachführen der Geschwister-Pfade in
- sond_treeviewfm_paste_clipboard_foreach(). Alles ungetestet.
- Umgesetzt sind: Löschen eines Mimeparts (sond_file_part_gmessage_mod_part()),
- Umbenennen (nur Anzeigename). Nicht umgesetzt: Löschen eines ganzen
- Multipart-Verzeichnisses, Kopieren des Message-Eintrags.
- Zu tun: Einfügen in sond_file_part_insert() für GMESSAGE (MIME-Baum ändern,
- Mail zurückschreiben, Index-DB und DB-Pfade nachführen), danach die
- vorbereiteten Teile testen.
-```
-
 ### #256 seadrive_gtk3 ablösen
 
-Status: offen (Voraussetzung: GTK4-Gegenstücke)
+Status: offen (Voraussetzung: GTK4-zond)
 
 ```text
- Der GTK4-Baum hat jetzt Ladedialog und pin_root (Hydrier-Threads und Lade-Auftrag liegen
- im Kern, seadrive_gtk3 nutzt sie). Zond und seadrive_gtk3 sind noch nicht umgestellt; der
- Zustandscode des GTK3-Ladedialogs ist bis dahin doppelt (Kern und seadrive_gtk3.c). Reste dort: sond_seadrive_is_offline,
- sond_treeviewfm_seadrive_item_dehydrated.
-```
-
-### #258 Kleine Altlasten
-
-Status: offen
-
-```text
- - 99conv/test.c samt Menü "test" und Make-Ziel test: bewusst belassen (Entscheidung 22.11.2026).
- - Stillgelegte Chat-Dateien (zond_chat, sond_chat): bewusst belassen (Entscheidung 22.11.2026).
- - Tests: für anbindung (znd/anbindung.c) und die Seitenzählung (zond/anbindung_zaehlung.c) angelegt
-   (src/tests/test_anbindung.c, test_anbindung_zaehlung.c, im Makefile-Ziel test; die Zählung wird
-   gegen die echte Datei und die echten Zugriffsfunktionen getestet). Für tvfm:
-   test_tvfm_item.c (SondTVFMItem im Dateisystem), test_tvfm_container.c (ZIP, E-Mail, PDF mit
-   Anhängen: Anlegen, Einlesen, Pfade, Umbenennen, Kopieren, Verschieben, Löschen, neues
-   Verzeichnis), test_tvfm_search.c (Dateisuche), gemeinsamer Rahmen tvfm_test_support.[ch]
-   (temporäres Projektverzeichnis, Eigentümer, Testdateien werden im Test erzeugt). Dokumentmodell
-   des Viewers: test_zond_pdf_document.c (Öffnen über Abschnitte, Lebensdauer von Dokument und
-   Abschnitten, nur teilweise initialisierte Seiten, Einfügen, Zuordnung eingefügter Seiten,
-   Signale; erzeugt die PDF-Dateien selbst). Pflegelogik: test_projekt_pflege.c (Verschieben,
-   Löschen, Einfügen, Abschnitte, Transaktionsende, Mimepart-Nummern und PDF-Anhänge gegen eine
-   Projekt-DB und einen Index; Dateien werden selbst erzeugt). Index-Pflege des Dateisystems: test_tvfm_index_sync.c
-   (Löschen, Verschieben, Einfügen gegen eine echte Index-DB). Passwortspeicher: test_sond_password.c (Ablage, Kandidaten,
-   Umbenennen, Abfrage und Aktion mit nachgebautem Dialog); test_tvfm_passwort.c (Vorprüfung vor
-   Kopieren und Verschieben, Entsperren von ZIP-Einträgen und PDFs mit selbst erzeugten
-   geschützten Dateien). Anzeige-Entscheidungen und SeaDrive-Hilfen: test_tvfm_status.c (Texte, Badges, Indexstatus,
-   Platzhalter-Erkennung; den SeaDrive-Zustand gibt es nur unter Windows, ein nicht geladener
-   Platzhalter lässt sich dort nicht erzeugen und kommt in den Badge-Tests von einer
-   nachgebauten Quelle). Unter Windows braucht der Test zusätzlich seadrive/sond_seadrive_core.c; das
-   Makefile-Ziel test ist der Linux-Build und enthält es nicht.
-```
-
-### #280 OCR und Viewer-Prüfung: noch nicht geprüft
-
-Status: umgesetzt und committet (28.11.2026, HISTORY.md #279), Bau und Lauf durch den Nutzer stehen aus
-
-```text
- Zu prüfen:
- - Viewer-OCR: Anzeige der Zwischenmeldungen, Abbrechen mitten auf einer Seite, mehrere Seiten
-   (Warteschleife in seiten_ocr_ausfuehren statt Hook im Pool).
- - Tesseract: meldet das Programmende noch "ObjectCache ... LEAK"? (Instanzen werden in
-   sond_ocr_pool_free freigegeben.)
- - FORCE-Modus: Rückgängig und Abbrechen auf einer Seite mit versteckter Textebene (der alte Stream
-   muss wiederhergestellt werden).
- - zond_treeviewfm_file_part_busy: Index-Lauf mit OCR bei geöffneter PDF, bei ZIP mit geöffneter PDF
-   und bei PDF mit geöffnetem Anhang (Rückfrage, Betroffene werden ausgelassen); dauerhaftes
-   Entsperren eines ZIP mit im Viewer geöffnetem Eintrag (Menü: "Bitte zuerst schließen",
-   Index-Weg: übersprungen). Test test_unlock_zip_geoeffnet läuft im Ziel test.
- - Server (nur in WSL baubar): Teile in Containern über sond_file_part_from_filepart, Index-Abgleich
-   (Datei laut OCR-Log verarbeitet, im Index unbekannt) und Abschlusszeile je Job im Log.
- Bewusst so gelassen: Pumpen in der Warteschleife des Viewers (sond_ocr_poll) und Dokument-Mutex. Das Schließen des Viewers, das
- Beenden von zond und ein zweiter Start sind während der OCR durch das modale Info-Fenster gesperrt
- (vom Nutzer geprüft). Ein OCR-Thread statt der Warteschleife im Viewer erst im Zuge der GTK4-Umstellung
- prüfen (braucht geklonten fz_context, die Locks für das Einpflegen blieben).
- Lücke: Die Viewer-Prüfung gilt nur vor dem Start; öffnet der Nutzer während eines Index-Laufs eine
- Datei im Viewer, greift nichts (ein Schutz bräuchte eine Sperre je Datei).
+ Was GTK-frei ist, liegt im Kern (sond_seadrive_core.c/.h): Hydrier-Threads, Lade-Auftrag,
+ Pin-Funktionen (sond_seadrive_pin_apply), Fehlertext und die Stubs für Nicht-Windows. GTK3 und
+ GTK4 nutzen ihn gemeinsam; im GTK3-Ladefenster steht nur noch die Oberfläche. In
+ sond_seadrive_gtk3.c bleiben die GTK3-Teile (Ladefenster, Kontextmenü, Anbindung des Watchers,
+ Badges, sond_treeviewfm_seadrive_item_dehydrated), sie entfallen mit der GTK4-Umstellung von zond.
+ Offen in der Vereinheitlichung: der volle Pfad eines Baum-Eintrags (stvfm_item_get_full_path in
+ GTK3, fm_item_full_path in GTK4), sinnvoll erst, wenn beide Item-Typen zusammenwachsen.
 ```
 
 ## Zurückgestellt
@@ -290,6 +198,46 @@ Status: zurückgestellt
  Umbruch nach "E-"), da KEEP_HYPHENS am Blockende ein Zeilenende setzt.
  viewer_highlight_at_char_pos bleibt unverändert (Index-Texte sind je
  Seite getrennt).
+```
+
+### #245 Containerprüfung in der Konsistenzprüfung (Rest von #231)
+
+Status: zurückgestellt (Idee, aufwendig)
+
+```text
+ Die Prüfung auf fehlende Dateien (#231, Regel E4) prüft nur den Pfad der obersten
+ Datei. Einträge innerhalb von Containern (ZIP-Dateien, E-Mails, PDF-Anhänge)
+ werden nicht geprüft: ob ein Eintrag "x.zip//a.pdf" im Container noch vorhanden ist,
+ zeigt erst das Öffnen des Containers.
+ Vorschlag (Nutzer): zusätzliches Häkchen "Container prüfen", sichtbar, wenn die
+ Dateiprüfung gewählt ist, mit Unterwahl "gesperrte öffnen".
+ Aufwand/Fragen: Container müssen geöffnet werden, bei SeaDrive vorher laden (Hydrierung,
+ Fortschritt und Abbruch wie bei E4); gesperrte ZIP/PDF brauchen das Passwort-Konzept
+ (bisher nur die Anzeige gebaut); zuerst klären, ob die Index-DB (container_entrycount,
+ pdf_embedded) das Öffnen erspart. Befunde: fehlender Eintrag im vorhandenen Container;
+ Aktionen wie bei E4 (Löschen, wenn nichts darauf verweist).
+```
+
+### #247 Einfügen von Teilen in eine E-Mail (BAUM_FS)
+
+Status: zurückgestellt (nicht implementiert)
+
+```text
+ Einfügen (Kopieren oder Verschieben, auch Umsortieren innerhalb derselben
+ E-Mail) in eine E-Mail scheitert in sond_file_part_insert() (sond_fileparts.c)
+ mit "Einfügen in E-Mail noch nicht unterstützt". Es gibt keine Datenschäden:
+ beim Kopieren bricht paste_clipboard_foreach vor der Baumänderung ab, beim
+ Ausschneiden rollt zond_treeviewfm_after(FALSE) zurück.
+ Bereits vorbereitet, aber heute nie erreicht: Platzhalter "alpha" und Renummerierung
+ der Mimepart-Indizes (zond_treeviewfm_before_move(), gmessage_index_renumber(),
+ dbase_zond_update_gmessage_index()), Nachführen der Geschwister-Pfade in
+ sond_treeviewfm_paste_clipboard_foreach(). Alles ungetestet.
+ Umgesetzt sind: Löschen eines Mimeparts (sond_file_part_gmessage_mod_part()),
+ Umbenennen (nur Anzeigename). Nicht umgesetzt: Löschen eines ganzen
+ Multipart-Verzeichnisses, Kopieren des Message-Eintrags.
+ Zu tun: Einfügen in sond_file_part_insert() für GMESSAGE (MIME-Baum ändern,
+ Mail zurückschreiben, Index-DB und DB-Pfade nachführen), danach die
+ vorbereiteten Teile testen.
 ```
 
 ### #251 g_chdir(root) in sond_treeviewfm_set_root() entbehrlich machen

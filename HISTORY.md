@@ -6585,3 +6585,16 @@ Dialog nur im Hauptthread (Callback von zond, Modul password_dialog.c).
  (project_halte_pruefen_alle). Ein Takt für die Index-DB wurde verworfen (zu viel Code); sie
  wird nur beim Index-Lauf geprüft, nicht bei Suche und Badges. Vom Nutzer in der App geprüft.
 ```
+
+## OCR und Viewer-Prüfung: im Gebrauch geprüft (10.12.2026) (#280)
+
+```text
+ Die Umsetzung aus #279 (Viewer-OCR mit Warteschleife, FORCE-Modus, Dokument-Mutex, gemeinsame
+ Prüfung zond_treeviewfm_file_part_busy für Index-Lauf mit OCR und Entsperren) läuft beim Nutzer
+ seit längerem ohne Auffälligkeiten; der Test test_unlock_zip_geoeffnet läuft im Ziel test.
+ Nicht einzeln durchgespielt: Tesseract-Meldung "ObjectCache ... LEAK" beim Programmende und der
+ Server-Teil (nur in WSL baubar). Bekannte Lücke: Die Viewer-Prüfung gilt nur vor dem Start eines
+ Index-Laufs; öffnet der Nutzer währenddessen eine Datei im Viewer, greift nichts (ein Schutz
+ bräuchte eine Sperre je Datei). Ein OCR-Thread statt der Warteschleife im Viewer erst im Zuge
+ der GTK4-Umstellung prüfen (braucht geklonten fz_context).
+```
