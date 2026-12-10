@@ -6616,3 +6616,19 @@ Dialog nur im Hauptthread (Callback von zond, Modul password_dialog.c).
  sinnvoll erst, wenn beide Item-Typen zusammenwachsen; beide GTK3-Dateien entfallen mit der
  GTK4-Umstellung von zond.
 ```
+
+## Release: lokales Release ohne Versionssprung, Build-Kennung (10.12.2026) (#290)
+
+```text
+ make release baut ohne Bump, Commit und Push in den festen Ordner zond_release (ohne Version im
+ Namen), damit die Registry-Einträge von install-assoc.bat gültig bleiben und der Praxis-Test-
+ rechner per Seafile-Sync nur noch warten muss. Gebaut wird nach zond_release.tmp und danach
+ getauscht (rm + mv), damit der Sync nie einen halben Stand sieht; rsync wurde verworfen (Datei-
+ weise Aktualisierung, also wieder Mischstände). make publish erhöht die Version (BUMP=patch|
+ minor|major), baut den versionierten Ordner und committet, pusht, taggt und lädt erst nach
+ erfolgreichem Build hoch (do-publish als eigener Make-Lauf, damit die neue Version gelesen
+ wird). create-gtk-release.sh nimmt ein optionales Zielverzeichnis. Build-Kennung
+ (Datum_Hash, "_dirty" bei Änderungen) per -DZOND_BUILD_ID, im Info-Dialog (headerbar.c) neben der
+ Version. seafile-ignore.txt im Wurzelverzeichnis schließt zond_release.tmp vom Sync aus (nicht
+ versioniert). Vom Nutzer ausprobiert.
+```
