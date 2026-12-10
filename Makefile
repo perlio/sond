@@ -273,43 +273,43 @@ RELEASE_ZIP      = $(RELEASE_DIR).zip
 GITHUB_TAG       = v$(RELEASE_VERSION)
 GITHUB_ASSET_ZIP = zond-x86_64-$(GITHUB_TAG).zip
 
+# Lokales Release (Praxistest): fester Ordner ohne Version im Namen, damit die
+# Dateizuordnungen (install-assoc.bat) gueltig bleiben. Keine Versionserhoehung,
+# kein Commit; die Version erhoeht nur "make publish". Gebaut wird in einen
+# Hilfsordner und danach getauscht, damit ein Sync nie einen halben Stand sieht.
+LOCAL_RELEASE_DIR := zond_release
+# Build-Kennung (Datum_Hash, "_dirty" bei Aenderungen); ein Token ohne Anfuehrungs-
+# zeichen, der Code macht daraus per G_STRINGIFY einen String.
+BUILD_ID := $(shell echo $$(date +%Y%m%d)_$$(git rev-parse --short HEAD)$$(git diff --quiet HEAD || echo _dirty))
+
 .PHONY: release
 release:
-	@if ! git diff --quiet || ! git diff --cached --quiet; then \
-		echo "Fehler: Working tree ist nicht clean. Erst committen."; \
-		git status --short; \
-		exit 1; \
-	fi
-	$(MAKE) bump-$(BUMP)
-	$(MAKE) do-release-commit
-
-.PHONY: do-release-commit
-do-release-commit:
-	git commit -am "Bump to $(RELEASE_VERSION)"
-	git push origin
-	$(MAKE) release-dir
+	rm -rf $(LOCAL_RELEASE_DIR).tmp
+	$(MAKE) release-dir OUT_DIR=$(LOCAL_RELEASE_DIR).tmp
+	rm -rf $(LOCAL_RELEASE_DIR)
+	mv $(LOCAL_RELEASE_DIR).tmp $(LOCAL_RELEASE_DIR)
 	@echo ""
-	@echo "=== Release $(RELEASE_VERSION) fertig ==="
-	@echo "Verzeichnis: $(RELEASE_DIR)"
+	@echo "=== Lokales Release fertig (Build $(BUILD_ID)) ==="
+	@echo "Verzeichnis: $(LOCAL_RELEASE_DIR)"
 	@echo ""
-	@echo "Zum Veroeffentlichen: make publish"
+	@echo "Zum Veroeffentlichen: make publish [BUMP=patch|minor|major]"
 
 # Immer voller Neubau (clean vor dem Bauen): gcc -MMD erfasst keine Systemheader,
 # geaenderte Bibliotheken (pacman -Syu) wuerden sonst nicht zum Neukompilieren/
 # Neulinken fuehren.
+# OUT_DIR: Zielordner, Vorgabe ist der versionierte Ordner (fuer publish).
+OUT_DIR ?= $(RELEASE_DIR)
 .PHONY: release-dir
 release-dir:
 	$(MAKE) CONFIG=Release clean
-	$(MAKE) CONFIG=Release CFLAGS_CONFIG=-O3 LDFLAGS_CONFIG=-mwindows zond
-	$(MAKE) CONFIG=Release CFLAGS_CONFIG=-O3 LDFLAGS_CONFIG=-mwindows viewer
-	$(MAKE) CONFIG=Release CFLAGS_CONFIG=-O3 LDFLAGS_CONFIG=-mwindows zond_installer
-	bash create-gtk-release.sh $(RELEASE_EXE) $(RELEASE_VERSION)
-	cp $(VIEWER_EXE) $(RELEASE_DIR)/bin/
+	$(MAKE) CONFIG=Release CFLAGS_CONFIG="-O3 -DZOND_BUILD_ID=$(BUILD_ID)" LDFLAGS_CONFIG=-mwindows zond
+	$(MAKE) CONFIG=Release CFLAGS_CONFIG="-O3 -DZOND_BUILD_ID=$(BUILD_ID)" LDFLAGS_CONFIG=-mwindows viewer
+	$(MAKE) CONFIG=Release CFLAGS_CONFIG="-O3 -DZOND_BUILD_ID=$(BUILD_ID)" LDFLAGS_CONFIG=-mwindows zond_installer
+	bash create-gtk-release.sh $(RELEASE_EXE) $(RELEASE_VERSION) $(OUT_DIR)
+	cp $(VIEWER_EXE) $(OUT_DIR)/bin/
 	@echo ""
 	@echo "=== Release-Verzeichnis fertig ==="
-	@echo "Verzeichnis: $(RELEASE_DIR)"
-	@echo ""
-	@echo "Zum Veroeffentlichen: make publish"
+	@echo "Verzeichnis: $(OUT_DIR)"
 
 .PHONY: release-zip
 release-zip: release-dir
@@ -356,15 +356,33 @@ tag:
 	@echo "Tag $(GITHUB_TAG) erstellt. Push mit:"
 	@echo "  git push origin $(GITHUB_TAG)"
 
-# Oeffentliches Release: ZIP erzeugen, taggen, auf GitHub hochladen, aufraeumen
-# Setzt voraus, dass 'make release' bereits ausgefuehrt wurde
+# Oeffentliches Release: Version erhoehen, versionierten Ordner bauen, committen,
+# taggen, ZIP auf GitHub hochladen, aufraeumen. Der Build kommt vor dem Commit:
+# scheitert er, steht kein Bump-Commit im Repo (src/zond_version.h dann mit
+# "git checkout src/zond_version.h" zuruecksetzen).
 BUMP ?= patch
 .PHONY: publish
 publish:
+	@if ! git diff --quiet || ! git diff --cached --quiet; then \
+		echo "Fehler: Working tree ist nicht clean. Erst committen."; \
+		git status --short; \
+		exit 1; \
+	fi
+	$(MAKE) bump-$(BUMP)
+	@$(MAKE) do-publish || { \
+		echo "Fehler beim Veroeffentlichen. Vor dem Commit: git checkout $(ZOND_INIT_H)"; \
+		exit 1; }
+
+# Zweiter Schritt als eigener Make-Lauf, damit die erhoehte Version neu gelesen wird
+.PHONY: do-publish
+do-publish:
 	@if git rev-parse "$(GITHUB_TAG)" >/dev/null 2>&1; then \
 		echo "Fehler: Tag $(GITHUB_TAG) existiert bereits."; \
 		exit 1; \
 	fi
+	$(MAKE) release-dir
+	git commit -am "Bump to $(RELEASE_VERSION)"
+	git push origin
 	git tag -a $(GITHUB_TAG) -m "Release $(RELEASE_VERSION)"
 	git push origin $(GITHUB_TAG)
 	$(MAKE) zip-only

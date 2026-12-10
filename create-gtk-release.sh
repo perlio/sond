@@ -5,7 +5,7 @@
 set -e
 
 if [ $# -lt 1 ]; then
-    echo "Verwendung: $0 <exe-datei> [version]"
+    echo "Verwendung: $0 <exe-datei> [version] [zielverzeichnis]"
     exit 1
 fi
 
@@ -36,6 +36,10 @@ fi
 
 APP_NAME=$(basename "$EXE_FILE" .exe)
 RELEASE_DIR="${APP_NAME}-${VERSION}-win64"
+# Optionales Zielverzeichnis (lokales Release ohne Version im Namen)
+if [ -n "$3" ]; then
+    RELEASE_DIR="$3"
+fi
 
 if [ ! -f "$EXE_FILE" ]; then
     echo "Fehler: $EXE_FILE nicht gefunden!"
@@ -310,7 +314,7 @@ reg add "HKCU\Software\Classes\Zond.znd" /ve /d "Zond-Dokument" /f
 reg add "HKCU\Software\Classes\Zond.znd\shell\open\command" /ve /d "\"%APP_DIR%\bin\zond.exe\" \"%%1\"" /f
 REM Hat der Nutzer .znd einmal ueber "Oeffnen mit" zugeordnet, gilt die UserChoice
 REM von Windows (per Skript nicht aenderbar) und verweist auf diese Schluessel.
-REM Sie muessen daher bei jedem Versionswechsel auf den neuen Ordner zeigen.
+REM Sie muessen daher auf den aktuellen Ordner zeigen (nach Ortswechsel erneut ausfuehren).
 reg add "HKCU\Software\Classes\Applications\zond.exe\shell\open\command" /ve /d "\"%APP_DIR%\bin\zond.exe\" \"%%1\"" /f
 reg add "HKCU\Software\Classes\ZND_auto_file\shell\open\command" /ve /d "\"%APP_DIR%\bin\zond.exe\" \"%%1\"" /f
 
