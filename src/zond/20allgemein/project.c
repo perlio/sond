@@ -26,7 +26,7 @@
 #include "../../sond_mime.h"
 #include "../../gtk3/sond_treeviewfm.h"
 #include "../../tvfm/sond_tvfm_item.h"
-#include "../../seadrive/sond_seadrive_gtk3.h"
+#include "../../gtk3/sond_treeviewfm_seadrive.h"
 #include "../../sond_process_file.h"
 #include "../../sond_password.h"
 #include "../../sond_zond_ctl.h"

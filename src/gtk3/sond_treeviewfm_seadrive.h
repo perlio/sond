@@ -1,68 +1,16 @@
-#ifndef SOND_SEADRIVE_H_INCLUDED
-#define SOND_SEADRIVE_H_INCLUDED
+#ifndef SOND_TREEVIEWFM_SEADRIVE_H_INCLUDED
+#define SOND_TREEVIEWFM_SEADRIVE_H_INCLUDED
 
-#include "sond_seadrive_core.h"
-#include "../gtk3/sond_treeviewfm.h"
+#include "../seadrive/sond_seadrive_core.h"
+#include "sond_treeviewfm.h"
 #include "../sond_icon_util.h" /* SondSeadriveBadge, SondSeadriveDirStatus */
 
 G_BEGIN_DECLS
 
-/*
- * SeaDrive integration is Windows-only.
- * On Linux, SeaDrive uses a FUSE driver - the pin/offline concept
- * does not map to Windows file attributes and CF-API does not exist.
- * All functions below are no-ops on non-Windows platforms.
- */
-
-/* Pin state values: s. sond_seadrive_core.h */
+/* SeaDrive-Anbindung des GTK3-Dateibaums (SondTreeviewFM): Pin-Menüs, Badges, Watcher. Gibt es nur
+ * unter Windows; sonst sind die Funktionen Stubs. Pin-Werte: s. sond_seadrive_core.h */
 
 #if defined(_WIN32)
-
-/* sond_seadrive_is_seadrive_path(), get/set_pin_state(), pin_note_failure(), hydrate() und
- * needs_hydration(): s. sond_seadrive_core.h */
-
-/*
- * Sammelmeldung für gescheiterte Pin-Aufrufe ("Cache leeren", "Immer verfügbar" auf mehrere
- * Einträge): zeigt am Ende einen einzigen Dialog (Namen und Ursache, die ersten fünf).
- * Gesammelt wird mit sond_seadrive_pin_note_failure() (s. sond_seadrive_core.h).
- */
-void sond_seadrive_pin_report_failures(GtkWidget *parent, GPtrArray *failed);
-
-/*
- * Wie sond_seadrive_hydrate(), aber nicht-blockierend: stößt die
- * Hydrierung in einem Hintergrund-Thread an und kehrt sofort zurück
- * (Fire-and-forget). Ein erneuter Aufruf für denselben full_path,
- * während bereits ein Thread dafür läuft, ist ein No-Op. Fehler landen
- * nur im Log. Hintergrund: der synchrone Aufruf von sond_seadrive_hydrate()
- * blockierte bei sehr großen Dateien den GTK-Hauptthread ohne
- * Rückmeldung/Abbrechen-Möglichkeit (s. ausführlichen Doc-Kommentar an der
- * Implementierung, sond_treeviewfm_seadrive.c).
- */
-void sond_seadrive_hydrate_async(const gchar *full_path);
-
-/*
- * Wie sond_seadrive_hydrate_async(), meldet aber einen Fehlschlag (z.B. SeaDrive
- * oder Server nicht erreichbar) in einem Dialog über parent. Keine Meldung bei
- * vom Nutzer abgebrochener Hydrierung oder wenn parent inzwischen zerstört ist.
- * parent darf NULL sein (dann nur Log).
- */
-void sond_seadrive_hydrate_async_notify(const gchar *full_path,
-        GtkWindow *parent);
-
-/* sond_seadrive_is_hydrating() und sond_seadrive_hydrate_cancel(): s. sond_seadrive_core.h */
-
-/*
- * Lädt alle full_paths, die als nicht geladene SeaDrive-Platzhalter vorliegen: Downloads
- * anstoßen, ein modales Fenster zeigt Fortschritt (Dateien und Volumen) mit
- * "Abbrechen" und wartet in einer verschachtelten Hauptschleife, bis alle Dateien
- * geladen sind. TRUE: alles
- * lokal, der Aufrufer macht weiter. FALSE: Abbruch durch den Nutzer oder
- * gescheiterte Downloads (schon gemeldet), der Aufrufer bricht still ab.
- * Die _file-Variante prüft einen einzelnen absoluten Pfad (beliebige Datei,
- * auch außerhalb des Projekts).
- */
-gboolean sond_seadrive_load_sync(GtkWindow *parent, GPtrArray *full_paths);
-gboolean sond_seadrive_load_file_sync(GtkWindow *parent, const gchar *full_path);
 
 /*
  * Attach SeaDrive menu items to the context menu of stvfm.
@@ -102,39 +50,6 @@ void sond_treeviewfm_seadrive_set_contextmenu_sensitive(SondTreeviewFM *stvfm,
 void sond_treeviewfm_seadrive_item_dehydrated(SondTreeviewFM *stvfm, const gchar *full_path);
 
 #else /* !_WIN32 */
-
-/* Stub inlines for Linux - compile to nothing */
-static inline void
-sond_seadrive_pin_report_failures(GtkWidget *parent, GPtrArray *failed)
-{
-    (void)parent; (void)failed;
-}
-
-static inline void
-sond_seadrive_hydrate_async(const gchar *full_path)
-{
-    (void)full_path;
-}
-
-static inline void
-sond_seadrive_hydrate_async_notify(const gchar *full_path, GtkWindow *parent)
-{
-    (void)full_path; (void)parent;
-}
-
-static inline gboolean
-sond_seadrive_load_sync(GtkWindow *parent, GPtrArray *full_paths)
-{
-    (void)parent; (void)full_paths;
-    return TRUE;
-}
-
-static inline gboolean
-sond_seadrive_load_file_sync(GtkWindow *parent, const gchar *full_path)
-{
-    (void)parent; (void)full_path;
-    return TRUE;
-}
 
 static inline void
 sond_treeviewfm_seadrive_init_contextmenu(SondTreeviewFM *stvfm)
@@ -199,4 +114,4 @@ void     sond_seadrive_reset_ground_truth(SondTreeviewFM*);
 
 G_END_DECLS
 
-#endif /* SOND_SEADRIVE_H_INCLUDED */
+#endif /* SOND_TREEVIEWFM_SEADRIVE_H_INCLUDED */

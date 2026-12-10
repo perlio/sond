@@ -36,7 +36,8 @@
 #include "../../sond_file_helper.h"
 #include "../../sond_process_file.h"
 #include "../../sond_index.h"
-#include "../../seadrive/sond_seadrive_gtk3.h"
+#include "../../gtk3/sond_seadrive_load_dialog.h"
+#include "../../gtk3/sond_treeviewfm_seadrive.h"
 
 #include "../../viewer/zond_pdf_document.h"
 #include "../zond_tree_store.h"

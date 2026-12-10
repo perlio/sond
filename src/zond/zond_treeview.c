@@ -35,7 +35,8 @@
 #include "../sond_mime.h"
 #include "../sond_password.h"
 #include "../sond_icon_util.h"
-#include "../seadrive/sond_seadrive_gtk3.h"
+#include "../gtk3/sond_seadrive_load_dialog.h"
+#include "../gtk3/sond_treeviewfm_seadrive.h"
 
 #include "zond_init.h"
 #include "../znd/zond_dbase.h"

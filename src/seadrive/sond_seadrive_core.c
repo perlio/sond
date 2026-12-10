@@ -411,7 +411,7 @@ gchar* sond_seadrive_pin_failures_text(GPtrArray *failed)
  * (vermutlich lädt der SeaDrive-Provider unabhängig von der angeforderten
  * Länge grundsätzlich die ganze Datei, bevor CfHydratePlaceholder
  * zurückkehrt). Diese Funktion ist deshalb synchron/blockierend - s.
- * sond_seadrive_hydrate_async() weiter unten, die sie in einem
+ * sond_seadrive_hydrate_start() weiter unten, die sie in einem
  * Hintergrund-Thread aufruft, und sond_seadrive_needs_hydration() für einen
  * schnellen, nicht-blockierenden Vorab-Check (nur GetFileAttributesW), mit
  * dem der Aufrufer entscheiden kann, ob eine Hydrierung überhaupt nötig ist,

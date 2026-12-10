@@ -21,7 +21,7 @@
 
 #include "../../gtk3/sond_dialoge.h"
 #include "../../gtk3/sond_treeviewfm.h"
-#include "../../seadrive/sond_seadrive_gtk3.h"
+#include "../../seadrive/sond_seadrive_core.h"
 #include "../../seadrive/sond_seadrive_core.h"
 #include "../../sond_log_and_error.h"
 #include "../zond_init.h"

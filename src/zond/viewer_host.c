@@ -29,7 +29,7 @@
 #include "../sond_index.h"
 #include "../sond_index_nodes.h"
 #include "../sond_process_file.h"
-#include "../seadrive/sond_seadrive_gtk3.h"
+#include "../gtk3/sond_seadrive_load_dialog.h"
 
 #include "zond_init.h"
 #include "../znd/zond_dbase.h"

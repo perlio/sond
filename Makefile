@@ -42,7 +42,7 @@ SRCS += $(filter-out $(SRC_DIRS)/viewer/stand_alone.c $(SRC_DIRS)/zond/zond_chat
 	$(SRC_DIRS)/sond_pdf_helper.c $(SRC_DIRS)/sond_gmessage_helper.c $(SRC_DIRS)/sond_mime.c \
 	$(SRC_DIRS)/sond_file_helper.c $(SRC_DIRS)/sond_process_file.c $(SRC_DIRS)/sond_index.c $(SRC_DIRS)/sond_index_nodes.c \
 	$(SRC_DIRS)/sond_text_extract.c \
-	$(SRC_DIRS)/sond_result_view.c $(SRC_DIRS)/seadrive/sond_seadrive_gtk3.c $(SRC_DIRS)/seadrive/sond_seadrive_core.c $(SRC_DIRS)/seadrive/sond_seadrive_watcher.c \
+	$(SRC_DIRS)/sond_result_view.c $(SRC_DIRS)/gtk3/sond_seadrive_load_dialog.c $(SRC_DIRS)/gtk3/sond_treeviewfm_seadrive.c $(SRC_DIRS)/seadrive/sond_seadrive_core.c $(SRC_DIRS)/seadrive/sond_seadrive_watcher.c \
 	$(SRC_DIRS)/sond_icon_util.c \
 	$(SRC_DIRS)/sond_password.c $(SRC_DIRS)/sond_tmpfiles.c $(SRC_DIRS)/sond_zond_schema.c \
 	$(SRC_DIRS)/sond_eingang_zettel.c $(SRC_DIRS)/sond_eingang_cache.c \

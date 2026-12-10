@@ -33,7 +33,7 @@
 #include "../sond_process_file.h"
 #include "../sond_renderer.h"
 #include "../sond_file_helper.h"
-#include "../seadrive/sond_seadrive_gtk3.h"
+#include "../gtk3/sond_seadrive_load_dialog.h"
 #include "../sond_log_and_error.h"
 
 #include "zond_init.h"
