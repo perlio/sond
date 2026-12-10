@@ -102,6 +102,8 @@ typedef struct {
 	GPtrArray *stmt_keys; //Schlüssel des Statement-Caches (s. zond_dbase_prepare)
 	ZondDBaseRestartFunc restart_func;
 	gpointer restart_data;
+	ZondDBaseReadyFunc ready_func;
+	gpointer ready_data;
 } ZondDBasePrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE(ZondDBase, zond_dbase, G_TYPE_OBJECT)
@@ -659,11 +661,33 @@ void zond_dbase_set_restart_func(ZondDBase *zond_dbase,
 	return;
 }
 
+void zond_dbase_set_ready_func(ZondDBase *zond_dbase, ZondDBaseReadyFunc func,
+		gpointer data) {
+	ZondDBasePrivate *priv = zond_dbase_get_instance_private(zond_dbase);
+
+	priv->ready_func = func;
+	priv->ready_data = data;
+
+	return;
+}
+
+gboolean zond_dbase_ensure_ready(ZondDBase *zond_dbase, GError **error) {
+	ZondDBasePrivate *priv = zond_dbase_get_instance_private(zond_dbase);
+
+	if (!priv->ready_func)
+		return TRUE;
+
+	return priv->ready_func(zond_dbase, priv->ready_data, error);
+}
+
 gint zond_dbase_backup(ZondDBase *src, ZondDBase *dst, GError **error) {
 	gint rc = 0;
 	sqlite3 *db_src = NULL;
 	sqlite3 *db_dst = NULL;
 	sqlite3_backup *backup = NULL;
+
+	if (!zond_dbase_ensure_ready(src, error) || !zond_dbase_ensure_ready(dst, error))
+		return -1;
 
 	db_src = zond_dbase_get_dbase(src);
 	db_dst = zond_dbase_get_dbase(dst);
@@ -753,6 +777,9 @@ gint zond_dbase_begin(ZondDBase *zond_dbase, GError **error) {
 
 	const gchar *sql[] = { "BEGIN; " };
 
+	if (!zond_dbase_ensure_ready(zond_dbase, error))
+		return -1;
+
 	rc = zond_dbase_prepare(zond_dbase, __func__, sql, nelem(sql), &stmt,
 			error);
 	if (rc)
@@ -825,6 +852,9 @@ static gint restart_con(ZondDBase* zond_dbase, GError** error) {
 	sqlite3 *db_new = NULL;
 	gchar *errmsg = NULL;
 	gint rc = 0;
+
+	if (!zond_dbase_ensure_ready(zond_dbase, error))
+		return -1;
 
 	for (guint i = 0; i < priv->stmt_keys->len; i++)
 		g_object_set_data(G_OBJECT(zond_dbase),
@@ -970,6 +1000,9 @@ gint zond_dbase_test_path(ZondDBase *zond_dbase, const gchar *path_prefix,
 			"WHERE k1.type=2 AND k2.file_part LIKE ?1 ESCAPE '\\' COLLATE BINARY; "
 	};
 
+	if (!zond_dbase_ensure_ready(zond_dbase, error))
+		return -1;
+
 	rc = zond_dbase_prepare(zond_dbase, __func__, sql, nelem(sql), &stmt,
 			error);
 	if (rc)
@@ -1004,6 +1037,9 @@ gint zond_dbase_test_path_section(ZondDBase *zond_dbase, const gchar *filepart,
 			"knoten k2 ON k1.link=k2.ID "
 			"WHERE k1.type=2 AND k2.file_part = ?1 COLLATE BINARY; "
 	};
+
+	if (!zond_dbase_ensure_ready(zond_dbase, error))
+		return -1;
 
 	rc = zond_dbase_prepare(zond_dbase, __func__, sql, nelem(sql), &stmt,
 			error);

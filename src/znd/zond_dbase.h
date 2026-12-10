@@ -78,6 +78,15 @@ typedef gint (*ZondDBaseRestartFunc)(ZondDBase*, gpointer, GError**);
 
 void zond_dbase_set_restart_func(ZondDBase*, ZondDBaseRestartFunc, gpointer);
 
+/* Optional: stellt vor einem Zugriff auf die Datei sicher, dass sie lokal vorliegt (SeaDrive
+ * räumt seinen Cache auch auf, während die Verbindung offen ist). Wird von begin, backup, dem
+ * Neuaufbau der Verbindung und den Prüffunktionen aufgerufen; FALSE (mit error) bricht ab. */
+typedef gboolean (*ZondDBaseReadyFunc)(ZondDBase*, gpointer, GError**);
+
+void zond_dbase_set_ready_func(ZondDBase*, ZondDBaseReadyFunc, gpointer);
+
+gboolean zond_dbase_ensure_ready(ZondDBase*, GError**);
+
 /* Weicht die Version einer vorhandenen Projektdatei von der aktuellen ab, entscheidet die
  * Oberfläche: confirm fragt, ob konvertiert werden soll (FALSE: Öffnen scheitert mit Fehler),
  * convert konvertiert die Datei (die Verbindung ist dafür geschlossen, danach wird sie neu

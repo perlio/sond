@@ -247,6 +247,19 @@ static gboolean zond_index_lauf(Projekt *zond, GHashTable *ht_index,
 
 	zond->proj.wctx->ocr_mode = ocr_mode;
 
+	{
+		GError *error_halte = NULL;
+
+		if (!project_halte_pruefen_alle(zond, &error_halte)) {
+			display_message(zond->win.app_window, "Index erstellen nicht möglich\n\n",
+					error_halte->message, NULL);
+			g_error_free(error_halte);
+			g_hash_table_destroy(ht_index);
+
+			return FALSE;
+		}
+	}
+
 	/* Noch nicht geladene SeaDrive-Dateien, die der Lauf liest (nicht die schon
 	 * indizierten), vorab laden; Abbruch oder Fehlschlag: nicht indizieren. */
 	{

@@ -29,6 +29,10 @@
 gint dbase_zond_begin(DBaseZond* dbase_zond, GError** error) {
 	gint rc = 0;
 
+	//vor dem Lesen der Journal-Einstellungen: die Projektdatei muss lokal vorliegen
+	if (!zond_dbase_ensure_ready(dbase_zond->zond_dbase_store, error))
+		return -1;
+
 	/* journal_mode/synchronous können sich jederzeit von außen geändert
 	 * haben (s. zond_dbase_check_journal_settings()) - deshalb hier vor
 	 * jeder Dual-Write-Transaktion erneut geprüft, nicht nur beim Öffnen.

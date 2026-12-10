@@ -342,6 +342,112 @@ static gint project_restart_store(ZondDBase *zond_dbase, gpointer data,
 	return 0;
 }
 
+#ifdef _WIN32
+#define HALTE_PROJEKT 0
+#define HALTE_INDEX 1
+
+/* Stellt sicher, dass die gehaltene Datei angeheftet und lokal geladen ist. SeaDrive räumt seinen
+ * Cache auf, und der Nutzer kann die Datei von Hand freigeben, auch während sie geöffnet ist; SQLite
+ * meldet dann beim nächsten Lesen einen I/O-Fehler. */
+static gboolean project_halte_pruefen(Projekt *zond, gint i, GError **error) {
+	gchar const *pfad = zond->proj.halte_pfad[i];
+	GError *error_int = NULL;
+
+	if (!pfad)
+		return TRUE;
+
+	if (sond_seadrive_get_pin_state(pfad) != STVFM_PIN_STATE_PINNED) {
+		LOG_WARN("%s: '%s' war freigegeben, wird erneut angeheftet", __func__, pfad);
+		if (!sond_seadrive_set_pin_state(pfad, STVFM_PIN_STATE_PINNED, FALSE,
+				&error_int))
+			LOG_WARN("%s: anheften ('%s'): %s", __func__, pfad,
+					error_int ? error_int->message : "?");
+		g_clear_error(&error_int);
+	}
+
+	if (!sond_seadrive_needs_hydration(pfad))
+		return TRUE;
+
+	if (!sond_seadrive_hydrate(pfad, &error_int)) {
+		gchar *base = g_path_get_basename(pfad);
+
+		g_set_error(error, SOND_FILE_ERROR_CLOUD, 0,
+				"%s - Datei nicht verfügbar, Download gescheitert: %s", base,
+				error_int ? error_int->message : "?");
+		g_free(base);
+		g_clear_error(&error_int);
+
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+static gboolean project_store_ready(ZondDBase *zond_dbase, gpointer data,
+		GError **error) {
+	(void) zond_dbase;
+
+	return project_halte_pruefen((Projekt*) data, HALTE_PROJEKT, error);
+}
+
+//Merkt den Pin-Zustand der Datei und heftet sie an (nur eine vorhandene Datei auf SeaDrive)
+static void project_halte_anlegen(Projekt *zond, gint i, gchar const *pfad) {
+	GError *error = NULL;
+
+	if (!g_file_test(pfad, G_FILE_TEST_EXISTS))
+		return;
+
+	zond->proj.halte_pfad[i] = g_strdup(pfad);
+	zond->proj.halte_vorher[i] = sond_seadrive_get_pin_state(pfad);
+
+	if (zond->proj.halte_vorher[i] != STVFM_PIN_STATE_PINNED
+			&& !sond_seadrive_set_pin_state(pfad, STVFM_PIN_STATE_PINNED, FALSE,
+					&error))
+		LOG_WARN("%s: anheften ('%s'): %s", __func__, pfad,
+				error ? error->message : "?");
+	g_clear_error(&error);
+
+	return;
+}
+
+//Setzt den Pin-Zustand zurück, den die Dateien vor dem Öffnen hatten
+static void project_halte_freigeben(Projekt *zond) {
+	for (gint i = 0; i < 2; i++) {
+		GError *error = NULL;
+		gchar *pfad = zond->proj.halte_pfad[i];
+
+		if (!pfad)
+			continue;
+
+		if (sond_seadrive_get_pin_state(pfad) != zond->proj.halte_vorher[i]
+				&& !sond_seadrive_set_pin_state(pfad, zond->proj.halte_vorher[i],
+						FALSE, &error))
+			LOG_WARN("%s: Pin-Zustand zurücksetzen ('%s'): %s", __func__, pfad,
+					error ? error->message : "?");
+		g_clear_error(&error);
+
+		g_free(pfad);
+		zond->proj.halte_pfad[i] = NULL;
+	}
+
+	return;
+}
+
+gboolean project_halte_pruefen_alle(Projekt *zond, GError **error) {
+	for (gint i = 0; i < 2; i++)
+		if (!project_halte_pruefen(zond, i, error))
+			return FALSE;
+
+	return TRUE;
+}
+#else
+gboolean project_halte_pruefen_alle(Projekt *zond, GError **error) {
+	(void) zond; (void) error;
+
+	return TRUE;
+}
+#endif
+
 static gint project_restart_work(ZondDBase *zond_dbase, gpointer data,
 		GError **error) {
 	sqlite3_update_hook(zond_dbase_get_dbase(zond_dbase),
@@ -641,6 +747,10 @@ void zond_project_reset(Projekt *zond) {
 		sond_process_file_destroy_wctx(zond->proj.wctx);
 		zond->proj.wctx = NULL;
 	}
+
+#ifdef _WIN32
+	project_halte_freigeben(zond); //nach dem Schließen der Datenbanken
+#endif
 
 	g_free(zond->proj.project_name);
 	g_free(zond->proj.project_dir);
@@ -1124,6 +1234,15 @@ gint project_open(Projekt *zond, const gchar *abs_path, gboolean create, GError 
 		return (rc == 1) ? 0 : -1; //1: Nutzer hat abgebrochen
 	}
 
+#ifdef _WIN32
+	//Projektdatei auf SeaDrive dauerhaft vorhalten, damit sie nicht aus dem Cache fliegt
+	if (sond_seadrive_is_seadrive_path(abs_path)) {
+		project_halte_anlegen(zond, HALTE_PROJEKT, abs_path);
+		zond_dbase_set_ready_func(zond->proj.dbase_zond->zond_dbase_store,
+				project_store_ready, zond);
+	}
+#endif
+
 	// Eingangsangaben vor dem Dateibaum bereitstellen (er fragt sie beim Anzeigen ab)
 	project_eingang_cache_open(zond, abs_path);
 
@@ -1244,6 +1363,17 @@ gint project_open(Projekt *zond, const gchar *abs_path, gboolean create, GError 
 
 		return -1;
 	}
+
+#ifdef _WIN32
+	//Index-DB wie die Projektdatei halten
+	if (sond_seadrive_is_seadrive_path(zond->proj.project_dir)) {
+		gchar *path_index = g_build_filename(zond->proj.project_dir,
+				".sond_index.db", NULL);
+
+		project_halte_anlegen(zond, HALTE_INDEX, path_index);
+		g_free(path_index);
+	}
+#endif
 
 	// Success - enable widgets and finalize
 	project_set_widgets_sensitive(zond, TRUE);

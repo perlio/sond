@@ -166,6 +166,11 @@ typedef struct _ZondProject {
 	gpointer ctl_data; //Benutzerdaten des Takts (Zeiger auf das Projekt)
 	gboolean ctl_in_tick;
 	gboolean ro_hinweis_gezeigt;
+
+	/* SeaDrive: Dateien, die dauerhaft lokal gehalten werden (0: Projektdatei, 1: Index-DB), samt
+	 * Pin-Zustand vor dem Anheften (wird beim Schließen wiederhergestellt). pfad NULL: unbenutzt. */
+	gchar *halte_pfad[2];
+	guint halte_vorher[2];
 } ZondProject;
 
 /* Hauptfenster */

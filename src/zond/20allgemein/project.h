@@ -36,6 +36,10 @@ gboolean project_timeout_autosave(gpointer);
 // Project operations
 gint project_close(Projekt*, GError**);
 gint project_save(Projekt*, GError**);
+
+/* SeaDrive: stellt sicher, dass Projektdatei und Index-DB angeheftet und lokal geladen sind
+ * (ohne SeaDrive: immer TRUE). Vor langen Läufen, die den Index brauchen. */
+gboolean project_halte_pruefen_alle(Projekt*, GError**);
 gint project_load_trees(Projekt*, GError**);
 
 /* Kopie der Projektdatei neben dem Original, einmal pro geöffnetem Projekt
