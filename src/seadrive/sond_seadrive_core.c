@@ -743,15 +743,19 @@ static void hydrate_run(HydrateThreadData *td)
             CloseHandle(thread_handle_dup);
     } else if (!sond_seadrive_hydrate(td->full_path, &error)) {
         /* Bei per CancelSynchronousIo() abgebrochenen Aufrufen liefert
-         * GetLastError() i.d.R. ERROR_OPERATION_ABORTED; das wird wie jeder
-         * andere Fehler geloggt, aber nicht gemeldet, wenn der Nutzer abbrach. */
-        g_warning("sond_seadrive_hydrate('%s'): %s", td->full_path,
-                error ? error->message : "?");
-
+         * GetLastError() i.d.R. ERROR_OPERATION_ABORTED; ein Abbruch durch den Nutzer wird
+         * nur als Debug-Meldung geloggt und nicht gemeldet, jeder andere Fehler als Warnung. */
         g_mutex_lock(&g_hydrating_mutex);
         entry = g_hash_table_lookup(g_hydrating_paths, td->full_path);
         pre_cancelled = entry && entry->cancel_requested;
         g_mutex_unlock(&g_hydrating_mutex);
+
+        if (pre_cancelled)
+            g_debug("sond_seadrive_hydrate('%s') abgebrochen: %s", td->full_path,
+                    error ? error->message : "?");
+        else
+            g_warning("sond_seadrive_hydrate('%s'): %s", td->full_path,
+                    error ? error->message : "?");
 
         if (td->failed && !pre_cancelled)
             message = g_strdup(error ? error->message : "unbekannter Fehler");
