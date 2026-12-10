@@ -6,25 +6,13 @@ Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #290.
 
 ## Inhalt
 
-Offen: #256
+Offen: -
 Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #245, #247, #251, #252, #253, #259, #260, #289, #283, #284, #285, #286, #276, #262
 Ideen: #167, #169, #205, #232, #233
 
 ## Offen
 
-### #256 seadrive_gtk3 ablösen
-
-Status: erledigt bis auf die GTK4-Umstellung von zond (Voraussetzung: GTK4-zond)
-
-```text
- sond_seadrive_gtk3.[ch] ist aufgelöst. Was GTK-frei ist, liegt im Kern (seadrive/sond_seadrive_core.c/.h:
- Hydrier-Threads, Lade-Auftrag, sond_seadrive_pin_apply, Fehlertext, Stubs für Nicht-Windows). Die
- GTK3-Teile stehen neben dem Dateibaum: gtk3/sond_seadrive_load_dialog.[ch] (Ladefenster,
- Sammelmeldung) und gtk3/sond_treeviewfm_seadrive.[ch] (Pin-Menüs, Kontextmenü, Badges, Watcher-
- Anbindung); beide entfallen mit der GTK4-Umstellung von zond. Offen in der Vereinheitlichung: der
- volle Pfad eines Baum-Eintrags (stvfm_item_get_full_path in gtk3/sond_treeviewfm_seadrive.c,
- fm_item_full_path in GTK4), sinnvoll erst, wenn beide Item-Typen zusammenwachsen.
-```
+Zur Zeit nichts.
 
 ## Zurückgestellt
 

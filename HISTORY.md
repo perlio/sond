@@ -6598,3 +6598,21 @@ Dialog nur im Hauptthread (Callback von zond, Modul password_dialog.c).
  bräuchte eine Sperre je Datei). Ein OCR-Thread statt der Warteschleife im Viewer erst im Zuge
  der GTK4-Umstellung prüfen (braucht geklonten fz_context).
 ```
+
+## SeaDrive: seadrive_gtk3 aufgelöst, Pin und Ladefenster vereinheitlicht (10.12.2026) (#256)
+
+```text
+ GTK-freier Kern (seadrive/sond_seadrive_core.c/.h): Lade-Auftrag (SondSeadriveLoadJob), Hydrier-
+ Threads, gemeinsame Pin-Funktion sond_seadrive_pin_apply (überspringt Teile von Dateien beim
+ Entfernen, schließt ZIP-Handles, löscht Gegen-Attribute bei den Eltern, sammelt Fehler),
+ sond_seadrive_pin_failures_text und die Stubs für Nicht-Windows. GTK3 (zond) und GTK4 nutzen ihn
+ gemeinsam; GTK4 hat dadurch auch das Schließen der Handles und das Löschen der Eltern-Attribute.
+ sond_seadrive_gtk3.[ch] ist aufgelöst: gtk3/sond_seadrive_load_dialog.[ch] (Ladefenster mit
+ Referenzzähler gegen einen Timer nach dem Ende, Sammelmeldung) und gtk3/sond_treeviewfm_seadrive.[ch]
+ (Pin-Menüs, Kontextmenü, Badges, Watcher-Anbindung). Entfernt: hydrate_async und
+ hydrate_async_notify (ohne Aufrufer). Ein vom Nutzer abgebrochener Download wird nur noch als
+ Debug geloggt. Vom Nutzer in der App geprüft. Offen bleibt nur, den vollen Pfad eines Baum-
+ Eintrags (stvfm_item_get_full_path in GTK3, fm_item_full_path in GTK4) zu vereinheitlichen,
+ sinnvoll erst, wenn beide Item-Typen zusammenwachsen; beide GTK3-Dateien entfallen mit der
+ GTK4-Umstellung von zond.
+```
