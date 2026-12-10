@@ -115,6 +115,34 @@ gboolean sond_seadrive_set_pin_state(const gchar *full_path, guint pin_state,
 void sond_seadrive_pin_note_failure(GPtrArray *failed, const gchar *full_path,
         GError *error);
 
+/* Pin-Zustand auf mehrere Einträge anwenden (gemeinsam für alle Dateibäume). Die Aufrufer
+ * sammeln nur die Einträge, die Regeln stehen hier: Pin entfernen und Cache leeren wirken nur
+ * auf ganze Dateien (part: Teil einer Datei, z.B. ZIP-Eintrag, Anhang, Seitenbereich; wird
+ * dann übersprungen und gezählt); vor dem Entladen schließt release (darf NULL sein, relativ zu
+ * root, z.B. sond_file_part_release_handles) gecachte Dateihandles; doppelte Pfade werden
+ * einmal bearbeitet; danach wird bei den Elternverzeichnissen bis root das gegenteilige
+ * Attribut gelöscht. Verzeichnisse rekursiv. Gescheiterte Einträge gehen in failed (darf NULL
+ * sein, GPtrArray mit g_free), Rückgabe: Zahl der übersprungenen Teile. */
+typedef struct {
+    gchar   *full_path;
+    gboolean is_dir;
+    gboolean part;
+} SondSeadrivePinItem;
+
+GPtrArray* sond_seadrive_pin_items_new(void);
+void sond_seadrive_pin_items_add(GPtrArray *items, const gchar *full_path,
+        gboolean is_dir, gboolean part);
+guint sond_seadrive_pin_apply(GPtrArray *items, guint pin_state, const gchar *root,
+        void (*release)(gchar const *rel, gboolean is_dir), GPtrArray *failed);
+
+/* Nach erfolgreichem Pin-Zustand auf einer Datei: löscht bei Entpinnen das PINNED-Attribut der
+ * Elternverzeichnisse bis root, bei Pinnen das UNPINNED-Attribut. */
+void sond_seadrive_pin_clear_parents(const gchar *full_path, const gchar *root,
+        guint pin_state);
+
+/* Meldungstext für gescheiterte Einträge (g_free): die ersten fünf, sonst NULL bei leerer Liste */
+gchar* sond_seadrive_pin_failures_text(GPtrArray *failed);
+
 /* Schneller Vorab-Check (nur Dateiattribute): ist full_path ein noch nicht
  * lokal vorhandener Platzhalter? */
 gboolean sond_seadrive_needs_hydration(const gchar *full_path);

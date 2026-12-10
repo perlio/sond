@@ -24,6 +24,7 @@
 #if defined(_WIN32)
 
 #include <windows.h>
+#include <string.h>
 #include <glib.h>
 #include <gio/gio.h>
 
@@ -237,6 +238,146 @@ void sond_seadrive_pin_note_failure(GPtrArray *failed, const gchar *full_path,
     base = g_path_get_basename(full_path);
     g_ptr_array_add(failed, g_strdup_printf("%s - %s", base, reason));
     g_free(base);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Pin-Zustand auf mehrere Einträge                                   */
+/* ------------------------------------------------------------------ */
+
+static void clear_attr_on_parents(const gchar *full_path, const gchar *root,
+        DWORD attr_to_check)
+{
+    gchar *dir = g_path_get_dirname(full_path);
+
+    while (dir && g_strcmp0(dir, root) != 0 && g_strcmp0(dir, ".") != 0) {
+        wchar_t *lp = prepare_long_path(dir, NULL);
+        gchar *parent = NULL;
+
+        if (lp) {
+            DWORD attrs = GetFileAttributesW(lp);
+            g_free(lp);
+            if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & attr_to_check)) {
+                GError *error = NULL;
+
+                if (!sond_seadrive_set_pin_state(dir,
+                        STVFM_PIN_STATE_UNSPECIFIED, FALSE, &error))
+                    g_clear_error(&error);
+            } else
+                break; /* Attribut nicht gesetzt - weiter aufsteigen unnötig */
+        }
+        parent = g_path_get_dirname(dir);
+        if (!g_strcmp0(parent, dir)) { //Laufwerkswurzel
+            g_free(parent);
+            break;
+        }
+        g_free(dir);
+        dir = parent;
+    }
+    g_free(dir);
+}
+
+void sond_seadrive_pin_clear_parents(const gchar *full_path, const gchar *root,
+        guint pin_state)
+{
+    if (!full_path || !root)
+        return;
+
+    clear_attr_on_parents(full_path, root,
+            pin_state != STVFM_PIN_STATE_PINNED ? FILE_ATTRIBUTE_PINNED
+                    : FILE_ATTRIBUTE_UNPINNED);
+}
+
+static void pin_item_free(gpointer data)
+{
+    SondSeadrivePinItem *item = (SondSeadrivePinItem *) data;
+
+    g_free(item->full_path);
+    g_free(item);
+}
+
+GPtrArray* sond_seadrive_pin_items_new(void)
+{
+    return g_ptr_array_new_with_free_func(pin_item_free);
+}
+
+void sond_seadrive_pin_items_add(GPtrArray *items, const gchar *full_path,
+        gboolean is_dir, gboolean part)
+{
+    SondSeadrivePinItem *item = g_new0(SondSeadrivePinItem, 1);
+
+    item->full_path = g_strdup(full_path);
+    item->is_dir = is_dir;
+    item->part = part;
+    g_ptr_array_add(items, item);
+}
+
+guint sond_seadrive_pin_apply(GPtrArray *items, guint pin_state, const gchar *root,
+        void (*release)(gchar const *rel, gboolean is_dir), GPtrArray *failed)
+{
+    GHashTable *done = g_hash_table_new(g_str_hash, g_str_equal);
+    guint skipped = 0;
+
+    for (guint i = 0; i < items->len; i++) {
+        SondSeadrivePinItem *item = g_ptr_array_index(items, i);
+        GError *error = NULL;
+
+        //Pin entfernen und Cache leeren wirken nur auf ganze Dateien
+        if (item->part && pin_state != STVFM_PIN_STATE_PINNED) {
+            skipped++;
+            continue;
+        }
+
+        if (g_hash_table_contains(done, item->full_path))
+            continue;
+        g_hash_table_add(done, item->full_path);
+
+        //Entladen geht nicht mit offenem Dateihandle
+        if (release && pin_state != STVFM_PIN_STATE_PINNED) {
+            const gchar *rel = item->full_path;
+
+            if (root && g_str_has_prefix(rel, root)) {
+                rel += strlen(root);
+                while (*rel == '/')
+                    rel++;
+            }
+            release(rel, item->is_dir);
+        }
+
+        if (!sond_seadrive_set_pin_state(item->full_path, pin_state,
+                item->is_dir, &error)) {
+            g_warning("SeaDrive set_pin_state('%s'): %s", item->full_path,
+                    error ? error->message : "?");
+            sond_seadrive_pin_note_failure(failed, item->full_path, error);
+            g_clear_error(&error);
+        } else if (root && g_strcmp0(item->full_path, root) != 0)
+            sond_seadrive_pin_clear_parents(item->full_path, root, pin_state);
+    }
+
+    g_hash_table_destroy(done);
+
+    return skipped;
+}
+
+gchar* sond_seadrive_pin_failures_text(GPtrArray *failed)
+{
+    GString *text = NULL;
+
+    if (!failed || failed->len == 0)
+        return NULL;
+
+    text = g_string_new(NULL);
+    if (failed->len == 1)
+        g_string_append(text, "1 Eintrag konnte nicht geändert werden:\n");
+    else
+        g_string_append_printf(text,
+                "%u Einträge konnten nicht geändert werden:\n", failed->len);
+    for (guint i = 0; i < MIN(failed->len, 5); i++)
+        g_string_append_printf(text, "\n%s",
+                (const gchar*) g_ptr_array_index(failed, i));
+    if (failed->len > 5)
+        g_string_append_printf(text, "\n... und %u weitere", failed->len - 5);
+
+    return g_string_free(text, FALSE);
 }
 
 /* ------------------------------------------------------------------ */

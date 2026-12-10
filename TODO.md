@@ -2,12 +2,12 @@
 
 Offene Punkte für zond. Erledigtes steht in [HISTORY.md](HISTORY.md), Hinweise zum Bauen in [BUILD.md](BUILD.md).
 
-Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #289.
+Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #290.
 
 ## Inhalt
 
 Offen: #245, #247, #256, #258, #276, #280, #283, #285, #286
-Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #251, #252, #253, #259, #260, #262, #284
+Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #251, #252, #253, #259, #260, #262, #284, #289
 Ideen: #167, #169, #205, #232, #233
 
 ## Offen
@@ -466,6 +466,34 @@ Status: Phase 1 erledigt; Phasen 2 bis 5 zurückgestellt (erst mit der Umstellun
  rund 7500 Zeilen mit modalen Dialogen).
  Ort: zond/, nicht znd/ (der Client zeigt diese Bäume nicht; wer so tief einsteigen will,
  öffnet zond).
+```
+
+### #289 Rekursives Setzen des Pin-Zustands in einen Thread verlagern
+
+Status: zurückgestellt, erst messen, ob es den Hauptthread spürbar blockiert
+
+```text
+ sond_seadrive_set_pin_state(..., recurse=TRUE) ist ein synchroner CfSetPinState-Aufruf und läuft
+ so lange, bis alle Dateien unter dem Ordner gesetzt sind. Aufrufer im Hauptthread:
+ - GTK3: sond_treeviewfm_seadrive_pin_root ("Gesamtes Projekt"), apply_pin_state_to_item (Auswahl,
+   Ordner rekursiv), zond_treeview_seadrive_apply_to_selection (zond_treeview.c, Schleife über
+   alle gesammelten Pfade, je mit TRUE).
+ - GTK4: sond_treeviewfm_pin_root, sond_treeviewfm_pin_selection.
+ Plan:
+ 1. Im GTK-freien Kern (seadrive/sond_seadrive_core.c) sond_seadrive_set_pin_state_async: Liste
+    aus (Pfad, rekursiv), Zielzustand und Rückruf; Worker-Thread wie sond_seadrive_hydrate_start;
+    der Rückruf läuft per g_idle_add im Hauptthread und bekommt die Liste der gescheiterten Pfade.
+ 2. Im Hauptthread bleiben: ZIP-Handles schließen (sond_file_part_release_handles), Pfade
+    sammeln, Neuzeichnen und Fehlermeldung nach dem Rückruf. sond_seadrive_pin_clear_parents
+    sind wenige Aufrufe, kann im Hauptthread oder im Worker laufen.
+ 3. Nur ein Auftrag gleichzeitig (Pin-Menüpunkte währenddessen sperren oder weitere abweisen),
+    sonst konkurrieren zwei rekursive Läufe auf denselben Dateien.
+ 4. Anzeige: CfSetPinState meldet keinen Fortschritt und ist nicht abbrechbar; ein Hinweis
+    "Pin wird gesetzt" in der Statuszeile oder ein Dialog ohne Balken genügt.
+ 5. Projekt schließen während des Laufs: Schließen wartet auf den Auftrag.
+ Offen: Thread nur bei recurse == TRUE (einzelne Dateien sind schnell)? Zuerst die Dauer von
+ "Gesamtes Projekt" bei echten Akten messen (Zeitmessung ins Log); bei etwa einer Sekunde lohnt
+ der Aufwand nicht.
 ```
 
 ### #283 Server-Log aufräumen

@@ -426,35 +426,27 @@ void sond_treeviewfm_refresh_status(SondTreeviewFM *self) {
 #ifdef G_OS_WIN32
 /* Meldung über gescheiterte Einträge (die ersten fünf) */
 static void report_failures(SondTreeviewFM *self, GPtrArray *failed) {
-	GString *text = g_string_new(NULL);
+	gchar *text = sond_seadrive_pin_failures_text(failed);
 	GtkAlertDialog *dialog = NULL;
 	GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(self));
 
-	if (failed->len == 1)
-		g_string_append(text, "1 Eintrag konnte nicht geändert werden:\n");
-	else
-		g_string_append_printf(text,
-				"%u Einträge konnten nicht geändert werden:\n", failed->len);
-	for (guint i = 0; i < MIN(failed->len, 5); i++)
-		g_string_append_printf(text, "\n%s",
-				(const gchar*) g_ptr_array_index(failed, i));
-	if (failed->len > 5)
-		g_string_append_printf(text, "\n... und %u weitere", failed->len - 5);
+	if (!text)
+		return;
 
 	dialog = gtk_alert_dialog_new("SeaDrive");
-	gtk_alert_dialog_set_detail(dialog, text->str);
+	gtk_alert_dialog_set_detail(dialog, text);
 	gtk_alert_dialog_set_modal(dialog, TRUE);
 	gtk_alert_dialog_show(dialog, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL);
 	g_object_unref(dialog);
-	g_string_free(text, TRUE);
+	g_free(text);
 }
 #endif
 
 void sond_treeviewfm_pin_root(SondTreeviewFM *self, guint pin_state) {
 #ifdef G_OS_WIN32
 	SondTreeviewFMPrivate *priv = NULL;
+	GPtrArray *items = NULL;
 	GPtrArray *failed = NULL;
-	GError *error = NULL;
 
 	g_return_if_fail(SOND_IS_TREEVIEWFM(self));
 	priv = sond_treeviewfm_get_instance_private(self);
@@ -463,13 +455,14 @@ void sond_treeviewfm_pin_root(SondTreeviewFM *self, guint pin_state) {
 		return;
 
 	//das ganze Projektverzeichnis rekursiv
-	if (!sond_seadrive_set_pin_state(priv->root, pin_state, TRUE, &error)) {
-		failed = g_ptr_array_new_with_free_func(g_free);
-		sond_seadrive_pin_note_failure(failed, priv->root, error);
-		report_failures(self, failed);
-		g_ptr_array_unref(failed);
-	}
-	g_clear_error(&error);
+	items = sond_seadrive_pin_items_new();
+	failed = g_ptr_array_new_with_free_func(g_free);
+	sond_seadrive_pin_items_add(items, priv->root, TRUE, FALSE);
+	sond_seadrive_pin_apply(items, pin_state, priv->root,
+			sond_file_part_release_handles, failed);
+	report_failures(self, failed);
+	g_ptr_array_unref(failed);
+	g_ptr_array_unref(items);
 
 	sond_treeviewfm_refresh_status(self);
 #else
@@ -481,6 +474,7 @@ void sond_treeviewfm_pin_root(SondTreeviewFM *self, guint pin_state) {
 void sond_treeviewfm_pin_selection(SondTreeviewFM *self, guint pin_state) {
 #ifdef G_OS_WIN32
 	SondTreeviewFMPrivate *priv = NULL;
+	GPtrArray *selected = NULL;
 	GPtrArray *items = NULL;
 	GPtrArray *failed = NULL;
 
@@ -490,30 +484,32 @@ void sond_treeviewfm_pin_selection(SondTreeviewFM *self, guint pin_state) {
 	if (!priv->is_seadrive)
 		return;
 
-	items = sond_treeview_get_selected_items(SOND_TREEVIEW(self));
+	selected = sond_treeview_get_selected_items(SOND_TREEVIEW(self));
+	items = sond_seadrive_pin_items_new();
 	failed = g_ptr_array_new_with_free_func(g_free);
 
-	for (guint i = 0; i < items->len; i++) {
+	//Einträge in Containern haben keinen Pfad und fallen hier heraus
+	for (guint i = 0; i < selected->len; i++) {
 		gboolean dir = FALSE;
-		gchar *full = fm_item_full_path(self, g_ptr_array_index(items, i), &dir);
-		GError *error = NULL;
+		gchar *full = fm_item_full_path(self, g_ptr_array_index(selected, i), &dir);
 
 		if (!full)
 			continue;
 
-		//Verzeichnisse rekursiv: der Zustand gilt für alles darunter
-		if (!sond_seadrive_set_pin_state(full, pin_state, dir, &error))
-			sond_seadrive_pin_note_failure(failed, full, error);
-		g_clear_error(&error);
+		sond_seadrive_pin_items_add(items, full, dir, FALSE);
 		g_free(full);
 	}
 
+	//Verzeichnisse rekursiv: der Zustand gilt für alles darunter
+	sond_seadrive_pin_apply(items, pin_state, priv->root,
+			sond_file_part_release_handles, failed);
+
 	sond_treeviewfm_refresh_status(self);
-	if (failed->len > 0)
-		report_failures(self, failed);
+	report_failures(self, failed);
 
 	g_ptr_array_unref(failed);
 	g_ptr_array_unref(items);
+	g_ptr_array_unref(selected);
 #else
 	(void) self;
 	(void) pin_state;

@@ -54,14 +54,6 @@ void sond_seadrive_pin_note_failure(GPtrArray *failed, const gchar *full_path,
 void sond_seadrive_pin_report_failures(GtkWidget *parent, GPtrArray *failed);
 
 /*
- * Nach erfolgreichem Pin-Zustand auf einer Datei: löscht bei Entpinnen das
- * PINNED-Attribut der Elternverzeichnisse bis root, bei Pinnen das
- * UNPINNED-Attribut (damit Verzeichnisse keinen veralteten Zustand zeigen).
- */
-void sond_seadrive_pin_clear_parents(const gchar *full_path, const gchar *root,
-                                     guint pin_state);
-
-/*
  * Stößt die Hydrierung (den Download) einer noch nicht lokal vorhandenen
  * Cloud-Datei über die offizielle CfHydratePlaceholder()-API an. Der Trick
  * CreateFileW(GENERIC_READ)+ReadFile() schlägt unter aktuellem Windows
@@ -188,11 +180,26 @@ sond_seadrive_pin_report_failures(GtkWidget *parent, GPtrArray *failed)
     (void)parent; (void)failed;
 }
 
-static inline void
-sond_seadrive_pin_clear_parents(const gchar *full_path, const gchar *root,
-                                guint pin_state)
+static inline GPtrArray*
+sond_seadrive_pin_items_new(void)
 {
-    (void)full_path; (void)root; (void)pin_state;
+    return g_ptr_array_new();
+}
+
+static inline void
+sond_seadrive_pin_items_add(GPtrArray *items, const gchar *full_path,
+                            gboolean is_dir, gboolean part)
+{
+    (void)items; (void)full_path; (void)is_dir; (void)part;
+}
+
+static inline guint
+sond_seadrive_pin_apply(GPtrArray *items, guint pin_state, const gchar *root,
+                        void (*release)(gchar const *rel, gboolean is_dir),
+                        GPtrArray *failed)
+{
+    (void)items; (void)pin_state; (void)root; (void)release; (void)failed;
+    return 0;
 }
 
 static inline gboolean

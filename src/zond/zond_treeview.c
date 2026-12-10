@@ -3736,11 +3736,10 @@ void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 	SondTreeviewFM *stvfm_fs = NULL;
 	const gchar *root = NULL;
 	GHashTable *ht_fileparts = NULL;
-	GHashTable *ht_paths = NULL;
+	GPtrArray *items = NULL;
 	GHashTableIter iter;
 	gpointer key = NULL;
 	gpointer value = NULL;
-	guint skipped = 0;
 	GError *error = NULL;
 
 	if (!zond->trees.treeview[BAUM_FS])
@@ -3768,29 +3767,19 @@ void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 		return;
 	}
 
-	/* Auf reale Dateisystempfade auflösen und dabei deduplizieren -
-	 * mehrere Anbindungen können nach dem Zurückführen auf den
-	 * Dateisystem-Vorfahren auf denselben Pfad zeigen (z.B. zwei
-	 * verschiedene Seiten/Anhänge derselben Datei). */
-	ht_paths = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	//Auf reale Dateisystempfade zurückführen; die Regeln stehen in sond_seadrive_pin_apply()
+	items = sond_seadrive_pin_items_new();
 
 	g_hash_table_iter_init(&iter, ht_fileparts);
 	while (g_hash_table_iter_next(&iter, &key, &value)) {
 		SondFilePart *top = SOND_FILE_PART(key);
 		SondPageRange *range = value;
+		//Teil einer Datei: Container-Eintrag oder Seitenbereich (auch der Message-Header);
+		//die angebundene PDF (Seitenbaum) und die angebundene Mail stehen für die Datei selbst
+		gboolean part = sond_file_part_get_parent(top) ||
+				(range && !range->pdf_pagetree_only && !range->gmessage_message);
 		const gchar *rel = NULL;
 		gchar *full_path = NULL;
-
-		/* Pin entfernen/Cache leeren nur für ganze Dateien: Teile eines
-		 * Containers und Seitenbereiche (auch der Message-Header) auslassen.
-		 * Die angebundene PDF (Seitenbaum) und die angebundene Mail (Header
-		 * und Inline-Teile) stehen für die Datei selbst. */
-		if (pin_state != STVFM_PIN_STATE_PINNED &&
-				(sond_file_part_get_parent(top) ||
-				(range && !range->pdf_pagetree_only && !range->gmessage_message))) {
-			skipped++;
-			continue;
-		}
 
 		while (sond_file_part_get_parent(top))
 			top = sond_file_part_get_parent(top);
@@ -3799,50 +3788,28 @@ void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 		if (!rel || !*rel)
 			continue;
 
-		//Entladen geht nicht mit offenem Dateihandle (gecachte ZIP-Handles schließen)
-		if (pin_state != STVFM_PIN_STATE_PINNED)
-			sond_file_part_release_handles(rel, FALSE);
-
 		full_path = g_strconcat(root, "/", rel, NULL);
-		if (g_hash_table_contains(ht_paths, full_path))
-			g_free(full_path);
-		else
-			g_hash_table_add(ht_paths, full_path);
+		sond_seadrive_pin_items_add(items, full_path, FALSE, part);
+		g_free(full_path);
 	}
 	g_hash_table_destroy(ht_fileparts);
 
-	if (skipped > 0)
-		display_message(zond->win.app_window,
-				"Teile von Dateien wurden übersprungen.\n\n"
-				"Pin entfernen und Cache leeren wirken nur auf ganze Dateien.",
-				NULL);
-
 	{
-		GHashTableIter piter;
-		gpointer pkey = NULL;
 		GPtrArray *failed = g_ptr_array_new_with_free_func(g_free);
+		guint skipped = sond_seadrive_pin_apply(items, pin_state, root,
+				sond_file_part_release_handles, failed);
 
-		g_hash_table_iter_init(&piter, ht_paths);
-		while (g_hash_table_iter_next(&piter, &pkey, NULL)) {
-			GError *path_error = NULL;
-			if (!sond_seadrive_set_pin_state((const gchar*) pkey, pin_state,
-					TRUE, &path_error)) {
-				LOG_WARN("SeaDrive set_pin_state('%s'): %s",
-						(const gchar*) pkey,
-						path_error ? path_error->message : "?");
-				sond_seadrive_pin_note_failure(failed, (const gchar*) pkey,
-						path_error);
-				g_clear_error(&path_error);
-			} else
-				sond_seadrive_pin_clear_parents((const gchar*) pkey, root,
-						pin_state);
-		}
+		if (skipped > 0)
+			display_message(zond->win.app_window,
+					"Teile von Dateien wurden übersprungen.\n\n"
+					"Pin entfernen und Cache leeren wirken nur auf ganze Dateien.",
+					NULL);
 
 		//gescheiterte Dateien gesammelt melden
 		sond_seadrive_pin_report_failures(GTK_WIDGET(zond->win.app_window), failed);
 		g_ptr_array_unref(failed);
 	}
-	g_hash_table_destroy(ht_paths);
+	g_ptr_array_unref(items);
 
 	/* Entpinnen ändert das Attribut sofort: alle drei Bäume neu zeichnen */
 	if (pin_state != STVFM_PIN_STATE_PINNED) {

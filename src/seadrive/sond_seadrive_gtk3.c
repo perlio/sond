@@ -49,25 +49,13 @@ static PFN_CfGetPlaceholderInfo cf_get_placeholder_info(void)
 
 void sond_seadrive_pin_report_failures(GtkWidget *parent, GPtrArray *failed)
 {
-    GString *text = NULL;
+    gchar *text = sond_seadrive_pin_failures_text(failed);
 
-    if (!failed || failed->len == 0)
+    if (!text)
         return;
 
-    text = g_string_new(NULL);
-    if (failed->len == 1)
-        g_string_append(text, "1 Eintrag konnte nicht geändert werden:\n");
-    else
-        g_string_append_printf(text,
-                "%u Einträge konnten nicht geändert werden:\n", failed->len);
-    for (guint i = 0; i < MIN(failed->len, 5); i++)
-        g_string_append_printf(text, "\n%s",
-                (const gchar*) g_ptr_array_index(failed, i));
-    if (failed->len > 5)
-        g_string_append_printf(text, "\n... und %u weitere", failed->len - 5);
-
-    display_message(parent, "SeaDrive\n\n", text->str, NULL);
-    g_string_free(text, TRUE);
+    display_message(parent, "SeaDrive\n\n", text, NULL);
+    g_free(text);
 }
 /* ------------------------------------------------------------------ */
 /*  Hydrierung im Hintergrund: der Kern liegt in sond_seadrive_core.c  */
@@ -728,82 +716,25 @@ static gchar *stvfm_item_get_full_path(SondTVFMItem *stvfm_item)
 }
 
 /* ------------------------------------------------------------------ */
-/*  Internal: PINNED- oder UNPINNED-Attribut bei Elternverzeichnissen löschen */
+/*  Auswahl einsammeln (die Regeln stehen in sond_seadrive_pin_apply)  */
 /* ------------------------------------------------------------------ */
 
-static void clear_attr_on_parents(const gchar *full_path, const gchar *root,
-        DWORD attr_to_check)
+typedef struct {
+    GPtrArray *items;   /* SondSeadrivePinItem*, s. sond_seadrive_core.h */
+    guint      skipped; /* Abschnitte in Containern (nur bei Pin entfernen/Cache leeren) */
+    guint      pin_state;
+} PinForeachData;
+
+static void collect_pin_item(SondTVFMItem *stvfm_item, PinForeachData *pd)
 {
-    gchar *dir = g_path_get_dirname(full_path);
+    SondFilePart *sfp = sond_tvfm_item_get_sond_file_part(stvfm_item);
+    gchar *full_path = NULL;
 
-    while (dir && g_strcmp0(dir, root) != 0 && g_strcmp0(dir, ".") != 0) {
-        wchar_t *lp = prepare_long_path(dir, NULL);
-        if (lp) {
-            DWORD attrs = GetFileAttributesW(lp);
-            g_free(lp);
-            if (attrs != INVALID_FILE_ATTRIBUTES &&
-                    (attrs & attr_to_check)) {
-                GError *error = NULL;
-                if (!sond_seadrive_set_pin_state(dir,
-                        STVFM_PIN_STATE_UNSPECIFIED, FALSE, &error))
-                    g_clear_error(&error);
-            } else
-                break; /* Attribut nicht gesetzt - weiter aufsteigen unnötig */
-        }
-        gchar *parent = g_path_get_dirname(dir);
-        g_free(dir);
-        dir = parent;
-    }
-    g_free(dir);
-}
-
-/* Nach erfolgreichem Setzen von pin_state auf eine Datei: bei Entpinnen das
- * PINNED-Attribut der Elternverzeichnisse bis root löschen, bei Pinnen das
- * UNPINNED-Attribut (sonst zeigen die Verzeichnisse einen veralteten Zustand). */
-void sond_seadrive_pin_clear_parents(const gchar *full_path, const gchar *root,
-        guint pin_state)
-{
-    if (!full_path || !root)
-        return;
-
-    clear_attr_on_parents(full_path, root,
-            pin_state != STVFM_PIN_STATE_PINNED ? FILE_ATTRIBUTE_PINNED
-                    : FILE_ATTRIBUTE_UNPINNED);
-}
-
-/* ------------------------------------------------------------------ */
-/*  Internal: apply pin state to one item                             */
-/* ------------------------------------------------------------------ */
-
-static void apply_pin_state_to_item(SondTVFMItem *stvfm_item, guint pin_state,
-        GPtrArray *failed, guint *skipped)
-{
-    SondFilePart *sfp;
-    gchar *full_path;
-    GError *error = NULL;
-    gboolean is_dir;
-
-    sfp = sond_tvfm_item_get_sond_file_part(stvfm_item);
-
-    /*
-     * Skip embedded entries (section inside PDF/ZIP/GMessage).
-     * These have sfp != NULL AND path_or_section != NULL.
-     * Act on:
-     *   sfp == NULL              -> fs directory
-     *   sfp != NULL && path_or_section == NULL -> the file itself on the filesystem
-     */
+    /* Einträge mit Abschnitt (in PDF/ZIP/Mail) haben keinen Pfad: Pin entfernen und
+     * Cache leeren wirken nicht auf sie, beim Pinnen werden sie ignoriert. */
     if (sfp != NULL && sond_tvfm_item_get_path_or_section(stvfm_item) != NULL) {
-        if (skipped && pin_state != STVFM_PIN_STATE_PINNED)
-            (*skipped)++;
-        return;
-    }
-
-    /* Pin entfernen/Cache leeren wirkt nur auf ganze Dateien: ein Teil in einem
-     * Container (ZIP-Eintrag, Mail-Anhang) würde sonst die ganze Datei treffen. */
-    if (sfp != NULL && pin_state != STVFM_PIN_STATE_PINNED &&
-            sond_file_part_get_parent(sfp)) {
-        if (skipped)
-            (*skipped)++;
+        if (pd->pin_state != STVFM_PIN_STATE_PINNED)
+            pd->skipped++;
         return;
     }
 
@@ -811,59 +742,21 @@ static void apply_pin_state_to_item(SondTVFMItem *stvfm_item, guint pin_state,
     if (!full_path)
         return;
 
-    is_dir = (sond_tvfm_item_get_item_type(stvfm_item) == SOND_TVFM_ITEM_TYPE_DIR);
-
-    /* Entladen geht nicht mit offenem Dateihandle: die gecachten Handles der
-     * betroffenen ZIP-Dateien vorher schließen */
-    if (pin_state != STVFM_PIN_STATE_PINNED) {
-        const gchar *root = sond_treeviewfm_get_root(
-                sond_tvfm_item_get_stvfm(stvfm_item));
-        const gchar *rel = full_path;
-
-        if (root && g_str_has_prefix(full_path, root)) {
-            rel = full_path + strlen(root);
-            while (*rel == '/')
-                rel++;
-        }
-        sond_file_part_release_handles(rel, is_dir);
-    }
-
-    if (!sond_seadrive_set_pin_state(full_path, pin_state, is_dir, &error)) {
-        LOG_WARN("SeaDrive set_pin_state('%s'): %s",
-                 full_path, error ? error->message : "?");
-        sond_seadrive_pin_note_failure(failed, full_path, error);
-        g_clear_error(&error);
-    }
-    else {
-        //bei den Elternverzeichnissen das gegenteilige Attribut löschen
-        sond_seadrive_pin_clear_parents(full_path,
-                sond_treeviewfm_get_root(sond_tvfm_item_get_stvfm(stvfm_item)),
-                pin_state);
-    }
-
+    sond_seadrive_pin_items_add(pd->items, full_path,
+            sond_tvfm_item_get_item_type(stvfm_item) == SOND_TVFM_ITEM_TYPE_DIR,
+            sfp != NULL && sond_file_part_get_parent(sfp) != NULL);
     g_free(full_path);
 }
-
-/* ------------------------------------------------------------------ */
-/*  Internal: foreach callback                                        */
-/* ------------------------------------------------------------------ */
-
-typedef struct {
-    guint      pin_state;
-    GPtrArray *failed; /* Meldungen gescheiterter Einträge (g_free) */
-    guint      skipped; /* übersprungene Teile (nur bei Pin entfernen/Cache leeren) */
-} PinForeachData;
 
 static gint seadrive_pin_foreach(SondTreeview *stv, GtkTreeIter *iter,
                                  gpointer data, GError **error)
 {
     SondTVFMItem *item = NULL;
-    PinForeachData *pd = (PinForeachData*) data;
     (void)error;
     gtk_tree_model_get(gtk_tree_view_get_model(GTK_TREE_VIEW(stv)),
                        iter, 0, &item, -1);
     if (item) {
-        apply_pin_state_to_item(item, pd->pin_state, pd->failed, &pd->skipped);
+        collect_pin_item(item, (PinForeachData*) data);
         g_object_unref(item);
     }
     return 0;
@@ -880,17 +773,21 @@ static gint seadrive_pin_foreach(SondTreeview *stv, GtkTreeIter *iter,
 void sond_treeviewfm_seadrive_pin_root(SondTreeviewFM *stvfm, guint pin_state)
 {
     const gchar *root = sond_treeviewfm_get_root(stvfm);
-    GError *error = NULL;
+    GPtrArray *items = NULL;
+    GPtrArray *failed = NULL;
 
     if (!root)
         return;
 
-    if (!sond_seadrive_set_pin_state(root, pin_state, TRUE, &error)) {
-        display_message(gtk_widget_get_toplevel(GTK_WIDGET(stvfm)),
-                        "SeaDrive: Fehler\n\n",
-                        error ? error->message : "Unbekannter Fehler", NULL);
-        g_clear_error(&error);
-    }
+    items = sond_seadrive_pin_items_new();
+    failed = g_ptr_array_new_with_free_func(g_free);
+    sond_seadrive_pin_items_add(items, root, TRUE, FALSE);
+    sond_seadrive_pin_apply(items, pin_state, root, sond_file_part_release_handles,
+            failed);
+    sond_seadrive_pin_report_failures(gtk_widget_get_toplevel(GTK_WIDGET(stvfm)),
+            failed);
+    g_ptr_array_unref(failed);
+    g_ptr_array_unref(items);
 }
 
 /* ------------------------------------------------------------------ */
@@ -914,7 +811,8 @@ void sond_treeviewfm_seadrive_pin_selection(SondTreeviewFM *stvfm,
         return;
     }
 
-    PinForeachData pd = { pin_state, g_ptr_array_new_with_free_func(g_free), 0 };
+    PinForeachData pd = { sond_seadrive_pin_items_new(), 0, pin_state };
+    GPtrArray *failed = g_ptr_array_new_with_free_func(g_free);
 
     gint rc = sond_treeview_selection_foreach(SOND_TREEVIEW(stvfm),
                   seadrive_pin_foreach, &pd, &error);
@@ -925,6 +823,9 @@ void sond_treeviewfm_seadrive_pin_selection(SondTreeviewFM *stvfm,
         g_clear_error(&error);
     }
 
+    pd.skipped += sond_seadrive_pin_apply(pd.items, pin_state,
+            sond_treeviewfm_get_root(stvfm), sond_file_part_release_handles, failed);
+
     if (pd.skipped > 0)
         display_message(gtk_widget_get_toplevel(GTK_WIDGET(stvfm)),
                 "Teile von Dateien wurden übersprungen.\n\n"
@@ -933,8 +834,9 @@ void sond_treeviewfm_seadrive_pin_selection(SondTreeviewFM *stvfm,
 
     //gescheiterte Einträge gesammelt melden
     sond_seadrive_pin_report_failures(gtk_widget_get_toplevel(GTK_WIDGET(stvfm)),
-            pd.failed);
-    g_ptr_array_unref(pd.failed);
+            failed);
+    g_ptr_array_unref(failed);
+    g_ptr_array_unref(pd.items);
 
     /* Bei UNSPECIFIED/UNPINNED ändert sich das PINNED-Attribut sofort
      * (synchron), das Overlay-Icon muss also sofort neu gezeichnet werden.
