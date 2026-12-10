@@ -34,19 +34,6 @@
 #include "../sond_mime.h"
 #include "../gtk3/sond_dialoge.h"
 
-//CfGetPlaceholderInfo (geladen in sond_seadrive_core.c)
-typedef HRESULT (WINAPI *PFN_CfGetPlaceholderInfo)(
-    HANDLE  FileHandle,
-    DWORD   InfoClass,
-    PVOID   InfoBuffer,
-    DWORD   InfoBufferLength,
-    PDWORD  ReturnedLength);
-
-static PFN_CfGetPlaceholderInfo cf_get_placeholder_info(void)
-{
-    return (PFN_CfGetPlaceholderInfo) sond_seadrive_core_placeholder_info();
-}
-
 void sond_seadrive_pin_report_failures(GtkWidget *parent, GPtrArray *failed)
 {
     gchar *text = sond_seadrive_pin_failures_text(failed);
@@ -60,9 +47,6 @@ void sond_seadrive_pin_report_failures(GtkWidget *parent, GPtrArray *failed)
 /* ------------------------------------------------------------------ */
 /*  Hydrierung im Hintergrund: der Kern liegt in sond_seadrive_core.c  */
 /* ------------------------------------------------------------------ */
-
-//Ab so vielen Dateien lädt der Kern über einen Pool (s. sond_seadrive_core.c)
-#define HYDRATE_POOL_MIN_FILES 8
 
 typedef struct {
     GWeakRef parent; /* Fenster für die Fehlermeldung, kann leer sein */
@@ -116,422 +100,207 @@ void sond_seadrive_hydrate_async(const gchar *full_path)
 }
 
 /* ------------------------------------------------------------------ */
-/*  Public API: sond_seadrive_show_hydrate_progress_dialog              */
-/* ------------------------------------------------------------------ */
-
-/* CF_PLACEHOLDER_INFO_STANDARD liefert u.a. OnDiskDataSize (bereits lokal
- * vorhandene Bytes) - Struktur-Layout 1:1 aus der offiziellen cfapi.h
- * übernommen, hier wie beim Rest der Datei manuell dupliziert (kein cfapi.h
- * im verwendeten MinGW-Toolchain, s. sond_seadrive_core.c).
- * PinState/InSyncState hier bewusst als DWORD (nicht als CF_PIN_STATE/
- * CF_IN_SYNC_STATE-Enum) deklariert, analog SeaDrivePlaceholderBasicInfo
- * oben - nur OnDiskDataSize wird tatsächlich ausgewertet.
- *
- * Das offizielle cfapi.h deklariert FileIdentity[] als BYTE[1] - ein reiner
- * Platzhalter für einen tatsächlich variabel langen Puffer, der vom
- * Aufrufer selbst groß genug angelegt werden muss (s. auch
- * SeaDrivePlaceholderBasicInfo oben, ebenfalls mit 256 Byte statt [1]).
- * Mit nur 1 Byte Puffer liefert CfGetPlaceholderInfo() bei einer nicht
- * winzigen Identity (bei SeaDrive offenbar der Normalfall)
- * HRESULT_MORE_DATA - technisch ein FAILURE-HRESULT (Severity-Bit gesetzt
- * trotz des Namens), SUCCEEDED() schlüge also fehl und
- * hydrate_progress_update() bräche VOR dem Auswerten von OnDiskDataSize ab,
- * ohne die Progress-Bar je zu aktualisieren (Anzeige bliebe bei 0%). */
-#define CF_PLACEHOLDER_INFO_STANDARD  1
-
-typedef struct {
-    LARGE_INTEGER OnDiskDataSize;
-    LARGE_INTEGER ValidatedDataSize;
-    LARGE_INTEGER ModifiedDataSize;
-    LARGE_INTEGER PropertiesSize;
-    DWORD         PinState;
-    DWORD         InSyncState;
-    LARGE_INTEGER FileId;
-    LARGE_INTEGER SyncRootFileId;
-    ULONG         FileIdentityLength;
-    BYTE          FileIdentity[256];
-} SeaDrivePlaceholderStandardInfo;
-
-/* ------------------------------------------------------------------ */
 /*  Laden nicht geladener Dateien vor einer Aktion                     */
 /* ------------------------------------------------------------------ */
 
-/* Laden nicht geladener Dateien vor einer Aktion (Öffnen, Kopieren, Auszug,
- * Export, Indizieren ...): ensure_loaded() stößt die Downloads
- * an und zeigt EIN modales Fenster mit Fortschritt (Dateien und Volumen in
- * der Titelzeile) und "Abbrechen". Es schließt sich selbst, sobald alle
- * Downloads beendet sind; waren alle erfolgreich, wird die Fertig-Funktion
- * aufgerufen (sie führt die Aktion erneut aus, dann ist alles lokal). Bei
- * Abbruch geschieht nichts weiter, scheiterten Downloads, werden sie gesammelt
- * gemeldet. Bereits geladene Dateien bleiben geladen. Das Fenster zu
- * schließen (X, Esc) wirkt wie "Abbrechen". */
+/* sond_seadrive_load_sync() lädt die nicht geladenen Dateien (Öffnen, Kopieren, Auszug, Export,
+ * Indizieren ...) und zeigt EIN modales Fenster mit Fortschritt (Dateien und Volumen in der
+ * Titelzeile) und "Abbrechen". Es schließt sich selbst, sobald alle Downloads beendet sind.
+ * Das Fenster zu schließen (X, Esc) wirkt wie "Abbrechen". Den Zustand führt der Kern
+ * (SondSeadriveLoadJob, sond_seadrive_core.c); hier steht nur das Fenster. */
 
-//Fortsetzung nach erfolgreichem Laden (Hauptthread)
-typedef void (*SondSeadriveLoadedFunc)(gpointer user_data);
+#define LOAD_TICK_MS 300
 
 typedef struct {
-    gchar     *full_path;
-    GtkWidget *label;
-    GtkWidget *progress_bar;
-    guint64    file_size;
-    guint64    on_disk;        /* zuletzt ermittelte, lokal vorhandene Bytes */
-    gboolean   logged_failure;
-    gboolean   done;           /* Hydrierung beendet (Erfolg oder nicht) */
-    gboolean   ok;             /* Datei ist danach vollständig lokal */
-} LoadEntry;
-
-/* Ab so vielen Dateien statt einer Zeile je Datei nur eine Sammelanzeige:
- * je Datei zwei Widgets und je Aktualisierung ein Dateizugriff wären bei
- * Hunderten Dateien zu langsam. */
-#define HYDRATE_PROGRESS_AGGREGATE_MIN 20
-
-/* Sammelanzeige: je Aktualisierung höchstens so viele laufende Dateien nach
- * dem Fortschritt fragen (der Pool lädt ohnehin nur wenige gleichzeitig; die
- * Reihenfolge der Einträge entspricht der des Einreihens). */
-#define HYDRATE_PROGRESS_QUERY_MAX 8
-
-typedef struct {
-    GPtrArray *entries; /* LoadEntry*, eigene Kopien */
-    GtkWidget *dialog;
-    GtkWidget *abbrechen_button;
-    guint      timeout_id;
-    gboolean   aggregate;    /* Sammelanzeige: entries ohne Widgets */
-    gboolean   cancelled;
+    SondSeadriveLoadJob *job; /* NULL, sobald load_sync beendet ist */
+    GMainLoop *loop;
+    GtkWidget *dialog;        /* NULL, wenn das Fenster zerstört ist */
+    GtkWidget *button;
     GtkWidget *agg_label;
     GtkWidget *agg_bar;
-    guint64    total_bytes;
-    GWeakRef   parent;
-    SondSeadriveLoadedFunc done_func;
-    gpointer   user_data;
-    GDestroyNotify destroy;
-} LoadJob;
+    GPtrArray *labels; /* je Eintrag (nur ohne Sammelanzeige) */
+    GPtrArray *bars;
+    guint      timer;
+    gint       refs;   /* load_sync und der Timer halten je eine Referenz */
+} LoadDlg;
 
-static guint64 load_file_size(const gchar *full_path)
+//Der Timer darf auch nach dem Ende von sond_seadrive_load_sync nicht ins Leere greifen
+static void load_dlg_unref(gpointer data)
 {
-    wchar_t *lp = prepare_long_path(full_path, NULL);
-    WIN32_FILE_ATTRIBUTE_DATA data;
-    guint64 size = 0;
+    LoadDlg *dlg = (LoadDlg *) data;
 
-    if (!lp)
-        return 0;
-
-    if (GetFileAttributesExW(lp, GetFileExInfoStandard, &data))
-        size = ((guint64) data.nFileSizeHigh << 32) | data.nFileSizeLow;
-    g_free(lp);
-
-    return size;
-}
-
-/* Ermittelt per CfGetPlaceholderInfo() die lokal vorhandenen Bytes eines
- * Eintrags und aktualisiert dessen Fortschrittsbalken (falls vorhanden). */
-static void load_entry_query(LoadEntry *entry)
-{
-    wchar_t *lp;
-    HANDLE   h;
-
-    lp = prepare_long_path(entry->full_path, NULL);
-    if (!lp)
+    if (!g_atomic_int_dec_and_test(&dlg->refs))
         return;
 
-    h = CreateFileW(lp, FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    g_free(lp);
-    if (h == INVALID_HANDLE_VALUE)
-        return;
-
-    if (cf_get_placeholder_info()) {
-        SeaDrivePlaceholderStandardInfo info = { 0 };
-        DWORD returned_length = 0;
-        HRESULT hr = cf_get_placeholder_info()(h, CF_PLACEHOLDER_INFO_STANDARD,
-                &info, sizeof(info), &returned_length);
-
-        if (SUCCEEDED(hr)) {
-            entry->on_disk = (guint64) info.OnDiskDataSize.QuadPart;
-
-            if (entry->progress_bar) {
-                gdouble fraction = 0.0;
-                gchar *on_disk_str, *total_str, *text;
-
-                if (entry->file_size > 0) {
-                    fraction = (gdouble) entry->on_disk
-                            / (gdouble) entry->file_size;
-                    if (fraction > 1.0)
-                        fraction = 1.0;
-                }
-                gtk_progress_bar_set_fraction(
-                        GTK_PROGRESS_BAR(entry->progress_bar), fraction);
-
-                on_disk_str = g_format_size(entry->on_disk);
-                total_str = g_format_size(entry->file_size);
-                text = g_strdup_printf("%s von %s", on_disk_str, total_str);
-                gtk_progress_bar_set_text(
-                        GTK_PROGRESS_BAR(entry->progress_bar), text);
-                g_free(on_disk_str);
-                g_free(total_str);
-                g_free(text);
-            }
-        } else if (!entry->logged_failure) {
-            LOG_WARN("%s: CfGetPlaceholderInfo('%s'): 0x%08lX "
-                    "(returned_length=%lu, sizeof(info)=%zu)", __func__,
-                    entry->full_path, (unsigned long) hr,
-                    (unsigned long) returned_length, sizeof(info));
-            entry->logged_failure = TRUE;
-        }
-    }
-
-    CloseHandle(h);
+    g_main_loop_unref(dlg->loop);
+    if (dlg->labels)
+        g_ptr_array_free(dlg->labels, TRUE);
+    if (dlg->bars)
+        g_ptr_array_free(dlg->bars, TRUE);
+    g_free(dlg);
 }
 
-static void load_entry_free(gpointer data)
+static void load_dlg_update(LoadDlg *dlg)
 {
-    LoadEntry *entry = (LoadEntry *) data;
-    g_free(entry->full_path);
-    g_free(entry);
-}
-
-/* Aktualisiert Einträge, Balken und Titelzeile - OHNE den Dialog zu
- * schließen (das übernimmt load_job_tick()). Getrennt gehalten, damit der
- * initiale, synchrone Aufruf nach dem Aufbau des Dialogs das gerade erst
- * erzeugte job nicht bei sofort beendeter Hydrierung freigibt, bevor der
- * Aufrufer fertig damit ist. */
-static void load_job_update(LoadJob *job)
-{
-    guint i;
-    guint done = 0;
-    guint queried = 0;
-    guint64 bytes = 0;
-    gchar *bytes_str = NULL;
-    gchar *total_str = NULL;
+    guint n = sond_seadrive_load_job_n_entries(dlg->job);
+    guint done = sond_seadrive_load_job_n_done(dlg->job);
+    guint64 loaded = sond_seadrive_load_job_loaded_bytes(dlg->job);
+    guint64 total = sond_seadrive_load_job_total_bytes(dlg->job);
+    gchar *loaded_str = g_format_size(loaded);
+    gchar *total_str = g_format_size(total);
     gchar *title = NULL;
 
-    for (i = 0; i < job->entries->len; i++) {
-        LoadEntry *entry = g_ptr_array_index(job->entries, i);
-
-        if (!entry->done && !sond_seadrive_is_hydrating(entry->full_path)) {
-            entry->done = TRUE;
-            entry->ok = !sond_seadrive_needs_hydration(entry->full_path);
-            if (entry->ok)
-                entry->on_disk = entry->file_size;
-            if (entry->progress_bar) {
-                if (entry->ok) {
-                    gtk_progress_bar_set_fraction(
-                            GTK_PROGRESS_BAR(entry->progress_bar), 1.0);
-                    gtk_progress_bar_set_text(
-                            GTK_PROGRESS_BAR(entry->progress_bar), "fertig");
-                } else
-                    gtk_progress_bar_set_text(
-                            GTK_PROGRESS_BAR(entry->progress_bar),
-                            "nicht geladen");
-            }
-        }
-
-        if (!entry->done && (!job->aggregate
-                || queried < HYDRATE_PROGRESS_QUERY_MAX)) {
-            load_entry_query(entry);
-            queried++;
-        }
-
-        if (entry->done)
-            done++;
-        bytes += entry->on_disk;
-    }
-
-    if (bytes > job->total_bytes)
-        bytes = job->total_bytes;
-    bytes_str = g_format_size(bytes);
-    total_str = g_format_size(job->total_bytes);
-
-    if (job->entries->len == 1)
-        title = g_strdup_printf("Download läuft – %s von %s", bytes_str,
+    if (n == 1)
+        title = g_strdup_printf("Download läuft – %s von %s", loaded_str,
                 total_str);
     else
         title = g_strdup_printf("Download läuft – %s von %s (%u von %u Dateien)",
-                bytes_str, total_str, done, job->entries->len);
-    gtk_window_set_title(GTK_WINDOW(job->dialog), title);
+                loaded_str, total_str, done, n);
+    gtk_window_set_title(GTK_WINDOW(dlg->dialog), title);
     g_free(title);
-    g_free(bytes_str);
+    g_free(loaded_str);
     g_free(total_str);
 
-    if (job->aggregate) {
-        gchar *text = g_strdup_printf("%u von %u Dateien", done,
-                job->entries->len);
-        gdouble fraction = job->total_bytes ?
-                (gdouble) bytes / (gdouble) job->total_bytes :
-                (job->entries->len ? (gdouble) done / job->entries->len : 1.0);
+    if (dlg->agg_bar) {
+        gchar *text = g_strdup_printf("%u von %u Dateien", done, n);
+        gdouble fraction = total ? (gdouble) loaded / (gdouble) total :
+                (n ? (gdouble) done / n : 1.0);
 
-        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(job->agg_bar), fraction);
-        gtk_progress_bar_set_text(GTK_PROGRESS_BAR(job->agg_bar), text);
+        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(dlg->agg_bar), fraction);
+        gtk_progress_bar_set_text(GTK_PROGRESS_BAR(dlg->agg_bar), text);
         g_free(text);
-    }
-}
 
-static gboolean load_job_all_done(LoadJob *job)
-{
-    guint i;
-
-    for (i = 0; i < job->entries->len; i++) {
-        LoadEntry *entry = g_ptr_array_index(job->entries, i);
-        if (!entry->done)
-            return FALSE;
-    }
-    return TRUE;
-}
-
-//Alle beendet: Fenster schließen, Fehler melden bzw. Aktion fortsetzen
-static void load_job_finish(LoadJob *job)
-{
-    GPtrArray *failed = g_ptr_array_new_with_free_func(g_free);
-    GtkWidget *parent = NULL;
-    guint i;
-
-    for (i = 0; i < job->entries->len; i++) {
-        LoadEntry *entry = g_ptr_array_index(job->entries, i);
-
-        if (!entry->ok)
-            g_ptr_array_add(failed, g_path_get_basename(entry->full_path));
+        return;
     }
 
-    gtk_widget_destroy(job->dialog);
+    for (guint i = 0; i < n; i++) {
+        SondSeadriveLoadEntry const *entry = sond_seadrive_load_job_entry(dlg->job, i);
+        GtkProgressBar *bar = g_ptr_array_index(dlg->bars, i);
 
-    parent = g_weak_ref_get(&job->parent);
-    if (!job->cancelled && failed->len > 0 && parent) {
-        GString *text = g_string_new(NULL);
+        if (entry->done) {
+            gtk_progress_bar_set_fraction(bar, entry->ok ? 1.0 : 0.0);
+            gtk_progress_bar_set_text(bar, entry->ok ? "fertig" : "nicht geladen");
+        } else {
+            gchar *on_disk = g_format_size(entry->on_disk);
+            gchar *size = g_format_size(entry->file_size);
+            gchar *text = g_strdup_printf("%s von %s", on_disk, size);
 
-        if (failed->len == 1)
-            g_string_append_printf(text, "%s - Download gescheitert",
-                    (const gchar *) g_ptr_array_index(failed, 0));
-        else {
-            g_string_append_printf(text,
-                    "%u Dateien - Download gescheitert:\n", failed->len);
-            for (i = 0; i < MIN(failed->len, 5); i++)
-                g_string_append_printf(text, "\n%s",
-                        (const gchar *) g_ptr_array_index(failed, i));
-            if (failed->len > 5)
-                g_string_append_printf(text, "\n... und %u weitere",
-                        failed->len - 5);
+            gtk_progress_bar_set_fraction(bar, entry->file_size ?
+                    MIN((gdouble) entry->on_disk / (gdouble) entry->file_size, 1.0) : 0.0);
+            gtk_progress_bar_set_text(bar, text);
+            g_free(on_disk);
+            g_free(size);
+            g_free(text);
         }
-        display_message(parent, text->str, NULL);
-        g_string_free(text, TRUE);
     }
-    if (parent)
-        g_object_unref(parent);
-
-    if (!job->cancelled && failed->len == 0 && job->done_func)
-        job->done_func(job->user_data);
-    if (job->destroy)
-        job->destroy(job->user_data);
-
-    g_ptr_array_unref(failed);
-    g_ptr_array_free(job->entries, TRUE);
-    g_weak_ref_clear(&job->parent);
-    g_free(job);
 }
 
-static gboolean load_job_tick(gpointer data)
+static gboolean load_dlg_tick(gpointer data)
 {
-    LoadJob *job = (LoadJob *) data;
+    LoadDlg *dlg = (LoadDlg *) data;
 
-    load_job_update(job);
+    if (!dlg->job) //load_sync ist schon beendet
+        return G_SOURCE_REMOVE;
 
-    if (load_job_all_done(job)) {
-        job->timeout_id = 0;
-        load_job_finish(job);
+    sond_seadrive_load_job_poll(dlg->job);
+
+    //Wurde das Fenster von außen zerstört, abbrechen statt darauf zuzugreifen
+    if (!dlg->dialog)
+        sond_seadrive_load_job_cancel(dlg->job);
+    else
+        load_dlg_update(dlg);
+
+    if (sond_seadrive_load_job_all_done(dlg->job)) {
+        dlg->timer = 0;
+        g_main_loop_quit(dlg->loop);
+
         return G_SOURCE_REMOVE;
     }
 
     return G_SOURCE_CONTINUE;
 }
 
-static void load_job_cancel(LoadJob *job)
-{
-    guint i;
-
-    if (job->cancelled)
-        return;
-    job->cancelled = TRUE;
-
-    for (i = 0; i < job->entries->len; i++) {
-        LoadEntry *entry = g_ptr_array_index(job->entries, i);
-
-        if (!entry->done) {
-            sond_seadrive_hydrate_cancel(entry->full_path);
-            if (entry->label)
-                gtk_label_set_text(GTK_LABEL(entry->label),
-                        "Wird abgebrochen...");
-        }
-    }
-    if (job->agg_label)
-        gtk_label_set_text(GTK_LABEL(job->agg_label), "Wird abgebrochen...");
-    gtk_widget_set_sensitive(job->abbrechen_button, FALSE);
-}
-
 //Abbrechen-Knopf, X und Esc
-static void cb_load_job_response(GtkDialog *dialog, gint response,
-        gpointer data)
+static void load_dlg_response(GtkDialog *dialog, gint response, gpointer data)
 {
+    LoadDlg *dlg = (LoadDlg *) data;
+
     (void) dialog;
     (void) response;
-    load_job_cancel((LoadJob *) data);
+
+    if (sond_seadrive_load_job_cancelled(dlg->job))
+        return;
+
+    sond_seadrive_load_job_cancel(dlg->job);
+    for (guint i = 0; dlg->labels && i < dlg->labels->len; i++)
+        gtk_label_set_text(GTK_LABEL(g_ptr_array_index(dlg->labels, i)),
+                "Wird abgebrochen...");
+    if (dlg->agg_label)
+        gtk_label_set_text(GTK_LABEL(dlg->agg_label), "Wird abgebrochen...");
+    gtk_widget_set_sensitive(dlg->button, FALSE);
+}
+
+static GtkWidget *load_dlg_new_bar(void)
+{
+    GtkWidget *bar = gtk_progress_bar_new();
+
+    gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(bar), TRUE);
+
+    return bar;
+}
+
+//gescheiterte Downloads gesammelt melden
+static void load_dlg_report_failed(GtkWindow *parent, GPtrArray *failed)
+{
+    GString *text = g_string_new(NULL);
+
+    if (failed->len == 1)
+        g_string_append_printf(text, "%s - Download gescheitert",
+                (const gchar *) g_ptr_array_index(failed, 0));
+    else {
+        g_string_append_printf(text,
+                "%u Dateien - Download gescheitert:\n", failed->len);
+        for (guint i = 0; i < MIN(failed->len, 5); i++)
+            g_string_append_printf(text, "\n%s",
+                    (const gchar *) g_ptr_array_index(failed, i));
+        if (failed->len > 5)
+            g_string_append_printf(text, "\n... und %u weitere",
+                    failed->len - 5);
+    }
+    display_message(GTK_WIDGET(parent), text->str, NULL);
+    g_string_free(text, TRUE);
 }
 
 /*
- * ensure_loaded:
- * Sind alle full_paths lokal, wird TRUE geliefert (Aufrufer macht weiter,
- * done_func/destroy werden nicht aufgerufen, der Aufrufer behält user_data).
- * Sonst werden die Downloads der fehlenden Dateien angestoßen (ab
- * HYDRATE_POOL_MIN_FILES über den Pool), das Fortschrittsfenster gezeigt und
- * FALSE geliefert; der Aufrufer kehrt zurück. Nach erfolgreichem Laden ruft
- * der Hauptthread done_func(user_data) auf; destroy(user_data) folgt in jedem
- * Fall (auch bei Abbruch und Fehlern). full_paths wird nur gelesen.
+ * sond_seadrive_load_sync:
+ * Lädt die nicht geladenen Dateien aus full_paths und wartet (verschachtelte Hauptschleife,
+ * das modale Fenster bleibt bedienbar), bis alle geladen sind. TRUE: alle lokal, der Aufrufer
+ * macht weiter. FALSE: der Nutzer hat abgebrochen oder Downloads sind gescheitert (schon
+ * gemeldet), der Aufrufer bricht ab. Für Abläufe mit Zwischenschritten (Dialoge,
+ * Dateiauswahl), die sich nicht einfach erneut starten lassen.
  */
-static gboolean ensure_loaded(GtkWindow *parent, GPtrArray *full_paths,
-        SondSeadriveLoadedFunc done_func, gpointer user_data,
-        GDestroyNotify destroy)
+gboolean sond_seadrive_load_sync(GtkWindow *parent, GPtrArray *full_paths)
 {
-    GPtrArray *pending;
-    LoadJob *job;
-    GtkWidget *content_area;
+    SondSeadriveLoadJob *job = sond_seadrive_load_job_new(full_paths);
+    LoadDlg *dlg = NULL;
     GtkWidget *scrolled_window;
     GtkWidget *vbox;
-    guint i;
+    GPtrArray *failed;
+    gboolean ok;
+    guint n;
 
-    if (!full_paths || full_paths->len == 0)
-        return TRUE;
+    if (!job)
+        return TRUE; /* nichts zu laden */
 
-    pending = g_ptr_array_new();
-    for (i = 0; i < full_paths->len; i++) {
-        const gchar *path = g_ptr_array_index(full_paths, i);
+    dlg = g_new0(LoadDlg, 1);
+    dlg->refs = 1;
+    dlg->job = job;
+    dlg->loop = g_main_loop_new(NULL, FALSE);
+    n = sond_seadrive_load_job_n_entries(job);
 
-        if (path && sond_seadrive_needs_hydration(path))
-            g_ptr_array_add(pending, (gpointer) path);
-    }
-
-    if (pending->len == 0) {
-        g_ptr_array_free(pending, TRUE);
-
-        return TRUE;
-    }
-
-    {
-        gboolean use_pool = (pending->len >= HYDRATE_POOL_MIN_FILES);
-
-        for (i = 0; i < pending->len; i++)
-            sond_seadrive_hydrate_start(
-                    (const gchar *) g_ptr_array_index(pending, i), use_pool,
-                    NULL, NULL, NULL);
-    }
-
-    job = g_new0(LoadJob, 1);
-    job->entries = g_ptr_array_new_with_free_func(load_entry_free);
-    g_weak_ref_init(&job->parent, parent);
-    job->done_func = done_func;
-    job->user_data = user_data;
-    job->destroy = destroy;
-
-    job->dialog = gtk_dialog_new_with_buttons("Download läuft", parent,
+    dlg->dialog = gtk_dialog_new_with_buttons("Download läuft", parent,
             GTK_DIALOG_MODAL, NULL, NULL);
-    gtk_window_set_default_size(GTK_WINDOW(job->dialog), 460, -1);
+    gtk_window_set_default_size(GTK_WINDOW(dlg->dialog), 460, -1);
 
     /* Bei vielen Dateien sollen trotzdem alle Fortschrittszeilen einsehbar
      * bleiben, ohne dass der Dialog über den Bildschirm hinaus wächst: Liste
@@ -546,111 +315,80 @@ static gboolean ensure_loaded(GtkWindow *parent, GPtrArray *full_paths,
     gtk_scrolled_window_set_propagate_natural_height(
             GTK_SCROLLED_WINDOW(scrolled_window), TRUE);
 
-    content_area = gtk_dialog_get_content_area(GTK_DIALOG(job->dialog));
     vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_container_set_border_width(GTK_CONTAINER(vbox), 12);
 
-    job->aggregate = (pending->len > HYDRATE_PROGRESS_AGGREGATE_MIN);
-    if (job->aggregate) {
-        gchar *text = g_strdup_printf("%u Dateien werden geladen",
-                pending->len);
+    if (sond_seadrive_load_job_is_aggregate(job)) {
+        gchar *text = g_strdup_printf("%u Dateien werden geladen", n);
 
-        job->agg_label = gtk_label_new(text);
+        dlg->agg_label = gtk_label_new(text);
         g_free(text);
-        gtk_widget_set_halign(job->agg_label, GTK_ALIGN_START);
-        gtk_box_pack_start(GTK_BOX(vbox), job->agg_label, FALSE, FALSE, 0);
+        gtk_widget_set_halign(dlg->agg_label, GTK_ALIGN_START);
+        gtk_box_pack_start(GTK_BOX(vbox), dlg->agg_label, FALSE, FALSE, 0);
+        dlg->agg_bar = load_dlg_new_bar();
+        gtk_box_pack_start(GTK_BOX(vbox), dlg->agg_bar, FALSE, FALSE, 0);
+    } else {
+        dlg->labels = g_ptr_array_new();
+        dlg->bars = g_ptr_array_new();
 
-        job->agg_bar = gtk_progress_bar_new();
-        gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(job->agg_bar), TRUE);
-        gtk_box_pack_start(GTK_BOX(vbox), job->agg_bar, FALSE, FALSE, 0);
-    }
+        for (guint i = 0; i < n; i++) {
+            gchar *basename = g_path_get_basename(
+                    sond_seadrive_load_job_entry(job, i)->full_path);
+            GtkWidget *label = gtk_label_new(basename);
+            GtkWidget *bar = load_dlg_new_bar();
 
-    for (i = 0; i < pending->len; i++) {
-        const gchar *full_path = g_ptr_array_index(pending, i);
-        LoadEntry *entry = g_new0(LoadEntry, 1);
-
-        entry->full_path = g_strdup(full_path);
-        entry->file_size = load_file_size(full_path);
-        job->total_bytes += entry->file_size;
-
-        if (!job->aggregate) {
-            gchar *basename = g_path_get_basename(full_path);
-
-            entry->label = gtk_label_new(basename);
             //lange Namen (E-Mail, ZIP) in der Mitte kürzen: ein umbrechendes Etikett
             //wird höher als gemeldet und schiebt den Balken aus dem Fenster
-            gtk_label_set_ellipsize(GTK_LABEL(entry->label), PANGO_ELLIPSIZE_MIDDLE);
-            gtk_label_set_max_width_chars(GTK_LABEL(entry->label), 50);
-            gtk_widget_set_tooltip_text(entry->label, basename);
-            gtk_widget_set_halign(entry->label, GTK_ALIGN_START);
+            gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_MIDDLE);
+            gtk_label_set_max_width_chars(GTK_LABEL(label), 50);
+            gtk_widget_set_tooltip_text(label, basename);
+            gtk_widget_set_halign(label, GTK_ALIGN_START);
             g_free(basename);
-            gtk_box_pack_start(GTK_BOX(vbox), entry->label, FALSE, FALSE, 0);
-
-            entry->progress_bar = gtk_progress_bar_new();
-            gtk_progress_bar_set_show_text(
-                    GTK_PROGRESS_BAR(entry->progress_bar), TRUE);
-            gtk_box_pack_start(GTK_BOX(vbox), entry->progress_bar, FALSE,
-                    FALSE, 0);
+            gtk_box_pack_start(GTK_BOX(vbox), label, FALSE, FALSE, 0);
+            gtk_box_pack_start(GTK_BOX(vbox), bar, FALSE, FALSE, 0);
+            g_ptr_array_add(dlg->labels, label);
+            g_ptr_array_add(dlg->bars, bar);
         }
-
-        g_ptr_array_add(job->entries, entry);
     }
 
     gtk_container_add(GTK_CONTAINER(scrolled_window), vbox);
-    gtk_container_add(GTK_CONTAINER(content_area), scrolled_window);
+    gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(
+            GTK_DIALOG(dlg->dialog))), scrolled_window);
 
-    job->abbrechen_button = gtk_dialog_add_button(GTK_DIALOG(job->dialog),
-            "Abbrechen", GTK_RESPONSE_CANCEL);
-    g_signal_connect(job->dialog, "response",
-            G_CALLBACK(cb_load_job_response), job);
+    dlg->button = gtk_dialog_add_button(GTK_DIALOG(dlg->dialog), "Abbrechen",
+            GTK_RESPONSE_CANCEL);
+    g_signal_connect(dlg->dialog, "response", G_CALLBACK(load_dlg_response), dlg);
+    g_signal_connect(dlg->dialog, "destroy", G_CALLBACK(gtk_widget_destroyed),
+            &dlg->dialog);
 
-    gtk_widget_show_all(job->dialog);
+    gtk_widget_show_all(dlg->dialog);
+    load_dlg_update(dlg); /* initiale Anzeige */
 
-    load_job_update(job); /* initiale Anzeige, kein Auto-Destroy */
-    job->timeout_id = g_timeout_add(300, load_job_tick, job);
+    if (!sond_seadrive_load_job_all_done(job)) {
+        g_atomic_int_inc(&dlg->refs); //gibt load_dlg_unref() beim Entfernen des Timers frei
+        dlg->timer = g_timeout_add_full(G_PRIORITY_DEFAULT, LOAD_TICK_MS,
+                load_dlg_tick, dlg, load_dlg_unref);
+        g_main_loop_run(dlg->loop);
+    }
 
-    g_ptr_array_free(pending, TRUE);
+    if (dlg->timer)
+        g_source_remove(dlg->timer);
+    if (dlg->dialog) {
+        g_signal_handlers_disconnect_by_data(dlg->dialog, dlg);
+        gtk_widget_destroy(dlg->dialog);
+    }
 
-    return FALSE;
-}
+    failed = sond_seadrive_load_job_take_failed(job);
+    if (!sond_seadrive_load_job_cancelled(job) && failed->len > 0)
+        load_dlg_report_failed(parent, failed);
+    ok = !sond_seadrive_load_job_cancelled(job) && failed->len == 0;
 
-typedef struct {
-    GMainLoop *loop;
-    gboolean   ok;
-} LoadSyncData;
+    g_ptr_array_unref(failed);
+    dlg->job = NULL;
+    sond_seadrive_load_job_free(job);
+    load_dlg_unref(dlg);
 
-static void load_sync_done(gpointer data)
-{
-    ((LoadSyncData *) data)->ok = TRUE;
-}
-
-static void load_sync_destroy(gpointer data)
-{
-    g_main_loop_quit(((LoadSyncData *) data)->loop);
-}
-
-/*
- * sond_seadrive_load_sync:
- * Wie ensure_loaded(), wartet aber (verschachtelte Hauptschleife, das modale
- * Fenster bleibt bedienbar) bis alle Dateien geladen sind. TRUE: alle lokal,
- * der Aufrufer macht weiter. FALSE: der Nutzer hat abgebrochen oder Downloads
- * sind gescheitert (schon gemeldet), der Aufrufer bricht ab. Für Abläufe mit
- * Zwischenschritten (Dialoge, Dateiauswahl), die sich nicht einfach erneut
- * starten lassen.
- */
-gboolean sond_seadrive_load_sync(GtkWindow *parent, GPtrArray *full_paths)
-{
-    LoadSyncData sd = { NULL, FALSE };
-
-    if (ensure_loaded(parent, full_paths, load_sync_done, &sd,
-            load_sync_destroy))
-        return TRUE;
-
-    sd.loop = g_main_loop_new(NULL, FALSE);
-    g_main_loop_run(sd.loop);
-    g_main_loop_unref(sd.loop);
-
-    return sd.ok;
+    return ok;
 }
 
 gboolean sond_seadrive_load_file_sync(GtkWindow *parent, const gchar *full_path)
