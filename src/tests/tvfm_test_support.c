@@ -28,6 +28,15 @@
 
 #include "../sond_pdf_helper.h"
 
+#ifdef _WIN32
+//Die Tests laufen auf lokalen Dateien; der SeaDrive-Kern gehört nicht zum Testprogramm
+gboolean sond_seadrive_needs_hydration(const gchar *full_path) {
+	(void) full_path;
+
+	return FALSE;
+}
+#endif
+
 /* ---------------------------------------------------------------------------------------- */
 /* Eigentümer                                                                                */
 
