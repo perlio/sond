@@ -6569,3 +6569,16 @@ Dialog nur im Hauptthread (Callback von zond, Modul password_dialog.c).
  Quelle (Geschwister erst beim nächsten Lauf); sond_tvfm_index_sync_* ist noch nicht ganz in der
  Pflege aufgegangen. Hinweis: make test linkt nicht (libmupdf-Pfad, sond_seadrive_core.c fehlt).
 ```
+
+## SeaDrive: Projektdatei und Index-DB halten (10.12.2026) (#288)
+
+```text
+ Beim Öffnen werden Projektdatei (.ZND) und .sond_index.db auf SeaDrive angeheftet; der vorherige
+ Pin-Zustand steht in ZondProject (halte_pfad, halte_vorher) und wird in zond_project_reset
+ wiederhergestellt. ZondDBase hat einen Rückruf ready_func (zond_dbase_set_ready_func), den
+ begin, backup, der Neuaufbau der Verbindung, test_path*, test_path_section und
+ dbase_zond_begin aufrufen: er pinnt eine freigegebene Projektdatei neu und lädt sie bei Bedarf
+ (project_halte_pruefen in project.c). zond_index_lauf prüft beide Dateien vor dem Start
+ (project_halte_pruefen_alle). Ein Takt für die Index-DB wurde verworfen (zu viel Code); sie
+ wird nur beim Index-Lauf geprüft, nicht bei Suche und Badges. Vom Nutzer in der App geprüft.
+```
