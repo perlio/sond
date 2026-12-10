@@ -26,6 +26,7 @@
 #include <glib/gstdio.h>
 
 #include "../sond_index_nodes.h"
+#include "../sond_process_file.h"
 
 typedef struct {
 	gchar *dir;
@@ -426,6 +427,55 @@ static void test_seiten_loeschen_mit_anhang(void) {
 	fx_free(fx);
 }
 
+//Die Kopie des Index-Kontexts für die Transaktion (Viewer, Pflege) erbt die Knotenquelle: wird
+//eine Datei darüber als erledigt markiert, entstehen die Zeilen der Geschwister
+static void test_quelle_in_transaktionskopie(void) {
+	Fx *fx = fx_new();
+	gchar *proj = g_dir_make_tmp("index-nodes-proj-XXXXXX", NULL);
+	gchar *dir_d = g_build_filename(proj, "d", NULL);
+	SondProcessFileCtx wctx = { .index_ctx = fx->ctx, .project_dir = proj };
+	SondIndexCtx kopie = { 0 };
+	GError *error = NULL;
+	gchar const *namen[] = { "a.pdf", "b.pdf", "c.png" };
+
+	g_assert_cmpint(g_mkdir(dir_d, 0700), ==, 0);
+	for (guint i = 0; i < G_N_ELEMENTS(namen); i++) {
+		gchar *datei = g_build_filename(dir_d, namen[i], NULL);
+
+		g_assert_true(g_file_set_contents(datei, "x", 1, NULL));
+		g_free(datei);
+	}
+
+	//ohne Quelle werden die Geschwister nicht erfasst
+	sond_index_ctx_init_attached(&kopie, fx->ctx, fx->ctx->db);
+	g_assert_true(sond_index_nodes_mark(&kopie, "d/a.pdf", 1, &error));
+	g_assert_no_error(error);
+	g_assert_cmpint(state_of(fx, "d/b.pdf"), ==, 0);
+
+	//mit installierter Quelle gehört sie zur Kopie
+	g_assert_true(sond_index_nodes_remove(fx->ctx, "d/a.pdf", &error));
+	sond_process_file_install_node_source(&wctx);
+	sond_index_ctx_init_attached(&kopie, fx->ctx, fx->ctx->db);
+	g_assert_true(sond_index_nodes_mark(&kopie, "d/a.pdf", 1, &error));
+	g_assert_no_error(error);
+	g_assert_cmpint(state_of(fx, "d/a.pdf"), ==, SOND_NODE_STATE_FULL);
+	g_assert_cmpint(state_of(fx, "d/b.pdf"), ==, SOND_NODE_STATE_OFFEN);
+	g_assert_cmpint(state_of(fx, "d/c.png"), ==, 0);
+	g_assert_cmpint(state_of(fx, "d"), ==, SOND_NODE_STATE_PARTIAL);
+
+	for (guint i = 0; i < G_N_ELEMENTS(namen); i++) {
+		gchar *datei = g_build_filename(dir_d, namen[i], NULL);
+
+		g_remove(datei);
+		g_free(datei);
+	}
+	g_rmdir(dir_d);
+	g_rmdir(proj);
+	g_free(dir_d);
+	g_free(proj);
+	fx_free(fx);
+}
+
 void test_index_nodes_register(void) {
 	g_test_add_func("/index_nodes/verzeichnis", test_verzeichnis);
 	g_test_add_func("/index_nodes/verschachtelt", test_verschachtelt);
@@ -439,4 +489,5 @@ void test_index_nodes_register(void) {
 	g_test_add_func("/index_nodes/seiten_loeschen_mit_anhang", test_seiten_loeschen_mit_anhang);
 	g_test_add_func("/index_nodes/unbekannter_container", test_unbekannter_container);
 	g_test_add_func("/index_nodes/bereich_bei_teilweiser_datei", test_bereich_bei_teilweiser_datei);
+	g_test_add_func("/index_nodes/quelle_in_transaktionskopie", test_quelle_in_transaktionskopie);
 }

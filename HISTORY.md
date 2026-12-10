@@ -6565,9 +6565,10 @@ Dialog nur im Hauptthread (Callback von zond, Modul password_dialog.c).
  und Mail-Sonderfall entfallen). Anzeige: PageTree zeigt "x.pdf//", Message den Header, ein
  Seitenbereich die tatsächlich indizierten Seiten. Seiten einer PDF mit Anhängen löschen ändert
  nur "x.pdf//", die Anhänge bleiben.
- Tests umgeschrieben (test_index_nodes neu), alle 288 laufen. Lücken: viewer_host setzt keine
- Quelle (Geschwister erst beim nächsten Lauf); sond_tvfm_index_sync_* ist noch nicht ganz in der
- Pflege aufgegangen. Hinweis: make test linkt nicht (libmupdf-Pfad, sond_seadrive_core.c fehlt).
+ Tests umgeschrieben (test_index_nodes neu), alle 288 laufen. Lücke: sond_tvfm_index_sync_* ist
+ noch nicht ganz in der Pflege aufgegangen. Die Transaktionskopie des Index-Kontexts (Viewer,
+ Pflege) erbt die Knotenquelle aus sond_process_file_create_wctx, die Geschwister entstehen also
+ auch beim Speichern im Viewer (Test quelle_in_transaktionskopie). make test linkt inzwischen.
 ```
 
 ## SeaDrive: Projektdatei und Index-DB halten (10.12.2026) (#288)
