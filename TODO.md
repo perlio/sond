@@ -29,7 +29,7 @@ Status: zurückgestellt
 
 Status: bewußt so belassen
 
-Reste aus dem Review (Erledigtes: HISTORY.md, Abschnitt "Review der Index-Implementation") von sond_index.c, sond_process_file.c, sond_text_extract.c,
+Reste aus dem Review (Erledigtes: HISTORY.md, Stichpunkte "Index-Review #206-#219") von sond_index.c, sond_process_file.c, sond_text_extract.c,
 sond_ocr.c, zond_indexsuche.c, headerbar.c (Index), zond_treeview.c (Auswahl).
 
 
@@ -56,7 +56,7 @@ Status: zurückgestellt (erst nötig, wenn zond unter Linux oder macOS laufen so
  Vorschlag: g_app_info_launch_default_for_uri() mit g_filename_to_uri(),
  "Öffnen mit" über einen GtkAppChooserDialog (GUI-Code, nicht in
  sond_file_helper.c). Die Endung der Temp-Dateien auf allen Systemen und
- das Aufräumen sind erledigt (HISTORY.md, "Temp-Dateien aufräumen", #242).
+ das Aufräumen sind erledigt (HISTORY.md, Stichpunkt "Temp-Dateien (#242)").
 ```
 
 ### #236 Atomarität store/work: Index-Verbindung in mehreren Threads
@@ -66,7 +66,7 @@ Status: zurückgestellt (erst nötig, wenn ein UI-Schreibzugriff auf den Index w
 ```text
  Phase 1, der Fehlerzweig beim fehlgeschlagenen Commit, die Einbindung der
  Index-DB in die Dual-Write-Transaktion und deren Fehlertests sind erledigt
- (HISTORY.md, "Atomarität store/work"). Zurückgestellt bleibt:
+ (HISTORY.md, Stichpunkt "Atomarität store/work/Index (#236)"). Zurückgestellt bleibt:
 
  Dieselbe Index-Verbindung in mehreren Threads (geringes Risiko).
     wctx (mit index_ctx, eine feste Connection) geht an den Indexier-Thread
@@ -91,7 +91,7 @@ Status: zurückgestellt (erst nötig, wenn ein UI-Schreibzugriff auf den Index w
 
 Status: zurückgestellt (Wartecursor erledigt)
 
-Aus "Performance ZIP-Anbinden: verbleibende Silent-Freeze-Lücke" (HISTORY.md, 16.09.2026).
+Aus "Performance ZIP-Anbinden: verbleibende Silent-Freeze-Lücke" (HISTORY.md, Stichpunkt "ZIP anbinden mit mehreren tausend Einträgen", 15.-16.09.2026).
 
 
 ```text
@@ -108,7 +108,7 @@ Aus "Performance ZIP-Anbinden: verbleibende Silent-Freeze-Lücke" (HISTORY.md, 1
 
 Status: nicht behoben, vorerst akzeptiert
 
-Aus "Performance Löschen (BAUM_INHALT)" (HISTORY.md, 16.09.2026).
+Aus "Performance Löschen (BAUM_INHALT)" (HISTORY.md, Stichpunkt "Transaktions-Batching beim Löschen", 16.09.2026).
 
 
 ```text
