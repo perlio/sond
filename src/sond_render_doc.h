@@ -31,7 +31,6 @@ typedef struct _SondFilePart SondFilePart;
 
 typedef enum {
 	DOC_TYPE_UNKNOWN,
-	DOC_TYPE_HTML,
 	DOC_TYPE_ODT,
 	DOC_TYPE_DOCX,
 	DOC_TYPE_DOC,
@@ -48,13 +47,17 @@ typedef struct {
 	DocumentType type;
 } RenderedDocument;
 
-/* Rendert bytes; der Typ ergibt sich aus sfp. render_width <= 0: Standardbreite. NULL bei Fehler. */
-RenderedDocument* sond_render_doc_new(GBytes *bytes, int render_width, SondFilePart *sfp);
+/* Rendert bytes; der Typ ergibt sich aus sfp. render_width: Breite in Pixeln (<= 0: Standardbreite),
+ * scale: Pixel je Dokumenteinheit (Schriftzoom, <= 0: 1). Text wird auf render_width umbrochen.
+ * NULL bei Fehler. */
+RenderedDocument* sond_render_doc_new(GBytes *bytes, int render_width, double scale,
+		SondFilePart *sfp);
 
 /* Wie sond_render_doc_new, der Treffer term wird gelb hinterlegt. char_pos_in_doc: Byte-Offset im
- * extrahierten Text (-1: erstes Vorkommen). out_highlight_y (optional): Y-Position des Treffers. */
+ * extrahierten Text (-1: erstes Vorkommen). out_highlight_y (optional): Pixel-Position des
+ * Treffers, 0 ohne Treffer. */
 RenderedDocument* sond_render_doc_new_with_term(GBytes *bytes, SondFilePart *sfp, int render_width,
-		const char *term, int char_pos_in_doc, int *out_highlight_y);
+		double scale, const char *term, int char_pos_in_doc, int *out_highlight_y);
 
 void sond_render_doc_free(RenderedDocument *doc);
 

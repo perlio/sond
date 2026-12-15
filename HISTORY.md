@@ -817,4 +817,17 @@ Neue Einträge: ein Stichpunkt je Thema mit Nummer und Datum.
    erst nach erfolgreichem Build hoch. Build-Kennung (Datum_Hash, "_dirty" bei Änderungen) per
    -DZOND_BUILD_ID, im Info-Dialog neben der Version. seafile-ignore.txt im Wurzelverzeichnis schließt
    zond_release.tmp vom Sync aus (nicht versioniert).
+ - Renderer überarbeitet (#291, 15.12.): Das Viewer-Fenster (sond_renderer.c) läuft aus einer Quelle unter
+   GTK3 und GTK4 (sond_gtk_compat); "neutral" heißt hier diese Weiche, ein GTK-freies Fenster wie
+   viewer_host ist nicht geplant. Mausrad unter GTK3: das Signal "scroll" des Controllers ist dort void und
+   meldet jedes Ereignis als behandelt, der Wrapper nutzt deshalb "scroll-event" am Scrollbereich (Strg+Rad
+   zoomt, sonst scrollt der Bereich). HTML ist ausgenommen (can_render, Indexsuche öffnet extern ohne
+   Markierung, render_html entfernt; die Textextraktion für Index und Mails bleibt). Text bricht auf die
+   Fensterbreite um statt auf 650 px: Neu-Rendern verzögert (120 ms) bei geänderter Breite oder Zoom, der
+   Zoom ändert die Schriftgröße (scale in sond_render_doc), bis dahin wird das alte Bild skaliert; Stand
+   im Dokument bzw. die Fundstelle bleibt erhalten, solange der Nutzer nicht selbst scrollt. Breite =
+   Scrollbereich minus eine Balkenbreite, immer abgezogen, damit der Balken (nach Bedarf) keine
+   Neu-Rendern-Schleife auslöst; das erste Rendern nutzt dieselbe Rechnung mit dem Standardfenster (700 px).
+   Die Fundstelle wird im Render selbst markiert (vorher zweiter Durchgang ohne Formatierung und Anhänge).
+   Bilder werden nur skaliert. Grenze: sehr lange Texte (bis 300000 Zeichen) brauchen je Neu-Rendern Zeit.
 ```

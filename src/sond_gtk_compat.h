@@ -211,6 +211,40 @@ static inline void sond_compat_add_key_handler(GtkWidget *widget, SondCompatKeyF
 typedef gboolean (*SondCompatScrollFunc)(GtkEventControllerScroll *controller, gdouble dx,
 		gdouble dy, gpointer data);
 
+#ifndef SOND_GTK4
+/* GTK3: das Signal "scroll" des Controllers ist void, der Controller meldet jedes Ereignis als
+ * behandelt und der Scrollbereich käme nie zum Zug. Deshalb "scroll-event" mit Rückgabewert; die
+ * Verbindung läuft vor der eigenen Behandlung des Scrollbereichs, wenn widget der Scrollbereich
+ * ist. Der Controller-Parameter von func ist unter GTK3 NULL. */
+typedef struct {
+	SondCompatScrollFunc func;
+	gpointer data;
+} SondCompatScroll;
+
+static inline gboolean sond_compat_scroll_trampoline(GtkWidget *widget, GdkEventScroll *ev,
+		gpointer p) {
+	SondCompatScroll *s = p;
+	gdouble dy = 0.0;
+
+	(void) widget;
+	switch (ev->direction) {
+	case GDK_SCROLL_UP:
+		dy = -1.0;
+		break;
+	case GDK_SCROLL_DOWN:
+		dy = 1.0;
+		break;
+	case GDK_SCROLL_SMOOTH:
+		dy = ev->delta_y;
+		break;
+	default:
+		return FALSE;
+	}
+
+	return s->func(NULL, 0.0, dy, s->data);
+}
+#endif
+
 static inline void sond_compat_add_scroll_handler(GtkWidget *widget, SondCompatScrollFunc func,
 		gpointer data) {
 #ifdef SOND_GTK4
@@ -221,13 +255,13 @@ static inline void sond_compat_add_scroll_handler(GtkWidget *widget, SondCompatS
 	g_signal_connect(c, "scroll", G_CALLBACK(func), data);
 	gtk_widget_add_controller(widget, c);
 #else
-	GtkEventController *c = NULL;
+	SondCompatScroll *s = g_new(SondCompatScroll, 1);
 
+	s->func = func;
+	s->data = data;
 	gtk_widget_add_events(widget, GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
-	c = gtk_event_controller_scroll_new(widget, GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
-	gtk_event_controller_set_propagation_phase(c, GTK_PHASE_CAPTURE);
-	g_signal_connect(c, "scroll", G_CALLBACK(func), data);
-	sond_compat_controller_keep(widget, c);
+	g_signal_connect_data(widget, "scroll-event", G_CALLBACK(sond_compat_scroll_trampoline), s,
+			sond_compat_draw_free, 0);
 #endif
 }
 

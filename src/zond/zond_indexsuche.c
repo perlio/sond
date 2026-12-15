@@ -217,6 +217,15 @@ zond_indexsuche_row_activated(GtkTreeView *treeview, GtkTreePath *tree_path,
                     viewer_highlight_at_char_pos(pv, page_nr_akt,
                             char_pos_in_page, term);
                 }
+            } else if (!sond_renderer_can_render(sfp)) {
+                /* Was der Renderer nicht darstellt (z.B. HTML): extern, ohne Markierung */
+                rc = sond_renderer_open_file_part(sfp, FALSE, &error);
+                if (rc) {
+                    display_message(zond->win.app_window,
+                            "Fehler beim Öffnen\n\n",
+                            error ? error->message : "?", NULL);
+                    g_clear_error(&error);
+                }
             } else {
                 /* Nicht-PDF → sond_renderer mit Highlighting */
                 GBytes *bytes = sond_file_part_get_bytes(sfp, &error);

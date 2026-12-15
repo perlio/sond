@@ -6,6 +6,10 @@
  *
  * Viewer-Fenster für gerenderte Dokumente (Zoom, Pan, Suche, Navigation, Druck). Läuft unter GTK3
  * und GTK4 aus derselben Quelle (sond_gtk_compat.h). Das Rendern selbst steckt in sond_render_doc.c.
+ *
+ * Text (Text, ODT/DOCX, E-Mail) wird auf die Breite des Fensters umbrochen: Bei geänderter Breite
+ * oder geändertem Zoom wird neu gerendert (verzögert, bis dahin wird das alte Bild skaliert).
+ * Der Zoom ändert dort die Schriftgröße. Bilder werden nur skaliert.
  */
 
 #include "sond_renderer.h"
@@ -51,11 +55,89 @@ typedef struct {
     GtkWidget *btn_prev;
     GtkWidget *btn_next;
     GtkWidget *nav_label;
+
+    /* Neu rendern auf Fensterbreite (nur Texttypen) */
+    GBytes *bytes;              /* Quelle zum Neu-Rendern */
+    gboolean text_mode;
+    char *term;                 /* zu markierender Treffer, sonst NULL */
+    gint char_pos;
+    int rendered_width;         /* Breite der aktuellen Surface in Pixeln */
+    double rendered_scale;      /* Zoom, mit dem die Surface gerendert wurde */
+    guint rerender_id;
+    guint restore_id;           /* Idle: Stand nach dem Neu-Rendern wiederherstellen */
+    int restore_tries;
+    double restore_frac;        /* Stand vor dem Neu-Rendern (Anteil an der Gesamthöhe) */
+    int hl_y;                   /* Pixel-Position des Treffers */
+    gboolean hl_follow;         /* Treffer anspringen, solange der Nutzer nicht gescrollt hat */
+    gboolean setting_adj;       /* Wert der Adjustment wird vom Programm gesetzt */
 } SurfaceViewer;
 
 // Forward declarations
 static void update_display(SurfaceViewer *viewer);
 static void update_statusbar(SurfaceViewer *viewer, const char *message);
+static void schedule_rerender(SurfaceViewer *viewer);
+
+// === ANZEIGEBREITE ===
+
+/* Breite des Standardfensters für Text; der Text wird auf die Fensterbreite abzüglich der Breite
+ * eines Scrollbalkens umbrochen, damit nach dem Anzeigen kein zweites Rendern nötig ist */
+#define TEXT_WINDOW_WIDTH 700
+
+static int text_scrollbar_width(void) {
+    static int width = -1;
+
+    if (width < 0) {
+        GtkWidget *sb = g_object_ref_sink(gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, NULL));
+        int min = 0, nat = 0;
+
+#ifdef SOND_GTK4
+        gtk_widget_measure(sb, GTK_ORIENTATION_HORIZONTAL, -1, &min, &nat, NULL, NULL);
+#else
+        gtk_widget_get_preferred_width(sb, &min, &nat);
+#endif
+        g_object_unref(sb);
+        width = min;
+    }
+
+    return width;
+}
+
+/* Breite, auf die Text umbrochen wird: Breite des Scrollbereichs abzüglich eines Balkens, egal ob
+ * er gerade sichtbar ist. So hängt die Breite nicht vom Balken ab und das Neu-Rendern schaukelt
+ * sich nicht auf. 0 solange das Layout fehlt. */
+static int view_width(SurfaceViewer *viewer) {
+    int w = 0;
+
+    if (!viewer->scrolled) return 0;
+#ifdef SOND_GTK4
+    w = gtk_widget_get_width(viewer->scrolled);
+#else
+    w = gtk_widget_get_allocated_width(viewer->scrolled);
+#endif
+    if (w <= 1) return 0;
+
+    return w - text_scrollbar_width();
+}
+
+/* Text: nie seitlich scrollen, die Breite folgt dem Fenster. Bild: Balken nach Bedarf. */
+static void set_scroll_policy(SurfaceViewer *viewer) {
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(viewer->scrolled),
+            viewer->text_mode ? GTK_POLICY_NEVER : GTK_POLICY_AUTOMATIC,
+            GTK_POLICY_AUTOMATIC);
+}
+
+/* Faktor, mit dem die Surface angezeigt wird: Text ist schon auf den Zoom gerendert, bis zum
+ * Neu-Rendern wird die Abweichung skaliert */
+static double display_factor(SurfaceViewer *viewer) {
+    return viewer->text_mode ? viewer->zoom_level / viewer->rendered_scale : viewer->zoom_level;
+}
+
+static void set_vvalue(SurfaceViewer *viewer, double value) {
+    viewer->setting_adj = TRUE;
+    gtk_adjustment_set_value(
+            gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(viewer->scrolled)), value);
+    viewer->setting_adj = FALSE;
+}
 
 // === NAVIGATION ===
 
@@ -146,11 +228,11 @@ static gboolean navigate_to_sfp_do(SurfaceViewer *viewer, SondFilePart *new_sfp)
     g_free(tmp);
 
     bytes = g_bytes_new_take(data, len);
-    rd = sond_render_doc_new(bytes, 0, new_sfp);
-    g_bytes_unref(bytes);
+    rd = sond_render_doc_new(bytes, view_width(viewer), 1.0, new_sfp);
 
     if (!rd) {
         LOG_WARN("%s\nRendern fehlgeschlagen", __func__);
+        g_bytes_unref(bytes);
         return FALSE;
     }
 
@@ -163,6 +245,18 @@ static gboolean navigate_to_sfp_do(SurfaceViewer *viewer, SondFilePart *new_sfp)
     viewer->original_width  = rd->width;
     viewer->original_height = rd->height;
     viewer->zoom_level = 1.0;
+    viewer->rendered_width = rd->width;
+    viewer->rendered_scale = 1.0;
+
+    /* Quelle zum Neu-Rendern tauschen; ein Treffer gilt nur für die erste Datei */
+    if (viewer->bytes) g_bytes_unref(viewer->bytes);
+    viewer->bytes = bytes;
+    g_free(viewer->term);
+    viewer->term = NULL;
+    viewer->hl_y = 0;
+    viewer->hl_follow = FALSE;
+    viewer->text_mode = (rd->type != DOC_TYPE_IMAGE);
+    set_scroll_policy(viewer);
 
     if (viewer->searchable_text) g_free(viewer->searchable_text);
     viewer->searchable_text = g_strdup(rd->searchable_text);
@@ -251,16 +345,126 @@ static void update_statusbar(SurfaceViewer *viewer, const char *message) {
 static void update_display(SurfaceViewer *viewer) {
     if (!viewer->original_surface) return;
 
-    int new_width  = (int)(viewer->original_width  * viewer->zoom_level);
-    int new_height = (int)(viewer->original_height * viewer->zoom_level);
+    double f = display_factor(viewer);
+    int new_width  = (int)(viewer->original_width  * f);
+    int new_height = (int)(viewer->original_height * f);
 
-    gtk_widget_set_size_request(viewer->image, new_width, new_height);
+    /* Text: Breite folgt dem Fenster (sonst ließe sich das Fenster nicht verkleinern) */
+    gtk_widget_set_size_request(viewer->image, viewer->text_mode ? -1 : new_width, new_height);
     gtk_widget_queue_draw(viewer->image);
 
     char zoom_text[32];
     snprintf(zoom_text, sizeof(zoom_text), "Zoom: %d%%",
              (int)(viewer->zoom_level * 100));
     gtk_label_set_text(GTK_LABEL(viewer->zoom_label), zoom_text);
+
+    schedule_rerender(viewer);
+}
+
+// === NEU RENDERN AUF FENSTERBREITE ===
+
+static gboolean restore_idle(gpointer data) {
+    SurfaceViewer *viewer = data;
+    GtkAdjustment *vadj = gtk_scrolled_window_get_vadjustment(
+            GTK_SCROLLED_WINDOW(viewer->scrolled));
+    double upper = gtk_adjustment_get_upper(vadj);
+    double page = gtk_adjustment_get_page_size(vadj);
+    double f = display_factor(viewer);
+    double want = viewer->original_height * f;
+    double diff = upper - (want > page ? want : page);
+    double target;
+
+    if (diff < 0.0) diff = -diff;
+    /* Das Layout hat die neue Höhe noch nicht übernommen */
+    if (diff > 2.0 && viewer->restore_tries++ < 20)
+        return G_SOURCE_CONTINUE;
+
+    if (viewer->hl_follow && viewer->hl_y > 0)
+        target = viewer->hl_y * f - page / 3.0; /* Treffer im oberen Drittel */
+    else
+        target = viewer->restore_frac * upper;
+    if (target > upper - page) target = upper - page;
+    if (target < 0.0) target = 0.0;
+    set_vvalue(viewer, target);
+
+    viewer->restore_id = 0;
+
+    return G_SOURCE_REMOVE;
+}
+
+/* Stand wiederherstellen (oder Treffer anspringen), sobald das Layout die Höhe hat */
+static void start_restore(SurfaceViewer *viewer) {
+    viewer->restore_tries = 0;
+    if (!viewer->restore_id)
+        viewer->restore_id = g_idle_add(restore_idle, viewer);
+}
+
+static gboolean rerender_cb(gpointer data) {
+    SurfaceViewer *viewer = data;
+    int w = view_width(viewer);
+    double scale = viewer->zoom_level;
+    int hl_y = 0;
+    RenderedDocument *rd = NULL;
+    GtkAdjustment *vadj = NULL;
+    double upper;
+
+    viewer->rerender_id = 0;
+    if (!viewer->text_mode || !viewer->bytes || w < 100
+            || (w == viewer->rendered_width && scale == viewer->rendered_scale))
+        return G_SOURCE_REMOVE;
+
+    if (viewer->term && *viewer->term)
+        rd = sond_render_doc_new_with_term(viewer->bytes, viewer->sfp, w, scale, viewer->term,
+                viewer->char_pos, &hl_y);
+    else
+        rd = sond_render_doc_new(viewer->bytes, w, scale, viewer->sfp);
+    if (!rd) {
+        LOG_WARN("%s\nNeu-Rendern fehlgeschlagen", __func__);
+        return G_SOURCE_REMOVE;
+    }
+
+    vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(viewer->scrolled));
+    upper = gtk_adjustment_get_upper(vadj);
+    viewer->restore_frac = upper > 0.0 ? gtk_adjustment_get_value(vadj) / upper : 0.0;
+
+    cairo_surface_destroy(viewer->original_surface);
+    viewer->original_surface = rd->surface;
+    rd->surface = NULL;
+    viewer->original_width = rd->width;
+    viewer->original_height = rd->height;
+    viewer->rendered_width = rd->width;
+    viewer->rendered_scale = scale;
+    viewer->hl_y = hl_y;
+    sond_render_doc_free(rd);
+
+    update_display(viewer);
+    start_restore(viewer);
+
+    return G_SOURCE_REMOVE;
+}
+
+static void schedule_rerender(SurfaceViewer *viewer) {
+    int w = view_width(viewer);
+
+    if (!viewer->text_mode || !viewer->bytes || w < 100) return;
+    if (w == viewer->rendered_width && viewer->zoom_level == viewer->rendered_scale) return;
+
+    if (viewer->rerender_id)
+        g_source_remove(viewer->rerender_id);
+    viewer->rerender_id = g_timeout_add(120, rerender_cb, viewer);
+}
+
+static void on_view_resized(GObject *obj, GParamSpec *pspec, gpointer data) {
+    (void) obj; (void) pspec;
+    schedule_rerender((SurfaceViewer*) data);
+}
+
+static void on_vvalue_changed(GtkAdjustment *adj, gpointer data) {
+    SurfaceViewer *viewer = data;
+
+    (void) adj;
+    if (!viewer->setting_adj)
+        viewer->hl_follow = FALSE;
 }
 
 static void on_zoom_in(GtkWidget *widget, gpointer data) {
@@ -623,6 +827,10 @@ static gboolean on_key_pressed(GtkEventControllerKey *controller, guint keyval, 
 // === CLEANUP ===
 
 static void cleanup_viewer(SurfaceViewer *viewer) {
+    if (viewer->rerender_id) g_source_remove(viewer->rerender_id);
+    if (viewer->restore_id) g_source_remove(viewer->restore_id);
+    if (viewer->bytes) g_bytes_unref(viewer->bytes);
+    g_free(viewer->term);
     if (viewer->original_surface) {
         cairo_surface_destroy(viewer->original_surface);
     }
@@ -651,7 +859,9 @@ static void on_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gp
 
     if (!viewer->original_surface) return;
 
-    cairo_scale(cr, viewer->zoom_level, viewer->zoom_level);
+    double f = display_factor(viewer);
+
+    cairo_scale(cr, f, f);
     cairo_set_source_surface(cr, viewer->original_surface, 0, 0);
     cairo_paint(cr);
 }
@@ -673,7 +883,8 @@ static GtkWidget* toolbar_separator(void) {
  */
 static GtkWidget* show_surface_viewer(cairo_surface_t *surface, int width, int height,
                                const char *title, const char *searchable_text,
-                               SondFilePart *sfp, SurfaceViewer **out_viewer) {
+                               SondFilePart *sfp, gboolean text_mode, GBytes *bytes,
+                               const char *term, gint char_pos, SurfaceViewer **out_viewer) {
     if (!surface) return NULL;
 
     SurfaceViewer *viewer = g_new0(SurfaceViewer, 1);
@@ -684,6 +895,12 @@ static GtkWidget* show_surface_viewer(cairo_surface_t *surface, int width, int h
     viewer->zoom_level = 1.0;
     viewer->fullscreen = FALSE;
     viewer->sfp = sfp ? g_object_ref(sfp) : NULL;
+    viewer->text_mode = text_mode && bytes;
+    viewer->bytes = viewer->text_mode ? g_bytes_ref(bytes) : NULL;
+    viewer->term = (viewer->text_mode && term && *term) ? g_strdup(term) : NULL;
+    viewer->char_pos = char_pos;
+    viewer->rendered_width = width;
+    viewer->rendered_scale = 1.0;
 
     if (searchable_text) {
         viewer->searchable_text = g_strdup(searchable_text);
@@ -694,12 +911,11 @@ static GtkWidget* show_surface_viewer(cairo_surface_t *surface, int width, int h
     g_object_set_data(G_OBJECT(viewer->window), "sond-viewer", viewer);
     gtk_window_set_title(GTK_WINDOW(viewer->window), title ? title : "Surface Viewer");
     gtk_window_set_default_size(GTK_WINDOW(viewer->window),
-                               width + 50,
+                               viewer->text_mode ? TEXT_WINDOW_WIDTH : width + 50,
                                height < 800 ? height + 100 : 800);
 
     g_signal_connect(viewer->window, "destroy", G_CALLBACK(on_window_destroy), viewer);
     sond_compat_add_key_handler(viewer->window, on_key_pressed, viewer);
-    sond_compat_add_scroll_handler(viewer->window, on_scroll, viewer);
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     sond_compat_window_set_child(GTK_WINDOW(viewer->window), vbox);
@@ -771,14 +987,22 @@ static GtkWidget* show_surface_viewer(cairo_surface_t *surface, int width, int h
 
     // ScrolledWindow mit der Zeichenfläche
     viewer->scrolled = sond_compat_scrolled_window_new();
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(viewer->scrolled),
-                                   GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+    set_scroll_policy(viewer);
     sond_compat_box_append(GTK_BOX(vbox), viewer->scrolled, TRUE);
+    /* Am Scrollbereich: unter GTK3 läuft der Handler dort vor dessen eigenem Scrollen */
+    sond_compat_add_scroll_handler(viewer->scrolled, on_scroll, viewer);
 
     viewer->image = gtk_drawing_area_new();
-    gtk_widget_set_size_request(viewer->image, viewer->original_width, viewer->original_height);
+    gtk_widget_set_size_request(viewer->image, viewer->text_mode ? -1 : viewer->original_width,
+            viewer->original_height);
     sond_compat_drawing_area_set_draw_func(GTK_DRAWING_AREA(viewer->image), on_draw, viewer);
     sond_compat_scrolled_window_set_child(GTK_SCROLLED_WINDOW(viewer->scrolled), viewer->image);
+
+    /* Breite des Bereichs ändert sich: neu umbrechen; senkrechtes Scrollen des Nutzers merken */
+    g_signal_connect(gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(viewer->scrolled)),
+            "notify::page-size", G_CALLBACK(on_view_resized), viewer);
+    g_signal_connect(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(viewer->scrolled)),
+            "value-changed", G_CALLBACK(on_vvalue_changed), viewer);
 
     /* Pan: am Scrollbereich, nicht an der Zeichenfläche, weil sich deren Koordinaten beim
      * Verschieben mitbewegen */
@@ -811,47 +1035,18 @@ static GtkWidget* show_surface_viewer(cairo_surface_t *surface, int width, int h
     return viewer->window;
 }
 
-/* Scrollt nach dem Anzeigen zur Trefferposition. Die Bereichsgröße steht erst nach dem
- * ersten Layout fest, deshalb mit wenigen Wiederholungen. */
-typedef struct {
-    GtkWidget *scrolled;
-    int y;
-    int tries;
-} HighlightScroll;
-
-static gboolean scroll_to_highlight_idle(gpointer data)
-{
-    HighlightScroll *hs = data;
-    GtkAdjustment *vadj = gtk_scrolled_window_get_vadjustment(
-            GTK_SCROLLED_WINDOW(hs->scrolled));
-    double upper = gtk_adjustment_get_upper(vadj);
-    double page  = gtk_adjustment_get_page_size(vadj);
-
-    if (upper - page <= 0.0 && hs->tries++ < 20)
-        return G_SOURCE_CONTINUE;
-
-    double target = (double)hs->y - page / 3.0; /* Treffer im oberen Drittel */
-    if (target > upper - page) target = upper - page;
-    if (target < 0) target = 0;
-    gtk_adjustment_set_value(vadj, target);
-
-    g_object_unref(hs->scrolled);
-    g_free(hs);
-
-    return G_SOURCE_REMOVE;
-}
-
 // === API ===
 
 static gint show_rendered(RenderedDocument *rd, SondFilePart *sfp, gchar const *title,
-        int highlight_y, GError **error)
+        int highlight_y, GBytes *bytes, gchar const *term, gint char_pos, GError **error)
 {
     const char *window_title = title ? title
             : (sfp ? sond_file_part_get_path(sfp)
                    : sond_render_doc_type_string(rd->type));
     SurfaceViewer *viewer = NULL;
     GtkWidget *win = show_surface_viewer(rd->surface, rd->width, rd->height,
-            window_title, rd->searchable_text, sfp, &viewer);
+            window_title, rd->searchable_text, sfp, rd->type != DOC_TYPE_IMAGE, bytes, term,
+            char_pos, &viewer);
 
     rd->surface = NULL;
     sond_render_doc_free(rd);
@@ -862,13 +1057,12 @@ static gint show_rendered(RenderedDocument *rd, SondFilePart *sfp, gchar const *
         return -1;
     }
 
-    if (highlight_y > 0) {
-        HighlightScroll *hs = g_new(HighlightScroll, 1);
-
-        hs->scrolled = g_object_ref(viewer->scrolled);
-        hs->y = highlight_y;
-        hs->tries = 0;
-        g_idle_add(scroll_to_highlight_idle, hs);
+    /* Zur Fundstelle scrollen, sobald das Layout steht; nach dem Neu-Rendern erneut, solange der
+     * Nutzer nicht selbst gescrollt hat */
+    if (highlight_y > 0 && viewer->text_mode) {
+        viewer->hl_y = highlight_y;
+        viewer->hl_follow = TRUE;
+        start_restore(viewer);
     }
 
     return 0;
@@ -879,6 +1073,7 @@ gint sond_render_with_term(GBytes *input, SondFilePart *sfp,
         gint char_pos_in_doc, GError **error)
 {
     int highlight_y = 0;
+    int render_width = TEXT_WINDOW_WIDTH - text_scrollbar_width();
     RenderedDocument *rd = NULL;
 
     if (!input) {
@@ -894,9 +1089,10 @@ gint sond_render_with_term(GBytes *input, SondFilePart *sfp,
     }
 
     if (term && *term)
-        rd = sond_render_doc_new_with_term(input, sfp, 0, term, char_pos_in_doc, &highlight_y);
+        rd = sond_render_doc_new_with_term(input, sfp, render_width, 1.0, term, char_pos_in_doc,
+                &highlight_y);
     else
-        rd = sond_render_doc_new(input, 0, sfp);
+        rd = sond_render_doc_new(input, render_width, 1.0, sfp);
 
     if (!rd) {
         if (error) *error = g_error_new(SOND_ERROR, 0,
@@ -904,7 +1100,7 @@ gint sond_render_with_term(GBytes *input, SondFilePart *sfp,
         return -1;
     }
 
-    return show_rendered(rd, sfp, title, highlight_y, error);
+    return show_rendered(rd, sfp, title, highlight_y, input, term, char_pos_in_doc, error);
 }
 
 gint sond_render(GBytes* input, SondFilePart* sfp, gchar const* title,
@@ -912,7 +1108,8 @@ gint sond_render(GBytes* input, SondFilePart* sfp, gchar const* title,
 	return sond_render_with_term(input, sfp, title, NULL, -1, error);
 }
 
-/* Gibt es für sfp einen eigenen Viewer (Text außer CSV, Bild, ODT, DOCX, E-Mail)? */
+/* Gibt es für sfp einen eigenen Viewer (Text außer CSV und HTML, Bild, ODT, DOCX, E-Mail)? HTML
+ * kann der Renderer nicht ausreichend darstellen und geht extern auf. */
 gboolean sond_renderer_can_render(SondFilePart* sfp) {
 	gchar const* mime = NULL;
 
@@ -927,7 +1124,8 @@ gboolean sond_renderer_can_render(SondFilePart* sfp) {
 	if (!mime)
 		return FALSE;
 
-	return (g_str_has_prefix(mime, "text/") && g_strcmp0(mime, "text/csv")) ||
+	return (g_str_has_prefix(mime, "text/") && g_strcmp0(mime, "text/csv") &&
+			g_strcmp0(mime, "text/html")) ||
 			g_str_has_prefix(mime, "image/") ||
 			!g_strcmp0(mime, "application/vnd.oasis.opendocument.text") ||
 			!g_strcmp0(mime, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");

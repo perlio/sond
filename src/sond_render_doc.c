@@ -52,6 +52,23 @@ static void set_source_pixbuf(cairo_t *cr, GdkPixbuf *pixbuf) {
     G_GNUC_END_IGNORE_DEPRECATIONS
 }
 
+/* Zustand eines Rendervorgangs: scale = Pixel je Dokumenteinheit (Schriftzoom; die Breite des
+ * Dokuments in Pixeln bleibt width), term/char_pos = zu markierender Treffer, hl_y = Ergebnis
+ * (Pixel-Position des Treffers, 0 ohne Treffer). */
+typedef struct {
+    double scale;
+    const char *term;
+    int char_pos;
+    int hl_y;
+} SondRenderCtx;
+
+static double ctx_scale(SondRenderCtx *ctx) {
+    return (ctx && ctx->scale > 0.0) ? ctx->scale : 1.0;
+}
+
+static gboolean find_hit(const char *text, const char *term, int char_pos,
+        gsize *out_start, gsize *out_end);
+
 /* Obergrenze für den Text, der an Pango geht. Base64-kodierte Anhänge im
  * Rohtext (z.B. eine als Plaintext erkannte Mail) ergeben extrem lange,
  * leerzeichen-/umbruchpunktfreie "Wörter" - dafür brauchen Pango/HarfBuzz
@@ -59,7 +76,7 @@ static void set_source_pixbuf(cairo_t *cr, GdkPixbuf *pixbuf) {
  * pixel_size()). Die max_height-Begrenzung weiter unten greift erst NACH
  * dieser Berechnung und schützt daher nicht davor. Der Text wird deshalb
  * hier hart gekappt, BEVOR er an Pango geht - zentral statt in den einzelnen
- * Aufrufern (render_html/_plain_text/_doc/...), damit alle einheitlich
+ * Aufrufern (render_plain_text/_doc/...), damit alle einheitlich
  * geschützt sind. searchable_text bleibt bei allen Aufrufern der volle,
  * ungekappte Text (wie bei der max_height-Kappung, die ebenfalls nur die
  * Anzeige, nicht die Volltextsuche einschränkt). */
@@ -68,8 +85,12 @@ static void set_source_pixbuf(cairo_t *cr, GdkPixbuf *pixbuf) {
 static cairo_surface_t* render_text_to_surface(
         const char *text, PangoAttrList *attrs,
         int width, int max_height,
-        int *out_height) {
+        int *out_height, SondRenderCtx *ctx) {
     gchar *truncated_copy = NULL;
+    double scale = ctx_scale(ctx);
+    int logical_width = (int)(width / scale);
+    gsize hl_start = 0, hl_end = 0;
+    gboolean has_hl = FALSE;
 
     if (text && g_utf8_strlen(text, -1) > SOND_RENDER_TEXT_MAX_CHARS) {
         const gchar *cut = g_utf8_offset_to_pointer(text,
@@ -78,23 +99,39 @@ static cairo_surface_t* render_text_to_surface(
         text = truncated_copy;
     }
 
-    /* Höhe berechnen */
+    if (ctx) ctx->hl_y = 0;
+    if (text && ctx && ctx->term && *ctx->term)
+        has_hl = find_hit(text, ctx->term, ctx->char_pos, &hl_start, &hl_end);
+
+    /* Eigene Kopie, damit das Highlight die Attribute des Aufrufers nicht verändert */
+    PangoAttrList *use_attrs = attrs ? pango_attr_list_copy(attrs) : pango_attr_list_new();
+    if (has_hl) {
+        PangoAttribute *bg = pango_attr_background_new(
+                0xFFFF, 0xEE00, 0x0000); /* RGB16: gelb */
+        bg->start_index = (guint)hl_start;
+        bg->end_index   = (guint)hl_end;
+        pango_attr_list_insert(use_attrs, bg);
+    }
+
+    /* Höhe berechnen (Layout in Dokumenteinheiten, Cairo skaliert auf Pixel) */
     cairo_surface_t *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
     cairo_t *tmp_cr = cairo_create(tmp);
+    cairo_scale(tmp_cr, scale, scale);
     PangoLayout *layout = pango_cairo_create_layout(tmp_cr);
-    pango_layout_set_width(layout, (width - 20) * PANGO_SCALE);
+    pango_layout_set_width(layout, (logical_width - 20) * PANGO_SCALE);
     pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
     pango_layout_set_text(layout, text, -1);
-    if (attrs) pango_layout_set_attributes(layout, attrs);
+    pango_layout_set_attributes(layout, use_attrs);
     int pw, ph;
     pango_layout_get_pixel_size(layout, &pw, &ph);
     g_object_unref(layout);
     cairo_destroy(tmp_cr);
     cairo_surface_destroy(tmp);
 
-    gboolean truncated = (ph > max_height) || (truncated_copy != NULL);
-    if (ph > max_height) ph = max_height;
-    int height = ph + 20;
+    int ph_dev = (int)(ph * scale + 0.999);
+    gboolean truncated = (ph_dev > max_height) || (truncated_copy != NULL);
+    if (ph_dev > max_height) ph_dev = max_height;
+    int height = ph_dev + (int)(20 * scale + 0.999);
     if (out_height) *out_height = truncated ? max_height + 1 : height;
 
     /* Rendern */
@@ -106,70 +143,52 @@ static cairo_surface_t* render_text_to_surface(
                  width, height,
                  cairo_status_to_string(cairo_surface_status(surface)));
         cairo_surface_destroy(surface);
+        pango_attr_list_unref(use_attrs);
         g_free(truncated_copy);
         return NULL;
     }
 
     cairo_t *cr = cairo_create(surface);
     cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-	cairo_paint(cr);
+    cairo_paint(cr);
+    cairo_scale(cr, scale, scale);
 
-	if (truncated) {
-		cairo_set_source_rgb(cr, 0.8, 0.0, 0.0);
-		PangoLayout *hint = pango_cairo_create_layout(cr);
-		pango_layout_set_text(hint,
-				"[Darstellung abgeschnitten — Inhalt zu lang]", -1);
-		cairo_move_to(cr, 10, 10);
-		pango_cairo_show_layout(cr, hint);
-		g_object_unref(hint);
-	}
+    if (truncated) {
+        cairo_set_source_rgb(cr, 0.8, 0.0, 0.0);
+        PangoLayout *hint = pango_cairo_create_layout(cr);
+        pango_layout_set_text(hint,
+                "[Darstellung abgeschnitten — Inhalt zu lang]", -1);
+        cairo_move_to(cr, 10, 10);
+        pango_cairo_show_layout(cr, hint);
+        g_object_unref(hint);
+    }
 
-	cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
-	layout = pango_cairo_create_layout(cr);
-	pango_layout_set_width(layout, (width - 20) * PANGO_SCALE);
-	pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
-	pango_layout_set_text(layout, text, -1);
-	if (attrs) pango_layout_set_attributes(layout, attrs);
-	cairo_move_to(cr, 10, truncated ? 30 : 10);
-	pango_cairo_show_layout(cr, layout);
-	g_object_unref(layout);
+    int top = truncated ? 30 : 10;
 
-	cairo_destroy(cr);
+    cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+    layout = pango_cairo_create_layout(cr);
+    pango_layout_set_width(layout, (logical_width - 20) * PANGO_SCALE);
+    pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+    pango_layout_set_text(layout, text, -1);
+    pango_layout_set_attributes(layout, use_attrs);
+    cairo_move_to(cr, 10, top);
+    pango_cairo_show_layout(cr, layout);
+
+    if (has_hl && ctx) {
+        PangoRectangle rect = {0};
+
+        pango_layout_index_to_pos(layout, (int)hl_start, &rect);
+        ctx->hl_y = (int)((rect.y / (double)PANGO_SCALE + top) * scale);
+    }
+    g_object_unref(layout);
+
+    cairo_destroy(cr);
+    pango_attr_list_unref(use_attrs);
     g_free(truncated_copy);
     return surface;
 }
 
 // === TYPE DETECTION ===
-
-// === HTML RENDERING ===
-
-/*
- * Text-Extraktion kommt aus sond_text_extract.c - dieselbe Funktion, die
- * auch beim Indizieren verwendet wird. Nur so bleiben die char_pos-
- * Offsets aus der Indexsuche und der hier angezeigte Text konsistent
- * (siehe sond_text_extract.h).
- */
-static RenderedDocument* render_html(guchar const *buf, gsize size, int width) {
-    GPtrArray *segs = sond_text_extract_html(buf, size);
-    if (segs->len == 0) { g_ptr_array_unref(segs); return NULL; }
-
-    SondTextSegment *seg = g_ptr_array_index(segs, 0);
-
-    int height = 0;
-    cairo_surface_t *surface = render_text_to_surface(
-            seg->text, NULL, width, 30000, &height);
-    if (!surface) { g_ptr_array_unref(segs); return NULL; }
-
-    RenderedDocument *result = g_new0(RenderedDocument, 1);
-    result->surface = surface;
-    result->width = width;
-    result->height = height;
-    result->searchable_text = g_strdup(seg->text);
-    result->type = DOC_TYPE_HTML;
-
-    g_ptr_array_unref(segs);
-    return result;
-}
 
 // === IMAGE RENDERING ===
 
@@ -249,7 +268,7 @@ static RenderedDocument* render_image(GBytes *bytes, int max_width) {
  * werden muss.
  */
 static RenderedDocument* render_office_document(GBytes *bytes,
-                                                 int width, DocumentType type) {
+                                                 int width, DocumentType type, SondRenderCtx *ctx) {
     gsize len;
     const guchar *data = g_bytes_get_data(bytes, &len);
 
@@ -270,7 +289,7 @@ static RenderedDocument* render_office_document(GBytes *bytes,
 
     int height = 0;
     cairo_surface_t *surface = render_text_to_surface(
-            seg->text, attr_list, width, 30000, &height);
+            seg->text, attr_list, width, 30000, &height, ctx);
     if (attr_list) pango_attr_list_unref(attr_list);
     if (!surface) { g_ptr_array_unref(segs); return NULL; }
 
@@ -294,7 +313,8 @@ static RenderedDocument* render_office_document(GBytes *bytes,
  * diese Normalisierung von der beim Indizieren verwendeten, wodurch die
  * char_pos-Offsets aus der Indexsuche hier nicht mehr passten.
  */
-static RenderedDocument* render_plain_text(guchar const *data, gsize len, int width) {
+static RenderedDocument* render_plain_text(guchar const *data, gsize len, int width,
+        SondRenderCtx *ctx) {
     GPtrArray *segs = sond_text_extract_plain(data, len);
     if (segs->len == 0) { g_ptr_array_unref(segs); return NULL; }
 
@@ -302,7 +322,7 @@ static RenderedDocument* render_plain_text(guchar const *data, gsize len, int wi
 
     int height = 0;
     cairo_surface_t *surface = render_text_to_surface(
-            seg->text, NULL, width, 30000, &height);
+            seg->text, NULL, width, 30000, &height, ctx);
     if (!surface) { g_ptr_array_unref(segs); return NULL; }
 
     RenderedDocument *result = g_new0(RenderedDocument, 1);
@@ -318,7 +338,7 @@ static RenderedDocument* render_plain_text(guchar const *data, gsize len, int wi
 
 // === DOC RENDERING (Fallback) ===
 
-static RenderedDocument* render_doc(int width) {
+static RenderedDocument* render_doc(int width, SondRenderCtx *ctx) {
     GString *text = g_string_new("Microsoft Word DOC Format\n\n");
     g_string_append(text, "Dieses Format (.doc) kann nicht direkt dargestellt werden.\n\n");
     g_string_append(text, "Bitte konvertieren Sie die Datei in DOCX oder ODT.");
@@ -326,7 +346,7 @@ static RenderedDocument* render_doc(int width) {
     char *text_str = g_string_free(text, FALSE);
     int height = 0;
     cairo_surface_t *surface = render_text_to_surface(
-            text_str, NULL, width, 30000, &height);
+            text_str, NULL, width, 30000, &height, ctx);
     if (!surface) { g_free(text_str); return NULL; }
 
     RenderedDocument *result = g_new0(RenderedDocument, 1);
@@ -357,10 +377,12 @@ static RenderedDocument* render_doc(int width) {
  * Stelle landeten. Bild-Anhänge betreffen nur die Darstellung und werden
  * separat über sond_text_extract_gmessage_images() geholt.
  */
-static RenderedDocument* render_gmessage(GBytes* bytes, int width) {
+static RenderedDocument* render_gmessage(GBytes* bytes, int width, SondRenderCtx *ctx) {
     if (!bytes) return NULL;
     if (width <= 0) width = DEFAULT_RENDER_WIDTH;
 
+    double s = ctx_scale(ctx);
+    int avail = width - (int)(20 * s);
     gsize len;
     const guchar* data = g_bytes_get_data(bytes, &len);
 
@@ -401,8 +423,8 @@ static RenderedDocument* render_gmessage(GBytes* bytes, int width) {
             int iw = gdk_pixbuf_get_width(pb);
             int ih = gdk_pixbuf_get_height(pb);
             double scale = 1.0;
-            if (iw > width - 20)
-                scale = (double)(width - 20) / iw;
+            if (iw > avail)
+                scale = (double)avail / iw;
             int dw = (int)(iw * scale);
             int dh = (int)(ih * scale);
             cairo_surface_t* img_surf = cairo_image_surface_create(
@@ -448,7 +470,7 @@ static RenderedDocument* render_gmessage(GBytes* bytes, int width) {
     /* ---- Text rendern ---- */
     int height = 0;
     cairo_surface_t* surface = render_text_to_surface(
-            full_text, attrs, width, 30000, &height);
+            full_text, attrs, width, 30000, &height, ctx);
     pango_attr_list_unref(attrs);
     if (!surface) {
         g_ptr_array_unref(segs);
@@ -459,11 +481,13 @@ static RenderedDocument* render_gmessage(GBytes* bytes, int width) {
 
     /* ---- Bilder unter Text anfügen ---- */
     int total_height = height;
-    int img_gap = 12;
+    int img_gap = (int)(12 * s);
+    int lbl_h = (int)(18 * s);
+    int margin = (int)(10 * s);
 
     for (guint i = 0; i < image_surfaces->len; i++) {
         cairo_surface_t* is = g_ptr_array_index(image_surfaces, i);
-        total_height += img_gap + 18 + img_gap
+        total_height += img_gap + lbl_h + img_gap
                 + cairo_image_surface_get_height(is);
     }
 
@@ -493,11 +517,14 @@ static RenderedDocument* render_gmessage(GBytes* bytes, int width) {
                 int ih = cairo_image_surface_get_height(is);
 
                 cairo_set_line_width(cc, 1.0);
-                cairo_move_to(cc, 10, y_off + img_gap / 2.0);
-                cairo_line_to(cc, width - 10, y_off + img_gap / 2.0);
+                cairo_move_to(cc, margin, y_off + img_gap / 2.0);
+                cairo_line_to(cc, width - margin, y_off + img_gap / 2.0);
                 cairo_stroke(cc);
                 y_off += img_gap;
 
+                cairo_save(cc);
+                cairo_translate(cc, margin, y_off);
+                cairo_scale(cc, s, s);
                 PangoLayout* lbl_layout = pango_cairo_create_layout(cc);
                 pango_layout_set_text(lbl_layout, lbl, -1);
                 PangoAttrList* lbl_attrs = pango_attr_list_new();
@@ -507,10 +534,11 @@ static RenderedDocument* render_gmessage(GBytes* bytes, int width) {
                 pango_attr_list_insert(lbl_attrs, lbl_bold);
                 pango_layout_set_attributes(lbl_layout, lbl_attrs);
                 pango_attr_list_unref(lbl_attrs);
-                cairo_move_to(cc, 10, y_off);
+                cairo_move_to(cc, 0, 0);
                 pango_cairo_show_layout(cc, lbl_layout);
                 g_object_unref(lbl_layout);
-                y_off += 18;
+                cairo_restore(cc);
+                y_off += lbl_h;
 
                 int x_off = (width - iw) / 2;
                 if (x_off < 0) x_off = 0;
@@ -543,8 +571,8 @@ static RenderedDocument* render_gmessage(GBytes* bytes, int width) {
     return result;
 }
 
-RenderedDocument* sond_render_doc_new(GBytes *bytes, int render_width,
-        SondFilePart *sfp) {
+static RenderedDocument* render_dispatch(GBytes *bytes, int render_width,
+        SondFilePart *sfp, SondRenderCtx *ctx) {
     if (!bytes) {
     	LOG_WARN("Invalid bytes");
         return NULL;
@@ -569,8 +597,6 @@ RenderedDocument* sond_render_doc_new(GBytes *bytes, int render_width,
             type = DOC_TYPE_PLAIN;
         else if (g_str_has_prefix(mime, "image/"))
             type = DOC_TYPE_IMAGE;
-        else if (g_str_equal(mime, "text/html"))
-            type = DOC_TYPE_HTML;
         else if (g_str_equal(mime, "application/vnd.oasis.opendocument.text"))
             type = DOC_TYPE_ODT;
         else if (g_str_equal(mime, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
@@ -592,26 +618,17 @@ RenderedDocument* sond_render_doc_new(GBytes *bytes, int render_width,
 
     // Je nach Typ rendern
     switch (type) {
-    case DOC_TYPE_HTML: {
-        gsize len;
-        const guchar *data = g_bytes_get_data(bytes, &len);
-        /* Encoding-Erkennung (UTF-8 / <meta charset> / windows-1252-
-         * Fallback) passiert in sond_text_extract_html() - identisch
-         * zur Indizierung. */
-        result = render_html(data, len, render_width);
-        break;
-    }
     case DOC_TYPE_IMAGE:
             result = render_image(bytes, render_width);
             break;
 
         case DOC_TYPE_ODT:
         case DOC_TYPE_DOCX:
-            result = render_office_document(bytes, render_width, type);
+            result = render_office_document(bytes, render_width, type, ctx);
             break;
 
         case DOC_TYPE_DOC:
-            result = render_doc(render_width);
+            result = render_doc(render_width, ctx);
             break;
 
         case DOC_TYPE_PLAIN:
@@ -619,16 +636,23 @@ RenderedDocument* sond_render_doc_new(GBytes *bytes, int render_width,
         default: {
             gsize len;
             const guchar *data = g_bytes_get_data(bytes, &len);
-            result = render_plain_text(data, len, render_width);
+            result = render_plain_text(data, len, render_width, ctx);
             break;
         }
 
         case DOC_TYPE_EML:
-            result = render_gmessage(bytes, render_width);
+            result = render_gmessage(bytes, render_width, ctx);
             break;
     }
 
     return result;
+}
+
+RenderedDocument* sond_render_doc_new(GBytes *bytes, int render_width, double scale,
+        SondFilePart *sfp) {
+    SondRenderCtx ctx = { scale, NULL, -1, 0 };
+
+    return render_dispatch(bytes, render_width, sfp, &ctx);
 }
 
 /**
@@ -636,7 +660,6 @@ RenderedDocument* sond_render_doc_new(GBytes *bytes, int render_width,
  */
 const char* sond_render_doc_type_string(DocumentType type) {
     switch (type) {
-        case DOC_TYPE_HTML: return "HTML";
         case DOC_TYPE_ODT: return "ODT";
         case DOC_TYPE_DOCX: return "DOCX";
         case DOC_TYPE_DOC: return "DOC (Legacy)";
@@ -699,59 +722,27 @@ fold_for_search(gchar const *text, gsize text_len, gsize **out_map) {
     return g_string_free(out, FALSE);
 }
 
-/*
- * Rendert wie sond_render_doc_new, übergibt aber zusätzlich
- * einen Highlight-Term und eine Byte-Position im Flat-Text des Dokuments.
- * Der Term wird im Pango-Layout gelb hinterlegt; der Viewer scrollt beim
- * Öffnen zur ersten Fundstelle.
- *
- * char_pos_in_doc  – Byte-Offset im extrahierten searchable_text
- *                    (wie er vom Index gespeichert wird).
- *                    -1  → einfach zum ersten Vorkommen von term springen.
- *
- * WICHTIG: sfp muss durchgereicht werden, sonst kann
- * sond_render_doc_new() den Dokumenttyp nicht bestimmen und
- * rendert JEDES Dokument (auch HTML/DOCX/ODT/E-Mail) als Rohtext - dann
- * stimmt weder die Darstellung noch der char_pos-Offset (das war vorher
- * der Fall: sfp wurde hier fest auf NULL gesetzt).
- */
-RenderedDocument *
-sond_render_doc_new_with_term(GBytes *bytes, SondFilePart *sfp, int render_width,
-        const char *term, int char_pos_in_doc,
-        int *out_highlight_y)
-{
-    if (!bytes || !term || !*term) return NULL;
-    if (render_width <= 0) render_width = DEFAULT_RENDER_WIDTH;
+/* Sucht term (ohne Groß-/Kleinschreibung und Akzente, wie die Volltextsuche) in text, ab dem
+ * Byte-Offset char_pos (Originaltext, wie im Index gespeichert; -1: erstes Vorkommen). Liefert
+ * Anfang und Ende des Treffers als Byte-Offsets im Originaltext. */
+static gboolean find_hit(const char *text, const char *term, int char_pos,
+        gsize *out_start, gsize *out_end) {
+    gsize text_len = strlen(text);
 
-    /* Erst normal rendern um den searchable_text zu bekommen */
-    RenderedDocument *rd = sond_render_doc_new(bytes, render_width, sfp);
-    if (!rd) return NULL;
-    if (!rd->searchable_text) return rd; /* kein Text → unverändert zurück */
-
-    /* ---------------------------------------------------------------
-     * Trefferposition im searchable_text bestimmen
-     * ------------------------------------------------------------- */
-    const char *text    = rd->searchable_text;
-    gsize       text_len = strlen(text);
-
-    /* Groß-/Kleinschreibung und Akzente ignorieren (wie die Volltextsuche:
-     * "Munchen" findet "München"): beide Seiten gefaltet. Die Länge ändert
-     * sich dabei (ß -> ss, ü -> u), deshalb merkt sich text_map zu jedem
+    /* Die Länge ändert sich beim Falten (ß -> ss, ü -> u), deshalb merkt sich text_map zu jedem
      * Byte des gefalteten Textes die Position im Original. */
     gsize *text_map = NULL;
     char  *text_cf  = fold_for_search(text, text_len, &text_map);
     char  *term_cf  = fold_for_search(term, strlen(term), NULL);
     gsize  cf_len   = strlen(text_cf);
     gsize  term_cf_len = strlen(term_cf);
-
-    /* Startposition: ab char_pos_in_doc (Byte-Offset im Originaltext, wie im
-     * Index gespeichert), sonst erstes Vorkommen */
     const char *hit = NULL;
+
     if (term_cf_len > 0) {
         gsize from = 0;
 
-        if (char_pos_in_doc >= 0) {
-            while (from < cf_len && text_map[from] < (gsize) char_pos_in_doc)
+        if (char_pos >= 0) {
+            while (from < cf_len && text_map[from] < (gsize) char_pos)
                 from++;
             hit = strstr(text_cf + from, term_cf);
         }
@@ -759,76 +750,46 @@ sond_render_doc_new_with_term(GBytes *bytes, SondFilePart *sfp, int render_width
             hit = strstr(text_cf, term_cf);
     }
 
-    if (!hit) {
-        g_free(text_cf);
-        g_free(term_cf);
-        g_free(text_map);
-        if (out_highlight_y) *out_highlight_y = 0;
-        return rd;
+    if (hit) {
+        /* zurück ins Original: Anfang des ersten und Ende des letzten Zeichens des Treffers */
+        gsize cf_start = (gsize)(hit - text_cf);
+        gsize cf_last  = cf_start + term_cf_len - 1;
+        gsize cf_after = cf_last + 1;
+
+        while (cf_after < cf_len && text_map[cf_after] == text_map[cf_last])
+            cf_after++;
+        *out_start = text_map[cf_start];
+        *out_end   = (cf_after < cf_len) ? text_map[cf_after] : text_len;
     }
 
-    /* zurück ins Original: Anfang des ersten und Ende des letzten Zeichens
-     * des Treffers */
-    gsize cf_start  = (gsize)(hit - text_cf);
-    gsize cf_last   = cf_start + term_cf_len - 1;
-    gsize cf_after  = cf_last + 1;
-    while (cf_after < cf_len && text_map[cf_after] == text_map[cf_last])
-        cf_after++;
-    gsize byte_start = text_map[cf_start];
-    gsize byte_end   = (cf_after < cf_len) ? text_map[cf_after] : text_len;
     g_free(text_cf);
     g_free(term_cf);
     g_free(text_map);
 
-    /* ---------------------------------------------------------------
-     * Surface neu mit Highlight-Attribut rendern
-     * Wir bauen ein Pango-Layout auf dem original searchable_text
-     * mit einem gelben Background-Attribut an byte_start..byte_end.
-     * ------------------------------------------------------------- */
-    int width  = rd->width;
-    int height = rd->height;
+    return hit != NULL;
+}
 
-    cairo_surface_t *surface = cairo_image_surface_create(
-            CAIRO_FORMAT_ARGB32, width, height);
-    cairo_t *cr = cairo_create(surface);
+/*
+ * Wie sond_render_doc_new, der Treffer term wird zusätzlich gelb hinterlegt (in derselben
+ * Darstellung, mit Formatierung und Anhängen). char_pos_in_doc: Byte-Offset im extrahierten
+ * Text (wie im Index gespeichert), -1: erstes Vorkommen. out_highlight_y: Pixel-Position des
+ * Treffers (0, wenn keiner gefunden wurde).
+ *
+ * sfp muss durchgereicht werden, sonst ist der Dokumenttyp unbekannt und alles würde als
+ * Rohtext gerendert, mit abweichenden Offsets.
+ */
+RenderedDocument *
+sond_render_doc_new_with_term(GBytes *bytes, SondFilePart *sfp, int render_width, double scale,
+        const char *term, int char_pos_in_doc, int *out_highlight_y)
+{
+    SondRenderCtx ctx = { scale, term, char_pos_in_doc, 0 };
+    RenderedDocument *rd = NULL;
 
-    /* Weißer Hintergrund */
-    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-    cairo_paint(cr);
-    cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+    if (out_highlight_y) *out_highlight_y = 0;
+    if (!bytes) return NULL;
 
-    PangoLayout *layout = pango_cairo_create_layout(cr);
-    pango_layout_set_width(layout, (width - 20) * PANGO_SCALE);
-    pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
-    pango_layout_set_text(layout, text, -1);
-
-    /* Gelbes Highlight-Attribut */
-    PangoAttrList *attrs = pango_attr_list_new();
-    PangoAttribute *bg = pango_attr_background_new(
-            0xFFFF, 0xEE00, 0x0000); /* RGB16: gelb */
-    bg->start_index = (guint)byte_start;
-    bg->end_index   = (guint)byte_end;
-    pango_attr_list_insert(attrs, bg);
-    pango_layout_set_attributes(layout, attrs);
-    pango_attr_list_unref(attrs);
-
-    cairo_move_to(cr, 10, 10);
-    pango_cairo_show_layout(cr, layout);
-
-    /* Y-Position des Treffers für Scroll ermitteln */
-    if (out_highlight_y) {
-        PangoRectangle rect = {0};
-        int idx = (int)byte_start;
-        pango_layout_index_to_pos(layout, idx, &rect);
-        *out_highlight_y = (int)(rect.y / PANGO_SCALE) + 10; /* +10 Rand */
-    }
-
-    g_object_unref(layout);
-    cairo_destroy(cr);
-
-    /* Alte Surface ersetzen */
-    cairo_surface_destroy(rd->surface);
-    rd->surface = surface;
+    rd = render_dispatch(bytes, render_width, sfp, &ctx);
+    if (rd && out_highlight_y) *out_highlight_y = ctx.hl_y;
 
     return rd;
 }
