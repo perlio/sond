@@ -322,9 +322,8 @@ Status: beobachten
  mit Index) und Schließen per Fensterkreuz. Gleiches Szenario danach mehrfach sauber (auch mit
  Diagnose), im Test (Projektkopie, work und Index angehängt, Verschieben, Commit, Speichern,
  Schließen) nicht reproduzierbar. Also kein Netzlaufwerk-Problem und kein Watcher.
- Debug-Builds geben beim Schließen jeder Verbindung "[DIAG]"-Zeilen auf stderr aus
- (angehängte Schemas, offene Statements, autocommit, "schliesse"/"geschlossen"): bei einem
- Absturz die letzten Zeilen sichern - fehlt "geschlossen", war es sqlite3_close.
+ Die Diagnose-Ausgaben beim Schließen ([DIAG]) sind entfernt, weil seit Wochen kein weiterer
+ Absturz mehr auftrat.
 ```
 
 ### #259 GTK4-zond: Inhalt für den Dateibaum (Eingang, Anbinden)
