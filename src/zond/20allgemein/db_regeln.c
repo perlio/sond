@@ -118,7 +118,9 @@ static struct {
 		"darf: Eine Anbindung verweist nur auf eine Datei oder einen Abschnitt, "
 		"eine Copy auf eine Anbindung oder Datei, ein Link auf einen "
 		"Strukturpunkt, eine Anbindung, eine Copy oder eine Datei, aber nie auf "
-		"einen anderen Link. Ein solcher Verweis ist nutzlos und kann beim Laden "
+		"einen anderen Link. Ein Link auf eine Datei oder einen Abschnitt, die nicht "
+		"(mehr) angebunden sind, ist ebenfalls ungültig und wird nicht angezeigt. "
+		"Ein solcher Verweis ist nutzlos und kann beim Laden "
 		"Fehler verursachen.\n"
 		"Anbindungen und Links werden gelöscht. Eine Copy behält ihren "
 		"eigenen Text und wird »in einen Strukturpunkt umgewandelt«." },
@@ -388,6 +390,7 @@ typedef struct {
 	GArray **kinder; //je Index: Indizes der Kinder (gint) oder NULL
 	guint8 *baum; //1 Inhalt, 2 Auswertung, 3 Dateibaum, 4 ohne Wurzel
 	gboolean *zyklus; //Knoten, der eine Schleife der Elternkette vertritt
+	GHashTable *angebunden; //Ziele (ID) aller Anker; erst bei Bedarf gefüllt
 } Ctx;
 
 static Zeile* zeile(Ctx *c, guint i) {
@@ -407,6 +410,8 @@ static void ctx_leeren(Ctx *c) {
 	g_free(c->kinder);
 	g_free(c->baum);
 	g_free(c->zyklus);
+	if (c->angebunden)
+		g_hash_table_unref(c->angebunden);
 	if (c->pos)
 		g_hash_table_unref(c->pos);
 	if (c->rows)
@@ -782,6 +787,36 @@ static void pruefe_b3(Ctx *c, GPtrArray *m, gint i) {
 	return;
 }
 
+//Ist die Datei oder der Abschnitt (Typ 5) selbst oder über eine übergeordnete Datei angebunden?
+static gboolean ist_angebunden(Ctx *c, gint64 id) {
+	guint tiefe = 0;
+
+	if (!c->angebunden) {
+		c->angebunden = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free,
+				NULL);
+		for (guint i = 0; i < c->rows->len; i++) {
+			Zeile *z = zeile(c, i);
+
+			if (z->type == 2 && (z->flags & F_LINK))
+				g_hash_table_add(c->angebunden, g_memdup2(&z->link, sizeof(gint64)));
+		}
+	}
+
+	//tiefe: Schutz vor einer Schleife in der Elternkette
+	while (id > 0 && tiefe++ <= c->rows->len) {
+		gint idx = 0;
+
+		if (g_hash_table_contains(c->angebunden, &id))
+			return TRUE;
+		idx = finde(c, id);
+		if (idx < 0)
+			return FALSE;
+		id = zeile(c, (guint) idx)->parent;
+	}
+
+	return FALSE;
+}
+
 //Anker, Copy und Link: Ziel vorhanden und vom zulässigen Typ?
 static void pruefe_verweis(Ctx *c, GPtrArray *m, gint i) {
 	Zeile *z = zeile(c, i);
@@ -834,6 +869,11 @@ static void pruefe_verweis(Ctx *c, GPtrArray *m, gint i) {
 			neu_mangel(m, DB_REGEL_D1, z->id, z->parent, c->baum[i], aktionen,
 					standard, g_strdup_printf("Ziel »%s« - nicht erlaubt für %s",
 							db_typ_name(tt), db_typ_name(z->type)));
+		else if (z->type == 4 && tt == 5 && !ist_angebunden(c, z->link))
+			neu_mangel(m, DB_REGEL_D1, z->id, z->parent, c->baum[i], aktionen,
+					standard, g_strdup_printf("Ziel Nr. %" G_GINT64_FORMAT
+							" ist eine Datei ohne Anbindung - der Link wird nicht "
+							"angezeigt", z->link));
 	}
 
 	return;
