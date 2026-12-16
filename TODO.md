@@ -6,35 +6,11 @@ Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #293.
 
 ## Inhalt
 
-Offen: #292
+Offen: (keine)
 Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #245, #247, #251, #252, #253, #259, #260, #289, #283, #284, #285, #286, #276, #262
 Ideen: #167, #169, #205, #232, #233
 
 ## Offen
-
-### #292 rarray-Meldungen: Auszug und Index-Sammelpfad ohne SondFilePart-Objekte
-
-Status: umgesetzt, Bestätigung steht aus
-
-```text
- Beim Öffnen eines Auszugs im SeaDrive-Projekt (Windows) meldet GLib je angebundener Datei
- "g_ptr_array_add: assertion 'rarray' failed". Ursache: zond_treeview_auszug_collect_paths
- (zond_treeview.c) baut je Anbindung mit sond_file_part_from_filepart_leaf eine Objektkette.
- Dort ist jedes Segment ein SondFilePartLeaf, auch "x.zip"; ein Leaf hat kein
- arr_opened_files, sond_file_part_do_create trägt das Kind dort aber ein (NULL).
- Der Auszug öffnet trotzdem, weil open_auszug die Objekte später neu baut.
- Umgesetzt: collect_paths braucht die Objekte nicht. Äußere Datei = Teil vor dem ersten
- "//" des file_part-Strings, PDF-Prüfung über mime_from_extension des letzten Segments (wie der
- Einzeldatei-Fall in zond_treeview_open_node). Keine Objekte, keine Meldungen.
- Index-Sammelpfad umgestellt: Die Sammler (Dateibaum, Inhalts-/Auswertungsbaum) liefern eine
- Auswahl aus file_part-Strings (sond_auswahl_new, sond_auswahl_merge, sond_process_file.c), keine
- SondFilePart-Objekte. sond_file_part_from_filepart_leaf entfällt. Indexsuche, Pin, Löschen und
- Viewer-Prüfung arbeiten mit den Strings; zond_index_lauf löst die Auswahl nach dem Hydrieren im
- Hauptthread mit sond_auswahl_aufloesen zu Objekten auf (Container mit echtem Typ) und gibt sie an
- sond_process_fileparts. Server und sond_process_fileparts unverändert.
- Offen: Test im zond (Index erstellen, durchsuchen, löschen, Pin; Datei-, Inhalts- und
- Auswertungsbaum; Container-Einträge; Entsperren-Nachlauf), Tests (make test) vom Nutzer.
-```
 
 ## Zurückgestellt
 

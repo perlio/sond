@@ -830,4 +830,17 @@ Neue Einträge: ein Stichpunkt je Thema mit Nummer und Datum.
    Neu-Rendern-Schleife auslöst; das erste Rendern nutzt dieselbe Rechnung mit dem Standardfenster (700 px).
    Die Fundstelle wird im Render selbst markiert (vorher zweiter Durchgang ohne Formatierung und Anhänge).
    Bilder werden nur skaliert. Grenze: sehr lange Texte (bis 300000 Zeichen) brauchen je Neu-Rendern Zeit.
+ - Index-Sammelpfad ohne SondFilePart-Objekte (#292, 16.12.): Beim Öffnen eines Auszugs im SeaDrive-Projekt
+   meldete GLib je Datei "g_ptr_array_add: assertion 'rarray' failed". Ursache war
+   sond_file_part_from_filepart_leaf: jedes "//"-Segment wurde ein Leaf (auch x.zip), ein Leaf hat kein
+   arr_opened_files, das Kind trägt sich dort aber ein. Der Sammelweg diente nur dazu, vor dem Hydrieren
+   ohne Dateizugriff Pfade zu sammeln, die Objekte brauchte dort niemand. Auszug: collect_paths schneidet
+   die äußere Datei aus dem file_part-String, PDF-Prüfung über die Endung. Index: die Sammler (Dateibaum,
+   Inhalts-/Auswertungsbaum) liefern eine Auswahl file_part-String -> SondPageRange
+   (sond_auswahl_new/_merge, sond_process_file.c). Indexsuche, Pin, Löschen und die Viewer-Prüfung
+   (zond_treeviewfm_filepart_busy) arbeiten mit den Strings, der Entsperren-Nachlauf bestimmt den äußersten
+   Container nach der Endung. zond_index_lauf hydriert die äußeren Dateien (sond_auswahl_roots_to_read) und
+   löst die Auswahl danach im Hauptthread mit sond_auswahl_aufloesen zu Objekten auf (Container mit
+   echtem Typ); sond_process_fileparts und der Server bleiben objektbasiert. sond_file_part_from_filepart_leaf
+   entfernt. Datenbankprüfung D1 meldet zusätzlich Links auf nicht angebundene Dateien.
 ```
