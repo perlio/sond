@@ -2773,21 +2773,11 @@ static gint get_filepart_from_iter(ZondTreeview* ztv, GtkTreeIter* iter,
  * mehrere Seiten/Anbindungen derselben Datei liefern denselben Pfad nur
  * einmal.
  *
- * Bewusst NICHT get_filepart_from_iter() (wie zond_treeview_open_auszug()
- * selbst): das ruft sond_file_part_from_filepart() auf, das pro Segment
- * tatsächlich die ersten 2048 Bytes der Datei liest (echte
- * Inhaltserkennung statt Endungsraten, s. Doc-Kommentar an
- * sond_file_part_from_filepart_leaf(), sond_fileparts.c) - bei einer noch
- * nicht hydrierten SeaDrive-Datei löst schon DIESER Lesezugriff über
- * sond_fopen() dessen synchrone Hydrierung-und-Retry-Logik aus und
- * blockiert damit genau an der Stelle, die eigentlich erst prüfen soll, ob
- * sie blockieren würde. Stattdessen wie in
- * zond_treeview_get_selected_fileparts_foreach() weiter unten (hydrierungsfreie
- * Fileparts-Sammlung) sond_file_part_from_filepart_leaf():
- * rein endungsbasiert, kein Dateizugriff. Liefert dafür immer
- * SOND_TYPE_FILE_PART_LEAF-Objekte (nie SOND_TYPE_FILE_PART_PDF),
- * PDF-Erkennung deshalb über den (endungsbasiert gesetzten) MIME-Typ-String
- * statt SOND_IS_FILE_PART_PDF().
+ * Arbeitet nur mit dem file_part-String aus der Datenbank, ohne SondFilePart-Objekte
+ * und ohne Dateizugriff (ein Lesezugriff auf eine nicht hydrierte SeaDrive-Datei
+ * würde schon synchron hydrieren und genau hier blockieren): die äußere Datei ist
+ * der Teil vor dem ersten "//", ob es ein PDF ist, entscheidet die Endung des
+ * letzten Segments.
  *
  * Rückgabe: neu allokiertes GPtrArray* mit g_free-baren gchar*-
  * Einträgen (auch bei 0 Treffern nie NULL), vom Aufrufer per
@@ -2809,10 +2799,6 @@ static GPtrArray* zond_treeview_auszug_collect_paths(ZondTreeview *ztv,
 		gchar *file_part = NULL;
 		gchar *section = NULL;
 		gint ret = 0;
-		SondFilePart *sfp = NULL;
-		SondFilePart *top = NULL;
-		const gchar *rel = NULL;
-		gboolean is_pdf = FALSE;
 
 		ret = zond_treeview_get_filepart_and_section(ztv, &iter_tmp,
 				&file_part, &section, error);
@@ -2826,26 +2812,15 @@ static GPtrArray* zond_treeview_auszug_collect_paths(ZondTreeview *ztv,
 		if (!file_part)
 			continue;
 
-		sfp = sond_file_part_from_filepart_leaf(file_part, error);
-		g_free(file_part);
-		if (!sfp) {
-			g_hash_table_destroy(ht_seen);
-			g_ptr_array_free(paths, TRUE);
-			return NULL;
-		}
+		if (!g_strcmp0(mime_from_extension(file_part), "application/pdf")
+				&& root) {
+			const gchar *sep = g_strstr_len(file_part, -1, "//");
+			gchar *rel = sep ? g_strndup(file_part, (gsize) (sep - file_part))
+					: g_strdup(file_part);
 
-		is_pdf = SOND_IS_FILE_PART_LEAF(sfp) &&
-				!g_strcmp0(sond_file_part_leaf_get_mime_type(
-						SOND_FILE_PART_LEAF(sfp)), "application/pdf");
-
-		if (is_pdf) {
-			top = sfp;
-			while (sond_file_part_get_parent(top))
-				top = sond_file_part_get_parent(top);
-			rel = sond_file_part_get_path(top);
-
-			if (root && rel && *rel) {
+			if (*rel) {
 				gchar *full_path = g_strconcat(root, "/", rel, NULL);
+
 				if (g_hash_table_contains(ht_seen, full_path))
 					g_free(full_path);
 				else {
@@ -2855,9 +2830,10 @@ static GPtrArray* zond_treeview_auszug_collect_paths(ZondTreeview *ztv,
 							Destroy-Func gesetzt). */
 				}
 			}
+			g_free(rel);
 		}
 
-		g_object_unref(sfp);
+		g_free(file_part);
 	} while (gtk_tree_model_iter_next(model, &iter_tmp));
 
 	g_hash_table_destroy(ht_seen);
