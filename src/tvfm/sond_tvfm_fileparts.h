@@ -21,9 +21,9 @@
  * @brief Auswahl im Dateibaum -> Fileparts mit Seitenbereichen (GTK-frei)
  *
  * Aus einem Eintrag des Dateibaums (Datei, Verzeichnis, Teil in einem Container, Section)
- * entsteht die Hashtabelle, die sond_process_fileparts() erwartet: Schlüssel SondFilePart
- * (eigene Referenz), Wert SondPageRange* (NULL = ganze Datei). Anlegen mit
- * g_hash_table_new_full(NULL, NULL, g_object_unref, sond_page_range_free).
+ * entsteht die Auswahl (sond_auswahl_new()): Schlüssel file_part-String, Wert SondPageRange*
+ * (NULL = ganze Datei). Aus ihr entstehen mit sond_auswahl_aufloesen() die Objekte für
+ * sond_process_fileparts().
  *
  * Die Auswahl selbst (markierte Zeilen) sammelt die Ansicht; hier steht die Auflösung eines
  * einzelnen Eintrags. Was eine Section bedeutet, weiß nur der Besitzer des Baums (bei zond und

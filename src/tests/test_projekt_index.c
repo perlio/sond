@@ -126,11 +126,11 @@ static void test_fehlende_angaben(void) {
 }
 
 static GHashTable* ht_neu(void) {
-	return g_hash_table_new_full(NULL, NULL, g_object_unref, sond_page_range_free);
+	return sond_auswahl_new();
 }
 
 static void trage_ein(GHashTable *ht, gchar const *pfad, SondPageRange *range) {
-	g_hash_table_insert(ht, sond_file_part_create_leaf(pfad, NULL, "application/pdf"), range);
+	sond_auswahl_merge(ht, g_strdup(pfad), range);
 }
 
 static void test_loeschen_ganze_datei(void) {

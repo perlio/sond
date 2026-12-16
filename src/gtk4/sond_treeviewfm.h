@@ -156,7 +156,7 @@ GPtrArray* sond_treeviewfm_get_selected_paths(SondTreeviewFM*);
  * nicht dabei. Ergänzt sond_treeviewfm_get_selected_paths(). */
 GPtrArray* sond_treeviewfm_get_selected_fileparts(SondTreeviewFM*);
 
-/* Die markierten Einträge als Auswahl für Index-Operationen (Schlüssel SondFilePart, Wert
+/* Die markierten Einträge als Auswahl für Index-Operationen (Auswahl: Schlüssel file_part-String, Wert
  * SondPageRange* oder NULL, s. tvfm/sond_tvfm_fileparts.h). opts->root wird mit der Wurzel des
  * Baums gefüllt, wenn es NULL ist. Neue Tabelle (g_hash_table_destroy()), NULL bei Fehler. */
 GHashTable* sond_treeviewfm_get_selection_fileparts(SondTreeviewFM*,

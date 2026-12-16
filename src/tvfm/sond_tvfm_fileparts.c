@@ -30,8 +30,7 @@
 
 /* Reiner readdir-Scanner für Verzeichnisse des Dateisystems (nicht in Containern). Er nutzt nur
  * Verzeichnislisting und Metadaten (sond_stat), das löst bei SeaDrive-Platzhaltern keine Hydrierung
- * aus. Der Dateityp kommt allein aus der Endung (mime_from_extension) und wird ohne Dateizugriff
- * über sond_file_part_create_leaf() verpackt. In Container steigt er nicht hinein: eine Datei wie
+ * aus. Eingetragen wird nur der Pfad (Auswahl, s. sond_auswahl_new()). In Container steigt er nicht hinein: eine Datei wie
  * x.zip ist ein einziger Filepart; Inhalte darin erreicht man nur über eine ausdrückliche Auswahl. */
 #define READDIR_MAX_DEPTH 64
 
@@ -91,11 +90,7 @@ static gint readdir_rek(gchar const *rel_dir, GHashTable *ht, SondTVFMFilepartsO
 		} else if (sond_file_name_not_indexable(filename)) { //Bild, Video, ...
 			g_free(rel_path_child);
 		} else {
-			SondFilePart *sfp_leaf = sond_file_part_create_leaf(rel_path_child, NULL,
-					mime_from_extension(filename));
-
-			g_free(rel_path_child);
-			g_hash_table_insert(ht, sfp_leaf, NULL);
+			sond_auswahl_merge(ht, rel_path_child, NULL); //die Tabelle übernimmt den Pfad
 		}
 	}
 
@@ -115,6 +110,7 @@ gint sond_tvfm_item_get_fileparts(SondTVFMItem *item, GHashTable *ht,
 	gchar const *path_or_section = sond_tvfm_item_get_path_or_section(item);
 	SondFilePart *sfp = sond_tvfm_item_get_sond_file_part(item);
 	SondPageRange *range = NULL;
+	gchar *file_part = NULL;
 
 	//Verzeichnis des Dateisystems (sfp bleibt auf dem ganzen Ast NULL): readdir-Scanner
 	if (type == SOND_TVFM_ITEM_TYPE_DIR && !sfp)
@@ -154,8 +150,16 @@ gint sond_tvfm_item_get_fileparts(SondTVFMItem *item, GHashTable *ht,
 		range = sond_page_range_new_pdf_pagetree();
 	}
 
-	//eigene Referenz pro Schlüssel; mehrere Punkte derselben Datei werden vereinigt
-	sond_page_range_merge(ht, g_object_ref(sfp), range);
+	//mehrere Punkte derselben Datei werden vereinigt
+	file_part = sond_file_part_get_filepart(sfp);
+	if (!file_part) {
+		sond_page_range_free(range);
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+				"Dateipfad nicht ermittelbar");
+
+		return -1;
+	}
+	sond_auswahl_merge(ht, file_part, range);
 
 	return 0;
 }

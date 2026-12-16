@@ -3353,9 +3353,8 @@ static gint zond_treeview_open_node(Projekt *zond, GtkTreeIter *iter,
 	 * Hydrierungscheck muss daher VOR jedem Dateizugriff laufen und darf
 	 * dafür selbst keinen Dateizugriff brauchen. get_filepart_from_iter()
 	 * scheidet deshalb aus (baut ein SondFilePart auf, das dafür die
-	 * ersten 2048 Bytes liest - s. sond_file_part_from_filepart_leaf(),
-	 * sond_fileparts.c - was bei einer nicht hydrierten Datei selbst schon
-	 * die synchrone Hydrierung auslöst). Stattdessen rein per
+	 * ersten 2048 Bytes liest, was bei einer nicht hydrierten Datei selbst
+	 * schon die synchrone Hydrierung auslöst). Stattdessen rein per
 	 * zond_treeview_get_filepart_and_section() (DB-/Baum-Abfrage, kein
 	 * Dateizugriff): der Dateisystem-Vorfahre wird direkt aus dem
 	 * file_part-String bestimmt (Teil vor einem evtl. "//"). get_filepart_
@@ -3701,10 +3700,9 @@ static void zond_treeview_action_index_loeschen_auswahl(GSimpleAction *a,
  * (zond_treeview_get_selected_fileparts()) - Seitenbereiche werden dabei
  * ignoriert (Pinnen ist dateiweise; Pin entfernen und Cache leeren wirken
  * nur auf ganze Dateien, Teile werden übersprungen), mehrere Anbindungen auf dieselbe
- * Datei ergeben durch die dortige Interning-basierte Map ohnehin nur
- * einen SondFilePart*. Verschachtelte Fileparts (Seite in PDF, ZIP-
- * Eintrag, Mail-Anhang) werden auf ihren Dateisystem-Vorfahren
- * (parent==NULL) zurückgeführt - analog zu
+ * Datei ergeben in der Auswahl ohnehin nur einen Eintrag. Verschachtelte Fileparts
+ * (Seite in PDF, ZIP-Eintrag, Mail-Anhang) werden auf die äußere Datei (Teil vor
+ * dem ersten "//") zurückgeführt - analog zu
  * zond_treeview_get_seadrive_badge() weiter oben. */
 void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 		guint pin_state) {
@@ -3749,25 +3747,26 @@ void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 
 	g_hash_table_iter_init(&iter, ht_fileparts);
 	while (g_hash_table_iter_next(&iter, &key, &value)) {
-		SondFilePart *top = SOND_FILE_PART(key);
+		gchar const *file_part = key;
 		SondPageRange *range = value;
 		//Teil einer Datei: Container-Eintrag oder Seitenbereich (auch der Message-Header);
 		//die angebundene PDF (Seitenbaum) und die angebundene Mail stehen für die Datei selbst
-		gboolean part = sond_file_part_get_parent(top) ||
+		gboolean part = strstr(file_part, "//") ||
 				(range && !range->pdf_pagetree_only && !range->gmessage_message);
-		const gchar *rel = NULL;
+		gchar const *sep = strstr(file_part, "//");
+		gchar *rel = sep ? g_strndup(file_part, (gsize) (sep - file_part)) :
+				g_strdup(file_part);
 		gchar *full_path = NULL;
 
-		while (sond_file_part_get_parent(top))
-			top = sond_file_part_get_parent(top);
-
-		rel = sond_file_part_get_path(top);
-		if (!rel || !*rel)
+		if (!*rel) {
+			g_free(rel);
 			continue;
+		}
 
 		full_path = g_strconcat(root, "/", rel, NULL);
 		sond_seadrive_pin_items_add(items, full_path, FALSE, part);
 		g_free(full_path);
+		g_free(rel);
 	}
 	g_hash_table_destroy(ht_fileparts);
 
@@ -4185,7 +4184,6 @@ static gint zond_treeview_get_selected_fileparts_foreach(ZondTreeview *ztv,
 	gint node_id = 0;
 	gchar *file_part = NULL;
 	gchar *section = NULL;
-	SondFilePart *sfp = NULL;
 	SondPageRange *range = NULL;
 	Anbindung anbindung = { 0 };
 	gboolean had_file_part = FALSE;
@@ -4201,25 +4199,13 @@ static gint zond_treeview_get_selected_fileparts_foreach(ZondTreeview *ztv,
 
 	/* Knoten ohne file_part (z.B. rein strukturierende Ordner-/Kategorie-
 	 * Knoten im Auswertungsbaum ohne eigene Dateianbindung) tragen selbst
-	 * nichts zur Indizierung bei - übernehmen unten einfach nichts in
-	 * ht_fileparts. Ein NULL-file_part direkt an
-	 * sond_file_part_from_filepart_leaf() würde crashen (g_strsplit()
-	 * verlangt einen Nicht-NULL-String) - daher abgefangen. */
+	 * nichts zur Auswahl bei - übernehmen unten einfach nichts in
+	 * ht_fileparts. Gesammelt wird nur der file_part-String aus der
+	 * Datenbank, ohne Dateizugriff und ohne Objekte (kein Lesen, keine
+	 * SeaDrive-Hydrierung); die Objekte entstehen erst beim Verarbeiten,
+	 * s. sond_auswahl_aufloesen(). Die Dateiart ergibt sich nur aus der Endung. */
 	if (file_part) {
-		/* _leaf-Variante statt sond_file_part_from_filepart(): rein
-		 * endungsbasiert, kein Dateizugriff (SeaDrive-Hydrierung) - s.
-		 * Doc-Kommentar an sond_file_part_from_filepart_leaf()
-		 * (sond_fileparts.c). Diese Funktion
-		 * sammelt ausschließlich für Index erstellen/durchsuchen/löschen
-		 * (Auswahl); andere Aufrufer der Anbindung (z.B. Datei öffnen)
-		 * laufen über eigene Wege mit echter Inhaltserkennung. */
-		sfp = sond_file_part_from_filepart_leaf(file_part, error);
-		if (!sfp) {
-			g_free(file_part);
-			g_free(section);
-			return -1;
-		}
-		g_free(file_part);
+		gchar const *mime = mime_from_extension(file_part);
 
 		/* Anbindung auswerten: kein section (oder komplett leer) -> ganze
 		 * Datei (range == NULL). Sonst wird nur der referenzierte
@@ -4240,7 +4226,7 @@ static gint zond_treeview_get_selected_fileparts_foreach(ZondTreeview *ztv,
 			 * arbeitet nur seitenweise, s. anbindung_ist_unterseitig()
 			 * (anbindung.c). */
 			if (gfd->reject_unterseitig && anbindung_ist_unterseitig(anbindung)) {
-				g_object_unref(sfp);
+				g_free(file_part);
 				g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
 						"Die Auswahl enthält eine unterseitige Anbindung "
 						"(beginnt/endet nicht an einer Seitengrenze) - das "
@@ -4257,22 +4243,18 @@ static gint zond_treeview_get_selected_fileparts_foreach(ZondTreeview *ztv,
 		 * eingebettete Dateien sind eigene Fileparts "x.pdf//anhang.pdf"
 		 * und werden eigens angebunden. Sonst range == NULL
 		 * -> ganze Datei. */
-		else if (SOND_IS_FILE_PART_PDF(sfp) || (SOND_IS_FILE_PART_LEAF(sfp) &&
-				!g_strcmp0(sond_file_part_leaf_get_mime_type(
-						SOND_FILE_PART_LEAF(sfp)), "application/pdf")))
+		else if (!g_strcmp0(mime, "application/pdf"))
 			range = sond_page_range_new_pdf_pagetree();
 		/* Eine angebundene E-Mail steht für Header + Inline-Teile, Anhänge
 		 * sind eigene Fileparts */
-		else if (SOND_IS_FILE_PART_GMESSAGE(sfp) || (SOND_IS_FILE_PART_LEAF(sfp) &&
-				!g_strcmp0(sond_file_part_leaf_get_mime_type(
-						SOND_FILE_PART_LEAF(sfp)), "message/rfc822")))
+		else if (!g_strcmp0(mime, "message/rfc822"))
 			range = sond_page_range_new_gmessage_message();
 
-		/* Mehrere ausgewählte Punkte können dieselbe Datei referenzieren
-		 * (gleiches SondFilePart, per Identität interniert) - dann
-		 * Vereinigung bilden: ganze Datei (range == NULL) vor "nur Seiten"
-		 * vor Seitenbereichen (disjunkte Bereiche bleiben getrennt). */
-		sond_page_range_merge(ht_fileparts, sfp, range);
+		/* Mehrere ausgewählte Punkte können dieselbe Datei referenzieren -
+		 * dann Vereinigung bilden: ganze Datei (range == NULL) vor "nur
+		 * Seiten" vor Seitenbereichen (disjunkte Bereiche bleiben getrennt).
+		 * Die Tabelle übernimmt file_part. */
+		sond_auswahl_merge(ht_fileparts, file_part, range);
 	} else
 		g_free(section);
 
@@ -4315,8 +4297,7 @@ GHashTable* zond_treeview_get_selected_fileparts(ZondTreeview *ztv,
 	gint rc = 0;
 	ZondTreeviewGetFilepartsData gfd = { 0 };
 
-	ht_fileparts = g_hash_table_new_full(NULL, NULL, g_object_unref,
-			sond_page_range_free);
+	ht_fileparts = sond_auswahl_new();
 
 	gfd.ht_fileparts = ht_fileparts;
 	gfd.reject_unterseitig = reject_unterseitig;

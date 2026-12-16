@@ -188,6 +188,15 @@ gboolean sond_page_range_contains(SondPageRange const* range, gint page);
  * sfp (GObject), die der Aufrufer hält, und das Eigentum an range. */
 void sond_page_range_merge(GHashTable* ht, gpointer sfp, SondPageRange* range);
 
+/* Die "Auswahl": was der Nutzer für Index erstellen/durchsuchen/löschen oder Pin markiert hat,
+ * ohne Dateizugriff gesammelt. GHashTable gchar* (file_part, z.B. "x.zip//a.pdf") ->
+ * SondPageRange* (NULL = ganze Datei). Schlüssel und Werte gehören der Tabelle. Objekte
+ * (SondFilePart) entstehen erst beim Verarbeiten, s. sond_auswahl_aufloesen(). */
+GHashTable* sond_auswahl_new(void);
+
+/* Wie sond_page_range_merge(), mit dem Eintrag filepart (Eigentum geht an die Tabelle) */
+void sond_auswahl_merge(GHashTable* ht, gchar* filepart, SondPageRange* range);
+
 /* range: NULL = ganze Datei, sonst Seitenbereich bzw. Teil wie oben */
 void sond_process_file(SondProcessFileCtx* wctx,
 		guchar* data, gsize size, gchar const* filename,
@@ -197,10 +206,15 @@ void sond_process_file(SondProcessFileCtx* wctx,
 void sond_process_fileparts(SondProcessFileCtx* wctx, GHashTable* files);
 
 /* Projektrelative Pfade der realen Dateien, die sond_process_fileparts() für
- * files lesen würde (ohne bereits Indiziertes und Nicht-Indizierbares); für das
+ * die Auswahl lesen würde (ohne bereits Indiziertes und Nicht-Indizierbares); für das
  * vorherige Laden nicht geladener SeaDrive-Dateien. g_ptr_array_unref(). */
-GPtrArray* sond_process_fileparts_roots_to_read(SondProcessFileCtx* wctx,
-		GHashTable* files);
+GPtrArray* sond_auswahl_roots_to_read(SondProcessFileCtx* wctx, GHashTable* auswahl);
+
+/* Löst die Auswahl in die Objekttabelle (SondFilePart* -> SondPageRange*, Kopien der
+ * Bereiche) für sond_process_fileparts() auf. Teile in Containern werden mit Dateizugriff
+ * aufgebaut: erst nach dem Laden der Dateien aufrufen. Nicht auflösbares wird gemeldet
+ * (log_func) und übersprungen. g_hash_table_destroy(). */
+GHashTable* sond_auswahl_aufloesen(SondProcessFileCtx* wctx, GHashTable* auswahl);
 
 /* Datei im Dateisystem, die sich allein am Namen (Pfad oder Dateiname) als
  * nicht indizierbar erkennen läßt: Index-DB, Projektdatei, Endung eines nicht

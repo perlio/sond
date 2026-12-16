@@ -266,9 +266,8 @@ zond_indexsuche_row_activated(GtkTreeView *treeview, GtkTreePath *tree_path,
  * ---------------------------------------------------------------------- */
 
 typedef struct {
-    SondFilePart  *sfp;          /* (transfer none) */
     SondPageRange *range;        /* (transfer none), kann NULL sein (ganze Datei) */
-    gchar         *display_name;
+    gchar         *display_name; /* der file_part-String, bei einem Verzeichnis-Gap der Pfad */
     /* total_known == FALSE: PDF ganz ohne Coverage-Eintrag und ohne
      * expliziten Seitenbereich - die echte Gesamtseitenzahl wird bewusst
      * NICHT durch Öffnen der Datei ermittelt (das würde bei SeaDrive-
@@ -287,8 +286,7 @@ typedef struct {
                                    * einzeln in Dateien aufgeschlüsselt
                                    * (Performance bei großen
                                    * Projektverzeichnissen, s.
-                                   * scan_coverage_gaps_fs()). sfp bleibt
-                                   * in diesem Fall NULL; die tatsächliche
+                                   * scan_coverage_gaps_fs()). Die tatsächliche
                                    * Aufschlüsselung in einzelne Fileparts
                                    * passiert erst bei Bedarf, wenn der
                                    * Nutzer "jetzt nachindizieren" wählt
@@ -321,7 +319,7 @@ gmessage_parts(SondIndexCtx *index_ctx, gchar const *fp,
     return parts;
 }
 
-/* Ermittelt für einen einzelnen ausgewählten Punkt (sfp, range), wie viele
+/* Ermittelt für einen einzelnen ausgewählten Punkt (file_part, range), wie viele
  * der erwarteten Seiten noch nicht indiziert sind. Nicht-PDF-Fileparts
  * gelten als ein einziger "virtueller" Eintrag (page_nr = -1 in der
  * Konvention von sond_index.c).
@@ -373,11 +371,11 @@ gmessage_parts(SondIndexCtx *index_ctx, gchar const *fp,
  *          (z.B. Datei nicht lesbar) - error gesetzt.
  */
 static gboolean
-check_coverage_one(Projekt *zond, SondFilePart *sfp, SondPageRange *range,
+check_coverage_one(Projekt *zond, gchar const *file_part, SondPageRange *range,
         gint *out_missing, gint *out_total, gboolean *out_total_known,
         gint *out_indexed, GError **error) {
     SondIndexCtx *index_ctx = zond->proj.wctx->index_ctx;
-    gchar        *fp        = sond_file_part_get_filepart(sfp);
+    gchar        *fp        = g_strdup(file_part);
     gint          missing   = 0;
     gint          total     = 1;
     gboolean      is_pdf    = FALSE;
@@ -391,15 +389,9 @@ check_coverage_one(Projekt *zond, SondFilePart *sfp, SondPageRange *range,
         return FALSE;
     }
 
-    /* PDF-Erkennung zusätzlich über die Endung, nicht nur über den
-     * GObject-Typ: Fileparts aus dem readdir-Scanner für "Gesamtes
-     * Projekt"/ordnerbasierte "Auswahl" (zond_treeviewfm.c,
-     * zond_treeviewfm_item_get_fileparts_readdir()) sind bewusst immer
-     * SOND_TYPE_FILE_PART_LEAF (kein Dateizugriff zur Typbestimmung) -
-     * SOND_IS_FILE_PART_PDF() wäre für sie also immer FALSE, obwohl es
-     * sich um eine PDF-Datei handelt. */
-    is_pdf = SOND_IS_FILE_PART_PDF(sfp) ||
-            !g_strcmp0(mime_from_extension(fp), "application/pdf");
+    /* PDF-Erkennung nur über die Endung: die Auswahl besteht aus file_part-Strings,
+     * es gibt keinen Dateizugriff zur Typbestimmung. */
+    is_pdf = !g_strcmp0(mime_from_extension(fp), "application/pdf");
 
     /* Angebundene E-Mail: Header + Inline-Teile, jeder
      * Bestandteil zählt als ein Eintrag. "Message"-Knoten in BAUM_FS
@@ -556,7 +548,7 @@ check_coverage(Projekt *zond, GHashTable *ht_fileparts) {
 
     g_hash_table_iter_init(&iter_sel, ht_fileparts);
     while (g_hash_table_iter_next(&iter_sel, &key, &value)) {
-        SondFilePart  *sfp   = (SondFilePart*) key;
+        gchar const   *sfp   = (gchar const*) key;
         SondPageRange *range = (SondPageRange*) value;
         gint           missing = 0, total = 0, indexed = 0;
         gboolean       total_known = TRUE;
@@ -571,9 +563,8 @@ check_coverage(Projekt *zond, GHashTable *ht_fileparts) {
 
         if (missing > 0) {
             SondIndexCoverageGap *gap = g_new0(SondIndexCoverageGap, 1);
-            gap->sfp          = sfp;
             gap->range        = range;
-            gap->display_name = sond_file_part_get_filepart(sfp);
+            gap->display_name = g_strdup(sfp);
             gap->total_known  = total_known;
             gap->missing      = missing;
             gap->total        = total;
@@ -588,7 +579,7 @@ check_coverage(Projekt *zond, GHashTable *ht_fileparts) {
 /* Rekursiver, verzeichnisbasierter Lücken-Scanner für "Index durchsuchen"
  * auf "wirklichen" (nicht in einem Container liegenden) Dateisystem-Ästen -
  * Alternative zu check_coverage() für "Gesamtes Projekt": statt für jede
- * einzelne Datei ein SondFilePart anzulegen und check_coverage_one()
+ * einzelne Datei check_coverage_one()
  * aufzurufen (bei einem großen, größtenteils schon indizierten
  * Projektverzeichnis mehrere Minuten allein für den Abgleich), wird pro
  * Verzeichnis-Ebene zuerst EINE Abfrage
@@ -600,19 +591,14 @@ check_coverage(Projekt *zond, GHashTable *ht_fileparts) {
  * - NONE: nirgends im Ast irgendein Indizierungs-Hinweis - NICHT einzeln
  *   jede Datei darin auflisten (Pfad reicht, keine
  *   Dateizahl - eine Zählung würde wieder ein volles Listing erfordern),
- *   sondern der ganze Ast als EINE Lücke (dir_path gesetzt, sfp bleibt
- *   NULL). Die tatsächliche Aufschlüsselung in einzelne Fileparts
+ *   sondern der ganze Ast als EINE Lücke (dir_path gesetzt). Die tatsächliche Aufschlüsselung in einzelne Fileparts
  *   passiert erst bei Bedarf, wenn der Nutzer "jetzt nachindizieren"
  *   wählt (s. handle_coverage_gaps()).
  * - PARTIAL: gemischt - eine Ebene tiefer per readdir absteigen und
  *   dieselbe dreiteilige Prüfung je Kind-Verzeichnis wiederholen, bis die
  *   Mischgrenze gefunden ist. Reale Dateien auf einer solchen
  *   (Misch-)Ebene werden weiterhin einzeln über check_coverage_one()
- *   geprüft, exakt wie bisher (inkl. PDF-Seitenbereich-Feinheiten) - frisch angelegte Fileparts werden dafür
- *   zusätzlich in ht_owner eingetragen (transfer full), damit sie so
- *   lange leben wie die gaps (der Aufrufer zerstört ht_owner, nachdem er
- *   mit gaps fertig ist - analog zur bisherigen ht_coverage-Lebensdauer
- *   bei check_coverage()).
+ *   geprüft, exakt wie bisher (inkl. PDF-Seitenbereich-Feinheiten).
  *
  * Die oberste Ebene (rel_dir == NULL, das Projektverzeichnis selbst) wird
  * NIE pauschal über eine Zeile geprüft, sondern immer direkt per
@@ -623,8 +609,7 @@ check_coverage(Projekt *zond, GHashTable *ht_fileparts) {
  */
 static gint
 scan_coverage_gaps_fs(Projekt *zond, SondTreeviewFM *stvfm,
-        gchar const *rel_dir, GPtrArray *gaps, GHashTable *ht_owner,
-        GError **error) {
+        gchar const *rel_dir, GPtrArray *gaps, GError **error) {
     SondIndexCtx *index_ctx = zond->proj.wctx->index_ctx;
     gchar const  *root      = sond_treeviewfm_get_root(stvfm);
     gchar        *path_dir  = NULL;
@@ -688,49 +673,37 @@ scan_coverage_gaps_fs(Projekt *zond, SondTreeviewFM *stvfm,
 
         if (S_ISDIR(st.st_mode)) {
             gint rc = scan_coverage_gaps_fs(zond, stvfm, rel_path_child, gaps,
-                    ht_owner, error);
+                    error);
             g_free(rel_path_child);
             if (rc) {
                 sond_dir_close(dir);
                 return -1;
             }
         } else {
-            gchar const *mime = mime_from_extension(filename);
-            SondFilePart *sfp_leaf = sond_file_part_create_leaf(
-                    rel_path_child, NULL, mime);
             gint     missing     = 0, total = 0, indexed = 0;
             gboolean total_known = TRUE;
             GError  *error_one   = NULL;
 
-            g_free(rel_path_child);
-
-            /* ht_owner hält die Referenz, solange gaps lebt - unabhängig
-             * davon, ob dieser Filepart am Ende tatsächlich als Lücke
-             * gemeldet wird (spart eine Fallunterscheidung, ein
-             * überzähliger Owner-Eintrag ist harmlos). */
-            g_hash_table_add(ht_owner, g_object_ref(sfp_leaf));
-
-            if (!check_coverage_one(zond, sfp_leaf, NULL, &missing, &total,
+            if (!check_coverage_one(zond, rel_path_child, NULL, &missing, &total,
                     &total_known, &indexed, &error_one)) {
                 LOG_WARN("scan_coverage_gaps_fs: %s",
                         error_one ? error_one->message : "?");
                 g_clear_error(&error_one);
-                g_object_unref(sfp_leaf);
+                g_free(rel_path_child);
                 continue;
             }
 
             if (missing > 0) {
                 SondIndexCoverageGap *gap = g_new0(SondIndexCoverageGap, 1);
-                gap->sfp          = sfp_leaf;
                 gap->range        = NULL;
-                gap->display_name = sond_file_part_get_filepart(sfp_leaf);
+                gap->display_name = rel_path_child; /* das Gap übernimmt den Pfad */
                 gap->total_known  = total_known;
                 gap->missing      = missing;
                 gap->total        = total;
                 gap->indexed      = indexed;
                 g_ptr_array_add(gaps, gap);
-            }
-            g_object_unref(sfp_leaf); /* eigene Ref los - ht_owner hält weiterhin eine */
+            } else
+                g_free(rel_path_child);
         }
     }
 
@@ -879,8 +852,7 @@ handle_coverage_gaps(Projekt *zond, GPtrArray *gaps) {
         return FALSE;
 
     if (resp == GTK_RESPONSE_YES) {
-        GHashTable *ht_reindex = g_hash_table_new_full(NULL, NULL,
-                g_object_unref, sond_page_range_free);
+        GHashTable *ht_reindex = sond_auswahl_new();
         gboolean ok = TRUE;
 
         for (guint i = 0; i < gaps->len && ok; i++) {
@@ -901,7 +873,7 @@ handle_coverage_gaps(Projekt *zond, GPtrArray *gaps) {
                 }
             } else {
                 SondPageRange *range_copy = sond_page_range_copy(gap->range);
-                g_hash_table_insert(ht_reindex, g_object_ref(gap->sfp), range_copy);
+                sond_auswahl_merge(ht_reindex, g_strdup(gap->display_name), range_copy);
             }
         }
 
@@ -956,7 +928,7 @@ sel_filter_new(SondIndexCtx *index_ctx, GHashTable *ht_filter) {
     g_hash_table_iter_init(&iter, ht_filter);
     while (g_hash_table_iter_next(&iter, &key, &value)) {
         SondPageRange *range = (SondPageRange*) value;
-        gchar *fp = sond_file_part_get_filepart((SondFilePart*) key);
+        gchar *fp = g_strdup((gchar const*) key);
         SelEntry *e = NULL;
         GPtrArray *entries = NULL;
 
@@ -1136,7 +1108,7 @@ zond_indexsuche_do(Projekt *zond, GHashTable* ht_filter, GHashTable *ht_coverage
             gboolean   whole_word = gtk_toggle_button_get_active(
                     GTK_TOGGLE_BUTTON(check_whole_word));
 
-            /* Auswahl (ht_filter): Map SondFilePart* -> SondPageRange*, vom
+            /* Auswahl (ht_filter): Auswahl (file_part -> SondPageRange*), vom
              * Aufrufer übergeben. Ein NULL-Wert bedeutet "ganze Datei"; ein
              * SondPageRange* beschränkt die Treffer zusätzlich auf dessen
              * Seitenbereiche (die Anbindung des ausgewählten Punkts). Der
@@ -1258,7 +1230,6 @@ void
 zond_indexsuche_activate(GtkMenuItem *item, gpointer data) {
     Projekt *zond = (Projekt*) data;
     GPtrArray *gaps = NULL;
-    GHashTable *ht_owner = NULL;
     GError *error = NULL;
     gboolean cont = TRUE;
 
@@ -1271,14 +1242,12 @@ zond_indexsuche_activate(GtkMenuItem *item, gpointer data) {
      * Minuten. Schlägt der Scan fehl bzw. bricht
      * er mittendrin ab, wird die Suche trotzdem ausgeführt, nur eben mit
      * den bis dahin gefundenen Lücken (kein Grund, die Suche deswegen zu
-     * blockieren). ht_owner hält die währenddessen frisch angelegten
-     * Fileparts am Leben, bis der Lücken-Dialog abgearbeitet ist. */
-    ht_owner = g_hash_table_new_full(NULL, NULL, g_object_unref, NULL);
+     * blockieren). */
     gaps = g_ptr_array_new_with_free_func(sond_index_coverage_gap_free);
 
     wait_cursor_set(zond->win.app_window);
     if (scan_coverage_gaps_fs(zond, SOND_TREEVIEWFM(zond->trees.treeview[BAUM_FS]),
-            NULL, gaps, ht_owner, &error)) {
+            NULL, gaps, &error)) {
         g_warning("zond_indexsuche_activate: Abdeckungs-Check unvollständig: %s",
                 error ? error->message : "?");
         g_clear_error(&error);
@@ -1288,7 +1257,6 @@ zond_indexsuche_activate(GtkMenuItem *item, gpointer data) {
     cont = handle_coverage_gaps(zond, gaps);
 
     g_ptr_array_unref(gaps);
-    g_hash_table_destroy(ht_owner);
 
     if (!cont)
         return;

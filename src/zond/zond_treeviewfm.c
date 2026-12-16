@@ -729,7 +729,7 @@ GHashTable* zond_treeviewfm_get_fileparts(ZondTreeviewFM *ztvfm,
 	GHashTable *ht = NULL;
 	gint rc = 0;
 
-	ht = g_hash_table_new_full(NULL, NULL, g_object_unref, sond_page_range_free);
+	ht = sond_auswahl_new();
 
 	if (selected_only) {
 		ZtvfmGetFilepartsData gfd = { ht, reject_unterseitig, skip_fully_covered };
@@ -786,8 +786,7 @@ static gboolean filepart_liegt_in(gchar const *fp, gchar const *anc) {
 /* Ein Viewer hat die Datei selbst, etwas in ihr (ZIP mit PDF, PDF mit Anhang) oder sie als
  * Teil eines geöffneten Containers geöffnet. Er arbeitet auf einer Arbeitskopie und bekäme von
  * Änderungen der Datei (Entsperren, OCR-Rückschreiben) nichts mit. */
-gboolean zond_treeviewfm_file_part_busy(SondFilePart *sfp) {
-	g_autofree gchar *fp = sond_file_part_get_filepart(sfp);
+gboolean zond_treeviewfm_filepart_busy(gchar const *fp) {
 	GPtrArray *offen = zond_pdf_document_get_open_fileparts();
 	gboolean busy = FALSE;
 
@@ -799,6 +798,12 @@ gboolean zond_treeviewfm_file_part_busy(SondFilePart *sfp) {
 	g_ptr_array_unref(offen);
 
 	return busy;
+}
+
+gboolean zond_treeviewfm_file_part_busy(SondFilePart *sfp) {
+	g_autofree gchar *fp = sond_file_part_get_filepart(sfp);
+
+	return zond_treeviewfm_filepart_busy(fp);
 }
 
 /* Ein Eintrag des Dateisystems wurde gelöscht: dessen eigene Eingangsangaben

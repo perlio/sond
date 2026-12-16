@@ -38,8 +38,8 @@ G_BEGIN_DECLS
 SondIndexStatus sond_projekt_index_status_abschnitt(SondIndexCtx *index_ctx,
 		gchar const *filepart, gchar const *section);
 
-/* Löscht den Index der Auswahl ht (Schlüssel SondFilePart, Wert SondPageRange* oder NULL für die
- * ganze Datei, s. tvfm/sond_tvfm_fileparts.h) in einer Transaktion. Es ändert nichts am
+/* Löscht den Index der Auswahl ht (Auswahl, sond_auswahl_new(): Schlüssel file_part-String, Wert
+ * SondPageRange* oder NULL für die ganze Datei, s. tvfm/sond_tvfm_fileparts.h) in einer Transaktion. Es ändert nichts am
  * Dateisystem und nichts an Anbindungen. Ein Fehler bei einem Eintrag betrifft die anderen nicht; Rückgabe: Zahl der
  * Einträge, die sich nicht löschen ließen (0 = alles gelöscht). */
 gint sond_projekt_index_loeschen(SondIndexCtx *index_ctx, GHashTable *ht);

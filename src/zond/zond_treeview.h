@@ -74,6 +74,9 @@ gint zond_treeview_load_baum(ZondTreeview*, GError**);
  *                       (Indexsuche, SeaDrive-Pinnen) FALSE - dort ist
  *                       eine unterseitige Anbindung unproblematisch.
  * @error:               GError
+ *
+ * Rückgabe: die Auswahl (sond_auswahl_new(): file_part-String -> SondPageRange*),
+ * ohne Dateizugriff gesammelt.
  */
 GHashTable* zond_treeview_get_selected_fileparts(ZondTreeview *ztv,
 		gboolean reject_unterseitig, GError **error);

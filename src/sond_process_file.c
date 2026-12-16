@@ -194,7 +194,11 @@ gboolean sond_page_range_contains(SondPageRange const* range, gint page) {
 	return FALSE;
 }
 
-void sond_page_range_merge(GHashTable* ht, gpointer sfp, SondPageRange* range) {
+/* Gemeinsamer Kern von sond_page_range_merge() und sond_auswahl_merge(): key_new ist die
+ * Referenz bzw. Kopie des Schlüssels, die der Aufrufer hält; key_free gibt sie frei, wenn die
+ * Tabelle den Schlüssel schon hat. */
+static void page_range_merge(GHashTable* ht, gpointer sfp, SondPageRange* range,
+		GDestroyNotify key_free) {
 	gpointer key = NULL;
 	gpointer value = NULL;
 	SondPageRange* existing = NULL;
@@ -214,7 +218,7 @@ void sond_page_range_merge(GHashTable* ht, gpointer sfp, SondPageRange* range) {
 			g_hash_table_insert(ht, sfp, NULL); /* gibt den Wert und die
 					* überzählige Referenz auf sfp frei */
 		else
-			g_object_unref(sfp);
+			key_free(sfp);
 
 		return;
 	}
@@ -243,7 +247,20 @@ void sond_page_range_merge(GHashTable* ht, gpointer sfp, SondPageRange* range) {
 	}
 
 	sond_page_range_free(range);
-	g_object_unref(sfp);
+	key_free(sfp);
+}
+
+void sond_page_range_merge(GHashTable* ht, gpointer sfp, SondPageRange* range) {
+	page_range_merge(ht, sfp, range, g_object_unref);
+}
+
+GHashTable* sond_auswahl_new(void) {
+	return g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+			sond_page_range_free);
+}
+
+void sond_auswahl_merge(GHashTable* ht, gchar* filepart, SondPageRange* range) {
+	page_range_merge(ht, filepart, range, g_free);
 }
 
 static void sond_locked_item_free(gpointer p) {
@@ -1579,21 +1596,29 @@ static gboolean file_part_not_indexable(SondFilePart* sfp,
 	return sond_file_name_not_indexable(file_part);
 }
 
+/* Außerer Pfad (Teil vor dem ersten "//") eines Fileparts; g_free(). */
+static gchar* auswahl_aussen(gchar const* file_part) {
+	gchar const* sep = strstr(file_part, "//");
+
+	return sep ? g_strndup(file_part, (gsize) (sep - file_part)) :
+			g_strdup(file_part);
+}
+
 /* Projektrelative Pfade der realen Dateien (bei Teilen in Containern die
- * oberste Datei, ohne Doppelte), die sond_process_fileparts() für files
+ * oberste Datei, ohne Doppelte), die sond_process_fileparts() für die Auswahl
  * tatsächlich lesen würde. Wendet dieselben Vorab-Prüfungen an wie dort
  * (schon vollständig abgedeckt, am Namen nicht indizierbar) und muss mit ihnen
  * übereinstimmen: bereits indizierte Dateien sollen nicht geladen werden
  * (SeaDrive). Aufrufer: g_ptr_array_unref(). */
-GPtrArray* sond_process_fileparts_roots_to_read(SondProcessFileCtx* wctx,
-		GHashTable* files) {
+GPtrArray* sond_auswahl_roots_to_read(SondProcessFileCtx* wctx,
+		GHashTable* auswahl) {
 	GPtrArray* roots = g_ptr_array_new_with_free_func(g_free);
 	GHashTable* seen = g_hash_table_new(g_str_hash, g_str_equal);
 	GHashTableIter iter = { 0 };
 	gpointer key = NULL;
 	gpointer value = NULL;
 
-	g_hash_table_iter_init(&iter, files);
+	g_hash_table_iter_init(&iter, auswahl);
 	while (g_hash_table_iter_next(&iter, &key, &value)) {
 		SondPageRange* range = (SondPageRange*) value;
 		gboolean gmessage_message = range ? range->gmessage_message : FALSE;
@@ -1602,11 +1627,11 @@ GPtrArray* sond_process_fileparts_roots_to_read(SondProcessFileCtx* wctx,
 		gboolean pdf_pagetree_only = range ? range->pdf_pagetree_only : FALSE;
 		gboolean pages_key = range && !gmessage_header_only &&
 				(pdf_pagetree_only || range->von >= 0);
-		SondFilePart* sfp = SOND_FILE_PART(key);
-		gchar* file_part = sond_file_part_get_filepart(sfp);
+		gchar const* file_part = (gchar const*) key;
 		gchar* coverage_key = gmessage_header_only ?
 				g_strdup_printf("%s//header", file_part) :
-				pages_key ? g_strdup_printf("%s//", file_part) : file_part;
+				pages_key ? g_strdup_printf("%s//", file_part) :
+						g_strdup(file_part);
 		gboolean skip = FALSE;
 
 		if (wctx->index_ctx && wctx->ocr_mode != SOND_OCR_MODE_FORCE &&
@@ -1615,32 +1640,81 @@ GPtrArray* sond_process_fileparts_roots_to_read(SondProcessFileCtx* wctx,
 						sond_index_nodes_covered_mode(wctx->index_ctx, coverage_key)
 								>= wctx->ocr_mode))
 			skip = TRUE;
-		else if (file_part_not_indexable(sfp, file_part))
+		else if (!strstr(file_part, "//") && sond_file_name_not_indexable(file_part))
 			skip = TRUE;
 
-		if (coverage_key != file_part) g_free(coverage_key);
-		g_free(file_part);
+		g_free(coverage_key);
 
 		if (!skip) {
-			SondFilePart* sfp_root = sfp;
-			SondFilePart* sfp_parent = NULL;
-			gchar const* path = NULL;
+			gchar* path = auswahl_aussen(file_part);
 
-			while ((sfp_parent = sond_file_part_get_parent(sfp_root)))
-				sfp_root = sfp_parent;
-
-			path = sond_file_part_get_path(sfp_root);
-			if (path && !g_hash_table_contains(seen, path)) {
-				gchar* dup = g_strdup(path);
-
-				g_ptr_array_add(roots, dup);
-				g_hash_table_add(seen, dup);
-			}
+			if (*path && !g_hash_table_contains(seen, path))
+				g_hash_table_add(seen, path);
+			else
+				g_free(path);
 		}
+	}
+
+	{
+		GHashTableIter iter_seen = { 0 };
+		gpointer path_key = NULL;
+
+		g_hash_table_iter_init(&iter_seen, seen);
+		while (g_hash_table_iter_next(&iter_seen, &path_key, NULL))
+			g_ptr_array_add(roots, path_key); /* Eigentum geht an roots */
 	}
 	g_hash_table_destroy(seen);
 
 	return roots;
+}
+
+/* Löst die Auswahl (Fileparts als Strings) in die Objekttabelle für
+ * sond_process_fileparts() auf. Eine Datei im Dateisystem wird ohne Lesen als
+ * Leaf angelegt (der Lauf liest sie ohnehin und erkennt den Typ an den Bytes);
+ * Teile in Containern werden mit sond_file_part_from_filepart() aufgebaut, die
+ * Container auf dem Weg brauchen ihren echten Typ, damit sich der Teil lesen und
+ * ersetzen lässt. Muss nach dem Laden der Dateien (SeaDrive) laufen. Was sich nicht
+ * auflösen lässt, wird gemeldet und übersprungen. */
+GHashTable* sond_auswahl_aufloesen(SondProcessFileCtx* wctx,
+		GHashTable* auswahl) {
+	GHashTable* ht = g_hash_table_new_full(NULL, NULL, g_object_unref,
+			sond_page_range_free);
+	GHashTableIter iter = { 0 };
+	gpointer key = NULL;
+	gpointer value = NULL;
+
+	g_hash_table_iter_init(&iter, auswahl);
+	while (g_hash_table_iter_next(&iter, &key, &value)) {
+		gchar const* file_part = (gchar const*) key;
+		SondPageRange* range = (SondPageRange*) value;
+		SondPageRange* range_kopie = NULL;
+		SondFilePart* sfp = NULL;
+		GError* error = NULL;
+
+		if (strstr(file_part, "//"))
+			sfp = sond_file_part_from_filepart(file_part, &error);
+		else {
+			sfp = sond_file_part_is_open(NULL, file_part);
+			if (!sfp)
+				sfp = sond_file_part_create_leaf(file_part, NULL,
+						mime_from_extension(file_part));
+		}
+
+		if (!sfp) {
+			if (wctx->log_func)
+				wctx->log_func(wctx->log_func_data,
+						"'%s' nicht öffenbar: %s", file_part,
+						error ? error->message : "unknown error");
+			g_clear_error(&error);
+
+			continue;
+		}
+
+		range_kopie = sond_page_range_copy(range);
+		sond_page_range_merge(ht, sfp, range_kopie); /* übernimmt die Referenz */
+	}
+
+	return ht;
 }
 
 void sond_process_fileparts(SondProcessFileCtx* wctx, GHashTable* files) {

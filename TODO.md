@@ -12,9 +12,9 @@ Ideen: #167, #169, #205, #232, #233
 
 ## Offen
 
-### #292 Auszug öffnen (SeaDrive): rarray-Meldungen, collect_paths ohne SondFilePart-Objekte
+### #292 rarray-Meldungen: Auszug und Index-Sammelpfad ohne SondFilePart-Objekte
 
-Status: Auszug umgesetzt (Bestätigung steht aus), Index-Sammelpfad offen
+Status: umgesetzt, Bestätigung steht aus
 
 ```text
  Beim Öffnen eines Auszugs im SeaDrive-Projekt (Windows) meldet GLib je angebundener Datei
@@ -26,10 +26,14 @@ Status: Auszug umgesetzt (Bestätigung steht aus), Index-Sammelpfad offen
  Umgesetzt: collect_paths braucht die Objekte nicht. Äußere Datei = Teil vor dem ersten
  "//" des file_part-Strings, PDF-Prüfung über mime_from_extension des letzten Segments (wie der
  Einzeldatei-Fall in zond_treeview_open_node). Keine Objekte, keine Meldungen.
- Offen: der Index-Sammelpfad (zond_treeview_get_selected_fileparts_foreach) nutzt dieselbe
- Funktion und braucht die Objekte; dort hilft nur A (arr_opened_files auch im Leaf, in
- sond_file_part_leaf_init) oder B (ZIP/Mail in from_filepart_leaf über
- sond_file_part_create_unread anlegen). Entscheidung steht aus.
+ Index-Sammelpfad umgestellt: Die Sammler (Dateibaum, Inhalts-/Auswertungsbaum) liefern eine
+ Auswahl aus file_part-Strings (sond_auswahl_new, sond_auswahl_merge, sond_process_file.c), keine
+ SondFilePart-Objekte. sond_file_part_from_filepart_leaf entfällt. Indexsuche, Pin, Löschen und
+ Viewer-Prüfung arbeiten mit den Strings; zond_index_lauf löst die Auswahl nach dem Hydrieren im
+ Hauptthread mit sond_auswahl_aufloesen zu Objekten auf (Container mit echtem Typ) und gibt sie an
+ sond_process_fileparts. Server und sond_process_fileparts unverändert.
+ Offen: Test im zond (Index erstellen, durchsuchen, löschen, Pin; Datei-, Inhalts- und
+ Auswertungsbaum; Container-Einträge; Entsperren-Nachlauf), Tests (make test) vom Nutzer.
 ```
 
 ## Zurückgestellt

@@ -66,7 +66,7 @@ gint sond_projekt_index_loeschen(SondIndexCtx *ctx, GHashTable *ht) {
 	g_hash_table_iter_init(&iter, ht);
 	while (g_hash_table_iter_next(&iter, &key, &value)) {
 		SondPageRange *range = value; //NULL = ganze Datei
-		gchar *file_part_raw = sond_file_part_get_filepart(SOND_FILE_PART(key));
+		gchar *file_part_raw = g_strdup((gchar const*) key);
 		gchar *file_part = file_part_raw;
 		gint von = range ? range->von : -1;
 		gint bis = range ? range->bis : -1;

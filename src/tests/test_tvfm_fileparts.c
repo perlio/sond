@@ -35,7 +35,7 @@
 #define TESTTEXT "Ein kurzer Text, damit der Inhalt als Text erkannt wird."
 
 static GHashTable* ht_neu(void) {
-	return g_hash_table_new_full(NULL, NULL, g_object_unref, sond_page_range_free);
+	return sond_auswahl_new();
 }
 
 //Filepart-Pfade der Schlüssel, sortiert, mit "|" verbunden
@@ -47,7 +47,7 @@ static gchar* schluessel(GHashTable *ht) {
 
 	g_hash_table_iter_init(&it, ht);
 	while (g_hash_table_iter_next(&it, &key, NULL))
-		g_ptr_array_add(namen, sond_file_part_get_filepart(key));
+		g_ptr_array_add(namen, g_strdup(key));
 	g_ptr_array_sort_values(namen, (GCompareFunc) g_strcmp0);
 	g_ptr_array_add(namen, NULL);
 	ergebnis = g_strjoinv("|", (gchar**) namen->pdata);
@@ -63,11 +63,7 @@ static SondPageRange* bereich_von(GHashTable *ht, gchar const *pfad) {
 
 	g_hash_table_iter_init(&it, ht);
 	while (g_hash_table_iter_next(&it, &key, &val)) {
-		gchar *fp = sond_file_part_get_filepart(key);
-		gboolean gleich = !g_strcmp0(fp, pfad);
-
-		g_free(fp);
-		if (gleich)
+		if (!g_strcmp0(key, pfad))
 			return val;
 	}
 	g_assert_not_reached();

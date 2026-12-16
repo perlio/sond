@@ -245,6 +245,7 @@ static gint ask_ocr_mode(GtkWindow *parent) {
 static gboolean zond_index_lauf(Projekt *zond, GHashTable *ht_index,
 		gint ocr_mode) {
 	InfoWindow *info_window = NULL;
+	GHashTable *ht_obj = NULL;
 
 	zond->proj.wctx->ocr_mode = ocr_mode;
 
@@ -264,7 +265,7 @@ static gboolean zond_index_lauf(Projekt *zond, GHashTable *ht_index,
 	/* Noch nicht geladene SeaDrive-Dateien, die der Lauf liest (nicht die schon
 	 * indizierten), vorab laden; Abbruch oder Fehlschlag: nicht indizieren. */
 	{
-		GPtrArray *roots = sond_process_fileparts_roots_to_read(zond->proj.wctx,
+		GPtrArray *roots = sond_auswahl_roots_to_read(zond->proj.wctx,
 				ht_index);
 		gchar const *root_dir = sond_treeviewfm_get_root(
 				SOND_TREEVIEWFM(zond->trees.treeview[BAUM_FS]));
@@ -290,9 +291,15 @@ static gboolean zond_index_lauf(Projekt *zond, GHashTable *ht_index,
 			"Index erstellen");
 	zond->proj.wctx->log_func_data = (gpointer) info_window;
 	zond->proj.wctx->cancel = 0;
+
+	/* Die Objekte entstehen erst jetzt, nach dem Laden der SeaDrive-Dateien: das Auflösen
+	 * liest Container-Einträge. Der Thread bekommt die Objekte, ht_index (die Auswahl)
+	 * bleibt hier. */
+	ht_obj = sond_auswahl_aufloesen(zond->proj.wctx, ht_index);
+
 	struct _ThreadDataIndex *td = g_new0(struct _ThreadDataIndex, 1);
 	td->treeviewfm = SOND_TREEVIEWFM(zond->trees.treeview[BAUM_FS]);
-	td->ht_index = ht_index;
+	td->ht_index = ht_obj;
 	td->wctx = zond->proj.wctx;
 	info_window_set_message(info_window, "Indizierung wird gestartet");
 	GThread *thread = g_thread_new("ocr-doc", do_index_thread, td);
@@ -300,6 +307,7 @@ static gboolean zond_index_lauf(Projekt *zond, GHashTable *ht_index,
 		info_window_set_message(info_window, "Thread konnte nicht erzeugt werden");
 		g_free(td);
 		info_window_close(info_window);
+		g_hash_table_destroy(ht_obj);
 		g_hash_table_destroy(ht_index);
 		return FALSE;
 	}
@@ -318,9 +326,8 @@ static gboolean zond_index_lauf(Projekt *zond, GHashTable *ht_index,
 		g_usleep(20000);
 	}
 	g_thread_join(thread);
-	/* ht_index hält eine eigene Ref pro SondFilePart (s.
-	 * zond_treeviewfm_get_fileparts()) - muss also freigegeben werden, sonst
-	 * Leck. */
+	//ht_obj hält eine eigene Ref pro SondFilePart, sonst Leck
+	g_hash_table_destroy(ht_obj);
 	g_hash_table_destroy(ht_index);
 	g_free(td);
 	info_window_close(info_window);
@@ -363,51 +370,48 @@ static gchar* index_locked_text(GPtrArray *items) {
 	return g_string_free(text, FALSE);
 }
 
+//Äußerster Container (PDF, ZIP, Mail) im Dateiteil-String fp, nach der Endung; NULL, wenn die
+//Datei in keinem liegt
+static gchar* aeusserster_container(gchar const *fp) {
+	gchar const *sep = strstr(fp, "//");
+
+	while (sep) {
+		g_autofree gchar *vorn = g_strndup(fp, sep - fp);
+		gchar const *mime = mime_from_extension(vorn);
+
+		if (!g_strcmp0(mime, "application/pdf") || !g_strcmp0(mime, "application/zip") ||
+				!g_strcmp0(mime, "message/rfc822"))
+			return g_steal_pointer(&vorn);
+		sep = strstr(sep + 2, "//");
+	}
+
+	return NULL;
+}
+
 //Index-Auftrag für die gerade entsperrten Dateien (mit dem ursprünglichen Bereich)
 static GHashTable* index_ht_from_decrypted(GPtrArray *items,
 		GPtrArray *decrypted) {
-	GHashTable *ht = g_hash_table_new_full(NULL, NULL, g_object_unref,
-			sond_page_range_free);
+	GHashTable *ht = sond_auswahl_new();
 
 	for (guint i = 0; i < items->len; i++) {
 		SondLockedItem *item = g_ptr_array_index(items, i);
 		gboolean found = FALSE;
-		SondFilePart *sfp = NULL;
-		SondFilePart *outer = NULL;
-		GError *error = NULL;
+		gchar *outer = NULL;
 
 		for (guint k = 0; k < decrypted->len && !found; k++)
 			found = !g_strcmp0(g_ptr_array_index(decrypted, k), item->filepart);
 		if (!found)
 			continue;
 
-		sfp = sond_file_part_from_filepart(item->filepart, &error);
-		if (!sfp) {
-			g_clear_error(&error);
-
-			continue;
-		}
-
 		//Liegt die Datei in einer PDF, einem ZIP oder einer Mail, gilt der äußerste solche
 		//Container als Ganzes neu zu indizieren: nur dann wird er vollständig
 		//abgedeckt
-		for (SondFilePart *p = sond_file_part_get_parent(sfp); p;
-				p = sond_file_part_get_parent(p))
-			if (SOND_IS_FILE_PART_PDF(p) || SOND_IS_FILE_PART_ZIP(p) ||
-					SOND_IS_FILE_PART_GMESSAGE(p))
-				outer = p;
-		if (outer) {
-			g_object_ref(outer);
-			g_object_unref(sfp);
-			sfp = outer;
-		}
-
-		if (g_hash_table_contains(ht, sfp))
-			g_object_unref(sfp);
+		outer = aeusserster_container(item->filepart);
+		if (outer)
+			sond_auswahl_merge(ht, outer, NULL); //ganzer Container, mehrfach: vereinigt
 		else
-			g_hash_table_insert(ht, sfp,
-					(!outer && item->range) ?
-							sond_page_range_copy(item->range) : NULL);
+			sond_auswahl_merge(ht, g_strdup(item->filepart),
+					item->range ? sond_page_range_copy(item->range) : NULL);
 	}
 
 	return ht;
@@ -428,8 +432,8 @@ static gboolean zond_index_viewer_offen_pruefen(Projekt *zond, GHashTable *ht_in
 
 	g_hash_table_iter_init(&iter, ht_index);
 	while (g_hash_table_iter_next(&iter, &key, NULL))
-		if (zond_treeviewfm_file_part_busy(SOND_FILE_PART(key))) {
-			g_ptr_array_add(betroffen, sond_file_part_get_filepart(SOND_FILE_PART(key)));
+		if (zond_treeviewfm_filepart_busy((gchar const*) key)) {
+			g_ptr_array_add(betroffen, g_strdup((gchar const*) key));
 			g_ptr_array_add(keys, key);
 		}
 

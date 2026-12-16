@@ -384,7 +384,7 @@ GHashTable* sond_treeviewfm_get_selection_fileparts(SondTreeviewFM *self,
 	if (!o.root)
 		o.root = sond_treeviewfm_get_root(self);
 
-	ht = g_hash_table_new_full(NULL, NULL, g_object_unref, sond_page_range_free);
+	ht = sond_auswahl_new();
 	items = sond_treeview_get_selected_items(SOND_TREEVIEW(self));
 	for (guint i = 0; i < items->len; i++) {
 		if (sond_tvfm_item_get_fileparts(g_ptr_array_index(items, i), ht, &o, error)) {

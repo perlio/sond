@@ -31,9 +31,11 @@ void zond_treeviewfm_kill_parent(ZondTreeviewFM*, GtkTreeIter*);
 
 //TRUE: ein Viewer hat die Datei, etwas darin oder einen sie enthaltenden Container geöffnet
 gboolean zond_treeviewfm_file_part_busy(SondFilePart*);
+//dasselbe für einen Dateiteil-String
+gboolean zond_treeviewfm_filepart_busy(gchar const*);
 
-/* Sammelt die Fileparts der Auswahl bzw. des ganzen Projekts (Schlüssel
- * SondFilePart* mit eigener Ref, Wert SondPageRange*, NULL = ganze Datei),
+/* Sammelt die Fileparts der Auswahl bzw. des ganzen Projekts (Auswahl,
+ * sond_auswahl_new(): Schlüssel file_part-String, Wert SondPageRange*, NULL = ganze Datei),
  * Anbindungs-bewusst: ein markierter SOND_TVFM_ITEM_TYPE_LEAF_SECTION-
  * Knoten in BAUM_FS (= eine Anbindung, s. ziele.c) liefert den
  * tatsächlichen Seitenbereich statt (wie in der Basisklasse) immer NULL
@@ -70,10 +72,9 @@ GHashTable* zond_treeviewfm_get_fileparts(ZondTreeviewFM*, gboolean,
  * Verzeichnis-Lücke gemeldeten Asts bei "Index durchsuchen" -> "jetzt
  * nachindizieren" (s. zond_indexsuche.c, scan_coverage_gaps_fs()/
  * handle_coverage_gaps()). rel_dir NULL = Projektwurzel. Trägt die
- * gefundenen Dateien (als SOND_TYPE_FILE_PART_LEAF, rein endungsbasierter
- * MIME-Typ, kein Dateizugriff) in ht ein (Value jeweils NULL = ganze
- * Datei) - ht muss vom Aufrufer mit passenden Destroy-Funktionen für
- * SondFilePart*-Keys angelegt sein.
+ * gefundenen Dateien (nur den Pfad, kein Dateizugriff) in ht ein (Value
+ * jeweils NULL = ganze Datei) - ht muss vom Aufrufer mit sond_auswahl_new()
+ * angelegt sein.
  *
  * skip_fully_covered: s. Kommentar an zond_treeviewfm_get_fileparts()
  * oben - bei rel_dir == NULL (Projektwurzel) ohne Wirkung (Top-Level-Knoten
