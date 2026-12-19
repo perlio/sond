@@ -1499,7 +1499,8 @@ static gint zond_treeview_anbinden_rekursiv(ZondTreeview*, GtkTreeIter*, gint,
 		gboolean, SondTVFMItem*, InfoWindow*, gint*, gboolean*);
 
 /*  Fehler: werden im info_window angezeigt
- **  ansonsten: Id des zunächst erzeugten Knotens  */
+ **  ansonsten: Id des zunächst erzeugten Knotens (auch bei einem Verzeichnis,
+ **  dessen Kinder nicht geladen werden konnten: das leere Verzeichnis bleibt)  */
 static gint zond_treeview_anbinden_item(ZondTreeview *ztv,
 		GtkTreeIter *anchor_iter, gint anchor_id, gboolean child, SondTVFMItem *stvfm_item,
 		InfoWindow *info_window, gint *zaehler, gboolean* dir_inserted) {
@@ -1594,7 +1595,9 @@ static gint zond_treeview_anbinden_item(ZondTreeview *ztv,
 					"Kinder von filepart '%s' konnten nicht geladen werden:\n%s",
 					error);
 
-			return 0;
+			//das leere Verzeichnis steht schon in DB und Baum (anchor_iter): der
+			//Anker muss darauf vorrücken, sonst läuft die Reihenfolge auseinander
+			return anchor_id_dir;
 		}
 
 		anchor_id_child = anchor_id_dir; //wird in Schleife für Kinder verwendet
