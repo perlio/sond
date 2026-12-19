@@ -661,58 +661,102 @@ static SondSeadriveBadge zond_treeview_get_seadrive_badge(ZondTreeview *ztv,
 	return badge;
 }
 
-/* Wird für jede Anbindung (file_part, section) unter einem Strukturpunkt aufgerufen. */
-typedef void (*ZondTreeviewAggFunc)(ZondTreeview *ztv, const gchar *file_part,
-		const gchar *section, gpointer data);
+/* Besucht die Knoten eines Zweigs. Pro Knoten wird func aufgerufen (model und iter gehören
+ * zur Zeile): -1 = Fehler (Abbruch), 0 = in die Kinder absteigen, 1 = nicht absteigen.
+ * Bei einer Link-Zeile wird in den Kindern des Originals (das eigentliche Ziel, ggf. in einem
+ * anderen Store) weitergemacht, nicht in den gespiegelten: sie sind bei einer zugeklappten
+ * Zeile noch nicht geladen, das Ergebnis soll nicht vom Aufklappen abhängen. visited
+ * verhindert Endlosschleifen bei Link-Kreisen. ohne_start: func wird nicht für node selbst
+ * aufgerufen, nur für die Nachkommen. */
+typedef gint (*ZondTreeviewZweigFunc)(ZondTreeview *ztv, GtkTreeModel *model,
+		GtkTreeIter *iter, gint node_id, gpointer data, GError **error);
 
-/* Läuft durch alle Knoten unter node (rekursiv, auch unter Anbindungen) und ruft func für jede
- * Anbindung auf. Eine noch nicht geladene Link-Zeile hat nur einen Dummy als Kind; dann wird
- * das Original (das eigentliche Ziel, ggf. in einem anderen Store) ausgewertet. visited
- * verhindert Endlosschleifen bei Link-Kreisen. */
-static void zond_treeview_agg_walk(ZondTreeview *ztv, GtkTreeModel *model,
-		GtkTreeIter *node, GHashTable *visited, ZondTreeviewAggFunc func,
-		gpointer data) {
+static gint zond_treeview_zweig_walk(ZondTreeview *ztv, GtkTreeModel *model,
+		GtkTreeIter *node, GHashTable *visited, gboolean ohne_start,
+		ZondTreeviewZweigFunc func, gpointer data, GError **error) {
 	GtkTreeIter start = *node;
 	GtkTreeIter child = { 0 };
+	GtkTreeModel *model_start = model;
 
-	if (zond_tree_store_is_link(&start) && zond_tree_store_link_is_unloaded(&start)) {
+	if (!ohne_start) {
+		gint node_id = 0;
+		gint rc = 0;
+
+		gtk_tree_model_get(model, node, 2, &node_id, -1);
+		rc = func(ztv, model, node, node_id, data, error);
+		if (rc < 0)
+			return -1;
+		if (rc > 0)
+			return 0;
+	}
+
+	if (zond_tree_store_is_link(&start)) {
 		ZondTreeStore *store_target = NULL;
 
 		zond_tree_store_get_iter_target(node, &start);
 		if (g_hash_table_contains(visited, start.user_data))
-			return;
+			return 0;
 		g_hash_table_add(visited, start.user_data);
 
 		store_target = zond_tree_store_get_tree_store(&start);
 		if (!store_target)
-			return;
-		model = GTK_TREE_MODEL(store_target);
+			return 0;
+		model_start = GTK_TREE_MODEL(store_target);
 	}
 
-	if (!gtk_tree_model_iter_children(model, &child, &start))
-		return;
+	if (!gtk_tree_model_iter_children(model_start, &child, &start))
+		return 0;
 
 	do {
-		gchar *file_part = NULL;
-		gchar *section = NULL;
-		GError *error = NULL;
-		gint node_id = 0;
+		if (zond_treeview_zweig_walk(ztv, model_start, &child, visited, FALSE,
+				func, data, error))
+			return -1;
+	} while (gtk_tree_model_iter_next(model_start, &child));
 
-		gtk_tree_model_get(model, &child, 2, &node_id, -1);
-		if (zond_treeview_get_filepart_for_node(ztv, node_id, &file_part, &section,
-				&error) == -1) {
-			g_clear_error(&error);
-			continue;
-		}
+	return 0;
+}
 
-		if (file_part)
-			func(ztv, file_part, section, data);
-		g_free(file_part);
-		g_free(section);
+/* Wird für jede Anbindung (file_part, section) unter einem Strukturpunkt aufgerufen. */
+typedef void (*ZondTreeviewAggFunc)(ZondTreeview *ztv, const gchar *file_part,
+		const gchar *section, gpointer data);
 
-		if (gtk_tree_model_iter_has_child(model, &child))
-			zond_treeview_agg_walk(ztv, model, &child, visited, func, data);
-	} while (gtk_tree_model_iter_next(model, &child));
+typedef struct {
+	ZondTreeviewAggFunc func;
+	gpointer data;
+} ZondTreeviewAggAdapter;
+
+//Ein Knoten, dessen Anbindung sich nicht ermitteln lässt, zählt nicht und wird nicht betreten.
+static gint zond_treeview_agg_besuchen(ZondTreeview *ztv, GtkTreeModel *model,
+		GtkTreeIter *iter, gint node_id, gpointer data, GError **error) {
+	ZondTreeviewAggAdapter *adapter = data;
+	gchar *file_part = NULL;
+	gchar *section = NULL;
+	GError *error_node = NULL;
+
+	if (zond_treeview_get_filepart_for_node(ztv, node_id, &file_part, &section,
+			&error_node) == -1) {
+		g_clear_error(&error_node);
+
+		return 1;
+	}
+
+	if (file_part)
+		adapter->func(ztv, file_part, section, adapter->data);
+	g_free(file_part);
+	g_free(section);
+
+	return 0;
+}
+
+/* Läuft durch alle Knoten unter node (auch unter Anbindungen) und ruft func für jede
+ * Anbindung auf. */
+static void zond_treeview_agg_walk(ZondTreeview *ztv, GtkTreeModel *model,
+		GtkTreeIter *node, GHashTable *visited, ZondTreeviewAggFunc func,
+		gpointer data) {
+	ZondTreeviewAggAdapter adapter = { func, data };
+
+	zond_treeview_zweig_walk(ztv, model, node, visited, TRUE,
+			zond_treeview_agg_besuchen, &adapter, NULL);
 }
 
 typedef struct {
@@ -4494,7 +4538,7 @@ static gint zond_treeview_get_filepart_and_section(ZondTreeview *ztv,
 }
 
 /* Parameter für zond_treeview_get_selected_fileparts_foreach() und
- * zond_treeview_fileparts_walk() in EINEM gpointer - die Funktion wird über
+ * zond_treeview_fileparts_besuchen() in EINEM gpointer - die Funktion wird über
  * sond_treeview_selection_foreach() mit generischer gpointer-data-Signatur
  * aufgerufen, kann also nicht einfach einen zweiten Parameter bekommen. */
 typedef struct {
@@ -4588,65 +4632,28 @@ static gint zond_treeview_fileparts_sammeln(ZondTreeview *ztv, gint node_id,
 	return 0;
 }
 
-/* Sammelt den Knoten iter (in model) und seine Nachkommen. Bei einer Link-Zeile
- * wird in den Kindern des Original-Knotens weitergemacht, nicht in den
- * gespiegelten Kindern: sie sind bei einer zugeklappten Zeile noch gar nicht
- * geladen (nur ein Dummy), das Ergebnis soll nicht vom Aufklappen abhängen.
- * visited verhindert Endlosschleifen bei Link-Kreisen. */
-static gint zond_treeview_fileparts_walk(ZondTreeview *ztv, GtkTreeModel *model,
-		GtkTreeIter *iter, GHashTable *visited, ZondTreeviewGetFilepartsData *gfd,
+/* Besuchen für zond_treeview_zweig_walk(): Absteigen nur, wo es neue Information bringen kann.
+ * - Knoten ohne eigene Anbindung (strukturierender Knoten): immer, in beiden Bäumen
+ *   (Ordner-/Kategorie-Knoten tragen selbst nichts bei, die Dateianbindungen stecken erst in
+ *   den Kindern).
+ * - Knoten MIT eigener Anbindung: im Auswertungsbaum kann ein Punkt Unterpunkte mit eigener,
+ *   unabhängiger Anbindung haben (frei vom Nutzer strukturiert) - dort absteigen. Im
+ *   Inhaltsbaum dagegen werden Anker-Knoten strikt nach Seiten-Enthaltensein einsortiert
+ *   (s. ziele_abfragen_anker_rek/anbindung_1_eltern_von_2 in ziele.c) - Kinder sind dort
+ *   immer nur Teilbereiche derselben Anbindung, ihr Seitenbereich ist also bereits durch den
+ *   Elternbereich abgedeckt. Absteigen würde nur Arbeit kosten, ohne das Ergebnis zu ändern. */
+static gint zond_treeview_fileparts_besuchen(ZondTreeview *ztv,
+		GtkTreeModel *model, GtkTreeIter *iter, gint node_id, gpointer data,
 		GError **error) {
-	gint node_id = 0;
 	gboolean had_file_part = FALSE;
-	GtkTreeIter start = *iter;
-	GtkTreeIter iter_child = { 0 };
-	GtkTreeModel *model_start = model;
 
-	gtk_tree_model_get(model, iter, 2, &node_id, -1);
-
-	if (zond_treeview_fileparts_sammeln(ztv, node_id, gfd, &had_file_part, error))
+	if (zond_treeview_fileparts_sammeln(ztv, node_id,
+			(ZondTreeviewGetFilepartsData*) data, &had_file_part, error))
 		return -1;
 
-	/* In die Kinder absteigen - aber nur, wenn das überhaupt neue
-	 * Information bringen kann:
-	 * - Knoten ohne eigene Anbindung (strukturierender Knoten): immer
-	 *   absteigen, in beiden Bäumen (Ordner-/Kategorie-Knoten tragen
-	 *   selbst nichts bei, die Dateianbindungen stecken erst in den
-	 *   Kindern).
-	 * - Knoten MIT eigener Anbindung: im Auswertungsbaum kann ein Punkt
-	 *   Unterpunkte mit eigener, unabhängiger Anbindung haben (frei vom
-	 *   Nutzer strukturiert) - dort absteigen. Im Inhaltsbaum dagegen
-	 *   werden Anker-Knoten strikt nach Seiten-Enthaltensein
-	 *   einsortiert (s. ziele_abfragen_anker_rek/anbindung_1_eltern_von_2
-	 *   in ziele.c) - Kinder sind dort immer nur Teilbereiche derselben
-	 *   Anbindung, ihr Seitenbereich ist also bereits durch den
-	 *   Elternbereich abgedeckt. Absteigen würde dort nur unnötig Arbeit
-	 *   kosten, ohne das Ergebnis zu verändern - also weglassen. */
 	if (had_file_part
 			&& zond_tree_store_get_root(ZOND_TREE_STORE(model)) != BAUM_AUSWERTUNG)
-		return 0;
-
-	if (zond_tree_store_is_link(iter)) {
-		ZondTreeStore *store_target = NULL;
-
-		zond_tree_store_get_iter_target(iter, &start);
-		if (g_hash_table_contains(visited, start.user_data))
-			return 0;
-		g_hash_table_add(visited, start.user_data);
-
-		store_target = zond_tree_store_get_tree_store(&start);
-		if (!store_target)
-			return 0;
-		model_start = GTK_TREE_MODEL(store_target);
-	}
-
-	for (gboolean valid = gtk_tree_model_iter_children(model_start, &iter_child,
-			&start); valid; valid = gtk_tree_model_iter_next(model_start,
-			&iter_child)) {
-		if (zond_treeview_fileparts_walk(ztv, model_start, &iter_child, visited,
-				gfd, error))
-			return -1;
-	}
+		return 1;
 
 	return 0;
 }
@@ -4656,9 +4663,9 @@ static gint zond_treeview_get_selected_fileparts_foreach(ZondTreeview *ztv,
 	gint rc = 0;
 	GHashTable *visited = g_hash_table_new(g_direct_hash, g_direct_equal);
 
-	rc = zond_treeview_fileparts_walk(ztv,
-			gtk_tree_view_get_model(GTK_TREE_VIEW(ztv)), iter, visited,
-			(ZondTreeviewGetFilepartsData*) data, error);
+	rc = zond_treeview_zweig_walk(ztv,
+			gtk_tree_view_get_model(GTK_TREE_VIEW(ztv)), iter, visited, FALSE,
+			zond_treeview_fileparts_besuchen, data, error);
 	g_hash_table_destroy(visited);
 
 	return rc;
