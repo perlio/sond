@@ -1100,7 +1100,7 @@ gint zond_treeview_get_anchor(Projekt *zond, gint baum, gboolean* child,
 	return 0;
 }
 
-static gint zond_treeview_insert_node(Projekt *zond, gboolean child,
+static gint zond_treeview_insert_node(Projekt *zond, Baum baum, gboolean child,
 		GError **error) {
 	gint anchor_id = 0;
 	gint node_id_new = 0;
@@ -1110,11 +1110,15 @@ static gint zond_treeview_insert_node(Projekt *zond, gboolean child,
 	gboolean in_link = FALSE;
 	gint rc = 0;
 
-	g_return_val_if_fail(
-			zond_baum_aktuell(zond) == BAUM_INHALT
-					|| zond_baum_aktuell(zond) == BAUM_AUSWERTUNG, -1);
+	if (baum != BAUM_INHALT && baum != BAUM_AUSWERTUNG) {
+		if (error)
+			*error = g_error_new(ZOND_ERROR, 0, "%s\nUng\u00fcltiger Baum: %d",
+					__func__, (gint) baum);
 
-	rc = zond_treeview_get_anchor(zond, zond_baum_aktuell(zond), &child, &iter_cursor,
+		return -1;
+	}
+
+	rc = zond_treeview_get_anchor(zond, baum, &child, &iter_cursor,
 			&iter_anchor, &anchor_id, &in_link, error);
 	if (rc)
 		return -1;
@@ -1139,9 +1143,8 @@ static gint zond_treeview_insert_node(Projekt *zond, gboolean child,
 			"Neuer Punkt", node_id_new);
 
 	if (child && !zond_tree_store_iter_is_root(&iter_cursor))
-		sond_treeview_expand_row(zond->trees.treeview[zond_baum_aktuell(zond)],
-				&iter_cursor);
-	sond_treeview_set_cursor(zond->trees.treeview[zond_baum_aktuell(zond)], &iter_new);
+		sond_treeview_expand_row(zond->trees.treeview[baum], &iter_cursor);
+	sond_treeview_set_cursor(zond->trees.treeview[baum], &iter_new);
 
 	return 0;
 }
@@ -1809,6 +1812,32 @@ static gint zond_treeview_clipboard_anbinden_foreach(SondTreeview *stv,
 	return 0;
 }
 
+/* Nach einem Rollback stimmen die Bäume nicht mehr mit der DB überein, weil sie
+ * schon vor dem commit geändert wurden. Beide Projektbäume werden neu geladen,
+ * BAUM_INHALT zuerst: die Links in BAUM_AUSWERTUNG zeigen in dessen Store.
+ * Aufklappzustand und Cursor gehen verloren; der Dateibaum wird nicht neu geladen.
+ * Meldung im info_window, sonst im Dialog. */
+static void zond_treeview_nach_rollback(Projekt *zond, InfoWindow *info_window) {
+	GError *error = NULL;
+	gchar const *text = "Die Ansicht wurde aus der Datenbank neu geladen";
+
+	for (gint baum = BAUM_INHALT; baum <= BAUM_AUSWERTUNG; baum++) {
+		if (zond_treeview_load_baum(ZOND_TREEVIEW(zond->trees.treeview[baum]),
+				&error)) {
+			text = error->message;
+			break;
+		}
+	}
+
+	if (info_window)
+		info_window_set_message(info_window, text);
+	else
+		display_message(zond->win.app_window, text, NULL);
+	g_clear_error(&error);
+
+	return;
+}
+
 static void zond_treeview_clipboard_anbinden(Projekt *zond, gint anchor_id,
 		GtkTreeIter *anchor_iter, gboolean child, InfoWindow *info_window) {
 	SSelectionAnbinden s_selection = { 0 };
@@ -1859,13 +1888,14 @@ static void zond_treeview_clipboard_anbinden(Projekt *zond, gint anchor_id,
 	 * abfängt/meldet und weitermacht - zur Sicherheit trotzdem
 	 * behandelt. */
 	if (rc == -1) {
-		zond_dbase_rollback(zond->proj.dbase_zond->zond_dbase_work, &error);
+		zond_dbase_rollback(zond->proj.dbase_zond->zond_dbase_work, NULL);
 		if (error) {
 			text = g_strdup_printf("Fehler beim Anbinden:\n%s", error->message);
 			info_window_set_message(info_window, text);
 			g_free(text);
 			g_error_free(error);
 		}
+		zond_treeview_nach_rollback(zond, info_window);
 
 		return;
 	}
@@ -1878,6 +1908,7 @@ static void zond_treeview_clipboard_anbinden(Projekt *zond, gint anchor_id,
 		g_free(text);
 		g_error_free(error);
 		zond_dbase_rollback(zond->proj.dbase_zond->zond_dbase_work, NULL);
+		zond_treeview_nach_rollback(zond, info_window);
 
 		return;
 	}
@@ -1942,9 +1973,9 @@ static gint zond_treeview_clipboard_verschieben_foreach(SondTreeview *tree_view,
 	return 0;
 }
 
-static gint zond_treeview_clipboard_verschieben(Projekt *zond, gboolean child,
-		GtkTreeIter *iter_cursor, GtkTreeIter *iter_anchor, gint anchor_id,
-		GError **error) {
+static gint zond_treeview_clipboard_verschieben(Projekt *zond, Baum baum,
+		gboolean child, GtkTreeIter *iter_cursor, GtkTreeIter *iter_anchor,
+		gint anchor_id, GError **error) {
 	gint rc = 0;
 	Clipboard *clipboard = NULL;
 
@@ -1968,12 +1999,12 @@ static gint zond_treeview_clipboard_verschieben(Projekt *zond, gboolean child,
 		g_ptr_array_remove_range(clipboard->arr_ref, 0,
 				clipboard->arr_ref->len);
 
-	gtk_widget_queue_draw(GTK_WIDGET(zond->trees.treeview[zond_baum_aktuell(zond)]));
+	gtk_widget_queue_draw(GTK_WIDGET(zond->trees.treeview[baum]));
 
 	if (child && !zond_tree_store_iter_is_root(iter_cursor))
-		sond_treeview_expand_to_row(zond->trees.treeview[zond_baum_aktuell(zond)],
+		sond_treeview_expand_to_row(zond->trees.treeview[baum],
 				s_selection.iter_anchor);
-	sond_treeview_set_cursor(zond->trees.treeview[zond_baum_aktuell(zond)],
+	sond_treeview_set_cursor(zond->trees.treeview[baum],
 			s_selection.iter_anchor);
 
 	return 0;
@@ -2093,9 +2124,9 @@ static gint zond_treeview_clipboard_kopieren_foreach(SondTreeview *tree_view,
 	return 0;
 }
 
-static gint zond_treeview_clipboard_kopieren(Projekt *zond, gboolean child,
-		GtkTreeIter *iter_cursor, GtkTreeIter *iter_anchor, gint anchor_id,
-		GError **error) {
+static gint zond_treeview_clipboard_kopieren(Projekt *zond, Baum baum,
+		gboolean child, GtkTreeIter *iter_cursor, GtkTreeIter *iter_anchor,
+		gint anchor_id, GError **error) {
 	SSelection s_selection = { zond, iter_anchor, child, anchor_id };
 
 	if (zond_tree_store_get_tree_store(
@@ -2111,9 +2142,9 @@ static gint zond_treeview_clipboard_kopieren(Projekt *zond, gboolean child,
 		return 0;
 
 	if (child && !zond_tree_store_iter_is_root(iter_cursor))
-		sond_treeview_expand_to_row(zond->trees.treeview[zond_baum_aktuell(zond)],
+		sond_treeview_expand_to_row(zond->trees.treeview[baum],
 				s_selection.iter_anchor);
-	sond_treeview_set_cursor(zond->trees.treeview[zond_baum_aktuell(zond)],
+	sond_treeview_set_cursor(zond->trees.treeview[baum],
 			s_selection.iter_anchor);
 
 	return 0;
@@ -2153,9 +2184,9 @@ static gint zond_treeview_paste_clipboard_as_link_foreach(
 }
 
 //Ziel ist immer BAUM_AUSWERTUNG
-static gint zond_treeview_paste_clipboard_as_link(Projekt *zond, gboolean child,
-		GtkTreeIter *iter_cursor, GtkTreeIter *iter_anchor, gint anchor_id,
-		GError **error) {
+static gint zond_treeview_paste_clipboard_as_link(Projekt *zond, Baum baum,
+		gboolean child, GtkTreeIter *iter_cursor, GtkTreeIter *iter_anchor,
+		gint anchor_id, GError **error) {
 	gint rc = 0;
 
 	SSelection s_selection = { zond, iter_anchor, child, anchor_id };
@@ -2167,16 +2198,15 @@ static gint zond_treeview_paste_clipboard_as_link(Projekt *zond, gboolean child,
 		return -1;
 
 	if (child && !zond_tree_store_iter_is_root(iter_cursor))
-		sond_treeview_expand_row(zond->trees.treeview[zond_baum_aktuell(zond)],
-				iter_cursor);
-	sond_treeview_set_cursor(zond->trees.treeview[zond_baum_aktuell(zond)],
+		sond_treeview_expand_row(zond->trees.treeview[baum], iter_cursor);
+	sond_treeview_set_cursor(zond->trees.treeview[baum],
 			s_selection.iter_anchor);
 
 	return 0;
 }
 
-static gint zond_treeview_paste_clipboard(Projekt *zond, gboolean child,
-		gboolean link, GError **error) {
+static gint zond_treeview_paste_clipboard(Projekt *zond, Baum baum,
+		gboolean child, gboolean link, GError **error) {
 	Clipboard *clipboard = NULL;
 	GtkTreeIter iter_cursor = { 0, };
 	GtkTreeIter iter_anchor = { 0 };
@@ -2185,7 +2215,7 @@ static gint zond_treeview_paste_clipboard(Projekt *zond, gboolean child,
 	gint rc = 0;
 	gint cancel = 0;
 
-	if (zond_baum_aktuell(zond) == KEIN_BAUM || zond_baum_aktuell(zond) == BAUM_FS)
+	if (baum == KEIN_BAUM || baum == BAUM_FS)
 		return 0;
 
 	clipboard =
@@ -2199,16 +2229,16 @@ static gint zond_treeview_paste_clipboard(Projekt *zond, gboolean child,
 	Baum baum_selection = (Baum) sond_treeview_get_id(clipboard->tree_view);
 
 	//verhindern, daß in Zweig unterhalb eingefügt wird
-	if (zond_baum_aktuell(zond) == baum_selection) {//wenn innerhalb des gleichen Baums
+	if (baum == baum_selection) {//wenn innerhalb des gleichen Baums
 		if (sond_treeview_test_cursor_descendant(
-				zond->trees.treeview[zond_baum_aktuell(zond)], child)) {
+				zond->trees.treeview[baum], child)) {
 			if (error) *error = g_error_new(ZOND_ERROR, 0, "%s\n"
 					"Unzulässiges Ziel: Abkömmling von einzufügendem Knoten", __func__);
 			return -1;
 		}
 	}
 
-	rc = zond_treeview_get_anchor(zond, zond_baum_aktuell(zond), &child, &iter_cursor, &iter_anchor,
+	rc = zond_treeview_get_anchor(zond, baum, &child, &iter_cursor, &iter_anchor,
 			&anchor_id, &in_link, error);
 	if (rc)
 		return -1;
@@ -2235,24 +2265,24 @@ static gint zond_treeview_paste_clipboard(Projekt *zond, gboolean child,
 	if (clipboard->ausschneiden && !link) {
 		gint rc = 0;
 
-		rc = zond_treeview_clipboard_verschieben(zond, child, &iter_cursor,
+		rc = zond_treeview_clipboard_verschieben(zond, baum, child, &iter_cursor,
 				&iter_anchor, anchor_id, error);
 		if (rc == -1)
 			return -1;
 	} else if (!clipboard->ausschneiden && !link) {
 		gint rc = 0;
 
-		rc = zond_treeview_clipboard_kopieren(zond, child, &iter_cursor,
+		rc = zond_treeview_clipboard_kopieren(zond, baum, child, &iter_cursor,
 				&iter_anchor, anchor_id, error);
 		if (rc == -1)
 			return -1;
 	} else if (!clipboard->ausschneiden && link) {
 		gint rc = 0;
 
-		if (zond_baum_aktuell(zond) == BAUM_INHALT)
+		if (baum == BAUM_INHALT)
 			return 0; //nur in BAUM_AUSWERTUNG!
 
-		rc = zond_treeview_paste_clipboard_as_link(zond, child, &iter_cursor,
+		rc = zond_treeview_paste_clipboard_as_link(zond, baum, child, &iter_cursor,
 				&iter_anchor, anchor_id, error);
 		if (rc)
 			return -1;
@@ -2292,14 +2322,155 @@ static gboolean zond_treeview_node_still_linked(GtkTreeIter *iter) {
 	return FALSE;
 }
 
+/* Sammelt beim Löschen bzw. Entfernen von Anbindungen, was stehen bleibt: Das
+ * Löschen bricht bei einem verwendeten Punkt nicht ab, alles andere wird
+ * trotzdem erledigt (wie beim Löschen von Dateien); am Ende steht eine Meldung. */
+typedef struct {
+	Projekt *zond;
+	GPtrArray *blockiert; //Texte "Name - Grund"
+	GPtrArray *refs; //Zeilen, die stehen geblieben sind
+	guint erledigt; //gelöschte bzw. entfernte Zeilen
+} SLoeschen;
+
+#define LOESCH_GRUND_LINK "Link darauf"
+#define LOESCH_GRUND_LINK_UNTER "Link auf Unterpunkt oder Abschnitt"
+#define LOESCH_GRUND_COPY "als Copy angebunden"
+
+static SLoeschen* zond_treeview_loeschen_new(Projekt *zond) {
+	SLoeschen *s = g_new0(SLoeschen, 1);
+
+	s->zond = zond;
+	s->blockiert = g_ptr_array_new_with_free_func(g_free);
+	s->refs = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) gtk_tree_row_reference_free);
+
+	return s;
+}
+
+static void zond_treeview_loeschen_free(SLoeschen *s) {
+	if (!s)
+		return;
+
+	g_ptr_array_unref(s->blockiert);
+	g_ptr_array_unref(s->refs);
+	g_free(s);
+}
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(SLoeschen, zond_treeview_loeschen_free)
+
+static void zond_treeview_loeschen_blockiert(SLoeschen *s, GtkTreeModel *model,
+		GtkTreeIter *iter, gchar const *grund) {
+	gchar *name = NULL;
+	GtkTreePath *path = NULL;
+
+	gtk_tree_model_get(model, iter, 1, &name, -1);
+	g_ptr_array_add(s->blockiert,
+			g_strdup_printf("%s - %s", name ? name : "?", grund));
+	g_free(name);
+
+	path = gtk_tree_model_get_path(model, iter);
+	g_ptr_array_add(s->refs, gtk_tree_row_reference_new(model, path));
+	gtk_tree_path_free(path);
+}
+
+//Zeile samt Unterzeilen; unter einem Link liegen nur gespiegelte Zeilen
+static guint zond_treeview_zeilen_zaehlen(GtkTreeModel *model, GtkTreeIter *iter) {
+	guint n = 1;
+	GtkTreeIter child = { 0 };
+
+	if (zond_tree_store_is_link(iter))
+		return n;
+
+	if (gtk_tree_model_iter_children(model, &child, iter))
+		do
+			n += zond_treeview_zeilen_zaehlen(model, &child);
+		while (gtk_tree_model_iter_next(model, &child));
+
+	return n;
+}
+
+/* Meldet, was erledigt wurde und was stehen blieb, und markiert die stehen
+ * gebliebenen Zeilen im Baum, damit "Herkunft und Verwendung" direkt darauf
+ * aufgerufen werden kann. Ohne stehen gebliebene Zeilen keine Meldung.
+ * erledigt_text: z.B. "Gelöscht". */
+static void zond_treeview_loeschen_melden(SLoeschen *s, SondTreeview *stv,
+		gchar const *erledigt_text) {
+	GString *text = NULL;
+	GtkTreeModel *model = NULL;
+	GtkTreeSelection *selection = NULL;
+	gboolean erste = TRUE;
+
+	if (s->blockiert->len == 0)
+		return;
+
+	text = g_string_new(NULL);
+	if (s->erledigt > 0)
+		g_string_append_printf(text, "%s: %u\n", erledigt_text, s->erledigt);
+	g_string_append_printf(text,
+			"Stehen geblieben, weil noch verwendet: %u\n", s->blockiert->len);
+
+	for (guint i = 0; i < s->blockiert->len && i < 10; i++)
+		g_string_append_printf(text, "- %s\n",
+				(gchar*) g_ptr_array_index(s->blockiert, i));
+	if (s->blockiert->len > 10)
+		g_string_append_printf(text, "... und %u weitere\n",
+				s->blockiert->len - 10);
+
+	g_string_append(text,
+			"\nMit \"Herkunft und Verwendung\" l\u00e4sst sich ermitteln, wo die "
+			"Punkte verwendet werden.");
+
+	display_message(s->zond->win.app_window, text->str, NULL);
+	g_string_free(text, TRUE);
+
+	//Stehen gebliebene Zeilen markieren
+	model = gtk_tree_view_get_model(GTK_TREE_VIEW(stv));
+	selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(stv));
+	for (guint i = 0; i < s->refs->len; i++) {
+		GtkTreePath *path = gtk_tree_row_reference_get_path(
+				g_ptr_array_index(s->refs, i));
+		GtkTreeIter iter = { 0 };
+
+		if (!path)
+			continue;
+
+		if (gtk_tree_model_get_iter(model, &iter, path)) {
+			sond_treeview_expand_to_row(stv, &iter);
+			if (erste) {
+				sond_treeview_set_cursor(stv, &iter);
+				erste = FALSE;
+			} else
+				gtk_tree_selection_select_iter(selection, &iter);
+		}
+		gtk_tree_path_free(path);
+	}
+}
+
+/* Löscht einen Punkt samt Zweig. Ist etwas darin noch verwendet (Link oder
+ * Copy), bleibt es samt den Punkten darüber stehen und kommt in die Liste von
+ * data (SLoeschen); alles andere wird gelöscht. Ein Punkt mit Kindern
+ * (Strukturpunkt im Inhaltsbaum, jeder Punkt im Auswertungsbaum) wird erst
+ * gelöscht, wenn keine Kinder mehr übrig sind und nichts auf ihn selbst
+ * verweist. Ohne Verweise von außen im Auswertungsbaum fällt der Zweig in einem
+ * Schritt. Rückgabe: 0 oder -1 (Fehler). */
 static gint zond_treeview_selection_loeschen_foreach(SondTreeview *tree_view,
 		GtkTreeIter *iter, gpointer data, GError **error) {
 	gint node_id = 0;
 	gint rc = 0;
+	gint type = 0;
+	gint baum_inhalt_file = 0;
 	gboolean visible = FALSE;
+	gboolean verlinkt = FALSE;
+	gboolean rekursiv = FALSE;
+	g_autofree gchar *file_part = NULL;
+	g_autofree gchar *section = NULL;
 	GtkTreeIter iter_fm = { 0 };
 
-	Projekt *zond = (Projekt*) data;
+	SLoeschen *s = (SLoeschen*) data;
+	Projekt *zond = s->zond;
+	ZondDBase *dbase = zond->proj.dbase_zond->zond_dbase_work;
+	GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(tree_view));
+	gboolean inhalt = (tree_view == zond->trees.treeview[BAUM_INHALT]);
 
 	//node_id herausfinden - wenn kein Link-Head->raus
 	if (zond_tree_store_is_link(iter)) {
@@ -2316,88 +2487,110 @@ static gint zond_treeview_selection_loeschen_foreach(SondTreeview *tree_view,
 		//Ebenso ob Link auf PDF-Abschnitt zeigt; nur Link wird entfernt
 	}
 	else
-		gtk_tree_model_get(gtk_tree_view_get_model(GTK_TREE_VIEW(tree_view)),
-				iter, 2, &node_id, -1);
+		gtk_tree_model_get(model, iter, 2, &node_id, -1);
 
-	//Verhindern, dass ein Knoten gelöscht wird, auf den noch ein echter Link
-	//zeigt - gilt für JEDEN Baum, nicht nur BAUM_INHALT: Links zeigen zwar
-	//immer von BAUM_AUSWERTUNG aus, aber ihr Ziel kann sowohl in BAUM_INHALT
-	//als auch - bei Links innerhalb desselben Baums - in BAUM_AUSWERTUNG selbst
-	//liegen. Deshalb hier, VOR der Baum-Weiche, nicht erst im BAUM_INHALT-Zweig.
-	//rc == 2 wird bis zond_treeview_action_loeschen() durchgereicht, dort
-	//erfolgt die Meldung an den Nutzer.
-	if (zond_treeview_node_still_linked(iter))
-		return 2;
+	//Ein Knoten, auf den noch ein echter Link zeigt, wird nicht gelöscht - gilt für
+	//JEDEN Baum: Links zeigen zwar immer von BAUM_AUSWERTUNG aus, aber ihr Ziel kann in
+	//BAUM_INHALT oder - bei Links innerhalb desselben Baums - in BAUM_AUSWERTUNG liegen.
+	verlinkt = zond_treeview_node_still_linked(iter);
 
-	//Links auf Nachkommen (BAUM_INHALT: s. unten, dort hängt es vom Knotentyp ab)
-	if (tree_view != zond->trees.treeview[BAUM_INHALT]) {
-		rc = zond_knoten_extern_verlinkt(zond->proj.dbase_zond->zond_dbase_work, node_id, error);
-		if (rc)
-			return rc;
-	}
-
-	if (tree_view == zond->trees.treeview[BAUM_INHALT]) {
-		gint rc = 0;
-		gint baum_inhalt_file = 0;
-		gint type = 0;
-		gchar *file_part = NULL;
-		gchar *section = NULL;
-
-		rc = zond_dbase_get_node(zond->proj.dbase_zond->zond_dbase_work, node_id,
-				&type, NULL, &file_part, &section, NULL, NULL, NULL, error);
+	if (inhalt) {
+		rc = zond_dbase_get_node(dbase, node_id, &type, NULL, &file_part, &section,
+				NULL, NULL, NULL, error);
 		if (rc)
 			return -1;
 
-		if (type == ZOND_DBASE_TYPE_BAUM_STRUKT) {
-			gint num_children = 0;
+		rekursiv = (type == ZOND_DBASE_TYPE_BAUM_STRUKT);
+	} else
+		rekursiv = !zond_tree_store_is_link(iter)
+				&& gtk_tree_model_iter_has_child(model, iter);
 
-			//vor dem Löschen der ersten Kinder prüfen, nicht erst mittendrin
-			rc = zond_knoten_extern_verlinkt(zond->proj.dbase_zond->zond_dbase_work, node_id, error);
-			if (rc)
-				return rc;
+	if (rekursiv) {
+		gboolean ganz = FALSE;
 
-			num_children = gtk_tree_model_iter_n_children(
-					gtk_tree_view_get_model(GTK_TREE_VIEW(tree_view)), iter);
+		//Auswertungsbaum ohne Verweise von außen: ganzer Zweig in einem Schritt
+		if (!inhalt && !verlinkt) {
+			rc = zond_knoten_extern_verlinkt(dbase, node_id, error);
+			if (rc == -1)
+				return -1;
+
+			ganz = (rc == 0);
+		}
+
+		if (!ganz) {
+			gint num_children = gtk_tree_model_iter_n_children(model, iter);
 
 			for (guint i = num_children; i > 0; i--) {
 				GtkTreeIter iter_child = { 0 };
-				gint rc = 0;
 
-				gtk_tree_model_iter_nth_child(
-						gtk_tree_view_get_model(GTK_TREE_VIEW(tree_view)),
-						&iter_child, iter, i - 1);
+				gtk_tree_model_iter_nth_child(model, &iter_child, iter, i - 1);
 
-				rc = zond_treeview_selection_loeschen_foreach(
-						tree_view, &iter_child, data, error);
-				if (rc == -1)
+				if (zond_treeview_selection_loeschen_foreach(tree_view,
+						&iter_child, data, error) == -1)
 					return -1;
-				else if (rc)
-					return rc; //rc == 2: Kind noch gelinkt, s.o. - durchreichen
 			}
 
-			//Kinder, die nicht gelöscht wurden (als Copy angebunden), halten den Punkt: sonst
+			//Kinder, die stehen geblieben sind, halten den Punkt: sonst
 			//risse das Löschen sie per Kaskade mit
-			if (gtk_tree_model_iter_has_child(
-					gtk_tree_view_get_model(GTK_TREE_VIEW(tree_view)), iter))
+			if (gtk_tree_model_iter_has_child(model, iter))
 				return 0;
+
+			//jetzt zählen nur noch Verweise auf den Punkt selbst
+			if (verlinkt) {
+				zond_treeview_loeschen_blockiert(s, model, iter, LOESCH_GRUND_LINK);
+
+				return 0;
+			}
+
+			rc = zond_knoten_extern_verlinkt(dbase, node_id, error);
+			if (rc == -1)
+				return -1;
+			else if (rc) {
+				zond_treeview_loeschen_blockiert(s, model, iter, LOESCH_GRUND_LINK);
+
+				return 0;
+			}
+		}
+	}
+	else {
+		if (verlinkt) {
+			zond_treeview_loeschen_blockiert(s, model, iter, LOESCH_GRUND_LINK);
+
+			return 0;
+		}
+
+		if (!inhalt) {
+			rc = zond_knoten_extern_verlinkt(dbase, node_id, error);
+			if (rc == -1)
+				return -1;
+			else if (rc) {
+				zond_treeview_loeschen_blockiert(s, model, iter, LOESCH_GRUND_LINK);
+
+				return 0;
+			}
 		}
 		else {
 			rc = zond_treeviewfm_section_visible(
 					ZOND_TREEVIEWFM(zond->trees.treeview[BAUM_FS]), file_part, section,
 					FALSE, &visible, &iter_fm, NULL, NULL, error);
-			g_free(file_part);
-			g_free(section);
 			if (rc == -1)
 				return -1;
 
-			rc = zond_knoten_loeschpruefung(zond->proj.dbase_zond->zond_dbase_work, node_id,
-					type, &baum_inhalt_file, error);
+			rc = zond_knoten_loeschpruefung(dbase, node_id, type, &baum_inhalt_file,
+					error);
 			if (rc == -1)
 				return -1;
-			else if (rc == 1) //als Copy angebunden oder kopiert: nicht löschen
+			else if (rc == 1) { //als Copy angebunden oder kopiert: nicht löschen
+				zond_treeview_loeschen_blockiert(s, model, iter, LOESCH_GRUND_COPY);
+
 				return 0;
-			else if (rc)
-				return rc; //rc == 2: extern verlinkt
+			}
+			else if (rc) { //rc == 2: extern verlinkt
+				zond_treeview_loeschen_blockiert(s, model, iter,
+						LOESCH_GRUND_LINK_UNTER);
+
+				return 0;
+			}
 
 			//die tatsächlich gelöschte Zeile: bei angebundenem Abschnitt seine Anbindung
 			if (baum_inhalt_file)
@@ -2412,16 +2605,10 @@ static gint zond_treeview_selection_loeschen_foreach(SondTreeview *tree_view,
 			else if (!baum_inhalt_file) {
 				GtkTreeIter iter_parent = { 0 };
 
-				gtk_tree_model_iter_parent(
-						gtk_tree_view_get_model(
-								GTK_TREE_VIEW(zond->trees.treeview[BAUM_INHALT])),
-						&iter_parent, iter);
+				gtk_tree_model_iter_parent(model, &iter_parent, iter);
 
 				//Einzelkind?
-				if (gtk_tree_model_iter_n_children(
-						gtk_tree_view_get_model(
-								GTK_TREE_VIEW(zond->trees.treeview[BAUM_INHALT])),
-						&iter_parent) == 1) {
+				if (gtk_tree_model_iter_n_children(model, &iter_parent) == 1) {
 					gint rc = 0;
 					gint parent_id = 0;
 					gchar *file_part = NULL;
@@ -2430,14 +2617,12 @@ static gint zond_treeview_selection_loeschen_foreach(SondTreeview *tree_view,
 					GtkTreeIter iter_fm = { 0 };
 					GtkTreeIter iter_child = { 0 };
 
-					rc = zond_dbase_get_parent(zond->proj.dbase_zond->zond_dbase_work,
-							node_id, &parent_id, error);
+					rc = zond_dbase_get_parent(dbase, node_id, &parent_id, error);
 					if (rc)
 						return -1;
 
-					rc = zond_dbase_get_node(zond->proj.dbase_zond->zond_dbase_work,
-							parent_id, &type, NULL, &file_part, &section, NULL,
-							NULL, NULL, error);
+					rc = zond_dbase_get_node(dbase, parent_id, &type, NULL, &file_part,
+							&section, NULL, NULL, NULL, error);
 					if (rc)
 						return -1;
 
@@ -2456,20 +2641,19 @@ static gint zond_treeview_selection_loeschen_foreach(SondTreeview *tree_view,
 							&iter_child, &iter_fm))
 						LOG_WARN("%s\niter hat keine Kinder", __func__);
 					else
-						gtk_tree_store_remove(
-								GTK_TREE_STORE(gtk_tree_view_get_model(
-										GTK_TREE_VIEW(zond->trees.treeview[BAUM_FS]) )),
-										&iter_child);
+						gtk_tree_store_remove(GTK_TREE_STORE(gtk_tree_view_get_model(
+								GTK_TREE_VIEW(zond->trees.treeview[BAUM_FS]) )),
+								&iter_child);
 				}
 			}
 		}
 	}
 
-	rc = zond_dbase_remove_node(zond->proj.dbase_zond->zond_dbase_work, node_id,
-			error);
+	rc = zond_dbase_remove_node(dbase, node_id, error);
 	if (rc)
 		return -1;
 
+	s->erledigt += zond_treeview_zeilen_zaehlen(model, iter);
 	zond_tree_store_remove(iter);
 
 	return 0;
@@ -2489,21 +2673,23 @@ static gint zond_treeview_selection_entfernen_anbindung_foreach(
 	gboolean children = FALSE;
 	gboolean opened = FALSE;
 
-	Projekt *zond = data;
+	SLoeschen *s = (SLoeschen*) data;
+	Projekt *zond = s->zond;
 	ZondTreeviewFM *ztvfm = ZOND_TREEVIEWFM(zond->trees.treeview[BAUM_FS]);
+	GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(stv));
 
 	if (zond_tree_store_is_link(iter))
 		return 0;
 
-	gtk_tree_model_get(gtk_tree_view_get_model(GTK_TREE_VIEW(stv)), iter, 2,
-			&node_id, -1);
+	gtk_tree_model_get(model, iter, 2, &node_id, -1);
 
-	//Verhindern, dass ein Knoten entfernt wird, auf den noch ein echter Link
-	//zeigt - s. Kommentar an zond_treeview_node_still_linked(). rc == 2 wird
-	//bis zond_treeview_action_anb_entf() durchgereicht, dort erfolgt die
-	//Meldung an den Nutzer.
-	if (zond_treeview_node_still_linked(iter))
-		return 2;
+	//Ein Knoten, auf den noch ein echter Link zeigt, bleibt stehen - s. Kommentar an
+	//zond_treeview_node_still_linked(); er kommt in die Liste für die Meldung.
+	if (zond_treeview_node_still_linked(iter)) {
+		zond_treeview_loeschen_blockiert(s, model, iter, LOESCH_GRUND_LINK);
+
+		return 0;
+	}
 
 	rc = zond_dbase_get_node(zond->proj.dbase_zond->zond_dbase_work, node_id, &type,
 			NULL, &file_part, &section, NULL, NULL, NULL, error);
@@ -2534,10 +2720,14 @@ static gint zond_treeview_selection_entfernen_anbindung_foreach(
 			&baum_inhalt_file, error);
 	if (rc == -1)
 		return -1;
-	else if (rc == 1) //als Copy angebunden: nicht entfernen
+	else if (rc == 1) { //als Copy angebunden: nicht entfernen
+		zond_treeview_loeschen_blockiert(s, model, iter, LOESCH_GRUND_COPY);
+
 		return 0;
+	}
 
 	//Im Baum jedenfalls Punkt löschen und Kinder an die Stelle setzen
+	s->erledigt++;
 	zond_tree_store_kill_parent(iter);
 
 	if (baum_inhalt_file)
@@ -2647,11 +2837,8 @@ static gint zond_treeview_jump_to_origin(ZondTreeview *ztv, GtkTreeIter *iter,
 
 	ZondTreeviewPrivate *ztv_priv = zond_treeview_get_instance_private(ztv);
 
-	gtk_tree_model_get(
-			gtk_tree_view_get_model(
-					GTK_TREE_VIEW(
-							ztv_priv->zond->trees.treeview[zond_baum_aktuell(ztv_priv->zond)])),
-			iter, 2, &node_id, -1);
+	gtk_tree_model_get(gtk_tree_view_get_model(GTK_TREE_VIEW(ztv)), iter, 2,
+			&node_id, -1);
 
 	rc = zond_dbase_get_type_and_link(
 			ztv_priv->zond->proj.dbase_zond->zond_dbase_work, node_id, &type, &link,
@@ -3641,7 +3828,7 @@ static Baum ztv_baum(gpointer d) {
 static void zond_treeview_action_einf_ge(GSimpleAction *a, GVariant *p, gpointer d) {
 	Projekt *zond = ztv_zond(d);
 	gint rc = 0; GError *error = NULL;
-	rc = zond_treeview_insert_node(zond, FALSE, &error);
+	rc = zond_treeview_insert_node(zond, ztv_baum(d), FALSE, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Punkt einf\u00fcgen fehlgeschlagen\n\n", error->message, NULL); g_error_free(error); }
 	else if (rc == 1) display_message(zond->win.app_window, "Punkt darf nicht als Unterpunkt von Datei eingef\u00fcgt werden", NULL);
 	else if (rc == 2) display_message(zond->win.app_window, "Punkt darf nicht als Unterpunkt von Link eingef\u00fcgt werden", NULL);
@@ -3649,37 +3836,38 @@ static void zond_treeview_action_einf_ge(GSimpleAction *a, GVariant *p, gpointer
 static void zond_treeview_action_einf_up(GSimpleAction *a, GVariant *p, gpointer d) {
 	Projekt *zond = ztv_zond(d);
 	gint rc = 0; GError *error = NULL;
-	rc = zond_treeview_insert_node(zond, TRUE, &error);
+	rc = zond_treeview_insert_node(zond, ztv_baum(d), TRUE, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Punkt einf\u00fcgen fehlgeschlagen\n\n", error->message, NULL); g_error_free(error); }
 	else if (rc == 1) display_message(zond->win.app_window, "Punkt darf nicht als Unterpunkt von Datei eingef\u00fcgt werden", NULL);
 	else if (rc == 2) display_message(zond->win.app_window, "Punkt darf nicht als Unterpunkt von Link eingef\u00fcgt werden", NULL);
 }
 static void zond_treeview_action_paste_ge(GSimpleAction *a, GVariant *p, gpointer d) {
 	Projekt *zond = ztv_zond(d); gint rc = 0; GError *error = NULL;
-	rc = zond_treeview_paste_clipboard(zond, FALSE, FALSE, &error);
+	rc = zond_treeview_paste_clipboard(zond, ztv_baum(d), FALSE, FALSE, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Fehler Einf\u00fcgen Clipboard\n\n", error->message, NULL); g_error_free(error); }
 	else if (rc == 1) display_message(zond->win.app_window, "Einf\u00fcgen als Unterpunkt einer Datei nicht zul\u00e4ssig", NULL);
 }
 static void zond_treeview_action_paste_up(GSimpleAction *a, GVariant *p, gpointer d) {
 	Projekt *zond = ztv_zond(d); gint rc = 0; GError *error = NULL;
-	rc = zond_treeview_paste_clipboard(zond, TRUE, FALSE, &error);
+	rc = zond_treeview_paste_clipboard(zond, ztv_baum(d), TRUE, FALSE, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Fehler Einf\u00fcgen Clipboard\n\n", error->message, NULL); g_error_free(error); }
 	else if (rc == 1) display_message(zond->win.app_window, "Einf\u00fcgen als Unterpunkt einer Datei nicht zul\u00e4ssig", NULL);
 }
 static void zond_treeview_action_paste_link_ge(GSimpleAction *a, GVariant *p, gpointer d) {
 	Projekt *zond = ztv_zond(d); gint rc = 0; GError *error = NULL;
-	rc = zond_treeview_paste_clipboard(zond, FALSE, TRUE, &error);
+	rc = zond_treeview_paste_clipboard(zond, ztv_baum(d), FALSE, TRUE, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Fehler Einf\u00fcgen Clipboard\n\n", error->message, NULL); g_error_free(error); }
 	else if (rc == 1) display_message(zond->win.app_window, "Einf\u00fcgen als Unterpunkt einer Datei nicht zul\u00e4ssig", NULL);
 }
 static void zond_treeview_action_paste_link_up(GSimpleAction *a, GVariant *p, gpointer d) {
 	Projekt *zond = ztv_zond(d); gint rc = 0; GError *error = NULL;
-	rc = zond_treeview_paste_clipboard(zond, TRUE, TRUE, &error);
+	rc = zond_treeview_paste_clipboard(zond, ztv_baum(d), TRUE, TRUE, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Fehler Einf\u00fcgen Clipboard\n\n", error->message, NULL); g_error_free(error); }
 	else if (rc == 1) display_message(zond->win.app_window, "Einf\u00fcgen als Unterpunkt einer Datei nicht zul\u00e4ssig", NULL);
 }
 static void zond_treeview_action_loeschen(GSimpleAction *a, GVariant *p, gpointer d) {
 	Projekt *zond = ztv_zond(d); gint rc = 0; gint rc_commit = 0; GError *error = NULL;
+	g_autoptr(SLoeschen) s = zond_treeview_loeschen_new(zond);
 
 	/* Das Löschen mehrerer hundert Unterknoten würde >20 Sek. dauern:
 	 * jeder einzelne zond_dbase_remove_node()-Aufruf committet für sich
@@ -3697,12 +3885,13 @@ static void zond_treeview_action_loeschen(GSimpleAction *a, GVariant *p, gpointe
 		return;
 	}
 
-	rc = sond_treeview_selection_foreach(SOND_TREEVIEW(d), zond_treeview_selection_loeschen_foreach, zond, &error);
+	rc = sond_treeview_selection_foreach(SOND_TREEVIEW(d), zond_treeview_selection_loeschen_foreach, s, &error);
 
 	if (rc == -1) {
-		zond_dbase_rollback(zond->proj.dbase_zond->zond_dbase_work, &error);
+		zond_dbase_rollback(zond->proj.dbase_zond->zond_dbase_work, NULL);
 		display_message(zond->win.app_window, "L\u00f6schen fehlgeschlagen\n\n", error->message, NULL);
 		g_error_free(error);
+		zond_treeview_nach_rollback(zond, NULL);
 		return;
 	}
 
@@ -3711,17 +3900,19 @@ static void zond_treeview_action_loeschen(GSimpleAction *a, GVariant *p, gpointe
 		display_message(zond->win.app_window, "Transaktion konnte nicht abgeschlossen werden\n\n", error->message, NULL);
 		g_error_free(error);
 		zond_dbase_rollback(zond->proj.dbase_zond->zond_dbase_work, NULL);
+		zond_treeview_nach_rollback(zond, NULL);
 		return;
 	}
 
-	if (rc == 2) display_message(zond->win.app_window, "L\u00f6schen nicht m\u00f6glich - es besteht noch mindestens ein Link auf diesen Punkt", NULL);
+	zond_treeview_loeschen_melden(s, SOND_TREEVIEW(d), "Gel\u00f6scht");
 }
 static void zond_treeview_action_anb_entf(GSimpleAction *a, GVariant *p, gpointer d) {
 	Projekt *zond = ztv_zond(d); gint rc = 0; GError *error = NULL;
+	g_autoptr(SLoeschen) s = zond_treeview_loeschen_new(zond);
 	if (ztv_baum(d) != BAUM_INHALT) return;
-	rc = sond_treeview_selection_foreach(zond->trees.treeview[BAUM_INHALT], zond_treeview_selection_entfernen_anbindung_foreach, zond, &error);
+	rc = sond_treeview_selection_foreach(zond->trees.treeview[BAUM_INHALT], zond_treeview_selection_entfernen_anbindung_foreach, s, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "L\u00f6schen von Anbindungen fehlgeschlagen\n\n", error->message, NULL); g_error_free(error); }
-	else if (rc == 2) display_message(zond->win.app_window, "Anbindung entfernen nicht m\u00f6glich - es besteht noch mindestens ein Link auf diesen Punkt", NULL);
+	zond_treeview_loeschen_melden(s, SOND_TREEVIEW(d), "Entfernt");
 }
 static void zond_treeview_action_jump(GSimpleAction *a, GVariant *p, gpointer d) {
 	Projekt *zond = ztv_zond(d);

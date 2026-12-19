@@ -1,5 +1,5 @@
 /*
- zond (zond_tree_store.c) - Akten, Beweisst�cke, Unterlagen
+ zond (zond_tree_store.c) - Akten, Beweisstücke, Unterlagen
  Copyright (C) 2021  pelo america
 
  This program is free software: you can redistribute it and/or modify
@@ -39,7 +39,7 @@
  *
  * The GtkTreeStore implementation of the #GtkBuildable interface allows
  * to specify the model columns with a <columns> element that may contain
- * multiple <column> elements, each specifying one model column. The �type�
+ * multiple <column> elements, each specifying one model column. The "type"
  * attribute specifies the data type for the column.
  *
  * An example of a UI Definition fragment for a tree store:
@@ -204,6 +204,22 @@ static void zond_tree_store_init(ZondTreeStore *tree_store) {
 }
 
 void zond_tree_store_remove_node(GNode*);
+static gboolean zond_tree_store_node_is_unloaded(GNode*);
+
+//Links auf node, die nur den Dummy als Kind haben, verlieren ihn, wenn node
+//keine Kinder mehr hat: sonst bliebe der Aufklapp-Pfeil stehen
+static void zond_tree_store_dummies_entfernen(GNode *node) {
+	GList *list = ((RowData*) node->data)->links;
+
+	for (; list; list = list->next) {
+		GNode *node_link = list->data;
+
+		if (zond_tree_store_node_is_unloaded(node_link))
+			zond_tree_store_remove_node(node_link->children);
+	}
+
+	return;
+}
 
 static gboolean node_free(GNode *node, gpointer data) {
 	GList *list_links = NULL;
@@ -237,12 +253,12 @@ static gboolean node_free(GNode *node, gpointer data) {
 	//selbert link-Ziel
 	list_links = row_data->links;
 	while (list_links) {
-		//link, der auf uns verweist, l�schen
+		//link, der auf uns verweist, löschen
 		zond_tree_store_remove_node(list_links->data);
 		list_links = row_data->links; //weiterspulen
 	}
 
-	//g_list_free �berfl�ssig, da alle Elemente gel�scht werden und daherlist_links NULL ist
+	//g_list_free überflüssig, da alle Elemente gelöscht werden und daherlist_links NULL ist
 
 	g_free(row_data);
 
@@ -264,7 +280,7 @@ static void zond_tree_store_finalize(GObject *object) {
 }
 /* fulfill the GtkTreeModel requirements */
 /* NOTE: GtkTreeStore::root is a GNode, that acts as the parent node.  However,
- * it is not visible to the tree or to the user., and the path �0� refers to the
+ * it is not visible to the tree or to the user., and the path "0" refers to the
  * first child of GtkTreeStore::root.
  */
 static GtkTreeModelFlags zond_tree_store_get_flags(GtkTreeModel *tree_model) {
@@ -501,7 +517,7 @@ static gboolean zond_tree_store_iter_parent(GtkTreeModel *tree_model,
  * The variable argument list should contain integer column numbers,
  * each column number followed by the value to be set.
  * The list is terminated by a -1. For example, to set column 0 with type
- * %G_TYPE_STRING to �Foo�, you would write
+ * %G_TYPE_STRING to "Foo", you would write
  * `gtk_tree_store_set (store, iter, 0, "Foo", -1)`.
  *
  * The value will be referenced by the store if it is a %G_TYPE_OBJECT, and it
@@ -565,7 +581,7 @@ void zond_tree_store_set(GtkTreeIter *iter, const gchar *icon_name,
 		row_data->data->node_id = node_id;
 	}
 
-	//urspr�nglichen orig_link ermitteln
+	//ursprünglichen orig_link ermitteln
 	while ((node_orig = ((RowData*) node->data)->target))
 		node = node_orig;
 
@@ -587,7 +603,7 @@ void zond_tree_store_set(GtkTreeIter *iter, const gchar *icon_name,
 				node);
 	}
 
-	//ge�ndert setzten - k�nnte anderer tree_store sein!
+	//geändert setzten - könnte anderer tree_store sein!
 	zond_tree_store_set_changed(((RowData*) node->data)->tree_store, node);
 
 	//Dann die linked_nodes rekursiv durchgehen
@@ -616,7 +632,7 @@ void zond_tree_store_remove_node(GNode *node) {
 	parent = node->parent;
 	g_assert(parent != NULL);
 
-	//iter basteln, f�r path abfragen
+	//iter basteln, für path abfragen
 	tree_store = ((RowData*) node->data)->tree_store;
 
 	iter.stamp = tree_store->priv->stamp;
@@ -637,6 +653,8 @@ void zond_tree_store_remove_node(GNode *node) {
 			new_iter.user_data = parent;
 			gtk_tree_model_row_has_child_toggled(GTK_TREE_MODEL(tree_store),
 					path, &new_iter);
+
+			zond_tree_store_dummies_entfernen(parent);
 		}
 	}
 	gtk_tree_path_free(path);
@@ -661,7 +679,7 @@ static void _do_zond_tree_store_insert(GNode *node_parent, gint pos,
 
 	g_return_if_fail(iter_new);
 
-	//node_parent mu� zu treestore geh�ren!
+	//node_parent muß zu treestore gehören!
 //    g_return_if_fail( node_parent == tree_store->priv->root || node_parent->data ||
 //            ((RowData*) node_parent->data)->tree_store == tree_store );
 
@@ -700,7 +718,7 @@ static void zond_tree_store_insert_dummy(GNode *parent_node) {
 	GtkTreeIter iter_dummy = { 0 };
 
 	_do_zond_tree_store_insert(parent_node, 0, &iter_dummy);
-	//Data-Struktur erzeugen, damit de-Referenzierung in _get nicht abst�rzt
+	//Data-Struktur erzeugen, damit de-Referenzierung in _get nicht abstürzt
 	((RowData*) G_NODE(iter_dummy.user_data)->data)->data = g_malloc0(
 			sizeof(Data));
 	//head_nr des dummy auf -1 setzen, damit erkannt werden kann
@@ -745,7 +763,7 @@ static void zond_tree_store_insert_linked_nodes(GNode *node_parent, gint pos,
 
 		parent_link = list->data;
 
-		//wenn link-head und noch kein Kind: dummy einf�gen
+		//wenn link-head und noch kein Kind: dummy einfügen
 		if (((RowData*) parent_link->data)->head_nr && !parent_link->children)
 			zond_tree_store_insert_dummy(parent_link);
 		//noch nicht geladen (nur Dummy): wird beim Aufklappen vollständig
@@ -758,7 +776,7 @@ static void zond_tree_store_insert_linked_nodes(GNode *node_parent, gint pos,
 				&& parent_link->children
 				&& ((RowData*) parent_link->children->data)->head_nr != -1)
 				|| ((RowData*) parent_link->data)->head_nr == 0) {
-			//nur einf�gen, wenn orig_new nicht schon child ist
+			//nur einfügen, wenn orig_new nicht schon child ist
 			_do_zond_tree_store_insert(parent_link, pos, &iter_link);
 
 			((RowData*) G_NODE(iter_link.user_data)->data)->data =
@@ -773,7 +791,7 @@ static void zond_tree_store_insert_linked_nodes(GNode *node_parent, gint pos,
 				zond_tree_store_insert_dummy(iter_link.user_data);
 		}
 
-		//when parent_link iter-head, dann k�nnen ja seinerseits links auf ihn zeigen
+		//when parent_link iter-head, dann können ja seinerseits links auf ihn zeigen
 		//braucht man aber nicht abzufragen, weil sonst hat parent_link keine Liste mit auf ihn zeigenden Links, ne
 		zond_tree_store_insert_linked_nodes(parent_link, pos, orig_new);
 
@@ -813,7 +831,7 @@ void zond_tree_store_insert(GtkTreeIter *iter, gboolean child,
 			node = node_orig;
 
 		node_parent = node;
-		pos = 0; //sonst funktioniert neue Anbindung einf�gen ggf. nicht!
+		pos = 0; //sonst funktioniert neue Anbindung einfügen ggf. nicht!
 	} else {
 		pos = g_node_child_position(node->parent, node) + 1;
 		node = node->parent;
@@ -875,11 +893,11 @@ static void zond_tree_store_insert_link_at_pos(GNode *node_target, gint head_nr,
 	((RowData*) node_target->data)->links = g_list_append(
 			((RowData*) node_target->data)->links, iter_dest_new.user_data);
 
-	//target hat Kinder? Dann Dummy-child einf�gen:
+	//target hat Kinder? Dann Dummy-child einfügen:
 	if (node_target->children)
 		zond_tree_store_insert_dummy(iter_dest_new.user_data);
 
-	//Falls Knoten, in den link eingef�gt wird, verlinkt ist:
+	//Falls Knoten, in den link eingefügt wird, verlinkt ist:
 	if (insert_link
 			&& node_parent
 					!= ((RowData*) node_parent->data)->tree_store->priv->root)
@@ -978,12 +996,12 @@ static void zond_tree_store_load_node(GNode *node_parent,
 			row_data->data = ((RowData*) node_target_child->data)->data;
 			row_data->target = node_target_child;
 
-			//in target link-Liste erg�nzen
+			//in target link-Liste ergänzen
 			((RowData*) node_target_child->data)->links = g_list_append(
 					((RowData*) node_target_child->data)->links,
 					iter_new.user_data);
 
-			//Falls Knoten, in den link eingef�gt wird, verlinkt ist:
+			//Falls Knoten, in den link eingefügt wird, verlinkt ist:
 			if (node_parent
 					!= ((RowData*) node_parent->data)->tree_store->priv->root)
 				zond_tree_store_insert_linked_nodes(node_parent, pos,
@@ -1017,7 +1035,7 @@ void zond_tree_store_load_link(GtkTreeIter *iter_head) {
 	//erst sie laden, sonst gibt es nichts zu spiegeln. Die weitergereichten
 	//Kinder übergehen iter_head, da es noch nur den Dummy hat.
 	zond_tree_store_ensure_loaded(node_target);
-	//Falls zu �ffnender link auf Head-link zeigt, und nicht unmittelbar auf Knoten:
+	//Falls zu öffnender link auf Head-link zeigt, und nicht unmittelbar auf Knoten:
 //    if ( ((RowData*) node_target->data)->head_nr ) node_target = ((RowData*) node_target->data)->target;
 
 	zond_tree_store_load_node(iter_head->user_data, node_target);
@@ -1123,7 +1141,7 @@ static void zond_tree_store_walk_tree(GNode *node, gint pos) {
 	}
 	gtk_tree_path_free(path);
 
-	//wenn Knoten in link eingef�gt wirf...
+	//wenn Knoten in link eingefügt wirf...
 	zond_tree_store_insert_linked_nodes(node->parent, pos, node);
 
 	//Kinder durchgehen
@@ -1217,7 +1235,7 @@ void zond_tree_store_move_node(GtkTreeIter *iter_src,
 	zond_tree_store_reassign_tree_store(node_src, ZOND_TREE_STORE(model_src),
 			tree_store_anchor);
 
-	//jetzt Knoten, die auf ausgel�sten Knoten zeigen, l�schen
+	//jetzt Knoten, die auf ausgelösten Knoten zeigen, löschen
 	list = ((RowData*) node_src->data)->links;
 	while (list) {
 		GNode *link = NULL;
@@ -1240,7 +1258,7 @@ void zond_tree_store_move_node(GtkTreeIter *iter_src,
 		list = list_next;
 	}
 
-	//jetzt Knoten wieder einf�gen
+	//jetzt Knoten wieder einfügen
 	if (child) {
 		GNode *node_anchor = NULL;
 
@@ -1490,7 +1508,7 @@ gboolean zond_tree_store_is_link(GtkTreeIter *iter) {
 	return FALSE;
 }
 
-//Gibt iter zur�ck, falls iter kein link
+//Gibt iter zurück, falls iter kein link
 void zond_tree_store_get_iter_target(GtkTreeIter *iter,
 		GtkTreeIter *iter_target) {
 	GNode *node = NULL;
