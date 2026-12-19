@@ -50,6 +50,7 @@
 #include "../znd/dbase_zond.h"
 #include "zond_knoten.h"
 #include "20allgemein/project.h"
+#include "20allgemein/verwendung.h"
 
 #include "../viewer/viewer.h"
 #include "../viewer/viewer_ui.h"
@@ -425,12 +426,12 @@ static void zond_treeview_class_init(ZondTreeviewClass *klass) {
 	/* "Index"-Untermenü: analog zum Hauptmenü (headerbar.c: "Projekt >
 	 * Index > Erstellen/Durchsuchen"), hier aber - wie bei "SeaDrive" im
 	 * Kontextmenü unten - bewusst nur "Auswahl" je Aktion, kein "Gesamtes
-	 * Projekt" (gleiche Menüstruktur wie bei SeaDrive). Beide Aktionen brauchen eine lokale
-	 * stv.-Action (s. zond_treeview_action_index_erstellen_auswahl/
-	 * _indexsuche_auswahl unten), die über zond_baum_aktuell(zond) zuverlässig
-	 * weiß, ob gerade BAUM_INHALT oder BAUM_AUSWERTUNG gemeint ist - eine
-	 * gemeinsame, parameterlose win.-Action könnte das für zwei Bäume mit
-	 * derselben (klassenweit geteilten) Menüstruktur nicht unterscheiden. */
+	 * Projekt" (gleiche Menüstruktur wie bei SeaDrive). Die Aktionen sind lokale
+	 * stv.-Actions (s. zond_treeview_action_index_erstellen_auswahl/
+	 * _indexsuche_auswahl unten), die den Baum als user_data haben und so wissen,
+	 * ob BAUM_INHALT oder BAUM_AUSWERTUNG gemeint ist - eine gemeinsame win.-Action
+	 * könnte das für zwei Bäume mit derselben (klassenweit geteilten)
+	 * Menüstruktur nicht unterscheiden. */
 	GMenu *sec_idx = g_menu_new();
 	GMenu *sub_idx = g_menu_new();
 	g_menu_append(sub_idx, "Erstellen",   "stv.index-erstellen-sel");
@@ -3627,8 +3628,18 @@ static gint zond_treeview_selection_change_icon_foreach(SondTreeview *tree_view,
 /* --------------------------------------------------------------------------
  * GSimpleAction-Wrapper fuer ZondTreeview-Kontextmenu
  * -------------------------------------------------------------------------- */
+//Die stv.-Actions bekommen den Baum als user_data: gemeint ist der Baum der Action, nicht der mit Fokus
+static Projekt* ztv_zond(gpointer d) {
+	ZondTreeviewPrivate *ztv_priv = zond_treeview_get_instance_private(ZOND_TREEVIEW(d));
+
+	return ztv_priv->zond;
+}
+static Baum ztv_baum(gpointer d) {
+	return (Baum) sond_treeview_get_id(SOND_TREEVIEW(d));
+}
+
 static void zond_treeview_action_einf_ge(GSimpleAction *a, GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d;
+	Projekt *zond = ztv_zond(d);
 	gint rc = 0; GError *error = NULL;
 	rc = zond_treeview_insert_node(zond, FALSE, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Punkt einf\u00fcgen fehlgeschlagen\n\n", error->message, NULL); g_error_free(error); }
@@ -3636,7 +3647,7 @@ static void zond_treeview_action_einf_ge(GSimpleAction *a, GVariant *p, gpointer
 	else if (rc == 2) display_message(zond->win.app_window, "Punkt darf nicht als Unterpunkt von Link eingef\u00fcgt werden", NULL);
 }
 static void zond_treeview_action_einf_up(GSimpleAction *a, GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d;
+	Projekt *zond = ztv_zond(d);
 	gint rc = 0; GError *error = NULL;
 	rc = zond_treeview_insert_node(zond, TRUE, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Punkt einf\u00fcgen fehlgeschlagen\n\n", error->message, NULL); g_error_free(error); }
@@ -3644,31 +3655,31 @@ static void zond_treeview_action_einf_up(GSimpleAction *a, GVariant *p, gpointer
 	else if (rc == 2) display_message(zond->win.app_window, "Punkt darf nicht als Unterpunkt von Link eingef\u00fcgt werden", NULL);
 }
 static void zond_treeview_action_paste_ge(GSimpleAction *a, GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d; gint rc = 0; GError *error = NULL;
+	Projekt *zond = ztv_zond(d); gint rc = 0; GError *error = NULL;
 	rc = zond_treeview_paste_clipboard(zond, FALSE, FALSE, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Fehler Einf\u00fcgen Clipboard\n\n", error->message, NULL); g_error_free(error); }
 	else if (rc == 1) display_message(zond->win.app_window, "Einf\u00fcgen als Unterpunkt einer Datei nicht zul\u00e4ssig", NULL);
 }
 static void zond_treeview_action_paste_up(GSimpleAction *a, GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d; gint rc = 0; GError *error = NULL;
+	Projekt *zond = ztv_zond(d); gint rc = 0; GError *error = NULL;
 	rc = zond_treeview_paste_clipboard(zond, TRUE, FALSE, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Fehler Einf\u00fcgen Clipboard\n\n", error->message, NULL); g_error_free(error); }
 	else if (rc == 1) display_message(zond->win.app_window, "Einf\u00fcgen als Unterpunkt einer Datei nicht zul\u00e4ssig", NULL);
 }
 static void zond_treeview_action_paste_link_ge(GSimpleAction *a, GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d; gint rc = 0; GError *error = NULL;
+	Projekt *zond = ztv_zond(d); gint rc = 0; GError *error = NULL;
 	rc = zond_treeview_paste_clipboard(zond, FALSE, TRUE, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Fehler Einf\u00fcgen Clipboard\n\n", error->message, NULL); g_error_free(error); }
 	else if (rc == 1) display_message(zond->win.app_window, "Einf\u00fcgen als Unterpunkt einer Datei nicht zul\u00e4ssig", NULL);
 }
 static void zond_treeview_action_paste_link_up(GSimpleAction *a, GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d; gint rc = 0; GError *error = NULL;
+	Projekt *zond = ztv_zond(d); gint rc = 0; GError *error = NULL;
 	rc = zond_treeview_paste_clipboard(zond, TRUE, TRUE, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Fehler Einf\u00fcgen Clipboard\n\n", error->message, NULL); g_error_free(error); }
 	else if (rc == 1) display_message(zond->win.app_window, "Einf\u00fcgen als Unterpunkt einer Datei nicht zul\u00e4ssig", NULL);
 }
 static void zond_treeview_action_loeschen(GSimpleAction *a, GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d; gint rc = 0; gint rc_commit = 0; GError *error = NULL;
+	Projekt *zond = ztv_zond(d); gint rc = 0; gint rc_commit = 0; GError *error = NULL;
 
 	/* Das Löschen mehrerer hundert Unterknoten würde >20 Sek. dauern:
 	 * jeder einzelne zond_dbase_remove_node()-Aufruf committet für sich
@@ -3686,7 +3697,7 @@ static void zond_treeview_action_loeschen(GSimpleAction *a, GVariant *p, gpointe
 		return;
 	}
 
-	rc = sond_treeview_selection_foreach(zond->trees.treeview[zond_baum_aktuell(zond)], zond_treeview_selection_loeschen_foreach, zond, &error);
+	rc = sond_treeview_selection_foreach(SOND_TREEVIEW(d), zond_treeview_selection_loeschen_foreach, zond, &error);
 
 	if (rc == -1) {
 		zond_dbase_rollback(zond->proj.dbase_zond->zond_dbase_work, &error);
@@ -3706,30 +3717,58 @@ static void zond_treeview_action_loeschen(GSimpleAction *a, GVariant *p, gpointe
 	if (rc == 2) display_message(zond->win.app_window, "L\u00f6schen nicht m\u00f6glich - es besteht noch mindestens ein Link auf diesen Punkt", NULL);
 }
 static void zond_treeview_action_anb_entf(GSimpleAction *a, GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d; gint rc = 0; GError *error = NULL;
-	if (zond_baum_aktuell(zond) != BAUM_INHALT) return;
+	Projekt *zond = ztv_zond(d); gint rc = 0; GError *error = NULL;
+	if (ztv_baum(d) != BAUM_INHALT) return;
 	rc = sond_treeview_selection_foreach(zond->trees.treeview[BAUM_INHALT], zond_treeview_selection_entfernen_anbindung_foreach, zond, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "L\u00f6schen von Anbindungen fehlgeschlagen\n\n", error->message, NULL); g_error_free(error); }
 	else if (rc == 2) display_message(zond->win.app_window, "Anbindung entfernen nicht m\u00f6glich - es besteht noch mindestens ein Link auf diesen Punkt", NULL);
 }
 static void zond_treeview_action_jump(GSimpleAction *a, GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d;
+	Projekt *zond = ztv_zond(d);
 	GtkTreeIter iter = { 0 };
-	if (!sond_treeview_get_cursor(zond->trees.treeview[zond_baum_aktuell(zond)], &iter)) return;
+	if (!sond_treeview_get_cursor(SOND_TREEVIEW(d), &iter)) return;
 	if (zond_tree_store_is_link(&iter)) zond_treeview_jump_to_link_target(zond, &iter);
 	else {
 		gint rc = 0; GError *error = NULL;
-		rc = zond_treeview_jump_to_origin(ZOND_TREEVIEW(zond->trees.treeview[zond_baum_aktuell(zond)]), &iter, &error);
+		rc = zond_treeview_jump_to_origin(ZOND_TREEVIEW(d), &iter, &error);
 		if (rc) { display_message(zond->win.app_window, "Fehler Sprung zu Herkunft\n\n", error->message, NULL); g_error_free(error); }
 	}
 }
-static void zond_treeview_oeffnen_ausfuehren(Projekt *zond,
+//Herkunft und Verwendung des Knotens unter dem Cursor (#186)
+static void zond_treeview_action_verwendung(GSimpleAction *a, GVariant *p, gpointer d) {
+	Projekt *zond = ztv_zond(d);
+	GtkTreeIter iter = { 0 };
+	GError *error = NULL;
+	gint node_id = 0;
+
+	if (!zond_project_is_open(zond))
+		return;
+	if (!sond_treeview_get_cursor(SOND_TREEVIEW(d), &iter))
+		return;
+
+	//Kopfzeile eines Links: Link selbst (Ursprung = Ziel, Link markiert);
+	//sonst liefert Spalte 2 auch bei gespiegelten Zeilen die Ziel-ID
+	node_id = zond_tree_store_get_link_head_nr(&iter);
+	if (!node_id)
+		gtk_tree_model_get(gtk_tree_view_get_model(GTK_TREE_VIEW(d)), &iter, 2,
+				&node_id, -1);
+
+	if (verwendung_anzeigen(zond, node_id, NULL, NULL, &error)) {
+		display_message(zond->win.app_window,
+				"Herkunft und Verwendung nicht verf\u00fcgbar\n\n", error->message,
+				NULL);
+		g_error_free(error);
+	}
+}
+
+static void zond_treeview_oeffnen_ausfuehren(ZondTreeview *ztv,
 		gboolean open_with, OeffnenUmfang umfang, gboolean neue_instanz) {
+	Projekt *zond = ztv_zond(ztv);
 	GtkTreeIter iter = { 0 };
 	GError *error = NULL;
 	gint rc = 0;
 
-	if (!sond_treeview_get_cursor(zond->trees.treeview[zond_baum_aktuell(zond)], &iter))
+	if (!sond_treeview_get_cursor(SOND_TREEVIEW(ztv), &iter))
 		return;
 
 	rc = zond_treeview_open_node(zond, &iter, open_with, umfang, neue_instanz,
@@ -3747,10 +3786,8 @@ static void zond_treeview_oeffnen_ausfuehren(Projekt *zond,
 
 static void zond_treeview_action_oeffnen(GSimpleAction *a,
 		GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d;
-
-	zond_treeview_oeffnen_ausfuehren(zond, g_variant_get_boolean(p),
-			zond_treeview_umfang_aus_state(zond), FALSE);
+	zond_treeview_oeffnen_ausfuehren(ZOND_TREEVIEW(d), g_variant_get_boolean(p),
+			zond_treeview_umfang_aus_state(ztv_zond(d)), FALSE);
 }
 
 //Parameter: "anbindung", "auszug" oder "section"
@@ -3764,41 +3801,41 @@ static void zond_treeview_action_oeffnen_neu(GSimpleAction *a,
 	else if (!g_strcmp0(umfang_str, "section"))
 		umfang = OEFFNEN_SECTION;
 
-	zond_treeview_oeffnen_ausfuehren((Projekt*) d, FALSE, umfang, TRUE);
+	zond_treeview_oeffnen_ausfuehren(ZOND_TREEVIEW(d), FALSE, umfang, TRUE);
 }
 
 static void zond_treeview_action_icon(GSimpleAction *a, GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d; gint rc = 0; GError *error = NULL;
-	gint icon_id = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(a), "icon-id"));
+	Projekt *zond = ztv_zond(d); gint rc = 0; GError *error = NULL;
+	gint icon_id = g_variant_get_int32(p);
 	SSelectionChangeIcon s_selection = { zond, zond->app.icon[icon_id].icon_name };
-	rc = sond_treeview_selection_foreach(zond->trees.treeview[zond_baum_aktuell(zond)], zond_treeview_selection_change_icon_foreach, (gpointer) &s_selection, &error);
+	rc = sond_treeview_selection_foreach(SOND_TREEVIEW(d), zond_treeview_selection_change_icon_foreach, (gpointer) &s_selection, &error);
 	if (rc == -1) { display_message(zond->win.app_window, "Icon \u00e4ndern fehlgeschlagen\n\n", error->message, NULL); g_error_free(error); }
 }
 
 static void zond_treeview_action_indexsuche_auswahl(GSimpleAction *a,
 		GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d;
+	Projekt *zond = ztv_zond(d);
 
-	//Rechtsklick in diesem Baum: er hat den Fokus (s. zond_baum_aktuell())
-	zond_indexsuche_activate_fuer_baum(zond, zond_baum_aktuell(zond));
+	//der Baum dieser Action ist gemeint
+	zond_indexsuche_activate_fuer_baum(zond, ztv_baum(d));
 }
 
 static void zond_treeview_action_index_erstellen_auswahl(GSimpleAction *a,
 		GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d;
+	Projekt *zond = ztv_zond(d);
 
 	/* Analogon zu zond_treeview_action_indexsuche_auswahl() oberhalb,
 	 * s. dortigen Kommentar. */
-	zond_index_erstellen_activate_fuer_baum(zond, zond_baum_aktuell(zond));
+	zond_index_erstellen_activate_fuer_baum(zond, ztv_baum(d));
 }
 
 static void zond_treeview_action_index_loeschen_auswahl(GSimpleAction *a,
 		GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d;
+	Projekt *zond = ztv_zond(d);
 
 	/* Analogon zu zond_treeview_action_indexsuche_auswahl() oberhalb,
 	 * s. dortigen Kommentar. */
-	zond_index_loeschen_activate_fuer_baum(zond, zond_baum_aktuell(zond));
+	zond_index_loeschen_activate_fuer_baum(zond, ztv_baum(d));
 }
 
 /* Wendet pin_state auf alle real referenzierten Dateien der aktuellen
@@ -3907,23 +3944,20 @@ void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 
 static void zond_treeview_action_sd_pin_sel(GSimpleAction *a, GVariant *p,
 		gpointer d) {
-	Projekt *zond = (Projekt*) d;
 	zond_treeview_seadrive_apply_to_selection(
-			ZOND_TREEVIEW(zond->trees.treeview[zond_baum_aktuell(zond)]),
+			ZOND_TREEVIEW(d),
 			STVFM_PIN_STATE_PINNED);
 }
 static void zond_treeview_action_sd_unspec_sel(GSimpleAction *a, GVariant *p,
 		gpointer d) {
-	Projekt *zond = (Projekt*) d;
 	zond_treeview_seadrive_apply_to_selection(
-			ZOND_TREEVIEW(zond->trees.treeview[zond_baum_aktuell(zond)]),
+			ZOND_TREEVIEW(d),
 			STVFM_PIN_STATE_UNSPECIFIED);
 }
 static void zond_treeview_action_sd_unpin_sel(GSimpleAction *a, GVariant *p,
 		gpointer d) {
-	Projekt *zond = (Projekt*) d;
 	zond_treeview_seadrive_apply_to_selection(
-			ZOND_TREEVIEW(zond->trees.treeview[zond_baum_aktuell(zond)]),
+			ZOND_TREEVIEW(d),
 			STVFM_PIN_STATE_UNPINNED);
 }
 
@@ -3944,10 +3978,13 @@ static void zond_treeview_init_contextmenu(ZondTreeview *ztv) {
 		{ "loeschen",      G_CALLBACK(zond_treeview_action_loeschen),		NULL},
 		{ "anb-entf",      G_CALLBACK(zond_treeview_action_anb_entf),		NULL},
 		{ "jump",          G_CALLBACK(zond_treeview_action_jump),			NULL},
+		{ "verwendung",    G_CALLBACK(zond_treeview_action_verwendung),	NULL},
 		{ "oeffnen",       G_CALLBACK(zond_treeview_action_oeffnen),
 				G_VARIANT_TYPE_BOOLEAN},
 		{ "oeffnen-neu",   G_CALLBACK(zond_treeview_action_oeffnen_neu),
 				G_VARIANT_TYPE_STRING},
+		{ "icon",          G_CALLBACK(zond_treeview_action_icon),
+				G_VARIANT_TYPE_INT32},
 		{ "indexsuche-sel", G_CALLBACK(zond_treeview_action_indexsuche_auswahl), NULL},
 		{ "index-erstellen-sel", G_CALLBACK(zond_treeview_action_index_erstellen_auswahl), NULL},
 		{ "index-loeschen-sel", G_CALLBACK(zond_treeview_action_index_loeschen_auswahl), NULL},
@@ -3958,32 +3995,25 @@ static void zond_treeview_init_contextmenu(ZondTreeview *ztv) {
 
 	for (guint i = 0; i < G_N_ELEMENTS(acts); i++) {
 		GSimpleAction *act = g_simple_action_new(acts[i].name, acts[i].type);
-		g_signal_connect(act, "activate", acts[i].cb, zond);
+		g_signal_connect(act, "activate", acts[i].cb, ztv);
 		g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(act));
 		g_object_unref(act);
 	}
 
-	/* Icon-Aktionen + Submenu befuellen (nur erste Instanz befuellt das Submenu) */
+	/* Icon-Submenu befuellen (nur erste Instanz befuellt das Submenu) */
 	GMenu *gmenu_icons = ZOND_TREEVIEW_GET_CLASS(ztv)->gmenu_icons;
-	gboolean filled = (g_menu_model_get_n_items(G_MENU_MODEL(gmenu_icons)) > 0);
-	for (gint i = 0; i < NUMBER_OF_ICONS; i++) {
-		gchar *name = g_strdup_printf("icon-%d", i);
-		GSimpleAction *act = g_simple_action_new(name, NULL);
-		g_object_set_data(G_OBJECT(act), "icon-id", GINT_TO_POINTER(i));
-		g_signal_connect(act, "activate", G_CALLBACK(zond_treeview_action_icon), zond);
-		g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(act));
-		g_object_unref(act);
-		if (!filled) {
-			gchar *action = g_strdup_printf("stv.icon-%d", i);
-			GMenuItem *item = g_menu_item_new(zond->app.icon[i].display_name, action);
+	if (g_menu_model_get_n_items(G_MENU_MODEL(gmenu_icons)) == 0) {
+		for (gint i = 0; i < NUMBER_OF_ICONS; i++) {
+			GMenuItem *item = g_menu_item_new(zond->app.icon[i].display_name, NULL);
 			GIcon *icon = g_themed_icon_new(zond->app.icon[i].icon_name);
+
+			g_menu_item_set_action_and_target_value(item, "stv.icon",
+					g_variant_new_int32(i));
 			g_menu_item_set_icon(item, icon);
 			g_object_unref(icon);
 			g_menu_append_item(gmenu_icons, item);
 			g_object_unref(item);
-			g_free(action);
 		}
-		g_free(name);
 	}
 
 	return;

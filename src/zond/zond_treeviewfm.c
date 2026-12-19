@@ -28,6 +28,7 @@
 #include "../znd/dbase_zond.h"
 #include "../znd/sond_projekt_pflege.h"
 #include "20allgemein/project.h"
+#include "20allgemein/verwendung.h"
 #include "../viewer/viewer.h"
 #include "../viewer/document.h"
 #include "../znd/anbindung.h"
@@ -974,12 +975,57 @@ static void zond_treeviewfm_action_jump(GSimpleAction *a, GVariant *p,
 	zond_treeviewfm_jump_activate(NULL, d);
 }
 
+//Herkunft und Verwendung der Datei oder Section unter dem Cursor (#186)
+static void zond_treeviewfm_action_verwendung(GSimpleAction *a, GVariant *p,
+		gpointer d) {
+	Projekt *zond = (Projekt*) d;
+	GtkTreeIter iter = { 0 };
+	GError *error = NULL;
+	SondTVFMItem *stvfm_item = NULL;
+	SondTVFMItemType type = 0;
+	gint rc = 0;
+	SondTreeview *stv = zond->trees.treeview[BAUM_FS];
+
+	if (!zond_project_is_open(zond))
+		return;
+	if (!sond_treeview_get_cursor(stv, &iter))
+		return;
+
+	gtk_tree_model_get(gtk_tree_view_get_model(GTK_TREE_VIEW(stv)), &iter, 0,
+			&stvfm_item, -1);
+	if (!stvfm_item)
+		return;
+
+	type = sond_tvfm_item_get_item_type(stvfm_item);
+	if (type == SOND_TVFM_ITEM_TYPE_DIR)
+		display_message(zond->win.app_window,
+				"F\u00fcr Verzeichnisse nicht verf\u00fcgbar", NULL);
+	else {
+		g_autofree gchar *file_part = sond_file_part_get_filepart(
+				sond_tvfm_item_get_sond_file_part(stvfm_item));
+
+		rc = verwendung_anzeigen(zond, 0, file_part,
+				(type == SOND_TVFM_ITEM_TYPE_LEAF_SECTION) ?
+						sond_tvfm_item_get_path_or_section(stvfm_item) : NULL,
+				&error);
+	}
+
+	g_object_unref(stvfm_item);
+
+	if (rc) {
+		display_message(zond->win.app_window,
+				"Herkunft und Verwendung nicht verf\u00fcgbar\n\n", error->message,
+				NULL);
+		g_error_free(error);
+	}
+}
+
 static void zond_treeviewfm_action_indexsuche_auswahl(GSimpleAction *a,
 		GVariant *p, gpointer d) {
 	Projekt *zond = (Projekt*) d;
 
-	//Rechtsklick im Dateiverzeichnis: es hat den Fokus (s. zond_baum_aktuell())
-	zond_indexsuche_activate_fuer_baum(zond, zond_baum_aktuell(zond));
+	//diese Actions gehören immer zum Dateibaum
+	zond_indexsuche_activate_fuer_baum(zond, BAUM_FS);
 }
 
 static void zond_treeviewfm_action_index_erstellen_auswahl(GSimpleAction *a,
@@ -988,7 +1034,7 @@ static void zond_treeviewfm_action_index_erstellen_auswahl(GSimpleAction *a,
 
 	/* Analogon zu zond_treeviewfm_action_indexsuche_auswahl() oberhalb,
 	 * s. dortigen Kommentar. */
-	zond_index_erstellen_activate_fuer_baum(zond, zond_baum_aktuell(zond));
+	zond_index_erstellen_activate_fuer_baum(zond, BAUM_FS);
 }
 
 static void zond_treeviewfm_action_index_loeschen_auswahl(GSimpleAction *a,
@@ -997,7 +1043,7 @@ static void zond_treeviewfm_action_index_loeschen_auswahl(GSimpleAction *a,
 
 	/* Analogon zu zond_treeviewfm_action_indexsuche_auswahl() oberhalb,
 	 * s. dortigen Kommentar. */
-	zond_index_loeschen_activate_fuer_baum(zond, zond_baum_aktuell(zond));
+	zond_index_loeschen_activate_fuer_baum(zond, BAUM_FS);
 }
 
 static void zond_treeviewfm_action_eingang_setzen(GSimpleAction *a,
@@ -1056,6 +1102,12 @@ static void zond_treeviewfm_init_contextmenu(ZondTreeviewFM *ztvfm,
 			G_CALLBACK(zond_treeviewfm_action_jump), zond);
 	g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(act_jump));
 	g_object_unref(act_jump);
+
+	GSimpleAction *act_verw = g_simple_action_new("verwendung", NULL);
+	g_signal_connect(act_verw, "activate",
+			G_CALLBACK(zond_treeviewfm_action_verwendung), zond);
+	g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(act_verw));
+	g_object_unref(act_verw);
 
 	GSimpleAction *act_idx_sel = g_simple_action_new("indexsuche-sel", NULL);
 	g_signal_connect(act_idx_sel, "activate",

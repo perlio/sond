@@ -892,95 +892,70 @@ static void cb_win_seadrive_unpin_sel(GSimpleAction *a, GVariant *p, gpointer d)
  * CALLBACKS - BEARBEITEN (Weiterleitungs-Actions)
  * ========================================================================== */
 
+//Strg+C/X/V/Entf gelten in einem Textfeld dem Feld: GTK3 wertet Tastenkürzel vor dem
+//fokussierten Widget aus. Rückgabe TRUE, wenn ein Textfeld den Fokus hat und die Aktion bekam.
+static gboolean textfeld_aktion(Projekt *zond, const gchar *signal_name) {
+	GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(zond->win.app_window));
+
+	if (!focus || !(GTK_IS_EDITABLE(focus) || GTK_IS_TEXT_VIEW(focus)))
+		return FALSE;
+
+	if (!g_strcmp0(signal_name, "delete-word"))
+		g_signal_emit_by_name(focus, "delete-from-cursor", GTK_DELETE_WORD_ENDS, 1);
+	else
+		g_signal_emit_by_name(focus, signal_name);
+
+	return TRUE;
+}
+
 static void cb_win_einf_ge(GSimpleAction *a, GVariant *p, gpointer d) {
 	activate_baum_action((Projekt*) d, "einf-ge"); }
 static void cb_win_einf_up(GSimpleAction *a, GVariant *p, gpointer d) {
 	activate_baum_action((Projekt*) d, "einf-up"); }
 static void cb_win_kopieren(GSimpleAction *a, GVariant *p, gpointer d) {
+	if (textfeld_aktion((Projekt*) d, "copy-clipboard"))
+		return;
 	activate_baum_action((Projekt*) d, "kopieren"); }
 static void cb_win_ausschneiden(GSimpleAction *a, GVariant *p, gpointer d) {
+	if (textfeld_aktion((Projekt*) d, "cut-clipboard"))
+		return;
 	activate_baum_action((Projekt*) d, "ausschneiden"); }
 static void cb_win_paste_ge(GSimpleAction *a, GVariant *p, gpointer d) {
+	if (textfeld_aktion((Projekt*) d, "paste-clipboard"))
+		return;
 	activate_baum_action((Projekt*) d, "paste-ge"); }
 static void cb_win_paste_up(GSimpleAction *a, GVariant *p, gpointer d) {
+	if (textfeld_aktion((Projekt*) d, "paste-clipboard"))
+		return;
 	activate_baum_action((Projekt*) d, "paste-up"); }
 static void cb_win_paste_link_ge(GSimpleAction *a, GVariant *p, gpointer d) {
 	activate_baum_action((Projekt*) d, "paste-link-ge"); }
 static void cb_win_paste_link_up(GSimpleAction *a, GVariant *p, gpointer d) {
 	activate_baum_action((Projekt*) d, "paste-link-up"); }
 static void cb_win_loeschen(GSimpleAction *a, GVariant *p, gpointer d) {
+	if (textfeld_aktion((Projekt*) d, "delete-word"))
+		return;
 	activate_baum_action((Projekt*) d, "loeschen"); }
 static void cb_win_anb_entf(GSimpleAction *a, GVariant *p, gpointer d) {
 	activate_baum_action((Projekt*) d, "anb-entf"); }
 static void cb_win_jump(GSimpleAction *a, GVariant *p, gpointer d) {
 	activate_baum_action((Projekt*) d, "jump"); }
-//Herkunft und Verwendung des Knotens unter dem Cursor im aktiven Baum (#186)
 static void cb_win_verwendung(GSimpleAction *a, GVariant *p, gpointer d) {
-	Projekt *zond = (Projekt*) d;
-	GtkTreeIter iter = { 0 };
-	GError *error = NULL;
-	gint rc = 0;
-
-	if (zond_baum_aktuell(zond) == KEIN_BAUM || !zond_project_is_open(zond))
-		return;
-	if (!sond_treeview_get_cursor(zond->trees.treeview[zond_baum_aktuell(zond)], &iter))
-		return;
-
-	if (zond_baum_aktuell(zond) == BAUM_FS) {
-		SondTVFMItem *stvfm_item = NULL;
-		SondTVFMItemType type = 0;
-
-		gtk_tree_model_get(
-				gtk_tree_view_get_model(GTK_TREE_VIEW(zond->trees.treeview[BAUM_FS])),
-				&iter, 0, &stvfm_item, -1);
-		if (!stvfm_item)
-			return;
-
-		type = sond_tvfm_item_get_item_type(stvfm_item);
-		if (type == SOND_TVFM_ITEM_TYPE_DIR)
-			display_message(zond->win.app_window,
-					"Für Verzeichnisse nicht verfügbar", NULL);
-		else {
-			g_autofree gchar *file_part = sond_file_part_get_filepart(
-					sond_tvfm_item_get_sond_file_part(stvfm_item));
-
-			rc = verwendung_anzeigen(zond, 0, file_part,
-					(type == SOND_TVFM_ITEM_TYPE_LEAF_SECTION) ?
-							sond_tvfm_item_get_path_or_section(stvfm_item) :
-							NULL, &error);
-		}
-
-		g_object_unref(stvfm_item);
-	} else {
-		gint node_id = 0;
-
-		//Kopfzeile eines Links: Link selbst (Ursprung = Ziel, Link markiert);
-		//sonst liefert Spalte 2 auch bei gespiegelten Zeilen die Ziel-ID
-		node_id = zond_tree_store_get_link_head_nr(&iter);
-		if (!node_id)
-			gtk_tree_model_get(
-					gtk_tree_view_get_model(
-							GTK_TREE_VIEW(zond->trees.treeview[zond_baum_aktuell(zond)])),
-					&iter, 2, &node_id, -1);
-
-		rc = verwendung_anzeigen(zond, node_id, NULL, NULL, &error);
-	}
-
-	if (rc) {
-		display_message(zond->win.app_window,
-				"Herkunft und Verwendung nicht verfügbar\n\n", error->message,
-				NULL);
-		g_error_free(error);
-	}
-}
+	activate_baum_action((Projekt*) d, "verwendung"); }
 //stv.oeffnen hat in den Projektbäumen einen Boolean-Parameter, im Dateibaum keinen
 static void cb_win_oeffnen(GSimpleAction *a, GVariant *p, gpointer d) {
 	Projekt *zond = (Projekt*) d;
 
 	activate_baum_action_param(zond, "oeffnen",
 			zond_baum_aktuell(zond) == BAUM_FS ? NULL : g_variant_new_boolean(FALSE)); }
+//Projektbäume: stv.oeffnen(true), Dateibaum: stv.oeffnen-mit ohne Parameter
 static void cb_win_oeffnen_mit(GSimpleAction *a, GVariant *p, gpointer d) {
-	activate_baum_action((Projekt*) d, "oeffnen-mit"); }
+	Projekt *zond = (Projekt*) d;
+
+	if (zond_baum_aktuell(zond) == BAUM_FS)
+		activate_baum_action(zond, "oeffnen-mit");
+	else
+		activate_baum_action_param(zond, "oeffnen", g_variant_new_boolean(TRUE)); }
 
 static void cb_win_suchen(GSimpleAction *a, GVariant *p, gpointer d) {
 	Projekt *zond = (Projekt*) d;
@@ -989,12 +964,11 @@ static void cb_win_suchen(GSimpleAction *a, GVariant *p, gpointer d) {
 
 static void cb_win_icon(GSimpleAction *a, GVariant *p, gpointer d) {
 	Projekt *zond = (Projekt*) d;
+
 	if (zond_baum_aktuell(zond) == KEIN_BAUM || zond_baum_aktuell(zond) == BAUM_FS)
 		return;
-	gint icon_id = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(a), "icon-id"));
-	gchar *name = g_strdup_printf("icon-%d", icon_id);
-	activate_baum_action(zond, name);
-	g_free(name);
+	activate_baum_action_param(zond, "icon",
+			g_variant_new_int32(g_variant_get_int32(p)));
 }
 
 /* ============================================================================
@@ -1197,92 +1171,99 @@ static void cb_button_mode_toggled(GtkToggleButton *button, gpointer data) {
 }
 
 /* ============================================================================
- * APP-ACTIONS AUFBAUEN (an GtkApplication registriert, Präfix "app.")
- * ========================================================================== */
-
-static void init_app_actions(Projekt *zond) {
-	GtkApplication *app = zond->app.app;
-
-#define APP_ACT(name, cb) \
-	do { \
-		GSimpleAction *_a = g_simple_action_new((name), NULL); \
-		g_signal_connect(_a, "activate", G_CALLBACK(cb), zond); \
-		g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(_a)); \
-		g_object_unref(_a); \
-	} while (0)
-
-	APP_ACT("projekt-neu",        cb_app_projekt_neu);
-	APP_ACT("projekt-oeffnen",    cb_app_projekt_oeffnen);
-	APP_ACT("projekt-speichern",  cb_app_projekt_speichern);
-	APP_ACT("projekt-schliessen", cb_app_projekt_schliessen);
-	APP_ACT("index-erstellen",    cb_app_index_erstellen);
-	APP_ACT("index-loeschen",     cb_app_index_loeschen);
-	APP_ACT("indexsuche",         cb_app_indexsuche);
-	APP_ACT("beenden",            cb_app_beenden);
-	APP_ACT("ueber",              cb_app_ueber);
-	APP_ACT("update",             cb_app_update);
-	APP_ACT("zoom",               cb_app_zoom);
-
-	{ gboolean init = g_settings_get_boolean(zond->app.settings, "autosave");
-	  GSimpleAction *a = g_simple_action_new_stateful("autosave", NULL,
-			g_variant_new_boolean(init));
-	  g_signal_connect(a, "activate", G_CALLBACK(cb_app_autosave), zond);
-	  g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(a));
-	  g_object_unref(a); }
-
-#undef APP_ACT
-
-	const gchar *accels_beenden[] = { "<Control>q", NULL };
-	gtk_application_set_accels_for_action(app, "app.beenden", accels_beenden);
-}
-
-/* ============================================================================
  * WINDOW-ACTIONS AUFBAUEN (an Fenster registriert, Präfix "win.")
  * ========================================================================== */
+
+/* Eine Tabelle für alle win.-Actions: Name, Callback, Parametertyp, Tastenkürzel
+ * und ob ein geöffnetes Projekt nötig ist (headerbar_set_projekt_sensitive).
+ * Die Menüpunkte in build_menu() werden gegen diese Tabelle geprüft. */
+typedef struct {
+	const gchar *name;
+	GCallback cb;
+	const GVariantType *type;
+	const gchar *accel;
+	gboolean braucht_projekt;
+} WinAction;
+
+static const WinAction win_actions[] = {
+	{ "projekt-neu",          G_CALLBACK(cb_app_projekt_neu),       NULL, NULL, FALSE },
+	{ "projekt-oeffnen",      G_CALLBACK(cb_app_projekt_oeffnen),   NULL, NULL, FALSE },
+	{ "projekt-speichern",    G_CALLBACK(cb_app_projekt_speichern), NULL, NULL, FALSE },
+	{ "projekt-schliessen",   G_CALLBACK(cb_app_projekt_schliessen), NULL, NULL, FALSE },
+	{ "export-odt",           G_CALLBACK(cb_win_export),            NULL, NULL, FALSE },
+	{ "beenden",              G_CALLBACK(cb_app_beenden),           NULL, "<Control>q", FALSE },
+
+	{ "index-erstellen",      G_CALLBACK(cb_app_index_erstellen),   NULL, NULL, FALSE },
+	{ "index-loeschen",       G_CALLBACK(cb_app_index_loeschen),    NULL, NULL, FALSE },
+	{ "indexsuche",           G_CALLBACK(cb_app_indexsuche),        NULL, NULL, FALSE },
+	{ "index-erstellen-sel",  G_CALLBACK(cb_win_index_erstellen_sel), NULL, NULL, FALSE },
+	{ "index-loeschen-sel",   G_CALLBACK(cb_win_index_loeschen_sel), NULL, NULL, FALSE },
+	{ "indexsuche-auswahl",   G_CALLBACK(cb_win_indexsuche_auswahl), NULL, NULL, FALSE },
+	{ "dateisuche",           G_CALLBACK(cb_win_dateisuche),        NULL, NULL, FALSE },
+
+	//SeaDrive: Sperre über headerbar_set_seadrive_sensitive()
+	{ "sd-pin-all",           G_CALLBACK(cb_win_seadrive_pin_all),  NULL, NULL, FALSE },
+	{ "sd-unspec-all",        G_CALLBACK(cb_win_seadrive_unspec_all), NULL, NULL, FALSE },
+	{ "sd-unpin-all",         G_CALLBACK(cb_win_seadrive_unpin_all), NULL, NULL, FALSE },
+	{ "sd-pin-sel",           G_CALLBACK(cb_win_seadrive_pin_sel),  NULL, NULL, FALSE },
+	{ "sd-unspec-sel",        G_CALLBACK(cb_win_seadrive_unspec_sel), NULL, NULL, FALSE },
+	{ "sd-unpin-sel",         G_CALLBACK(cb_win_seadrive_unpin_sel), NULL, NULL, FALSE },
+
+	{ "einf-ge",              G_CALLBACK(cb_win_einf_ge),           NULL, "<Control>p", TRUE },
+	{ "einf-up",              G_CALLBACK(cb_win_einf_up),           NULL, "<Control><Shift>p", TRUE },
+	{ "kopieren",             G_CALLBACK(cb_win_kopieren),          NULL, "<Control>c", TRUE },
+	{ "ausschneiden",         G_CALLBACK(cb_win_ausschneiden),      NULL, "<Control>x", TRUE },
+	{ "paste-ge",             G_CALLBACK(cb_win_paste_ge),          NULL, "<Control>v", TRUE },
+	{ "paste-up",             G_CALLBACK(cb_win_paste_up),          NULL, "<Control><Shift>v", TRUE },
+	{ "paste-link-ge",        G_CALLBACK(cb_win_paste_link_ge),     NULL, "<Control>l", TRUE },
+	{ "paste-link-up",        G_CALLBACK(cb_win_paste_link_up),     NULL, "<Control><Shift>l", TRUE },
+	{ "loeschen",             G_CALLBACK(cb_win_loeschen),          NULL, "<Control>Delete", TRUE },
+	{ "anb-entf",             G_CALLBACK(cb_win_anb_entf),          NULL, NULL, TRUE },
+	{ "jump",                 G_CALLBACK(cb_win_jump),              NULL, "<Control>j", TRUE },
+	{ "verwendung",           G_CALLBACK(cb_win_verwendung),        NULL, "<Control><Shift>j", TRUE },
+	{ "suchen",               G_CALLBACK(cb_win_suchen),            NULL, NULL, TRUE },
+	{ "oeffnen",              G_CALLBACK(cb_win_oeffnen),           NULL, "<Control>o", TRUE },
+	{ "oeffnen-mit",          G_CALLBACK(cb_win_oeffnen_mit),       NULL, NULL, TRUE },
+	{ "icon",                 G_CALLBACK(cb_win_icon),              G_VARIANT_TYPE_INT32, NULL, TRUE },
+
+	{ "alle-erweitern",       G_CALLBACK(cb_win_alle_erweitern),    NULL, NULL, TRUE },
+	{ "zweig-erweitern",      G_CALLBACK(cb_win_zweig_erweitern),   NULL, NULL, TRUE },
+	{ "reduzieren",           G_CALLBACK(cb_win_reduzieren),        NULL, NULL, TRUE },
+	{ "refresh",              G_CALLBACK(cb_win_refresh),           NULL, NULL, TRUE },
+
+	{ "test",                 G_CALLBACK(cb_win_test),              NULL, NULL, TRUE },
+	{ "db-pruefen",           G_CALLBACK(cb_win_db_pruefen),        NULL, NULL, FALSE },
+	{ "xjustiz-import-ge",    G_CALLBACK(cb_win_xjustiz_import_ge), NULL, NULL, TRUE },
+	{ "xjustiz-import-up",    G_CALLBACK(cb_win_xjustiz_import_up), NULL, NULL, TRUE },
+
+	{ "zoom",                 G_CALLBACK(cb_app_zoom),              NULL, NULL, FALSE },
+	{ "ueber",                G_CALLBACK(cb_app_ueber),             NULL, NULL, FALSE },
+	{ "update",               G_CALLBACK(cb_app_update),            NULL, NULL, FALSE },
+};
+
+static GSimpleAction* win_action_lookup(GActionMap *ag, const gchar *name) {
+	return G_SIMPLE_ACTION(g_action_map_lookup_action(ag, name));
+}
 
 static void init_win_actions(Projekt *zond) {
 	GtkApplication *app = zond->app.app;
 	GSimpleActionGroup *ag = g_simple_action_group_new();
 
-#define WIN_ACT(name, cb) \
-	do { \
-		GSimpleAction *_a = g_simple_action_new((name), NULL); \
-		g_signal_connect(_a, "activate", G_CALLBACK(cb), zond); \
-		g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(_a)); \
-		g_object_unref(_a); \
-	} while (0)
+	for (guint i = 0; i < G_N_ELEMENTS(win_actions); i++) {
+		GSimpleAction *a = g_simple_action_new(win_actions[i].name,
+				win_actions[i].type);
 
-	WIN_ACT("index-erstellen-sel", cb_win_index_erstellen_sel);
-	WIN_ACT("index-loeschen-sel",  cb_win_index_loeschen_sel);
-	WIN_ACT("indexsuche-auswahl",  cb_win_indexsuche_auswahl);
+		g_signal_connect(a, "activate", win_actions[i].cb, zond);
+		g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(a));
+		g_object_unref(a);
 
-	WIN_ACT("sd-pin-all",     cb_win_seadrive_pin_all);
-	WIN_ACT("sd-unspec-all",  cb_win_seadrive_unspec_all);
-	WIN_ACT("sd-unpin-all",   cb_win_seadrive_unpin_all);
-	WIN_ACT("sd-pin-sel",     cb_win_seadrive_pin_sel);
-	WIN_ACT("sd-unspec-sel",  cb_win_seadrive_unspec_sel);
-	WIN_ACT("sd-unpin-sel",   cb_win_seadrive_unpin_sel);
+		if (win_actions[i].accel) {
+			g_autofree gchar *full = g_strconcat("win.", win_actions[i].name, NULL);
+			const gchar *av[] = { win_actions[i].accel, NULL };
 
-	WIN_ACT("projekt-neu",     cb_app_projekt_neu);
-	WIN_ACT("projekt-oeffnen", cb_app_projekt_oeffnen);
-	WIN_ACT("index-erstellen", cb_app_index_erstellen);
-	WIN_ACT("index-loeschen",  cb_app_index_loeschen);
-	WIN_ACT("indexsuche",      cb_app_indexsuche);
-	WIN_ACT("dateisuche",      cb_win_dateisuche);
-	WIN_ACT("beenden",         cb_app_beenden);
-	WIN_ACT("ueber",           cb_app_ueber);
-	WIN_ACT("update",          cb_app_update);
-	WIN_ACT("zoom",            cb_app_zoom);
-
-	{ GSimpleAction *a = g_simple_action_new("projekt-speichern", NULL);
-	  g_signal_connect(a, "activate", G_CALLBACK(cb_app_projekt_speichern), zond);
-	  g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(a));
-	  zond->win.menu.speichern = a; }
-
-	{ GSimpleAction *a = g_simple_action_new("projekt-schliessen", NULL);
-	  g_signal_connect(a, "activate", G_CALLBACK(cb_app_projekt_schliessen), zond);
-	  g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(a));
-	  zond->win.menu.schliessen = a; }
+			gtk_application_set_accels_for_action(app, full, av);
+		}
+	}
 
 	{ gboolean init = g_settings_get_boolean(zond->app.settings, "autosave");
 	  GSimpleAction *a = g_simple_action_new_stateful("autosave", NULL,
@@ -1291,83 +1272,35 @@ static void init_win_actions(Projekt *zond) {
 	  g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(a));
 	  g_object_unref(a); }
 
-	{ GSimpleAction *a = g_simple_action_new("export-odt", NULL);
-	  g_signal_connect(a, "activate", G_CALLBACK(cb_win_export), zond);
-	  g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(a));
-	  zond->win.menu.export_odt = a; }
-
-	WIN_ACT("einf-ge",       cb_win_einf_ge);
-	WIN_ACT("einf-up",       cb_win_einf_up);
-	WIN_ACT("kopieren",      cb_win_kopieren);
-	WIN_ACT("ausschneiden",  cb_win_ausschneiden);
-	WIN_ACT("paste-ge",      cb_win_paste_ge);
-	WIN_ACT("paste-up",      cb_win_paste_up);
-	WIN_ACT("paste-link-ge", cb_win_paste_link_ge);
-	WIN_ACT("paste-link-up", cb_win_paste_link_up);
-	WIN_ACT("loeschen",      cb_win_loeschen);
-	WIN_ACT("anb-entf",      cb_win_anb_entf);
-	WIN_ACT("jump",          cb_win_jump);
-	WIN_ACT("verwendung",    cb_win_verwendung);
-	WIN_ACT("oeffnen",       cb_win_oeffnen);
-	WIN_ACT("oeffnen-mit",   cb_win_oeffnen_mit);
-	WIN_ACT("suchen",        cb_win_suchen);
-
-	for (gint i = 0; i < NUMBER_OF_ICONS; i++) {
-		gchar *name = g_strdup_printf("icon-%d", i);
-		GSimpleAction *a = g_simple_action_new(name, NULL);
-		g_object_set_data(G_OBJECT(a), "icon-id", GINT_TO_POINTER(i));
-		g_signal_connect(a, "activate", G_CALLBACK(cb_win_icon), zond);
-		g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(a));
-		g_object_unref(a);
-		g_free(name);
-	}
-
-	WIN_ACT("alle-erweitern",  cb_win_alle_erweitern);
-	WIN_ACT("zweig-erweitern", cb_win_zweig_erweitern);
-	WIN_ACT("reduzieren",      cb_win_reduzieren);
-	WIN_ACT("refresh",         cb_win_refresh);
-
-	{ GSimpleAction *a = g_simple_action_new("test", NULL);
-	  g_signal_connect(a, "activate", G_CALLBACK(cb_win_test), zond);
-	  g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(a));
-	  zond->win.menu.extras = a; }
-
-	{ GSimpleAction *a = g_simple_action_new("db-pruefen", NULL);
-	  g_signal_connect(a, "activate", G_CALLBACK(cb_win_db_pruefen), zond);
-	  g_action_map_add_action(G_ACTION_MAP(ag), G_ACTION(a));
-	  zond->win.menu.db_pruefen = a; }
-
-	WIN_ACT("xjustiz-import-ge", cb_win_xjustiz_import_ge);
-	WIN_ACT("xjustiz-import-up", cb_win_xjustiz_import_up);
-
-	zond->win.menu.struktur = G_SIMPLE_ACTION(
-			g_action_map_lookup_action(G_ACTION_MAP(ag), "einf-ge"));
-	zond->win.menu.ansicht = G_SIMPLE_ACTION(
-			g_action_map_lookup_action(G_ACTION_MAP(ag), "alle-erweitern"));
-
-#undef WIN_ACT
+	//Actions, die je nach Projektzustand gesperrt werden
+	zond->win.menu.speichern  = win_action_lookup(G_ACTION_MAP(ag), "projekt-speichern");
+	zond->win.menu.schliessen = win_action_lookup(G_ACTION_MAP(ag), "projekt-schliessen");
+	zond->win.menu.export_odt = win_action_lookup(G_ACTION_MAP(ag), "export-odt");
+	zond->win.menu.db_pruefen = win_action_lookup(G_ACTION_MAP(ag), "db-pruefen");
 
 	gtk_widget_insert_action_group(zond->win.app_window, "win",
 			G_ACTION_GROUP(ag));
 	g_object_unref(ag);
+}
 
-	struct { const gchar *action; const gchar *accel; } accels[] = {
-		{ "win.einf-ge",        "<Control>p"         },
-		{ "win.einf-up",        "<Control><Shift>p"  },
-		{ "win.kopieren",       "<Control>c"         },
-		{ "win.ausschneiden",   "<Control>x"         },
-		{ "win.paste-ge",       "<Control>v"         },
-		{ "win.paste-up",       "<Control><Shift>v"  },
-		{ "win.paste-link-ge",  "<Control>l"         },
-		{ "win.paste-link-up",  "<Control><Shift>l"  },
-		{ "win.loeschen",       "<Control>Delete"    },
-		{ "win.jump",           "<Control>j"         },
-		{ "win.verwendung",     "<Control><Shift>j"  },
-		{ "win.oeffnen",        "<Control>o"         },
-	};
-	for (guint i = 0; i < G_N_ELEMENTS(accels); i++) {
-		const gchar *av[] = { accels[i].accel, NULL };
-		gtk_application_set_accels_for_action(app, accels[i].action, av);
+//Warnt bei Menüpunkten, zu denen es keine win.-Action gibt
+static void pruefe_menue_actions(GMenuModel *model, GActionGroup *ag) {
+	for (gint i = 0; i < g_menu_model_get_n_items(model); i++) {
+		g_autofree gchar *action = NULL;
+		GMenuModel *link = NULL;
+
+		if (g_menu_model_get_item_attribute(model, i, G_MENU_ATTRIBUTE_ACTION,
+				"s", &action) && g_str_has_prefix(action, "win.")
+				&& !g_action_group_has_action(ag, action + 4))
+			g_warning("Menüpunkt ohne Action: %s", action);
+
+		link = g_menu_model_get_item_link(model, i, G_MENU_LINK_SECTION);
+		if (!link)
+			link = g_menu_model_get_item_link(model, i, G_MENU_LINK_SUBMENU);
+		if (link) {
+			pruefe_menue_actions(link, ag);
+			g_object_unref(link);
+		}
 	}
 }
 
@@ -1514,14 +1447,13 @@ static GMenuModel* build_menu(Projekt *zond) {
 	GMenu *sec_icon = g_menu_new();
 	GMenu *sub_icon = g_menu_new();
 	for (gint i = 0; i < NUMBER_OF_ICONS; i++) {
-		gchar *action = g_strdup_printf("win.icon-%d", i);
-		GMenuItem *item = g_menu_item_new(zond->app.icon[i].display_name, action);
+		GMenuItem *item = g_menu_item_new(zond->app.icon[i].display_name, NULL);
+		g_menu_item_set_action_and_target_value(item, "win.icon", g_variant_new_int32(i));
 		GIcon *icon = g_themed_icon_new(zond->app.icon[i].icon_name);
 		g_menu_item_set_icon(item, icon);
 		g_object_unref(icon);
 		g_menu_append_item(sub_icon, item);
 		g_object_unref(item);
-		g_free(action);
 	}
 	g_menu_append_submenu(sec_icon, "Icon ändern", G_MENU_MODEL(sub_icon));
 	g_object_unref(sub_icon);
@@ -1541,7 +1473,6 @@ static GMenuModel* build_menu(Projekt *zond) {
 	g_menu_append(m_ans, "Alle reduzieren", "win.reduzieren");
 	GMenu *sec_ref = g_menu_new();
 	g_menu_append(sec_ref, "Refresh",     "win.refresh");
-	g_menu_append(sec_ref, "Textfenster", "win.textview-extra");
 	g_menu_append_section(m_ans, NULL, G_MENU_MODEL(sec_ref));
 	g_object_unref(sec_ref);
 	g_menu_append_submenu(menubar, "Ansicht", G_MENU_MODEL(m_ans));
@@ -1595,7 +1526,6 @@ void init_headerbar(Projekt *zond) {
 			G_CALLBACK(cb_button_mode_toggled), zond);
 	gtk_header_bar_pack_start(GTK_HEADER_BAR(headerbar), zond->win.fs_button);
 
-	init_app_actions(zond);
 	init_win_actions(zond);
 
 	GMenuModel *model = build_menu(zond);
@@ -1604,6 +1534,7 @@ void init_headerbar(Projekt *zond) {
 #else
 	GtkWidget *menubar = gtk_menu_bar_new_from_model(model);
 #endif
+	pruefe_menue_actions(model, gtk_widget_get_action_group(zond->win.app_window, "win"));
 	g_object_unref(model);
 	gtk_header_bar_pack_start(GTK_HEADER_BAR(headerbar), menubar);
 
@@ -1612,6 +1543,7 @@ void init_headerbar(Projekt *zond) {
 	g_simple_action_set_enabled(zond->win.menu.export_odt,     FALSE);
 	g_simple_action_set_enabled(zond->win.menu.db_pruefen,     FALSE);
 	headerbar_set_seadrive_sensitive(zond, FALSE);
+	headerbar_set_projekt_sensitive(zond, FALSE);
 
 #ifdef _WIN32
 	GtkWidget *label_seadrive = gtk_label_new("");
@@ -1620,6 +1552,24 @@ void init_headerbar(Projekt *zond) {
 	g_object_set_data(G_OBJECT(zond->win.app_window), "seadrive-label",
 			label_seadrive);
 #endif
+}
+
+//Setzt die Sperre für alle Actions, die ein geöffnetes Projekt voraussetzen
+void headerbar_set_projekt_sensitive(Projekt *zond, gboolean sensitive) {
+	GActionGroup *ag = gtk_widget_get_action_group(zond->win.app_window, "win");
+
+	if (!ag)
+		return;
+
+	for (guint i = 0; i < G_N_ELEMENTS(win_actions); i++) {
+		GAction *a = NULL;
+
+		if (!win_actions[i].braucht_projekt)
+			continue;
+		a = g_action_map_lookup_action(G_ACTION_MAP(ag), win_actions[i].name);
+		if (a)
+			g_simple_action_set_enabled(G_SIMPLE_ACTION(a), sensitive);
+	}
 }
 
 void headerbar_set_seadrive_sensitive(Projekt *zond, gboolean sensitive) {

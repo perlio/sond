@@ -282,10 +282,8 @@ void project_set_widgets_sensitive(Projekt *zond, gboolean active) {
 
 	g_simple_action_set_enabled(zond->win.menu.schliessen,  active);
 	g_simple_action_set_enabled(zond->win.menu.export_odt,  active);
-	g_simple_action_set_enabled(zond->win.menu.struktur,    active);
-	g_simple_action_set_enabled(zond->win.menu.ansicht,     active);
+	headerbar_set_projekt_sensitive(zond, active);
 	gtk_widget_set_sensitive(zond->win.fs_button,           active);
-	g_simple_action_set_enabled(zond->win.menu.extras,      active);
 	g_simple_action_set_enabled(zond->win.menu.db_pruefen,  active);
 
 	if (!active)

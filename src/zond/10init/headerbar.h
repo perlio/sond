@@ -72,4 +72,14 @@ void zond_index_loeschen_activate_fuer_baum(Projekt *zond, Baum baum);
  */
 void headerbar_set_seadrive_sensitive(Projekt *zond, gboolean sensitive);
 
+/**
+ * headerbar_set_projekt_sensitive:
+ * @zond:      Projekt
+ * @sensitive: TRUE, wenn ein Projekt geöffnet ist
+ *
+ * Sperrt/entsperrt alle Menü-Actions (Bearbeiten, Ansicht, Extras), die ein
+ * geöffnetes Projekt voraussetzen.
+ */
+void headerbar_set_projekt_sensitive(Projekt *zond, gboolean sensitive);
+
 #endif // HEADERBAR_H_INCLUDED
