@@ -547,7 +547,6 @@ static gint zond_update_install(Projekt *zond, InfoWindow *info_window,
 		gchar *vtag, GError **error) {
 	gint rc = 0;
 	gchar *argv[5] = { NULL };
-	gboolean ret = FALSE;
 	gboolean res = FALSE;
 	gchar *zipname = NULL;
 	char *exe_dir = NULL;
@@ -673,7 +672,7 @@ static gint zond_update_install(Projekt *zond, InfoWindow *info_window,
 		return -1;
 
 			//Projekt schließen und zond beenden
-	g_signal_emit_by_name(zond->win.app_window, "delete-event", NULL, &ret);
+	gtk_window_close(GTK_WINDOW(zond->win.app_window));
 
 	return 0;
 }

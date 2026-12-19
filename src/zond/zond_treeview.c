@@ -3591,8 +3591,8 @@ static gint zond_treeview_open_node(Projekt *zond, GtkTreeIter *iter,
 
 static void zond_treeview_row_activated(GtkTreeView *tree_view,
 		GtkTreePath *path, GtkTreeViewColumn *column, gpointer user_data) {
-	GActionGroup *ag = gtk_widget_get_action_group(
-			GTK_WIDGET(tree_view), "stv");
+	GActionGroup *ag = G_ACTION_GROUP(
+			sond_treeview_get_action_group(SOND_TREEVIEW(tree_view)));
 	if (ag && g_action_group_has_action(ag, "oeffnen"))
 		g_action_group_activate_action(ag, "oeffnen", g_variant_new_boolean(FALSE));
 }

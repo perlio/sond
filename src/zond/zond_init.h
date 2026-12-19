@@ -102,6 +102,7 @@ struct _Menu {
 	GSimpleAction *schliessen;
 	GSimpleAction *export_odt;
 	GSimpleAction *db_pruefen;
+	GActionGroup *aktionen; /* Gruppe "win", gehört dem Fenster */
 };
 
 typedef struct _Menu Menu;

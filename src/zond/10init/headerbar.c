@@ -77,8 +77,8 @@ static void activate_baum_action_param(Projekt *zond, const gchar *action_name,
 			g_variant_unref(g_variant_ref_sink(parameter));
 		return;
 	}
-	GActionGroup *ag = gtk_widget_get_action_group(
-			GTK_WIDGET(zond->trees.treeview[zond_baum_aktuell(zond)]), "stv");
+	GActionGroup *ag = G_ACTION_GROUP(sond_treeview_get_action_group(
+			zond->trees.treeview[zond_baum_aktuell(zond)]));
 	if (ag && g_action_group_has_action(ag, action_name))
 		g_action_group_activate_action(ag, action_name, parameter);
 	else if (parameter)
@@ -148,9 +148,10 @@ static void cb_app_projekt_speichern(GSimpleAction *a, GVariant *p, gpointer d) 
 }
 
 static void cb_app_beenden(GSimpleAction *a, GVariant *p, gpointer d) {
-	gboolean ret = FALSE;
 	Projekt *zond = (Projekt*) d;
-	g_signal_emit_by_name(zond->win.app_window, "delete-event", NULL, &ret);
+
+	//löst cb_delete_event aus (Projekt schließen, beenden)
+	gtk_window_close(GTK_WINDOW(zond->win.app_window));
 }
 
 static void cb_win_export(GSimpleAction *a, GVariant *p, gpointer d) {
@@ -1280,6 +1281,7 @@ static void init_win_actions(Projekt *zond) {
 
 	gtk_widget_insert_action_group(zond->win.app_window, "win",
 			G_ACTION_GROUP(ag));
+	zond->win.menu.aktionen = G_ACTION_GROUP(ag); //gehört dem Fenster
 	g_object_unref(ag);
 }
 
@@ -1514,10 +1516,16 @@ static GMenuModel* build_menu(Projekt *zond) {
 
 void init_headerbar(Projekt *zond) {
 	GtkWidget *headerbar = gtk_header_bar_new();
+#if GTK_MAJOR_VERSION >= 4
+	gtk_header_bar_set_decoration_layout(GTK_HEADER_BAR(headerbar),
+			":minimize,maximize,close");
+	gtk_header_bar_set_show_title_buttons(GTK_HEADER_BAR(headerbar), TRUE);
+#else
 	gtk_header_bar_set_has_subtitle(GTK_HEADER_BAR(headerbar), FALSE);
 	gtk_header_bar_set_decoration_layout(GTK_HEADER_BAR(headerbar),
 			":minimize,maximize,close");
 	gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(headerbar), TRUE);
+#endif
 
 	gtk_window_set_titlebar(GTK_WINDOW(zond->win.app_window), headerbar);
 
@@ -1534,7 +1542,7 @@ void init_headerbar(Projekt *zond) {
 #else
 	GtkWidget *menubar = gtk_menu_bar_new_from_model(model);
 #endif
-	pruefe_menue_actions(model, gtk_widget_get_action_group(zond->win.app_window, "win"));
+	pruefe_menue_actions(model, zond->win.menu.aktionen);
 	g_object_unref(model);
 	gtk_header_bar_pack_start(GTK_HEADER_BAR(headerbar), menubar);
 
@@ -1556,7 +1564,7 @@ void init_headerbar(Projekt *zond) {
 
 //Setzt die Sperre für alle Actions, die ein geöffnetes Projekt voraussetzen
 void headerbar_set_projekt_sensitive(Projekt *zond, gboolean sensitive) {
-	GActionGroup *ag = gtk_widget_get_action_group(zond->win.app_window, "win");
+	GActionGroup *ag = zond->win.menu.aktionen;
 
 	if (!ag)
 		return;
@@ -1573,7 +1581,7 @@ void headerbar_set_projekt_sensitive(Projekt *zond, gboolean sensitive) {
 }
 
 void headerbar_set_seadrive_sensitive(Projekt *zond, gboolean sensitive) {
-	GActionGroup *ag = gtk_widget_get_action_group(zond->win.app_window, "win");
+	GActionGroup *ag = zond->win.menu.aktionen;
 	const gchar *names[] = { "sd-pin-all", "sd-unspec-all", "sd-unpin-all",
 			"sd-pin-sel", "sd-unspec-sel", "sd-unpin-sel" };
 
