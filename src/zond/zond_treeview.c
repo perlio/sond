@@ -1157,75 +1157,64 @@ gint zond_treeview_walk_tree(ZondTreeview *ztv, gboolean with_younger_siblings,
 		GtkTreeIter *iter_inserted, gint anchor_id, gint *node_id_inserted,
 		gint (*walk_tree)(ZondTreeview*, gint, GtkTreeIter*, gboolean,
 				GtkTreeIter*, gint, gint*, GError**), GError **error) {
-	gint rc = 0;
-	gint first_child = 0;
-	gint node_id_new = 0;
-	GtkTreeIter iter_new = { 0 };
+	gboolean first = TRUE;
+	GtkTreeIter iter_first = { 0 };
+	gint node_id_first = 0;
+	GtkTreeIter iter_prev = { 0 };
 
 	ZondTreeviewPrivate *ztv_priv = zond_treeview_get_instance_private(ztv);
 
-	rc = walk_tree(ztv, node_id, iter_anchor, child, &iter_new, anchor_id,
-			&node_id_new, error);
-	if (rc == -1)
-		return -1;
-
-	if (rc == 1) { //defekter Eintrag übersprungen (s. zond_knoten_get_children)
-		if (with_younger_siblings) {
-			gint younger_sibling = 0;
-			gint rc_y = 0;
-
-			rc_y = zond_dbase_get_younger_sibling(
-					ztv_priv->zond->proj.dbase_zond->zond_dbase_work, node_id,
-					&younger_sibling, error);
-			if (rc_y)
-				return -1;
-
-			//ohne Kinder; die jüngeren Geschwister an derselben Stelle
-			if (younger_sibling > 0)
-				return zond_treeview_walk_tree(ztv, TRUE, younger_sibling,
-						iter_anchor, child, iter_inserted, anchor_id,
-						node_id_inserted, walk_tree, error);
-		}
-
-		return 0;
-	}
-
-	rc = zond_dbase_get_first_child(
-			ztv_priv->zond->proj.dbase_zond->zond_dbase_work, node_id,
-			&first_child, error);
-	if (rc)
-		return -1;
-	else if (first_child > 0) {
+	//Geschwister in einer Schleife (jedes hinter dem vorigen), nur die Kinder rekursiv
+	for (;;) {
 		gint rc = 0;
+		gint first_child = 0;
+		gint node_id_new = 0;
+		GtkTreeIter iter_new = { 0 };
 
-		rc = zond_treeview_walk_tree(ztv, TRUE, first_child, &iter_new,
-				TRUE,
-				NULL, node_id_new, NULL, walk_tree, error);
+		rc = walk_tree(ztv, node_id, iter_anchor, child, &iter_new, anchor_id,
+				&node_id_new, error);
 		if (rc)
 			return -1;
-	}
 
-	if (with_younger_siblings) {
-		gint younger_sibling = 0;
-
-		rc = zond_dbase_get_younger_sibling(
+		rc = zond_dbase_get_first_child(
 				ztv_priv->zond->proj.dbase_zond->zond_dbase_work, node_id,
-				&younger_sibling, error);
+				&first_child, error);
 		if (rc)
 			return -1;
-		else if (younger_sibling > 0) {
-			rc = zond_treeview_walk_tree(ztv, TRUE, younger_sibling, &iter_new,
-					FALSE,
-					NULL, node_id_new, NULL, walk_tree, error);
+		else if (first_child > 0) {
+			rc = zond_treeview_walk_tree(ztv, TRUE, first_child, &iter_new,
+					TRUE, NULL, node_id_new, NULL, walk_tree, error);
 			if (rc)
 				return -1;
 		}
+
+		if (first) {
+			iter_first = iter_new;
+			node_id_first = node_id_new;
+			first = FALSE;
+		}
+
+		if (!with_younger_siblings)
+			break;
+
+		rc = zond_dbase_get_younger_sibling(
+				ztv_priv->zond->proj.dbase_zond->zond_dbase_work, node_id,
+				&node_id, error);
+		if (rc)
+			return -1;
+		if (node_id <= 0)
+			break;
+
+		iter_prev = iter_new;
+		iter_anchor = &iter_prev;
+		child = FALSE;
+		anchor_id = node_id_new;
 	}
 
 	if (node_id_inserted)
-		*node_id_inserted = node_id_new;
+		*node_id_inserted = node_id_first;
 	if (iter_inserted)
-		*iter_inserted = iter_new;
+		*iter_inserted = iter_first;
 
 	return 0;
 }
@@ -1377,8 +1366,8 @@ static gint zond_treeview_leaf_anbinden(ZondTreeview *ztv,
 	 * zond_treeview_anbinden_rekursiv() (Aufrufer) - hier wird nur dafür
 	 * gesorgt, dass das Setzen des Flags überhaupt eine Chance hat,
 	 * rechtzeitig zu passieren. */
-	while (gtk_events_pending())
-		gtk_main_iteration();
+	while (g_main_context_pending(NULL))
+		g_main_context_iteration(NULL, FALSE);
 
 	{
 		/* Für die synthetischen Marker-Knoten "Message"/"Pagetree" liefert dies den echten
@@ -1494,8 +1483,8 @@ static void zond_treeview_anbinden_progress(gpointer data, gchar const *text) {
 	if (text)
 		info_window_set_message(info_window, text);
 
-	while (gtk_events_pending())
-		gtk_main_iteration();
+	while (g_main_context_pending(NULL))
+		g_main_context_iteration(NULL, FALSE);
 }
 
 static gint zond_treeview_anbinden_rekursiv(ZondTreeview*, GtkTreeIter*, gint,
@@ -1583,8 +1572,8 @@ static gint zond_treeview_anbinden_item(ZondTreeview *ztv,
 		/* s. ausführlichen Kommentar bei der analogen Stelle in
 		 * zond_treeview_leaf_anbinden() weiter oben - gleicher Grund
 		 * (Sichtbarkeit + Abbrechen-Button). */
-		while (gtk_events_pending())
-			gtk_main_iteration();
+		while (g_main_context_pending(NULL))
+			g_main_context_iteration(NULL, FALSE);
 
 		{
 			SondTVFMProgress progress = { info_window->cancel,
@@ -4251,114 +4240,114 @@ zond_treeview_new(Projekt *zond, gint root_node_id) {
 	return ztv;
 }
 
+/* Löst die Link-Platzhalter (negative node_id) der Geschwister ab iter (NULL: oberste
+ * Ebene) und ihrer Nachkommen auf. Die Geschwister laufen in einer Schleife, nur die
+ * Kinder rekursiv: die Tiefe bleibt die Baumtiefe, auch bei sehr breiten Ebenen. */
 static gint zond_treeview_insert_links_foreach(ZondTreeview *ztv,
-		GtkTreeIter *iter, GError **error) {
-	gchar *icon_name = NULL;
-	gint node_id = 0;
-	gint head_nr = 0;
+		GtkTreeIter *iter_start, GError **error) {
+	GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(ztv));
+	GtkTreeIter iter = { 0 };
 
 	ZondTreeviewPrivate *ztv_priv = zond_treeview_get_instance_private(ztv);
 
-	if (iter) {
-		gtk_tree_model_get(gtk_tree_view_get_model(GTK_TREE_VIEW(ztv)), iter, 0,
-				&icon_name, 2, &node_id, -1);
+	if (iter_start)
+		iter = *iter_start;
+	else if (!gtk_tree_model_iter_children(model, &iter, NULL))
+		return 0;
+
+	for (;;) {
+		gchar *icon_name = NULL;
+		gint node_id = 0;
+		gint head_nr = 0;
+		gboolean has_next = FALSE;
+		GtkTreeIter iter_next = { 0 };
+
+		gtk_tree_model_get(model, &iter, 0, &icon_name, 2, &node_id, -1);
 
 		//nur ein Link-Platzhalter (node_id < 0) trägt die Nummer im Icon-Feld
 		if (node_id < 0 && icon_name)
 			head_nr = atoi(icon_name);
 		g_free(icon_name);
-	}
 
-	if (node_id >= 0) {
-		GtkTreeIter iter_child = { 0 };
+		if (node_id >= 0) {
+			GtkTreeIter iter_child = { 0 };
 
-		if (gtk_tree_model_iter_children(
-				gtk_tree_view_get_model(GTK_TREE_VIEW(ztv)), &iter_child,
-				iter)) {
-			gint rc = 0;
+			if (gtk_tree_model_iter_children(model, &iter_child, &iter)) {
+				if (zond_treeview_insert_links_foreach(ztv, &iter_child, error))
+					return -1;
+			}
 
-			rc = zond_treeview_insert_links_foreach(ztv, &iter_child, error);
-			if (rc)
-				return -1;
-		}
-	} else {
-		GtkTreeIter iter_anchor = { 0 };
-		gboolean child = FALSE;
-		GtkTreeIter *iter_target = NULL;
-		gint root = 0;
-		gint rc = 0;
-		GtkTreeIter iter_next = *iter;
-		gboolean has_next = gtk_tree_model_iter_next(
-				gtk_tree_view_get_model(GTK_TREE_VIEW(ztv)), &iter_next);
-		GError *error_root = NULL;
-
-		node_id *= -1;
-
-		rc = zond_treeview_get_root(ztv, node_id, &root, &error_root);
-
-		/* root muss BAUM_INHALT oder BAUM_AUSWERTUNG sein, um gültig als
-		 * Index in zond->trees.treeview[] zu dienen - alles andere (insbesondere
-		 * 0, was bei einer beschädigten Projektdatei mit fehlerhaft
-		 * verketteten Baum-Wurzeln vorkommen kann) würde auf treeview[BAUM_FS]
-		 * (falscher GObject-Typ) oder außerhalb des Arrays zeigen und
-		 * abstürzen. Ein solcher Link wird nicht angezeigt, das Projekt aber
-		 * trotzdem geladen, damit die Prüfung (Extras, Datenbank prüfen) den
-		 * Fehler zeigen und beheben kann. */
-		if (rc || (root != BAUM_INHALT && root != BAUM_AUSWERTUNG)) {
-			LOG_WARN("%s: Link auf Knoten %d wird nicht angezeigt (Ziel ohne "
-					"gültige Baum-Wurzel, root=%d): %s", __func__, node_id, root,
-					error_root ? error_root->message : "");
-			g_clear_error(&error_root);
-			zond_tree_store_remove(iter);
-
-			if (has_next)
-				return zond_treeview_insert_links_foreach(ztv, &iter_next, error);
-
-			return 0;
-		}
-
-		//iter_anchor basteln
-		iter_anchor = *iter; //Abfrage, ob iter != NULL überflüssig, da dann node_id niemals negativ ist
-		if (((GNode*) (iter->user_data))->prev == NULL) {
-			iter_anchor.user_data = ((GNode*) (iter->user_data))->parent;
-			child = TRUE;
+			iter_next = iter;
+			has_next = gtk_tree_model_iter_next(model, &iter_next);
 		} else {
-			iter_anchor.user_data = ((GNode*) (iter->user_data))->prev;
-			child = FALSE;
+			GtkTreeIter iter_anchor = { 0 };
+			gboolean child = FALSE;
+			GtkTreeIter *iter_target = NULL;
+			gint root = 0;
+			gint rc = 0;
+			GError *error_root = NULL;
+
+			iter_next = iter;
+			has_next = gtk_tree_model_iter_next(model, &iter_next);
+
+			node_id *= -1;
+
+			rc = zond_treeview_get_root(ztv, node_id, &root, &error_root);
+
+			/* root muss BAUM_INHALT oder BAUM_AUSWERTUNG sein, um gültig als
+			 * Index in zond->trees.treeview[] zu dienen - alles andere (insbesondere
+			 * 0, was bei einer beschädigten Projektdatei mit fehlerhaft
+			 * verketteten Baum-Wurzeln vorkommen kann) würde auf treeview[BAUM_FS]
+			 * (falscher GObject-Typ) oder außerhalb des Arrays zeigen und
+			 * abstürzen. Ein solcher Link wird nicht angezeigt, das Projekt aber
+			 * trotzdem geladen, damit die Prüfung (Extras, Datenbank prüfen) den
+			 * Fehler zeigen und beheben kann. */
+			if (rc || (root != BAUM_INHALT && root != BAUM_AUSWERTUNG)) {
+				LOG_WARN("%s: Link auf Knoten %d wird nicht angezeigt (Ziel ohne "
+						"gültige Baum-Wurzel, root=%d): %s", __func__, node_id, root,
+						error_root ? error_root->message : "");
+				g_clear_error(&error_root);
+				zond_tree_store_remove(&iter);
+			} else {
+				//iter_anchor basteln
+				iter_anchor = iter;
+				if (((GNode*) (iter.user_data))->prev == NULL) {
+					iter_anchor.user_data = ((GNode*) (iter.user_data))->parent;
+					child = TRUE;
+				} else {
+					iter_anchor.user_data = ((GNode*) (iter.user_data))->prev;
+					child = FALSE;
+				}
+				zond_tree_store_remove(&iter);
+
+				//iter_target ermitteln
+				iter_target = zond_tree_store_get_iter_by_node_id(
+						ZOND_TREE_STORE(gtk_tree_view_get_model(
+								GTK_TREE_VIEW(ztv_priv->zond->trees.treeview[root]))),
+						node_id);
+				if (!iter_target) {
+					//der Link ist schon entfernt; defekte Ziele s.o.
+					LOG_WARN("%s: Link auf Knoten %d wird nicht angezeigt (Ziel im "
+							"Baum nicht gefunden)", __func__, node_id);
+				} else {
+					zond_tree_store_insert_link(iter_target, head_nr,
+							zond_tree_store_get_tree_store(&iter_anchor),
+							zond_tree_store_iter_is_root(&iter_anchor) ?
+									NULL : &iter_anchor, child, &iter); //iter existiert, ist aber bis hierhin nutzlos
+
+					gtk_tree_iter_free(iter_target);
+
+					//weiter hinter dem neu eingefügten Link
+					iter_next = iter;
+					has_next = gtk_tree_model_iter_next(model, &iter_next);
+				}
+			}
 		}
-		zond_tree_store_remove(iter);
 
-		//iter_target ermitteln
-		iter_target = zond_tree_store_get_iter_by_node_id(
-				ZOND_TREE_STORE(gtk_tree_view_get_model(
-						GTK_TREE_VIEW(ztv_priv->zond->trees.treeview[root]))),
-				node_id);
-		if (!iter_target) {
-			//der Link ist schon entfernt; defekte Ziele s.o.
-			LOG_WARN("%s: Link auf Knoten %d wird nicht angezeigt (Ziel im Baum "
-					"nicht gefunden)", __func__, node_id);
+		if (!has_next)
+			break;
 
-			if (has_next)
-				return zond_treeview_insert_links_foreach(ztv, &iter_next, error);
-
-			return 0;
-		}
-
-		zond_tree_store_insert_link(iter_target, head_nr,
-				zond_tree_store_get_tree_store(&iter_anchor),
-				zond_tree_store_iter_is_root(&iter_anchor) ?
-						NULL : &iter_anchor, child, iter); //*iter existiert, ist aber bis hierhin nutzlos
-
-		gtk_tree_iter_free(iter_target);
-	}
-
-	if (iter && gtk_tree_model_iter_next(
-			gtk_tree_view_get_model(GTK_TREE_VIEW(ztv)), iter)) {
-		gint rc = 0;
-
-		rc = zond_treeview_insert_links_foreach(ztv, iter, error);
-		if (rc)
-			return -1;
+		iter = iter_next;
 	}
 
 	return 0;
