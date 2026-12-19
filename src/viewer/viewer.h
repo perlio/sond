@@ -29,7 +29,7 @@ typedef struct _GtkAdjustment GtkAdjustment;
 typedef struct _GtkAccelGroup GtkAccelGroup;
 typedef struct _GSettings GSettings;
 typedef struct _Pdf_Document_Page PdfDocumentPage;
-typedef struct _ZPDFD_Part ZPDFDPart;
+typedef struct _ViewerPdfPart ViewerPdfPart;
 typedef struct _Pdf_Document_Page_Annot PdfDocumentPageAnnot;
 typedef struct _Displayed_Document DisplayedDocument;
 typedef int gint;

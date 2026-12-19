@@ -230,7 +230,7 @@ void seiten_drehung_nachfuehren(PdfViewer *pv, PdfDocumentPage *pdf_document_pag
 	g_array_append_val(arr_journal, entry);
 
 	viewer_pdf_document_notify_page_changed(pdf_document_page->document, pdf_document_page,
-			ZPDFD_PART_CHANGE_ROTATED, GINT_TO_POINTER(winkel));
+			VIEWER_PDF_PART_CHANGE_ROTATED, GINT_TO_POINTER(winkel));
 }
 
 static gint seiten_drehen(PdfViewer *pv, GPtrArray *arr_document_page,
@@ -327,7 +327,7 @@ static void seiten_loeschen(PdfViewer *pv, GPtrArray *arr_document_page) {
 
 		//Abschnitte, die die Seite umfassen, nehmen sie aus ihren Viewern
 		viewer_pdf_document_notify_page_changed(pdf_document_page->document, pdf_document_page,
-				ZPDFD_PART_CHANGE_DELETED, NULL);
+				VIEWER_PDF_PART_CHANGE_DELETED, NULL);
 	}
 
 	if (page_deleted) {
@@ -615,7 +615,7 @@ static void seiten_einfuegen_ausfuehren(PdfViewer *pv, ViewerPageNew *viewer_pag
 	//viewer_page->pdf_document_page ist - wenn nicht Einfügen nach letzter Seite -
 	//im viewer_pdf_document nach hinten gerutscht; die Abschnitte, die sie umfassen, fügen ein
 	viewer_pdf_document_notify_page_changed(viewer_page->dd->zpdfd_part->viewer_pdf_document,
-			viewer_page->pdf_document_page, ZPDFD_PART_CHANGE_INSERTED, &data_insert);
+			viewer_page->pdf_document_page, VIEWER_PDF_PART_CHANGE_INSERTED, &data_insert);
 
 	//erste eingefügte Seite!
 	entry.pdf_document_page =

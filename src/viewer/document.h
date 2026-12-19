@@ -6,7 +6,7 @@ typedef char gchar;
 typedef int gboolean;
 
 typedef struct _Pdf_Document_Page PdfDocumentPage;
-typedef struct _ZPDFD_Part ZPDFDPart;
+typedef struct _ViewerPdfPart ViewerPdfPart;
 typedef struct _Anbindung Anbindung;
 typedef struct _Pdf_Viewer PdfViewer;
 typedef struct _SondFilePartPDF SondFilePartPDF;
@@ -14,7 +14,7 @@ typedef struct _Pdf_Pos PdfPos;
 typedef struct _ViewerPdfDocument ViewerPdfDocument;
 
 typedef struct _Displayed_Document {
-	ZPDFDPart* zpdfd_part;
+	ViewerPdfPart* zpdfd_part;
 	DisplayedDocument* next;
 } DisplayedDocument;
 
@@ -23,7 +23,7 @@ typedef struct _Journal_Entry JournalEntry;
 void document_free_displayed_documents(DisplayedDocument*);
 
 /* Gehört der Journal-Eintrag zum Abschnitt zpdfd_part? */
-gboolean document_entry_in_dd(JournalEntry*, ZPDFDPart*);
+gboolean document_entry_in_dd(JournalEntry*, ViewerPdfPart*);
 
 /* Ist mindestens ein angezeigter Abschnitt des Viewers geändert? */
 gboolean document_has_dirty(PdfViewer*);

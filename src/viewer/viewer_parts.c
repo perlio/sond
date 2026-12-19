@@ -16,7 +16,7 @@
  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-/* Der Viewer abonniert die Signale der Abschnitte (ZPDFDPart) seiner angezeigten Dokumente:
+/* Der Viewer abonniert die Signale der Abschnitte (ViewerPdfPart) seiner angezeigten Dokumente:
  * dirty-changed (Speichern-Knopf), annot-changed und page-changed (Seiten drehen, löschen,
  * einfügen, OCR). Die Handler führen die Änderung in diesem Viewer nach; was mit der einzelnen
  * Seite geschieht, steht in seiten.c. */
@@ -100,7 +100,7 @@ static gint annot_seite_neu_darstellen(PdfViewer *pv, ViewerPageNew* viewer_page
 }
 
 //Handler von "annot-changed" der Abschnitte des Viewers: Seite des Abschnitts neu darstellen lassen
-static void cb_viewer_part_annot_changed(ZPDFDPart *zpdfd_part, gpointer pdf_document_page,
+static void cb_viewer_part_annot_changed(ViewerPdfPart *zpdfd_part, gpointer pdf_document_page,
 		gpointer annot, gpointer data) {
 	PdfViewer *pv = (PdfViewer*) data;
 
@@ -158,7 +158,7 @@ static gboolean cb_seiten_schliessen_idle(gpointer data) {
 
 /* Handler von "page-changed" der Abschnitte des Viewers: sucht die Viewer-Seite des Abschnitts und
  * führt die Änderung nach. Bei INSERTED ist daten ein DataInsert, die Seite die Bezugsseite. */
-static void cb_viewer_part_page_changed(ZPDFDPart *zpdfd_part, gpointer pdf_document_page, gint art,
+static void cb_viewer_part_page_changed(ViewerPdfPart *zpdfd_part, gpointer pdf_document_page, gint art,
 		gpointer daten, gpointer data) {
 	PdfViewer *pv = (PdfViewer*) data;
 	ViewerPageNew *viewer_page = NULL;
@@ -180,21 +180,21 @@ static void cb_viewer_part_page_changed(ZPDFDPart *zpdfd_part, gpointer pdf_docu
 		return;
 
 	switch (art) {
-	case ZPDFD_PART_CHANGE_ROTATED:
+	case VIEWER_PDF_PART_CHANGE_ROTATED:
 		seiten_viewer_drehen(pv, viewer_page, page_pv, daten);
 		zpdfd_part_set_dirty(zpdfd_part, TRUE);
 		break;
-	case ZPDFD_PART_CHANGE_OCR:
+	case VIEWER_PDF_PART_CHANGE_OCR:
 		zpdfd_part_set_dirty(zpdfd_part, TRUE);
 		break;
-	case ZPDFD_PART_CHANGE_DELETED:
+	case VIEWER_PDF_PART_CHANGE_DELETED:
 		seiten_viewer_seite_entfernen(pv, viewer_page, page_pv);
 		zpdfd_part_set_dirty(zpdfd_part, TRUE);
 		//ein Viewer ohne Seiten ist sinnlos; im Signal selbst nicht schließen, daher im Idle
 		if (pv->arr_pages->len == 0 && !pv->idle_schliessen)
 			pv->idle_schliessen = g_idle_add(cb_seiten_schliessen_idle, pv);
 		break;
-	case ZPDFD_PART_CHANGE_INSERTED:
+	case VIEWER_PDF_PART_CHANGE_INSERTED:
 		if (seiten_viewer_einfuegen(pv, viewer_page, page_pv, daten))
 			zpdfd_part_set_dirty(zpdfd_part, TRUE);
 		break;
@@ -214,7 +214,7 @@ void viewer_speichern_aktualisieren(PdfViewer *pv) {
 	return;
 }
 
-static void cb_viewer_part_dirty_changed(ZPDFDPart *zpdfd_part, gpointer data) {
+static void cb_viewer_part_dirty_changed(ViewerPdfPart *zpdfd_part, gpointer data) {
 	viewer_speichern_aktualisieren((PdfViewer*) data);
 
 	return;
@@ -234,7 +234,7 @@ void viewer_dd_signale_verbinden(PdfViewer *pv) {
 	return;
 }
 
-void viewer_part_praesentieren(PdfViewerSession *session, ZPDFDPart *zpdfd_part) {
+void viewer_part_praesentieren(PdfViewerSession *session, ViewerPdfPart *zpdfd_part) {
 	for (guint i = 0; i < session->arr_pv->len; i++) {
 		PdfViewer *pv = g_ptr_array_index(session->arr_pv, i);
 

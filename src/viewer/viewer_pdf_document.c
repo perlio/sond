@@ -854,7 +854,7 @@ void viewer_pdf_document_mutex_unlock(const ViewerPdfDocument *self) {
  * Dokument-Mutex; die Viewer, deren Seitenliste sich dadurch ändert, halten ihre Render-Threads
  * selbst an (seiten_viewer_einfuegen). */
 gint viewer_pdf_document_insert_pages(ViewerPdfDocument *viewer_pdf_document,
-		gint pos, ZPDFDPart* zpdfd_part, pdf_document *pdf_doc, GError **error) {
+		gint pos, ViewerPdfPart* zpdfd_part, pdf_document *pdf_doc, GError **error) {
 	gint rc = 0;
 	gint count = 0;
 

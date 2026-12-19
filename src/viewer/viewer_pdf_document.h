@@ -9,7 +9,7 @@
 typedef struct _Anbindung Anbindung;
 typedef struct _Displayed_Document DisplayedDocument;
 typedef struct _SondFilePartPDF SondFilePartPDF;
-typedef struct _ZPDFD_Part ZPDFDPart;
+typedef struct _ViewerPdfPart ViewerPdfPart;
 typedef struct fz_context fz_context;
 
 G_BEGIN_DECLS
@@ -34,7 +34,7 @@ typedef struct _Pdf_Document_Page {
 	 * der Abschnitt, in dem sie eingefügt wurde, ohne Referenz; wird NULL, wenn der Abschnitt
 	 * freigegeben wird (dann gilt die Seite an der Grenze nicht mehr als zu ihm gehörend). */
 	gboolean inserted;
-	ZPDFDPart* inserted_in;
+	ViewerPdfPart* inserted_in;
 	gboolean deleted;
 	/* Nur relevant, wenn deleted == TRUE: ob diese Seite beim letzten
 	 * physischen Speichern bereits aus der Datei ausgeschlossen wurde
@@ -53,11 +53,11 @@ typedef struct _Pdf_Document_Page {
 #define VIEWER_TYPE_PDF_PART viewer_pdf_part_get_type( )
 GType viewer_pdf_part_get_type(void);
 
-typedef struct _ZPDFD_PartClass {
+typedef struct _ViewerPdfPartClass {
 	GObjectClass parent_class;
-} ZPDFDPartClass;
+} ViewerPdfPartClass;
 
-struct _ZPDFD_Part {
+struct _ViewerPdfPart {
 	GObject parent;
 	ViewerPdfDocument *viewer_pdf_document;
 	gboolean has_anbindung;
@@ -69,12 +69,12 @@ struct _ZPDFD_Part {
 };
 
 /* Art der Änderung für das Signal "page-changed" */
-typedef enum _ZPDFD_Part_Change {
-	ZPDFD_PART_CHANGE_ROTATED,
-	ZPDFD_PART_CHANGE_DELETED,
-	ZPDFD_PART_CHANGE_INSERTED,
-	ZPDFD_PART_CHANGE_OCR
-} ZPDFDPartChange;
+typedef enum _ViewerPdfPartChange {
+	VIEWER_PDF_PART_CHANGE_ROTATED,
+	VIEWER_PDF_PART_CHANGE_DELETED,
+	VIEWER_PDF_PART_CHANGE_INSERTED,
+	VIEWER_PDF_PART_CHANGE_OCR
+} ViewerPdfPartChange;
 
 typedef struct _Annot_Text_Markup {
 	GArray *arr_quads;
@@ -180,7 +180,7 @@ GPtrArray* viewer_pdf_document_get_arr_pages(ViewerPdfDocument const*);
 
 GArray* viewer_pdf_document_get_arr_journal(ViewerPdfDocument const*);
 
-//Alle Abschnitte (ZPDFDPart*) des Dokuments, auch die in fremden Viewern; keine neue ref
+//Alle Abschnitte (ViewerPdfPart*) des Dokuments, auch die in fremden Viewern; keine neue ref
 GPtrArray* viewer_pdf_document_get_arr_parts(ViewerPdfDocument const*);
 
 PdfDocumentPage* viewer_pdf_document_get_pdf_document_page(ViewerPdfDocument*, gint);
@@ -195,7 +195,7 @@ void viewer_pdf_document_mutex_lock(const ViewerPdfDocument*);
 
 void viewer_pdf_document_mutex_unlock(const ViewerPdfDocument*);
 
-gint viewer_pdf_document_insert_pages(ViewerPdfDocument*, gint, ZPDFDPart*,
+gint viewer_pdf_document_insert_pages(ViewerPdfDocument*, gint, ViewerPdfPart*,
 		pdf_document*, GError**);
 
 /* Öffnet das Dokument (oder liefert das schon offene) mit einer neuen Referenz; initialisiert
@@ -206,8 +206,8 @@ gint viewer_pdf_document_get_ocr_num(ViewerPdfDocument*);
 
 void viewer_pdf_document_set_ocr_num(ViewerPdfDocument*, gint );
 
-/* Signale eines Abschnitts (ZPDFDPart):
- *   "page-changed" (PdfDocumentPage*, ZPDFDPartChange, gpointer data): Seite des Abschnitts gedreht
+/* Signale eines Abschnitts (ViewerPdfPart):
+ *   "page-changed" (PdfDocumentPage*, ViewerPdfPartChange, gpointer data): Seite des Abschnitts gedreht
  *                  (data: Winkel), gelöscht, eingefügt oder per OCR verändert
  *   "annot-changed" (PdfDocumentPage*, Annot*): Annotation einer Seite des Abschnitts geändert
  *   "dirty-changed": dirty hat sich geändert
@@ -215,26 +215,26 @@ void viewer_pdf_document_set_ocr_num(ViewerPdfDocument*, gint );
  * Abschnitte, die die Seite umfassen. */
 
 //Liegt die Seite im Seitenbereich des Abschnitts (Randseiten eingeschlossen)?
-gboolean zpdfd_part_umfasst_seite(ZPDFDPart*, PdfDocumentPage*);
+gboolean zpdfd_part_umfasst_seite(ViewerPdfPart*, PdfDocumentPage*);
 
 //Hat ein Viewer den Abschnitt abonniert (zeigt ihn also an)?
-gboolean zpdfd_part_wird_angezeigt(ZPDFDPart*);
+gboolean zpdfd_part_wird_angezeigt(ViewerPdfPart*);
 
 //Setzt dirty; sendet "dirty-changed" nur bei einer Änderung
-void zpdfd_part_set_dirty(ZPDFDPart*, gboolean);
+void zpdfd_part_set_dirty(ViewerPdfPart*, gboolean);
 
-void viewer_pdf_document_notify_page_changed(ViewerPdfDocument*, PdfDocumentPage*, ZPDFDPartChange,
+void viewer_pdf_document_notify_page_changed(ViewerPdfDocument*, PdfDocumentPage*, ViewerPdfPartChange,
 		gpointer data);
 
 void viewer_pdf_document_notify_annot_changed(ViewerPdfDocument*, PdfDocumentPage*, Annot*);
 
-void zpdfd_part_drop(ZPDFDPart*);
+void zpdfd_part_drop(ViewerPdfPart*);
 
-void zpdfd_part_get_anbindung(ZPDFDPart*, Anbindung*);
+void zpdfd_part_get_anbindung(ViewerPdfPart*, Anbindung*);
 
-ZPDFDPart* zpdfd_part_ref(ZPDFDPart*);
+ViewerPdfPart* zpdfd_part_ref(ViewerPdfPart*);
 
-ZPDFDPart* zpdfd_part_peek(SondFilePartPDF*, Anbindung*, GError** );
+ViewerPdfPart* zpdfd_part_peek(SondFilePartPDF*, Anbindung*, GError** );
 
 G_END_DECLS
 

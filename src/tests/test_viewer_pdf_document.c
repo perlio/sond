@@ -65,9 +65,9 @@ static void ctx_free(Ctx *c) {
 	g_free(c);
 }
 
-static ZPDFDPart* peek(Ctx *c, Anbindung *a) {
+static ViewerPdfPart* peek(Ctx *c, Anbindung *a) {
 	GError *error = NULL;
-	ZPDFDPart *part = zpdfd_part_peek(SOND_FILE_PART_PDF(c->sfp), a, &error);
+	ViewerPdfPart *part = zpdfd_part_peek(SOND_FILE_PART_PDF(c->sfp), a, &error);
 
 	g_assert_no_error(error);
 	g_assert_nonnull(part);
@@ -92,7 +92,7 @@ static gchar* arbeitskopie(ViewerPdfDocument *d) {
 
 static void test_ganz_oeffnen(void) {
 	Ctx *c = ctx_new();
-	ZPDFDPart *part = peek(c, NULL);
+	ViewerPdfPart *part = peek(c, NULL);
 	ViewerPdfDocument *d = part->viewer_pdf_document;
 	gboolean frei = FALSE;
 	gchar *kopie = NULL;
@@ -130,8 +130,8 @@ static void test_ganz_oeffnen(void) {
  * wird nur einmal gehalten (der Abschnitt hält es) und ist nach beiden Freigaben frei. */
 static void test_zweimal_dieselbe_ansicht(void) {
 	Ctx *c = ctx_new();
-	ZPDFDPart *p1 = peek(c, NULL);
-	ZPDFDPart *p2 = peek(c, NULL);
+	ViewerPdfPart *p1 = peek(c, NULL);
+	ViewerPdfPart *p2 = peek(c, NULL);
 	ViewerPdfDocument *d = p1->viewer_pdf_document;
 	gboolean frei = FALSE;
 
@@ -153,9 +153,9 @@ static void test_mehrere_abschnitte(void) {
 	Ctx *c = ctx_new();
 	Anbindung a = { { 1, 0 }, { 3, EOP } };
 	Anbindung zurueck = { { 0, 0 }, { 0, 0 } };
-	ZPDFDPart *ganz = peek(c, NULL);
-	ZPDFDPart *teil = peek(c, &a);
-	ZPDFDPart *teil2 = peek(c, &a);
+	ViewerPdfPart *ganz = peek(c, NULL);
+	ViewerPdfPart *teil = peek(c, &a);
+	ViewerPdfPart *teil2 = peek(c, &a);
 	ViewerPdfDocument *d = ganz->viewer_pdf_document;
 	gboolean frei = FALSE;
 
@@ -185,7 +185,7 @@ static void test_mehrere_abschnitte(void) {
 static void test_nur_abschnitt_initialisiert(void) {
 	Ctx *c = ctx_new();
 	Anbindung a = { { 1, 0 }, { 2, EOP } };
-	ZPDFDPart *teil = peek(c, &a);
+	ViewerPdfPart *teil = peek(c, &a);
 	ViewerPdfDocument *d = teil->viewer_pdf_document;
 
 	g_assert_cmpint(seiten_zahl(d), ==, 6);
@@ -198,7 +198,7 @@ static void test_nur_abschnitt_initialisiert(void) {
 	//ein weiterer Abschnitt holt die übrigen Seiten nach, mit der Nummer, die sie jetzt haben
 	{
 		Anbindung b = { { 4, 0 }, { 5, EOP } };
-		ZPDFDPart *teil_b = peek(c, &b);
+		ViewerPdfPart *teil_b = peek(c, &b);
 
 		g_assert_cmpint(viewer_pdf_document_get_pdf_document_page(d, 4)->page_akt, ==, 4);
 		g_assert_cmpint(viewer_pdf_document_get_pdf_document_page(d, 5)->page_akt, ==, 5);
@@ -214,7 +214,7 @@ static void test_oeffnen_fehler(void) {
 	Ctx *c = ctx_new();
 	SondFilePart *sfp = NULL;
 	GError *error = NULL;
-	ZPDFDPart *part = NULL;
+	ViewerPdfPart *part = NULL;
 
 	schreibe(c->fix, "kaputt.pdf", "%PDF-1.4\nkeine Struktur\n");
 	//schon beim Anlegen des SondFilePart wird die Datei geprüft und eine Warnung ausgegeben
@@ -267,7 +267,7 @@ static pdf_document* quelle_oeffnen(Ctx *c, fz_context *ctx, gint n) {
 static void test_einfuegen_in_abschnitt(void) {
 	Ctx *c = ctx_new();
 	Anbindung a = { { 1, 0 }, { 2, EOP } };
-	ZPDFDPart *teil = peek(c, &a);
+	ViewerPdfPart *teil = peek(c, &a);
 	ViewerPdfDocument *d = teil->viewer_pdf_document;
 	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_UNLIMITED);
 	pdf_document *quelle = quelle_oeffnen(c, ctx, 2);
@@ -299,7 +299,7 @@ static void test_einfuegen_in_abschnitt(void) {
 	g_assert_null(viewer_pdf_document_get_pdf_document_page(d, 5));
 	{
 		Anbindung b = { { 5, 0 }, { 7, EOP } };
-		ZPDFDPart *teil_b = peek(c, &b);
+		ViewerPdfPart *teil_b = peek(c, &b);
 
 		for (gint i = 5; i <= 7; i++)
 			g_assert_cmpint(viewer_pdf_document_get_pdf_document_page(d, i)->page_akt, ==, i);
@@ -316,8 +316,8 @@ static void test_einfuegen_in_abschnitt(void) {
 static void test_eingefuegt_nach_freigabe(void) {
 	Ctx *c = ctx_new();
 	Anbindung a = { { 1, 0 }, { 2, EOP } };
-	ZPDFDPart *teil = peek(c, &a);
-	ZPDFDPart *ganz = peek(c, NULL);
+	ViewerPdfPart *teil = peek(c, &a);
+	ViewerPdfPart *ganz = peek(c, NULL);
 	ViewerPdfDocument *d = teil->viewer_pdf_document;
 	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_UNLIMITED);
 	pdf_document *quelle = quelle_oeffnen(c, ctx, 2);
@@ -363,7 +363,7 @@ typedef struct {
 	gpointer seite;
 } Seen;
 
-static void page_cb(ZPDFDPart *part, gpointer page, gint art, gpointer daten, gpointer user) {
+static void page_cb(ViewerPdfPart *part, gpointer page, gint art, gpointer daten, gpointer user) {
 	Seen *s = user;
 
 	(void) part;
@@ -373,7 +373,7 @@ static void page_cb(ZPDFDPart *part, gpointer page, gint art, gpointer daten, gp
 	s->seite = page;
 }
 
-static void annot_cb(ZPDFDPart *part, gpointer page, gpointer annot, gpointer user) {
+static void annot_cb(ViewerPdfPart *part, gpointer page, gpointer annot, gpointer user) {
 	Seen *s = user;
 
 	(void) part;
@@ -382,7 +382,7 @@ static void annot_cb(ZPDFDPart *part, gpointer page, gpointer annot, gpointer us
 	s->daten = annot;
 }
 
-static void dirty_cb(ZPDFDPart *part, gpointer user) {
+static void dirty_cb(ViewerPdfPart *part, gpointer user) {
 	(void) part;
 	((Seen*) user)->n++;
 }
@@ -391,8 +391,8 @@ static void test_signale_seiten(void) {
 	Ctx *c = ctx_new();
 	Anbindung a = { { 0, 0 }, { 2, EOP } };
 	Anbindung b = { { 2, 0 }, { 5, EOP } };
-	ZPDFDPart *pa = peek(c, &a);
-	ZPDFDPart *pb = peek(c, &b);
+	ViewerPdfPart *pa = peek(c, &a);
+	ViewerPdfPart *pb = peek(c, &b);
 	ViewerPdfDocument *d = pa->viewer_pdf_document;
 	Seen sa = { 0 }, sb = { 0 };
 
@@ -401,20 +401,20 @@ static void test_signale_seiten(void) {
 
 	//Seite 1 liegt nur in a, Seite 2 in beiden (gemeinsame Randseite), Seite 4 nur in b
 	viewer_pdf_document_notify_page_changed(d, viewer_pdf_document_get_pdf_document_page(d, 1),
-			ZPDFD_PART_CHANGE_ROTATED, GINT_TO_POINTER(90));
+			VIEWER_PDF_PART_CHANGE_ROTATED, GINT_TO_POINTER(90));
 	g_assert_cmpint(sa.n, ==, 1);
 	g_assert_cmpint(sb.n, ==, 0);
-	g_assert_cmpint(sa.art, ==, ZPDFD_PART_CHANGE_ROTATED);
+	g_assert_cmpint(sa.art, ==, VIEWER_PDF_PART_CHANGE_ROTATED);
 	g_assert_cmpint(GPOINTER_TO_INT(sa.daten), ==, 90);
 
 	viewer_pdf_document_notify_page_changed(d, viewer_pdf_document_get_pdf_document_page(d, 2),
-			ZPDFD_PART_CHANGE_DELETED, NULL);
+			VIEWER_PDF_PART_CHANGE_DELETED, NULL);
 	g_assert_cmpint(sa.n, ==, 2);
 	g_assert_cmpint(sb.n, ==, 1);
-	g_assert_cmpint(sb.art, ==, ZPDFD_PART_CHANGE_DELETED);
+	g_assert_cmpint(sb.art, ==, VIEWER_PDF_PART_CHANGE_DELETED);
 
 	viewer_pdf_document_notify_page_changed(d, viewer_pdf_document_get_pdf_document_page(d, 4),
-			ZPDFD_PART_CHANGE_OCR, NULL);
+			VIEWER_PDF_PART_CHANGE_OCR, NULL);
 	g_assert_cmpint(sa.n, ==, 2);
 	g_assert_cmpint(sb.n, ==, 2);
 
@@ -425,7 +425,7 @@ static void test_signale_seiten(void) {
 
 static void test_signale_annot_und_dirty(void) {
 	Ctx *c = ctx_new();
-	ZPDFDPart *part = peek(c, NULL);
+	ViewerPdfPart *part = peek(c, NULL);
 	ViewerPdfDocument *d = part->viewer_pdf_document;
 	Seen sa = { 0 }, sd = { 0 };
 	Annot annot = { 0 };

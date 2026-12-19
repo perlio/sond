@@ -105,7 +105,7 @@ document_new_displayed_document(SondFilePartPDF* sfp_pdf,
 		Anbindung *anbindung_ges, Anbindung* anbindung_node, gboolean end,
 		PdfPos* pdf_pos, GError **error) {
 	ViewerPdfDocument* zpdfd = NULL;
-	ZPDFDPart* zpdfd_part = NULL;
+	ViewerPdfPart* zpdfd_part = NULL;
 	DisplayedDocument *dd = NULL;
 	PdfPos pdf_pos_int = { 0 };
 
@@ -136,7 +136,7 @@ document_new_displayed_document(SondFilePartPDF* sfp_pdf,
 
 /* Gehört der Journal-Eintrag zum Ausschnitt (Abschnitt) zpdfd_part? */
 gboolean document_entry_in_dd(JournalEntry* entry,
-		ZPDFDPart* zpdfd_part) {
+		ViewerPdfPart* zpdfd_part) {
 	if (entry->pdf_document_page->page_akt >= zpdfd_part->first_page->page_akt &&
 			entry->pdf_document_page->page_akt <= zpdfd_part->last_page->page_akt) {
 		Annot* annot = NULL;
@@ -225,7 +225,7 @@ void document_reset_dirty(PdfViewer* pdfv) {
 		GArray* arr_journal = viewer_pdf_document_get_arr_journal(dd->zpdfd_part->viewer_pdf_document);
 
 		for (guint i = 0; i < arr_parts->len; i++) {
-			ZPDFDPart* zpdfd_part = g_ptr_array_index(arr_parts, i);
+			ViewerPdfPart* zpdfd_part = g_ptr_array_index(arr_parts, i);
 			gboolean in_dd = FALSE;
 
 			for (guint u = 0; u < arr_journal->len; u++) {

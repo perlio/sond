@@ -193,7 +193,7 @@ gint viewer_annot_handle_edit_closed(PdfViewer* pdfv, GtkWidget *popover, GError
 	return 0;
 }
 
-static gboolean viewer_annot_check_diff(ZPDFDPart* zpdfd_part,
+static gboolean viewer_annot_check_diff(ViewerPdfPart* zpdfd_part,
 		PdfDocumentPage *pdf_document_page, fz_rect rect_old,
 		fz_rect rect_new) {
 	fz_rect crop = pdf_document_page->rect;
@@ -326,7 +326,7 @@ static gint annot_verschiebung_pruefen(PdfViewer *pv, ViewerPageNew *viewer_page
 			viewer_page->pdf_document_page->document);
 
 	for (guint i = 0; i < arr_parts->len; i++) {
-		ZPDFDPart *zpdfd_part = g_ptr_array_index(arr_parts, i);
+		ViewerPdfPart *zpdfd_part = g_ptr_array_index(arr_parts, i);
 
 		if (!zpdfd_part_wird_angezeigt(zpdfd_part))
 			continue;

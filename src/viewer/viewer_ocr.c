@@ -423,7 +423,7 @@ static void seiten_ocr_einpflegen(PdfViewer *pv, PdfDocumentPage *pdf_document_p
 
 	//Damit speichern angeht
 	viewer_pdf_document_notify_page_changed(pdf_document_page->document, pdf_document_page,
-			ZPDFD_PART_CHANGE_OCR, NULL);
+			VIEWER_PDF_PART_CHANGE_OCR, NULL);
 }
 
 /* TODO (geplant): Auswahl des OCR-Modus, analog "Index erstellen".

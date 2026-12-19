@@ -66,7 +66,7 @@ void anbindung_get_orig(ViewerPdfDocument* zpdfd, Anbindung* anbindung) {
 }
 
 //aus aktueller Anbindung diejenige errechnen, die sich nach Speichern von zpdfd_part ergibt
-void anbindung_korrigieren(ZPDFDPart* zpdfd_part, Anbindung* anbindung) {
+void anbindung_korrigieren(ViewerPdfPart* zpdfd_part, Anbindung* anbindung) {
 	GPtrArray* arr_pages = NULL;
 	Anbindung anbindung_zpdfd_part = { 0 };
 
@@ -151,7 +151,7 @@ static gboolean seite_auf_platte(PdfDocumentPage* pdfp) {
  * ihrer Grenze zu ihr. Der Teil steht live mit seinen eingefügten Randseiten im Array: seine
  * Grenzen auf der Platte sind die erste und letzte Plattenseite darin. */
 static gboolean anbindung_umfasst_teil(ViewerPdfDocument* zpdfd, Anbindung anbindung,
-		ZPDFDPart* part) {
+		ViewerPdfPart* part) {
 	GPtrArray* arr_pages = viewer_pdf_document_get_arr_pages(zpdfd);
 	Anbindung part_live = { 0 };
 	Anbindung part_platte = { 0 };

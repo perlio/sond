@@ -11,6 +11,6 @@ void viewer_dd_signale_verbinden(PdfViewer*);
 void viewer_dd_signale_trennen(PdfViewer*);
 
 //Fenster eines Viewers, der den Abschnitt anzeigt, nach vorn holen
-void viewer_part_praesentieren(PdfViewerSession*, ZPDFDPart*);
+void viewer_part_praesentieren(PdfViewerSession*, ViewerPdfPart*);
 
 #endif /* VIEWER_PARTS_H_INCLUDED */

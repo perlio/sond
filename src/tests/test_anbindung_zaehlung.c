@@ -24,7 +24,7 @@
  *
  * Getestet wird die echte Datei, gegen die echten Zugriffsfunktionen von viewer_pdf_document.c. Das
  * Dokument ist ein ViewerPdfDocument ohne geöffnete Datei, dessen Seiten-Array der Test füllt;
- * PdfDocumentPage und ZPDFDPart sind die echten Strukturen.
+ * PdfDocumentPage und ViewerPdfPart sind die echten Strukturen.
  */
 
 #include <glib.h>
@@ -73,8 +73,8 @@ static PdfDocumentPage* seite(ViewerPdfDocument *d, gint i) {
 	return g_ptr_array_index(viewer_pdf_document_get_arr_pages(d), i);
 }
 
-static ZPDFDPart* neuer_teil(ViewerPdfDocument *d, gint von, gint bis) {
-	ZPDFDPart *t = g_new0(ZPDFDPart, 1);
+static ViewerPdfPart* neuer_teil(ViewerPdfDocument *d, gint von, gint bis) {
+	ViewerPdfPart *t = g_new0(ViewerPdfPart, 1);
 
 	t->viewer_pdf_document = d;
 	t->first_page = seite(d, von);
@@ -86,7 +86,7 @@ static ZPDFDPart* neuer_teil(ViewerPdfDocument *d, gint von, gint bis) {
 }
 
 //Seite wurde in den Abschnitt eingefügt und ist noch nicht gespeichert
-static void eingefuegt(PdfDocumentPage *p, ZPDFDPart *teil) {
+static void eingefuegt(PdfDocumentPage *p, ViewerPdfPart *teil) {
 	p->inserted = TRUE;
 	p->inserted_in = teil;
 }
@@ -103,7 +103,7 @@ static Anbindung ganze_seiten(gint von, gint bis) {
 } G_STMT_END
 
 /* Wie viewer_host_update_section_schema: Platte (vor dem Speichern) -> live -> Platte (danach) */
-static Anbindung speichern_nachfuehren(ZPDFDPart *teil, Anbindung db) {
+static Anbindung speichern_nachfuehren(ViewerPdfPart *teil, Anbindung db) {
 	anbindung_aktualisieren(teil->viewer_pdf_document, &db);
 	anbindung_korrigieren(teil, &db);
 
@@ -128,7 +128,7 @@ static void nach_dem_speichern(ViewerPdfDocument *d) {
 //Seite 4 (live) wird gelöscht und gespeichert
 static void test_loeschen_speichern(void) {
 	ViewerPdfDocument *d = neues_dokument(20);
-	ZPDFDPart *teil = neuer_teil(d, 0, 19);
+	ViewerPdfPart *teil = neuer_teil(d, 0, 19);
 
 	seite(d, 4)->deleted = TRUE;
 
@@ -143,7 +143,7 @@ static void test_loeschen_speichern(void) {
 //danach, in derselben Sitzung: die gelöschte Seite steht noch als Karteileiche im Array
 static void test_nach_dem_speichern(void) {
 	ViewerPdfDocument *d = neues_dokument(20);
-	ZPDFDPart *teil = neuer_teil(d, 0, 19);
+	ViewerPdfPart *teil = neuer_teil(d, 0, 19);
 
 	seite(d, 4)->deleted = TRUE;
 	nach_dem_speichern(d);
@@ -202,7 +202,7 @@ static void test_neustart(void) {
 //gelöschte Seite liegt außerhalb des gespeicherten Teils
 static void test_loeschung_ausserhalb(void) {
 	ViewerPdfDocument *d = neues_dokument(20);
-	ZPDFDPart *teil = neuer_teil(d, 10, 15);
+	ViewerPdfPart *teil = neuer_teil(d, 10, 15);
 
 	seite(d, 4)->deleted = TRUE; //noch nicht gespeichert, anderer Teil
 
@@ -215,7 +215,7 @@ static void test_loeschung_ausserhalb(void) {
 //früher gespeicherte Löschung (Seite 2) und neue Löschung (Seite 8) im Teil
 static void test_alte_und_neue_loeschung(void) {
 	ViewerPdfDocument *d = neues_dokument(20);
-	ZPDFDPart *teil = neuer_teil(d, 0, 19);
+	ViewerPdfPart *teil = neuer_teil(d, 0, 19);
 
 	seite(d, 2)->deleted = TRUE;
 	seite(d, 2)->on_disk_deleted = TRUE;
@@ -234,8 +234,8 @@ static void test_alte_und_neue_loeschung(void) {
 //eingefügte und gleich wieder gelöschte Seite (Phantom) im Teil
 static void test_phantom_seite(void) {
 	ViewerPdfDocument *d = neues_dokument(12);
-	ZPDFDPart *teil = neuer_teil(d, 0, 11);
-	ZPDFDPart *block = neuer_teil(d, 5, 5);
+	ViewerPdfPart *teil = neuer_teil(d, 0, 11);
+	ViewerPdfPart *block = neuer_teil(d, 5, 5);
 	Anbindung t = ganze_seiten(8, 8);
 	Anbindung o = ganze_seiten(8, 8);
 
@@ -257,7 +257,7 @@ static void test_phantom_seite(void) {
  * eingefügte, der die Anbindung umfasst, schon. */
 static void test_eingefuegt_randseite(void) {
 	ViewerPdfDocument *d = neues_dokument(11);
-	ZPDFDPart *teil = neuer_teil(d, 2, 5);
+	ViewerPdfPart *teil = neuer_teil(d, 2, 5);
 	Anbindung a;
 
 	//eine Seite hinter dem Teil (live 6), eingefügt über den Teil; Platte hat sonst 10 Seiten
@@ -305,7 +305,7 @@ static void test_eigenschaften(void) {
 		gint pv = g_rand_int_range(r, 0, n);
 		gint pb = g_rand_int_range(r, pv, n);
 		gboolean whole = g_rand_int_range(r, 0, 2);
-		ZPDFDPart *teil = NULL;
+		ViewerPdfPart *teil = NULL;
 		gboolean *in_d = g_new0(gboolean, n);
 		gboolean *in_s = g_new0(gboolean, n);
 		gboolean *in_vis = g_new0(gboolean, n);
@@ -444,7 +444,7 @@ static void test_eingefuegte_bloecke(void) {
 		gint first_blk[40], last_blk[40];
 		ViewerPdfDocument *d = neues_dokument(0);
 		GPtrArray *pages = viewer_pdf_document_get_arr_pages(d);
-		ZPDFDPart *teil = NULL;
+		ViewerPdfPart *teil = NULL;
 		gint tv, tb;
 
 		for (gint b = 0; b < nbl; b++) {
@@ -495,7 +495,7 @@ static void test_eingefuegte_bloecke(void) {
 		//Teil T: Grenzen einschließlich eigener Randblöcke
 		tv = blk_count[pv] ? first_blk[pv] : live_d[pv];
 		tb = blk_count[pb + 1] ? last_blk[pb + 1] : live_d[pb];
-		teil = g_new0(ZPDFDPart, 1);
+		teil = g_new0(ViewerPdfPart, 1);
 		teil->viewer_pdf_document = d;
 		teil->first_page = g_ptr_array_index(pages, tv);
 		teil->first_index = 0;
