@@ -30,7 +30,7 @@
 
 #include "zond_init.h"
 #include "zond_indexsuche.h"
-#include "../viewer/zond_pdf_document.h"
+#include "../viewer/viewer_pdf_document.h"
 #include "../viewer/anbindung_zaehlung.h"
 
 #include "20allgemein/project.h"
@@ -110,8 +110,8 @@ zond_chat_show_hits(Projekt *zond, GPtrArray *hits) {
          * -Deletes im ggf. offenen Viewer übersetzen - siehe ausführlicher
          * Kommentar in zond_indexsuche.c an derselben Stelle. */
         if (page_nr_akt >= 0) {
-            ZondPdfDocument *zpdfd_open =
-                    zond_pdf_document_find_by_filename(hit->filename);
+            ViewerPdfDocument *zpdfd_open =
+                    viewer_pdf_document_find_by_filename(hit->filename);
 
             if (zpdfd_open) {
                 Anbindung anbindung = { { page_nr_akt, 0 },

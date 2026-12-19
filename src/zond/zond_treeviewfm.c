@@ -17,7 +17,7 @@
 #include "../tvfm/sond_tvfm_fileparts.h"
 #include "zond_indexsuche.h"
 #include "zond_eingang.h"
-#include "../viewer/zond_pdf_document.h"
+#include "../viewer/viewer_pdf_document.h"
 
 #include "../znd/zond_dbase.h"
 #include "zond_treeview.h"
@@ -788,7 +788,7 @@ static gboolean filepart_liegt_in(gchar const *fp, gchar const *anc) {
  * Teil eines geöffneten Containers geöffnet. Er arbeitet auf einer Arbeitskopie und bekäme von
  * Änderungen der Datei (Entsperren, OCR-Rückschreiben) nichts mit. */
 gboolean zond_treeviewfm_filepart_busy(gchar const *fp) {
-	GPtrArray *offen = zond_pdf_document_get_open_fileparts();
+	GPtrArray *offen = viewer_pdf_document_get_open_fileparts();
 	gboolean busy = FALSE;
 
 	for (guint i = 0; i < offen->len && !busy; i++) {

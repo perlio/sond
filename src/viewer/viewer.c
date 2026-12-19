@@ -29,7 +29,7 @@ G_DEFINE_QUARK(viewer-error-quark, viewer_error)
 #include "../misc_stdlib.h"
 #include "../sond_log_and_error.h"
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 #include "../znd/anbindung.h"
 
@@ -170,8 +170,8 @@ viewer_new_page(PdfViewer *pdfv, DisplayedDocument* dd,
 	ViewerPageNew *viewer_page = NULL;
 	PdfDocumentPage* pdf_document_page = NULL;
 
-	pdf_document_page = zond_pdf_document_get_pdf_document_page(
-			dd->zpdfd_part->zond_pdf_document, page_doc);
+	pdf_document_page = viewer_pdf_document_get_pdf_document_page(
+			dd->zpdfd_part->viewer_pdf_document, page_doc);
 	if (pdf_document_page->deleted) return NULL;
 
 	viewer_page = g_malloc0(sizeof(ViewerPageNew));

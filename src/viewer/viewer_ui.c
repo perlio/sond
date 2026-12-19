@@ -25,7 +25,7 @@
 #include "../misc_stdlib.h"
 #include "../sond_log_and_error.h"
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 #include "document.h"
 #include "seiten.h"
@@ -241,7 +241,7 @@ static void cb_pv_copy_text(GtkMenuItem *item, gpointer data) {
 
 				viewer_render_wait_for_transfer(viewer_page->pdf_document_page);
 
-				ctx = zond_pdf_document_get_ctx(viewer_page->pdf_document_page->document);
+				ctx = viewer_pdf_document_get_ctx(viewer_page->pdf_document_page->document);
 
 				if (viewer_page->pdf_document_page->thread & 8) {
 					fz_try(ctx)

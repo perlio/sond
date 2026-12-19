@@ -28,7 +28,7 @@ typedef struct _GtkAdjustment GtkAdjustment;
 typedef struct _GList GList;
 typedef struct _SondTreeview SondTreeview;
 typedef struct _ViewerThumblist ViewerThumblist;
-typedef struct _ZondPdfDocument ZondPdfDocument;
+typedef struct _ViewerPdfDocument ViewerPdfDocument;
 typedef struct _Pdf_Document_Page_Annot PdfDocumentPageAnnot;
 typedef struct _DBase_Zond DBaseZond;
 

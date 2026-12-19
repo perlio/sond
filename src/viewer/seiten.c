@@ -28,7 +28,7 @@
 #include "../misc_stdlib.h"
 
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 
 #include "../znd/anbindung.h"
@@ -145,7 +145,7 @@ static gint seiten_drehen_pdf(PdfDocumentPage *pdf_document_page, gint winkel,
 	gint rotate = 0;
 	pdf_obj* obj = NULL;
 
-	fz_context *ctx = zond_pdf_document_get_ctx(pdf_document_page->document);
+	fz_context *ctx = viewer_pdf_document_get_ctx(pdf_document_page->document);
 
 	obj = pdf_document_page_get_page_obj(pdf_document_page, error);
 	if (!obj)
@@ -181,30 +181,30 @@ void seiten_drehung_nachfuehren(PdfViewer *pv, PdfDocumentPage *pdf_document_pag
 	 * pdf_obj ändert, nicht ein bereits geladenes pdf_page-Objekt. */
 	if (pdf_document_page->page) {
 		fz_drop_display_list(
-				zond_pdf_document_get_ctx(pdf_document_page->document),
+				viewer_pdf_document_get_ctx(pdf_document_page->document),
 				pdf_document_page->display_list);
 		pdf_document_page->display_list = NULL;
 
 		fz_drop_stext_page(
-				zond_pdf_document_get_ctx(pdf_document_page->document),
+				viewer_pdf_document_get_ctx(pdf_document_page->document),
 				pdf_document_page->stext_page);
 		pdf_document_page->stext_page = NULL;
 
 		/* altes arr_annots freigeben (mit Free-Func je Element) - danach
-		 * legt zond_pdf_document_load_page() ein neues an. Nur hier
+		 * legt viewer_pdf_document_load_page() ein neues an. Nur hier
 		 * nötig: dort wird sie sonst nur beim erstmaligen Laden
 		 * aufgerufen, wo arr_annots ohnehin noch NULL ist.
 		 * page und arr_annots werden immer zusammen in
-		 * zond_pdf_document_load_page() gesetzt - da wir hier bereits
+		 * viewer_pdf_document_load_page() gesetzt - da wir hier bereits
 		 * wissen, dass page gesetzt ist, ist es auch arr_annots. */
 		g_ptr_array_unref(pdf_document_page->arr_annots);
 		pdf_document_page->arr_annots = NULL;
 
-		rc = zond_pdf_document_load_page(pdf_document_page,
-				zond_pdf_document_get_ctx(pdf_document_page->document), &error);
+		rc = viewer_pdf_document_load_page(pdf_document_page,
+				viewer_pdf_document_get_ctx(pdf_document_page->document), &error);
 		if (rc) {
 			/* page/display_list/stext_page/arr_annots wurden oben bereits
-			 * verworfen, page ist jetzt NULL (zond_pdf_document_load_page()
+			 * verworfen, page ist jetzt NULL (viewer_pdf_document_load_page()
 			 * setzt das bei einem gescheiterten Reload) - Flags müssen das
 			 * widerspiegeln, sonst hält der Renderer die Seite fälschlich
 			 * für geladen und griffe auf page (NULL) zu. Diese eine Seite
@@ -223,13 +223,13 @@ void seiten_drehung_nachfuehren(PdfViewer *pv, PdfDocumentPage *pdf_document_pag
 
 	pdf_document_page->thread &= 2;
 
-	arr_journal = zond_pdf_document_get_arr_journal(pdf_document_page->document);
+	arr_journal = viewer_pdf_document_get_arr_journal(pdf_document_page->document);
 	entry.pdf_document_page = pdf_document_page;
 	entry.type = JOURNAL_TYPE_ROTATE;
 	entry.rotate.winkel = winkel;
 	g_array_append_val(arr_journal, entry);
 
-	zond_pdf_document_notify_page_changed(pdf_document_page->document, pdf_document_page,
+	viewer_pdf_document_notify_page_changed(pdf_document_page->document, pdf_document_page,
 			ZPDFD_PART_CHANGE_ROTATED, GINT_TO_POINTER(winkel));
 }
 
@@ -241,9 +241,9 @@ static gint seiten_drehen(PdfViewer *pv, GPtrArray *arr_document_page,
 		PdfDocumentPage *pdf_document_page = g_ptr_array_index(
 				arr_document_page, i);
 
-		zond_pdf_document_mutex_lock(pdf_document_page->document);
+		viewer_pdf_document_mutex_lock(pdf_document_page->document);
 		rc = seiten_drehen_pdf(pdf_document_page, winkel, error);
-		zond_pdf_document_mutex_unlock(pdf_document_page->document);
+		viewer_pdf_document_mutex_unlock(pdf_document_page->document);
 		if (rc == -1)
 			return -1;
 
@@ -303,7 +303,7 @@ static void seiten_loeschen(PdfViewer *pv, GPtrArray *arr_document_page) {
 		pdf_document_page = g_ptr_array_index(arr_document_page, i);
 
 		//Prüfen, ob letzte (nicht gelöschte) Seite des Dokuments
-		arr_pages = zond_pdf_document_get_arr_pages(
+		arr_pages = viewer_pdf_document_get_arr_pages(
 				pdf_document_page->document);
 		for (gint j = 0; j < arr_pages->len; j++) {
 			PdfDocumentPage* pdf_document_page_tmp = NULL;
@@ -318,7 +318,7 @@ static void seiten_loeschen(PdfViewer *pv, GPtrArray *arr_document_page) {
 		pdf_document_page->deleted = TRUE; //als zu löschend markieren
 		page_deleted = TRUE;
 
-		arr_journal = zond_pdf_document_get_arr_journal(pdf_document_page->document);
+		arr_journal = viewer_pdf_document_get_arr_journal(pdf_document_page->document);
 
 		entry.pdf_document_page = pdf_document_page;
 		entry.type = JOURNAL_TYPE_PAGE_DELETED;
@@ -326,7 +326,7 @@ static void seiten_loeschen(PdfViewer *pv, GPtrArray *arr_document_page) {
 		g_array_append_val(arr_journal, entry);
 
 		//Abschnitte, die die Seite umfassen, nehmen sie aus ihren Viewern
-		zond_pdf_document_notify_page_changed(pdf_document_page->document, pdf_document_page,
+		viewer_pdf_document_notify_page_changed(pdf_document_page->document, pdf_document_page,
 				ZPDFD_PART_CHANGE_DELETED, NULL);
 	}
 
@@ -414,7 +414,7 @@ gint seiten_viewer_einfuegen(PdfViewer *pv, ViewerPageNew* viewer_page,
 		//dd soll jetzt auch eingefügte Seiten umfassen
 		//d.h. erste Seite anpassen
 		viewer_page->dd->zpdfd_part->first_page =
-				zond_pdf_document_get_pdf_document_page(viewer_page->dd->zpdfd_part->zond_pdf_document,
+				viewer_pdf_document_get_pdf_document_page(viewer_page->dd->zpdfd_part->viewer_pdf_document,
 				data_insert->page_doc);
 	} else if (viewer_page->dd->zpdfd_part->last_page ==
 			viewer_page->pdf_document_page && data_insert->after_last) {
@@ -432,7 +432,7 @@ gint seiten_viewer_einfuegen(PdfViewer *pv, ViewerPageNew* viewer_page,
 				return 0;
 
 		viewer_page->dd->zpdfd_part->last_page =
-				zond_pdf_document_get_pdf_document_page(viewer_page->dd->zpdfd_part->zond_pdf_document,
+				viewer_pdf_document_get_pdf_document_page(viewer_page->dd->zpdfd_part->viewer_pdf_document,
 				data_insert->page_doc + data_insert->count - 1);
 	}
 
@@ -588,7 +588,7 @@ static void seiten_einfuegen_ausfuehren(PdfViewer *pv, ViewerPageNew *viewer_pag
 
 	//Seiten werden eingefügt, so daß Seite an Position page_doc nach hinten geschoben wird;
 	//page_doc dieser Seite ist hinterher page_doc+count
-	rc = zond_pdf_document_insert_pages(viewer_page->dd->zpdfd_part->zond_pdf_document,
+	rc = viewer_pdf_document_insert_pages(viewer_page->dd->zpdfd_part->viewer_pdf_document,
 			page_doc, viewer_page->dd->zpdfd_part, doc_merge, &error);
 	pdf_drop_document(pv->session->ctx, doc_merge);
 	if (ret == 1)
@@ -613,15 +613,15 @@ static void seiten_einfuegen_ausfuehren(PdfViewer *pv, ViewerPageNew *viewer_pag
 	entry.pages_inserted.count = count;
 
 	//viewer_page->pdf_document_page ist - wenn nicht Einfügen nach letzter Seite -
-	//im zond_pdf_document nach hinten gerutscht; die Abschnitte, die sie umfassen, fügen ein
-	zond_pdf_document_notify_page_changed(viewer_page->dd->zpdfd_part->zond_pdf_document,
+	//im viewer_pdf_document nach hinten gerutscht; die Abschnitte, die sie umfassen, fügen ein
+	viewer_pdf_document_notify_page_changed(viewer_page->dd->zpdfd_part->viewer_pdf_document,
 			viewer_page->pdf_document_page, ZPDFD_PART_CHANGE_INSERTED, &data_insert);
 
 	//erste eingefügte Seite!
 	entry.pdf_document_page =
-			zond_pdf_document_get_pdf_document_page(viewer_page->dd->zpdfd_part->zond_pdf_document, page_doc);
+			viewer_pdf_document_get_pdf_document_page(viewer_page->dd->zpdfd_part->viewer_pdf_document, page_doc);
 
-	g_array_append_val(zond_pdf_document_get_arr_journal(viewer_page->dd->zpdfd_part->zond_pdf_document), entry);
+	g_array_append_val(viewer_pdf_document_get_arr_journal(viewer_page->dd->zpdfd_part->viewer_pdf_document), entry);
 
 	return;
 }
@@ -699,12 +699,12 @@ fz_catch	( pv->session->ctx ) {
 		pdf_document_page = viewer_page->pdf_document_page;
 
 		//gelöschte (versteckte) Annotationen sollen nicht in die Zwischenablage
-		zond_pdf_document_mutex_lock(pdf_document_page->document);
+		viewer_pdf_document_mutex_lock(pdf_document_page->document);
 		rc = pdf_copy_page(pv->session->ctx,
-				zond_pdf_document_get_pdf_doc(pdf_document_page->document),
+				viewer_pdf_document_get_pdf_doc(pdf_document_page->document),
 				pdf_document_page->page_akt, pdf_document_page->page_akt, doc_dest, -1,
 				FALSE, error);
-		zond_pdf_document_mutex_unlock(pdf_document_page->document);
+		viewer_pdf_document_mutex_unlock(pdf_document_page->document);
 		if (rc) {
 			pdf_drop_document(pv->session->ctx, doc_dest);
 

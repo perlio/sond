@@ -20,7 +20,7 @@
 
 #include "../sond_log_and_error.h"
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 #include "viewer.h"
 #include "viewer_render.h"
@@ -36,12 +36,12 @@ static gint viewer_annot_delete(PdfDocumentPageAnnot *pdf_document_page_annot,
 	GArray* arr_journal = NULL;
 	JournalEntry entry = { 0, };
 
-	ctx = zond_pdf_document_get_ctx(pdf_document_page_annot->pdf_document_page->document);
+	ctx = viewer_pdf_document_get_ctx(pdf_document_page_annot->pdf_document_page->document);
 
-	zond_pdf_document_mutex_lock(pdf_document_page_annot->pdf_document_page->document);
+	viewer_pdf_document_mutex_lock(pdf_document_page_annot->pdf_document_page->document);
 	pdf_annot = pdf_document_page_annot_get_pdf_annot(pdf_document_page_annot);
 	if (!pdf_annot) {
-		zond_pdf_document_mutex_unlock(pdf_document_page_annot->pdf_document_page->document);
+		viewer_pdf_document_mutex_unlock(pdf_document_page_annot->pdf_document_page->document);
 		if (error) *error = g_error_new(VIEWER_ERROR, 0, "%s\nAnnotation nicht gefunden", __func__);
 		return -1;
 	}
@@ -53,7 +53,7 @@ static gint viewer_annot_delete(PdfDocumentPageAnnot *pdf_document_page_annot,
 		pdf_set_annot_flags(ctx, pdf_annot, flags | 2);
 	}
 	fz_always(ctx)
-		zond_pdf_document_mutex_unlock(pdf_document_page_annot->pdf_document_page->document);
+		viewer_pdf_document_mutex_unlock(pdf_document_page_annot->pdf_document_page->document);
 	fz_catch(ctx) {
 		if (error) *error = g_error_new( g_quark_from_static_string("mupdf"),
 				fz_caught(ctx), "%s\n%s", __func__, fz_caught_message(ctx));
@@ -69,7 +69,7 @@ static gint viewer_annot_delete(PdfDocumentPageAnnot *pdf_document_page_annot,
 	entry.annot_changed.pdf_document_page_annot = pdf_document_page_annot;
 	entry.annot_changed.annot_before = annot_deep_copy(pdf_document_page_annot->annot);
 
-	arr_journal = zond_pdf_document_get_arr_journal(
+	arr_journal = viewer_pdf_document_get_arr_journal(
 			pdf_document_page_annot->pdf_document_page->document);
 	g_array_append_val(arr_journal, entry);
 
@@ -91,13 +91,13 @@ gint viewer_annot_handle_delete(PdfViewer* pv, GError** error) {
 		return -1;
 
 	fz_drop_display_list(
-			zond_pdf_document_get_ctx(
+			viewer_pdf_document_get_ctx(
 					viewer_page->pdf_document_page->document),
 			viewer_page->pdf_document_page->display_list);
 	viewer_page->pdf_document_page->display_list = NULL;
 	viewer_page->pdf_document_page->thread &= 10; //4 löschen
 
-	zond_pdf_document_notify_annot_changed(viewer_page->pdf_document_page->document,
+	viewer_pdf_document_notify_annot_changed(viewer_page->pdf_document_page->document,
 			viewer_page->pdf_document_page, &pv->clicked_annot->annot);
 
 	pv->clicked_annot = NULL;
@@ -140,10 +140,10 @@ gint viewer_annot_handle_edit_closed(PdfViewer* pdfv, GtkWidget *popover, GError
 	//Ist-Zustand festhalten
 	text_old = pdf_document_page_annot->annot.annot_text.content; //ref übernehmen
 
-	zond_pdf_document_mutex_lock(pdf_document_page_annot->pdf_document_page->document);
+	viewer_pdf_document_mutex_lock(pdf_document_page_annot->pdf_document_page->document);
 	pdf_annot = pdf_document_page_annot_get_pdf_annot(pdf_document_page_annot);
 	if (!pdf_annot) {
-		zond_pdf_document_mutex_unlock(pdf_document_page_annot->pdf_document_page->document);
+		viewer_pdf_document_mutex_unlock(pdf_document_page_annot->pdf_document_page->document);
 		g_free(text);
 		g_set_error(error, VIEWER_ERROR, 0,
 				"%s\nAnnotation nicht gefunden", __func__);
@@ -155,11 +155,11 @@ gint viewer_annot_handle_edit_closed(PdfViewer* pdfv, GtkWidget *popover, GError
 	pdf_document_page_annot->annot.annot_text.content = text; //ref übernommen
 
 	//in pdf_doc einspielen
-	rc = pdf_annot_ops_change(zond_pdf_document_get_ctx(
+	rc = pdf_annot_ops_change(viewer_pdf_document_get_ctx(
 			pdf_document_page_annot->pdf_document_page->document), pdf_annot,
 			pdf_document_page_annot->pdf_document_page->rotate,
 			pdf_document_page_annot->annot, error);
-	zond_pdf_document_mutex_unlock(pdf_document_page_annot->pdf_document_page->document);
+	viewer_pdf_document_mutex_unlock(pdf_document_page_annot->pdf_document_page->document);
 	if (rc) {
 		pdf_document_page_annot->annot.annot_text.content = text_old;
 		g_free(text);
@@ -180,14 +180,14 @@ gint viewer_annot_handle_edit_closed(PdfViewer* pdfv, GtkWidget *popover, GError
 
 	entry.annot_changed.annot_after = annot_deep_copy(pdf_document_page_annot->annot);
 
-	arr_journal = zond_pdf_document_get_arr_journal(pdf_document_page_annot->pdf_document_page->document);
+	arr_journal = viewer_pdf_document_get_arr_journal(pdf_document_page_annot->pdf_document_page->document);
 	g_array_append_val(arr_journal, entry);
 
 	gtk_text_buffer_set_text(text_buffer, "", -1);
 
 	//soll nur in sämtlichen betroffenen viewern Speichern aktivieren
 	//ansonsten muß nichts gemacht werden
-	zond_pdf_document_notify_annot_changed(pdf_document_page_annot->pdf_document_page->document,
+	viewer_pdf_document_notify_annot_changed(pdf_document_page_annot->pdf_document_page->document,
 			pdf_document_page_annot->pdf_document_page, &entry.annot_changed.annot_after);
 
 	return 0;
@@ -289,13 +289,13 @@ static gint annot_verschiebung_holen(PdfViewer *pv, ViewerPageNew **viewer_page,
 		}
 	}
 
-	ctx = zond_pdf_document_get_ctx((*viewer_page)->pdf_document_page->document);
+	ctx = viewer_pdf_document_get_ctx((*viewer_page)->pdf_document_page->document);
 
-	zond_pdf_document_mutex_lock((*viewer_page)->pdf_document_page->document);
+	viewer_pdf_document_mutex_lock((*viewer_page)->pdf_document_page->document);
 
 	*pdf_annot = pdf_document_page_annot_get_pdf_annot(pv->clicked_annot);
 	if (!*pdf_annot) {
-		zond_pdf_document_mutex_unlock((*viewer_page)->pdf_document_page->document);
+		viewer_pdf_document_mutex_unlock((*viewer_page)->pdf_document_page->document);
 
 		if (error) *error = g_error_new(g_quark_from_static_string("zond"), 0,
 				"%s\nBei Aufruf pdf_annot_get_pdf_annot", __func__);
@@ -306,7 +306,7 @@ static gint annot_verschiebung_holen(PdfViewer *pv, ViewerPageNew **viewer_page,
 	fz_try(ctx)
 		*rect_old = pdf_annot_rect(ctx, *pdf_annot);
 	fz_always(ctx)
-		zond_pdf_document_mutex_unlock((*viewer_page)->pdf_document_page->document);
+		viewer_pdf_document_mutex_unlock((*viewer_page)->pdf_document_page->document);
 	fz_catch(ctx) {
 		if (error) *error = g_error_new(g_quark_from_static_string("mupdf"), fz_caught(ctx),
 				"%s\nBei Aufruf pdf_annot_rect: %s", __func__, fz_caught_message(ctx));
@@ -322,7 +322,7 @@ static gint annot_verschiebung_holen(PdfViewer *pv, ViewerPageNew **viewer_page,
  * wiederhergestellt. */
 static gint annot_verschiebung_pruefen(PdfViewer *pv, ViewerPageNew *viewer_page,
 		fz_rect rect_old, GError **error) {
-	GPtrArray *arr_parts = zond_pdf_document_get_arr_parts(
+	GPtrArray *arr_parts = viewer_pdf_document_get_arr_parts(
 			viewer_page->pdf_document_page->document);
 
 	for (guint i = 0; i < arr_parts->len; i++) {
@@ -351,15 +351,15 @@ static gint annot_verschiebung_pruefen(PdfViewer *pv, ViewerPageNew *viewer_page
 //Verschiebung in MuPDF schreiben, ins Journal eintragen und die Viewer aktualisieren
 static gint annot_verschiebung_uebernehmen(PdfViewer *pv, ViewerPageNew *viewer_page,
 		pdf_annot *pdf_annot, fz_rect rect_old, GError **error) {
-	fz_context *ctx = zond_pdf_document_get_ctx(viewer_page->pdf_document_page->document);
+	fz_context *ctx = viewer_pdf_document_get_ctx(viewer_page->pdf_document_page->document);
 	JournalEntry entry = { 0, };
 	GArray *arr_journal = NULL;
 	gint rc = 0;
 
-	zond_pdf_document_mutex_lock(viewer_page->pdf_document_page->document);
+	viewer_pdf_document_mutex_lock(viewer_page->pdf_document_page->document);
 	rc = pdf_annot_ops_change(ctx, pdf_annot, viewer_page->pdf_document_page->rotate,
 			pv->clicked_annot->annot, error);
-	zond_pdf_document_mutex_unlock(viewer_page->pdf_document_page->document);
+	viewer_pdf_document_mutex_unlock(viewer_page->pdf_document_page->document);
 	if (rc) {
 		pv->clicked_annot->annot.annot_text.rect = rect_old;
 
@@ -376,14 +376,14 @@ static gint annot_verschiebung_uebernehmen(PdfViewer *pv, ViewerPageNew *viewer_
 
 	entry.annot_changed.annot_after = annot_deep_copy(pv->clicked_annot->annot);
 
-	arr_journal = zond_pdf_document_get_arr_journal(viewer_page->pdf_document_page->document);
+	arr_journal = viewer_pdf_document_get_arr_journal(viewer_page->pdf_document_page->document);
 	g_array_append_val(arr_journal, entry);
 
 	fz_drop_display_list(ctx, viewer_page->pdf_document_page->display_list);
 	viewer_page->pdf_document_page->display_list = NULL;
 	viewer_page->pdf_document_page->thread &= 10;
 
-	zond_pdf_document_notify_annot_changed(viewer_page->pdf_document_page->document,
+	viewer_pdf_document_notify_annot_changed(viewer_page->pdf_document_page->document,
 			viewer_page->pdf_document_page, &entry.annot_changed.annot_after);
 
 	return 0;
@@ -453,7 +453,7 @@ gint viewer_annot_create(ViewerPageNew *viewer_page, GError **error) {
 	Annot annot = { 0 };
 	gboolean created = FALSE;
 
-	fz_context *ctx = zond_pdf_document_get_ctx(
+	fz_context *ctx = viewer_pdf_document_get_ctx(
 			viewer_page->pdf_document_page->document);
 
 	if (viewer_page->pdfv->state == 1)
@@ -486,10 +486,10 @@ gint viewer_annot_create(ViewerPageNew *viewer_page, GError **error) {
 		annot.annot_text.rect = viewer_annot_clamp_page(viewer_page, annot.annot_text.rect);
 	}
 
-	zond_pdf_document_mutex_lock(viewer_page->pdf_document_page->document);
+	viewer_pdf_document_mutex_lock(viewer_page->pdf_document_page->document);
 	pdf_annot = pdf_annot_ops_create(ctx, viewer_page->pdf_document_page->page,
 			viewer_page->pdf_document_page->rotate, annot, &created, error);
-	zond_pdf_document_mutex_unlock(viewer_page->pdf_document_page->document);
+	viewer_pdf_document_mutex_unlock(viewer_page->pdf_document_page->document);
 	if (!pdf_annot) {
 		annot_free(&annot);
 
@@ -526,20 +526,20 @@ gint viewer_annot_create(ViewerPageNew *viewer_page, GError **error) {
 			pdf_document_page_annot);
 
 	fz_drop_display_list(
-			zond_pdf_document_get_ctx(
+			viewer_pdf_document_get_ctx(
 					viewer_page->pdf_document_page->document),
 			viewer_page->pdf_document_page->display_list);
 	viewer_page->pdf_document_page->display_list = NULL;
 	viewer_page->pdf_document_page->thread &= 10;
 
-	zond_pdf_document_notify_annot_changed(viewer_page->pdf_document_page->document,
+	viewer_pdf_document_notify_annot_changed(viewer_page->pdf_document_page->document,
 			viewer_page->pdf_document_page, &annot);
 
 	entry.pdf_document_page = viewer_page->pdf_document_page;
 	entry.type = JOURNAL_TYPE_ANNOT_CREATED;
 	entry.annot_changed.pdf_document_page_annot = pdf_document_page_annot;
 	entry.annot_changed.annot_after = annot_deep_copy(annot);
-	g_array_append_val(zond_pdf_document_get_arr_journal(viewer_page->pdf_document_page->document), entry);
+	g_array_append_val(viewer_pdf_document_get_arr_journal(viewer_page->pdf_document_page->document), entry);
 
 	return 0;
 }

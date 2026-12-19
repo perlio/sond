@@ -25,7 +25,7 @@
 #include "../sond_fileparts.h"
 #include "../sond_log_and_error.h"
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 #include "../znd/anbindung.h"
 

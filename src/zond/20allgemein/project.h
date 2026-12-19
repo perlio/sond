@@ -5,7 +5,7 @@ typedef struct _Projekt Projekt;
 typedef struct _GtkMenuItem GtkMenuItem;
 typedef struct _GtkWidget GtkWidget;
 typedef struct _Displayed_Document DisplayedDocument;
-typedef struct _ZondPdfDocument ZondPdfDocument;
+typedef struct _ViewerPdfDocument ViewerPdfDocument;
 typedef struct _ZondDBase ZondDBase;
 typedef struct _SondFilePart SondFilePart;
 typedef struct _GError GError;

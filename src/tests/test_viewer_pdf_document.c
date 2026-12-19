@@ -1,5 +1,5 @@
 /*
- sond (test_zond_pdf_document.c) - Akten, Beweisstücke, Unterlagen
+ sond (test_viewer_pdf_document.c) - Akten, Beweisstücke, Unterlagen
  Copyright (C) 2026  pelo america
 
  This program is free software: you can redistribute it and/or modify
@@ -17,7 +17,7 @@
  */
 
 /*
- * Tests des Dokumentmodells des Viewers (zond/zond_pdf_document.c, zond_pdf_part.c): Öffnen eines
+ * Tests des Dokumentmodells des Viewers (zond/viewer_pdf_document.c, viewer_pdf_part.c): Öffnen eines
  * Dokuments über Abschnitte (zpdfd_part_peek), Lebensdauer von Dokument und Abschnitten, nur
  * teilweise initialisierte Seiten, Einfügen von Seiten, Zuordnung eingefügter Seiten zu ihrem
  * Abschnitt und die Signale der Abschnitte. Die PDF-Dateien legt der Test selbst an.
@@ -29,7 +29,7 @@
 
 #include "../sond_fileparts.h"
 #include "../znd/anbindung.h"
-#include "../viewer/zond_pdf_document.h"
+#include "../viewer/viewer_pdf_document.h"
 #include "tvfm_test_support.h"
 
 /* ---------------------------------------------------------------------------------------- */
@@ -75,14 +75,14 @@ static ZPDFDPart* peek(Ctx *c, Anbindung *a) {
 	return part;
 }
 
-static gint seiten_zahl(ZondPdfDocument *d) {
-	return zond_pdf_document_get_number_of_pages(d);
+static gint seiten_zahl(ViewerPdfDocument *d) {
+	return viewer_pdf_document_get_number_of_pages(d);
 }
 
 //Pfad der Arbeitskopie des geöffneten Dokuments
-static gchar* arbeitskopie(ZondPdfDocument *d) {
-	pdf_document *pd = zond_pdf_document_get_pdf_doc(d);
-	fz_context *ctx = zond_pdf_document_get_ctx(d);
+static gchar* arbeitskopie(ViewerPdfDocument *d) {
+	pdf_document *pd = viewer_pdf_document_get_pdf_doc(d);
+	fz_context *ctx = viewer_pdf_document_get_ctx(d);
 
 	return g_strdup(fz_stream_filename(ctx, pd->file));
 }
@@ -93,13 +93,13 @@ static gchar* arbeitskopie(ZondPdfDocument *d) {
 static void test_ganz_oeffnen(void) {
 	Ctx *c = ctx_new();
 	ZPDFDPart *part = peek(c, NULL);
-	ZondPdfDocument *d = part->zond_pdf_document;
+	ViewerPdfDocument *d = part->viewer_pdf_document;
 	gboolean frei = FALSE;
 	gchar *kopie = NULL;
 
 	g_assert_cmpint(seiten_zahl(d), ==, 6);
 	for (gint i = 0; i < 6; i++) {
-		PdfDocumentPage *p = zond_pdf_document_get_pdf_document_page(d, i);
+		PdfDocumentPage *p = viewer_pdf_document_get_pdf_document_page(d, i);
 
 		g_assert_nonnull(p);
 		g_assert_cmpint(p->page_akt, ==, i);
@@ -110,8 +110,8 @@ static void test_ganz_oeffnen(void) {
 	g_assert_cmpint(part->last_page->page_akt, ==, 5);
 	g_assert_cmpint(part->first_index, ==, 0);
 	g_assert_cmpint(part->last_index, ==, EOP);
-	g_assert_true(zond_pdf_document_is_open(SOND_FILE_PART_PDF(c->sfp)) == d);
-	g_assert_cmpuint(zond_pdf_document_get_arr_parts(d)->len, ==, 1);
+	g_assert_true(viewer_pdf_document_is_open(SOND_FILE_PART_PDF(c->sfp)) == d);
+	g_assert_cmpuint(viewer_pdf_document_get_arr_parts(d)->len, ==, 1);
 
 	//das Dokument ist freigegeben, wenn der letzte Abschnitt freigegeben ist; die Arbeitskopie ist weg
 	kopie = arbeitskopie(d);
@@ -120,7 +120,7 @@ static void test_ganz_oeffnen(void) {
 	zpdfd_part_drop(part);
 	g_assert_true(frei);
 	g_assert_false(g_file_test(kopie, G_FILE_TEST_EXISTS));
-	g_assert_null(zond_pdf_document_is_open(SOND_FILE_PART_PDF(c->sfp)));
+	g_assert_null(viewer_pdf_document_is_open(SOND_FILE_PART_PDF(c->sfp)));
 	g_free(kopie);
 
 	ctx_free(c);
@@ -132,7 +132,7 @@ static void test_zweimal_dieselbe_ansicht(void) {
 	Ctx *c = ctx_new();
 	ZPDFDPart *p1 = peek(c, NULL);
 	ZPDFDPart *p2 = peek(c, NULL);
-	ZondPdfDocument *d = p1->zond_pdf_document;
+	ViewerPdfDocument *d = p1->viewer_pdf_document;
 	gboolean frei = FALSE;
 
 	g_assert_true(p1 == p2);
@@ -156,24 +156,24 @@ static void test_mehrere_abschnitte(void) {
 	ZPDFDPart *ganz = peek(c, NULL);
 	ZPDFDPart *teil = peek(c, &a);
 	ZPDFDPart *teil2 = peek(c, &a);
-	ZondPdfDocument *d = ganz->zond_pdf_document;
+	ViewerPdfDocument *d = ganz->viewer_pdf_document;
 	gboolean frei = FALSE;
 
 	g_assert_true(teil != ganz);
 	g_assert_true(teil == teil2); //gleiche Anbindung: derselbe Abschnitt
-	g_assert_true(teil->zond_pdf_document == d);
+	g_assert_true(teil->viewer_pdf_document == d);
 	g_assert_true(teil->has_anbindung);
 	g_assert_cmpint(teil->first_page->page_akt, ==, 1);
 	g_assert_cmpint(teil->last_page->page_akt, ==, 3);
 	zpdfd_part_get_anbindung(teil, &zurueck);
 	g_assert_true(anbindung_1_gleich_2(a, zurueck));
-	g_assert_cmpuint(zond_pdf_document_get_arr_parts(d)->len, ==, 2);
+	g_assert_cmpuint(viewer_pdf_document_get_arr_parts(d)->len, ==, 2);
 	g_assert_cmpuint(G_OBJECT(d)->ref_count, ==, 2); //eine Referenz je Abschnitt
 
 	g_object_weak_ref(G_OBJECT(d), gone_cb, &frei);
 	zpdfd_part_drop(teil2);
 	zpdfd_part_drop(teil);
-	g_assert_cmpuint(zond_pdf_document_get_arr_parts(d)->len, ==, 1);
+	g_assert_cmpuint(viewer_pdf_document_get_arr_parts(d)->len, ==, 1);
 	g_assert_false(frei);
 	zpdfd_part_drop(ganz);
 	g_assert_true(frei);
@@ -186,23 +186,23 @@ static void test_nur_abschnitt_initialisiert(void) {
 	Ctx *c = ctx_new();
 	Anbindung a = { { 1, 0 }, { 2, EOP } };
 	ZPDFDPart *teil = peek(c, &a);
-	ZondPdfDocument *d = teil->zond_pdf_document;
+	ViewerPdfDocument *d = teil->viewer_pdf_document;
 
 	g_assert_cmpint(seiten_zahl(d), ==, 6);
-	g_assert_null(zond_pdf_document_get_pdf_document_page(d, 0));
-	g_assert_nonnull(zond_pdf_document_get_pdf_document_page(d, 1));
-	g_assert_nonnull(zond_pdf_document_get_pdf_document_page(d, 2));
-	g_assert_null(zond_pdf_document_get_pdf_document_page(d, 3));
-	g_assert_null(zond_pdf_document_get_pdf_document_page(d, 5));
+	g_assert_null(viewer_pdf_document_get_pdf_document_page(d, 0));
+	g_assert_nonnull(viewer_pdf_document_get_pdf_document_page(d, 1));
+	g_assert_nonnull(viewer_pdf_document_get_pdf_document_page(d, 2));
+	g_assert_null(viewer_pdf_document_get_pdf_document_page(d, 3));
+	g_assert_null(viewer_pdf_document_get_pdf_document_page(d, 5));
 
 	//ein weiterer Abschnitt holt die übrigen Seiten nach, mit der Nummer, die sie jetzt haben
 	{
 		Anbindung b = { { 4, 0 }, { 5, EOP } };
 		ZPDFDPart *teil_b = peek(c, &b);
 
-		g_assert_cmpint(zond_pdf_document_get_pdf_document_page(d, 4)->page_akt, ==, 4);
-		g_assert_cmpint(zond_pdf_document_get_pdf_document_page(d, 5)->page_akt, ==, 5);
-		g_assert_null(zond_pdf_document_get_pdf_document_page(d, 3));
+		g_assert_cmpint(viewer_pdf_document_get_pdf_document_page(d, 4)->page_akt, ==, 4);
+		g_assert_cmpint(viewer_pdf_document_get_pdf_document_page(d, 5)->page_akt, ==, 5);
+		g_assert_null(viewer_pdf_document_get_pdf_document_page(d, 3));
 		zpdfd_part_drop(teil_b);
 	}
 
@@ -236,7 +236,7 @@ static void test_oeffnen_fehler(void) {
 	g_assert_null(part);
 	g_assert_nonnull(error);
 	g_clear_error(&error);
-	g_assert_null(zond_pdf_document_is_open(SOND_FILE_PART_PDF(sfp)));
+	g_assert_null(viewer_pdf_document_is_open(SOND_FILE_PART_PDF(sfp)));
 
 	g_object_unref(sfp);
 	ctx_free(c);
@@ -268,12 +268,12 @@ static void test_einfuegen_in_abschnitt(void) {
 	Ctx *c = ctx_new();
 	Anbindung a = { { 1, 0 }, { 2, EOP } };
 	ZPDFDPart *teil = peek(c, &a);
-	ZondPdfDocument *d = teil->zond_pdf_document;
+	ViewerPdfDocument *d = teil->viewer_pdf_document;
 	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_UNLIMITED);
 	pdf_document *quelle = quelle_oeffnen(c, ctx, 2);
 	GError *error = NULL;
 
-	g_assert_cmpint(zond_pdf_document_insert_pages(d, 2, teil, quelle, &error), ==, 0);
+	g_assert_cmpint(viewer_pdf_document_insert_pages(d, 2, teil, quelle, &error), ==, 0);
 	g_assert_no_error(error);
 	pdf_drop_document(ctx, quelle);
 	fz_drop_context(ctx);
@@ -282,7 +282,7 @@ static void test_einfuegen_in_abschnitt(void) {
 
 	//eingefügt: Seiten 2 und 3, dem Abschnitt zugeordnet
 	for (gint i = 2; i <= 3; i++) {
-		PdfDocumentPage *p = zond_pdf_document_get_pdf_document_page(d, i);
+		PdfDocumentPage *p = viewer_pdf_document_get_pdf_document_page(d, i);
 
 		g_assert_nonnull(p);
 		g_assert_cmpint(p->page_akt, ==, i);
@@ -291,18 +291,18 @@ static void test_einfuegen_in_abschnitt(void) {
 	}
 
 	//die frühere Seite 2 ist jetzt Seite 4
-	g_assert_cmpint(zond_pdf_document_get_pdf_document_page(d, 1)->page_akt, ==, 1);
-	g_assert_false(zond_pdf_document_get_pdf_document_page(d, 1)->inserted);
+	g_assert_cmpint(viewer_pdf_document_get_pdf_document_page(d, 1)->page_akt, ==, 1);
+	g_assert_false(viewer_pdf_document_get_pdf_document_page(d, 1)->inserted);
 
 	//nicht initialisierte bleiben NULL und bekommen beim Nachladen die Nummer ihrer Stelle
-	g_assert_null(zond_pdf_document_get_pdf_document_page(d, 0));
-	g_assert_null(zond_pdf_document_get_pdf_document_page(d, 5));
+	g_assert_null(viewer_pdf_document_get_pdf_document_page(d, 0));
+	g_assert_null(viewer_pdf_document_get_pdf_document_page(d, 5));
 	{
 		Anbindung b = { { 5, 0 }, { 7, EOP } };
 		ZPDFDPart *teil_b = peek(c, &b);
 
 		for (gint i = 5; i <= 7; i++)
-			g_assert_cmpint(zond_pdf_document_get_pdf_document_page(d, i)->page_akt, ==, i);
+			g_assert_cmpint(viewer_pdf_document_get_pdf_document_page(d, i)->page_akt, ==, i);
 		zpdfd_part_drop(teil_b);
 	}
 
@@ -318,30 +318,30 @@ static void test_eingefuegt_nach_freigabe(void) {
 	Anbindung a = { { 1, 0 }, { 2, EOP } };
 	ZPDFDPart *teil = peek(c, &a);
 	ZPDFDPart *ganz = peek(c, NULL);
-	ZondPdfDocument *d = teil->zond_pdf_document;
+	ViewerPdfDocument *d = teil->viewer_pdf_document;
 	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_UNLIMITED);
 	pdf_document *quelle = quelle_oeffnen(c, ctx, 2);
 	GError *error = NULL;
 	gboolean frei = FALSE;
 	JournalEntry entry = { 0 };
 
-	g_assert_cmpint(zond_pdf_document_insert_pages(d, 2, teil, quelle, &error), ==, 0);
+	g_assert_cmpint(viewer_pdf_document_insert_pages(d, 2, teil, quelle, &error), ==, 0);
 	pdf_drop_document(ctx, quelle);
 	fz_drop_context(ctx);
 
 	//wie im Viewer: ein Journal-Eintrag zur Einfügung (hält keinen Abschnitt fest)
 	entry.type = JOURNAL_TYPE_PAGES_INSERTED;
-	entry.pdf_document_page = zond_pdf_document_get_pdf_document_page(d, 2);
+	entry.pdf_document_page = viewer_pdf_document_get_pdf_document_page(d, 2);
 	entry.pages_inserted.count = 2;
-	g_array_append_val(zond_pdf_document_get_arr_journal(d), entry);
+	g_array_append_val(viewer_pdf_document_get_arr_journal(d), entry);
 
-	g_assert_true(zond_pdf_document_get_pdf_document_page(d, 2)->inserted_in == teil);
+	g_assert_true(viewer_pdf_document_get_pdf_document_page(d, 2)->inserted_in == teil);
 
 	g_object_weak_ref(G_OBJECT(d), gone_cb, &frei);
 	zpdfd_part_drop(teil);
 	g_assert_false(frei); //der ganze Abschnitt hält das Dokument
 	for (gint i = 2; i <= 3; i++) {
-		PdfDocumentPage *p = zond_pdf_document_get_pdf_document_page(d, i);
+		PdfDocumentPage *p = viewer_pdf_document_get_pdf_document_page(d, i);
 
 		g_assert_true(p->inserted);
 		g_assert_null(p->inserted_in);
@@ -393,27 +393,27 @@ static void test_signale_seiten(void) {
 	Anbindung b = { { 2, 0 }, { 5, EOP } };
 	ZPDFDPart *pa = peek(c, &a);
 	ZPDFDPart *pb = peek(c, &b);
-	ZondPdfDocument *d = pa->zond_pdf_document;
+	ViewerPdfDocument *d = pa->viewer_pdf_document;
 	Seen sa = { 0 }, sb = { 0 };
 
 	g_signal_connect(pa, "page-changed", G_CALLBACK(page_cb), &sa);
 	g_signal_connect(pb, "page-changed", G_CALLBACK(page_cb), &sb);
 
 	//Seite 1 liegt nur in a, Seite 2 in beiden (gemeinsame Randseite), Seite 4 nur in b
-	zond_pdf_document_notify_page_changed(d, zond_pdf_document_get_pdf_document_page(d, 1),
+	viewer_pdf_document_notify_page_changed(d, viewer_pdf_document_get_pdf_document_page(d, 1),
 			ZPDFD_PART_CHANGE_ROTATED, GINT_TO_POINTER(90));
 	g_assert_cmpint(sa.n, ==, 1);
 	g_assert_cmpint(sb.n, ==, 0);
 	g_assert_cmpint(sa.art, ==, ZPDFD_PART_CHANGE_ROTATED);
 	g_assert_cmpint(GPOINTER_TO_INT(sa.daten), ==, 90);
 
-	zond_pdf_document_notify_page_changed(d, zond_pdf_document_get_pdf_document_page(d, 2),
+	viewer_pdf_document_notify_page_changed(d, viewer_pdf_document_get_pdf_document_page(d, 2),
 			ZPDFD_PART_CHANGE_DELETED, NULL);
 	g_assert_cmpint(sa.n, ==, 2);
 	g_assert_cmpint(sb.n, ==, 1);
 	g_assert_cmpint(sb.art, ==, ZPDFD_PART_CHANGE_DELETED);
 
-	zond_pdf_document_notify_page_changed(d, zond_pdf_document_get_pdf_document_page(d, 4),
+	viewer_pdf_document_notify_page_changed(d, viewer_pdf_document_get_pdf_document_page(d, 4),
 			ZPDFD_PART_CHANGE_OCR, NULL);
 	g_assert_cmpint(sa.n, ==, 2);
 	g_assert_cmpint(sb.n, ==, 2);
@@ -426,7 +426,7 @@ static void test_signale_seiten(void) {
 static void test_signale_annot_und_dirty(void) {
 	Ctx *c = ctx_new();
 	ZPDFDPart *part = peek(c, NULL);
-	ZondPdfDocument *d = part->zond_pdf_document;
+	ViewerPdfDocument *d = part->viewer_pdf_document;
 	Seen sa = { 0 }, sd = { 0 };
 	Annot annot = { 0 };
 
@@ -436,10 +436,10 @@ static void test_signale_annot_und_dirty(void) {
 	g_signal_connect(part, "dirty-changed", G_CALLBACK(dirty_cb), &sd);
 	g_assert_true(zpdfd_part_wird_angezeigt(part));
 
-	zond_pdf_document_notify_annot_changed(d, zond_pdf_document_get_pdf_document_page(d, 3), &annot);
+	viewer_pdf_document_notify_annot_changed(d, viewer_pdf_document_get_pdf_document_page(d, 3), &annot);
 	g_assert_cmpint(sa.n, ==, 1);
 	g_assert_true(sa.daten == &annot);
-	g_assert_true(sa.seite == zond_pdf_document_get_pdf_document_page(d, 3));
+	g_assert_true(sa.seite == viewer_pdf_document_get_pdf_document_page(d, 3));
 
 	//dirty-changed nur bei einer Änderung
 	g_assert_false(part->dirty);
@@ -455,14 +455,14 @@ static void test_signale_annot_und_dirty(void) {
 	ctx_free(c);
 }
 
-void test_zond_pdf_document_register(void) {
-	g_test_add_func("/zond_pdf_document/ganz_oeffnen", test_ganz_oeffnen);
-	g_test_add_func("/zond_pdf_document/zweimal_dieselbe_ansicht", test_zweimal_dieselbe_ansicht);
-	g_test_add_func("/zond_pdf_document/mehrere_abschnitte", test_mehrere_abschnitte);
-	g_test_add_func("/zond_pdf_document/nur_abschnitt_initialisiert", test_nur_abschnitt_initialisiert);
-	g_test_add_func("/zond_pdf_document/oeffnen_fehler", test_oeffnen_fehler);
-	g_test_add_func("/zond_pdf_document/einfuegen_in_abschnitt", test_einfuegen_in_abschnitt);
-	g_test_add_func("/zond_pdf_document/eingefuegt_nach_freigabe", test_eingefuegt_nach_freigabe);
-	g_test_add_func("/zond_pdf_document/signale_seiten", test_signale_seiten);
-	g_test_add_func("/zond_pdf_document/signale_annot_und_dirty", test_signale_annot_und_dirty);
+void test_viewer_pdf_document_register(void) {
+	g_test_add_func("/viewer_pdf_document/ganz_oeffnen", test_ganz_oeffnen);
+	g_test_add_func("/viewer_pdf_document/zweimal_dieselbe_ansicht", test_zweimal_dieselbe_ansicht);
+	g_test_add_func("/viewer_pdf_document/mehrere_abschnitte", test_mehrere_abschnitte);
+	g_test_add_func("/viewer_pdf_document/nur_abschnitt_initialisiert", test_nur_abschnitt_initialisiert);
+	g_test_add_func("/viewer_pdf_document/oeffnen_fehler", test_oeffnen_fehler);
+	g_test_add_func("/viewer_pdf_document/einfuegen_in_abschnitt", test_einfuegen_in_abschnitt);
+	g_test_add_func("/viewer_pdf_document/eingefuegt_nach_freigabe", test_eingefuegt_nach_freigabe);
+	g_test_add_func("/viewer_pdf_document/signale_seiten", test_signale_seiten);
+	g_test_add_func("/viewer_pdf_document/signale_annot_und_dirty", test_signale_annot_und_dirty);
 }

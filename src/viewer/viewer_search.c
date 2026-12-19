@@ -31,7 +31,7 @@
 #include "../sond_log_and_error.h"
 #include "../sond_pdf_helper.h"
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 #include "../znd/anbindung.h"
 
@@ -289,8 +289,8 @@ void viewer_highlight_at_char_pos(PdfViewer *pv, gint page_nr,
 	if (!viewer_page || page_idx < 0)
 		return;
 
-	fz_context *ctx = zond_pdf_document_get_ctx(
-			viewer_page->dd->zpdfd_part->zond_pdf_document);
+	fz_context *ctx = viewer_pdf_document_get_ctx(
+			viewer_page->dd->zpdfd_part->viewer_pdf_document);
 
 	//stext_page synchron sicherstellen: beim erstmaligen Öffnen ist der
 	//Render-Task oft noch nicht gestartet, und wait_for_transfer wartet nur
@@ -499,7 +499,7 @@ static gint text_search_slice(PdfViewer *pv, GError **error) {
 			ViewerPageNew *viewer_page = g_ptr_array_index(pv->arr_pages,
 					run->pos.seite);
 
-			ctx = zond_pdf_document_get_ctx(
+			ctx = viewer_pdf_document_get_ctx(
 					viewer_page->pdf_document_page->document);
 
 			rc = viewer_render_stext_page_fast(ctx,

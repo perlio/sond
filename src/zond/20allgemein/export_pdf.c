@@ -208,7 +208,7 @@ gint export_pdf_schreiben(Projekt *zond, GPtrArray *eintraege,
 		html = g_string_new(NULL);
 		gchar *hinweis = NULL;
 		pdf_document *src = NULL;
-		ZondPdfDocument *zpdfd = NULL;
+		ViewerPdfDocument *zpdfd = NULL;
 		const gchar *hinweis_quelle = NULL;
 		ExportPdfBereich bereich = { 0 };
 		gboolean mit_dokument = FALSE;

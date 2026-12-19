@@ -510,7 +510,7 @@ Bau durch den Nutzer steht aus); Rest aus #265 zurückgestellt
  geteilt; viewer_schliessen zerstört Fenster oder Widget, löst die Kürzel und gibt die Kopfzeile frei.
  Noch nicht ausprobiert: viewer_init_widget() in einem fremden Fenster (kein Embedder vorhanden).
  Verzeichnis (26.11.2026): der Viewer liegt jetzt in src/viewer/ (vorher zond/40viewer) zusammen mit
- zond_pdf_document.[ch], zond_pdf_part.c und anbindung_zaehlung.[ch] (vorher in zond/); viewer_host bleibt
+ viewer_pdf_document.[ch], viewer_pdf_part.c und anbindung_zaehlung.[ch] (vorher in zond/); viewer_host bleibt
  in zond/. Makefile: Ziel viewer und test nehmen src/viewer per find bzw. Liste, Ziel zond fügt src/viewer
  hinzu (ohne stand_alone.c); Includes in zond/, 10init, 20allgemein, 99conv und den Tests angepasst.
  Ältere Einträge in HISTORY.md nennen noch die alten Pfade.
@@ -521,41 +521,13 @@ Bau durch den Nutzer steht aus); Rest aus #265 zurückgestellt
  Funktionen der Ansicht, etwa 30 Operationen: Zeichenfläche, Scrollen, Vorschau, Anzeige, Bedienelemente,
  Zeiger, Popover) und 0c (image_page aus ViewerPageNew in die Ansicht); danach Schritt 1 (GTK3-Ansicht
  nach src/viewer/gtk3) und Schritt 2 (GTK4-Ansicht, zuerst nur Ansehen).
- Rest aus #265: Annot-Helfer (annot_deep_copy, annot_free) von zond_pdf_document.c in ein eigenes
- Modul, die Typedefs aus viewer.h, PdfViewer in Zustand und Widgets teilen, Verzeichnis 40viewer
- aus zond/ heraus.
+ Rest aus #265: Annot-Helfer (annot_deep_copy, annot_free) von viewer_pdf_document.c in ein eigenes
+ Modul, die Typedefs aus viewer.h, PdfViewer in Zustand und Widgets teilen.
  Ziel: Der Viewer soll wahlweise in ein Toplevel-Fenster oder anderswo eingebettet werden
- können. Heute ist pv->vf ein GtkWindow und zugleich Kern und Hülle.
- Hindernisse:
- 1. pv->vf wird an rund 45 Stellen als Elternfenster benutzt (display_message, Dialoge,
-    Dateiauswahl, Druckdialog, info_window_open, gtk_window_present, gtk_application_add_window).
-    Als Widget: Toplevel über gtk_widget_get_toplevel, bzw. ein Helfer viewer_parent(pv).
- 2. Die Kopfzeile ist die Titelleiste des Fensters (gtk_window_set_titlebar), Seiten- und
-    Suchfeld liegen darin. Im Widget: eigene Leiste, die der Embedder auch in seine
-    Titelleiste setzen kann.
- 3. Tastenkürzel (Strg+C, Strg+X) hängen an der AccelGroup des Fensters; im Widget über
-    Controller/Shortcuts.
- 4. Cursor über pv->gdk_window (GDK-Fenster des Toplevels, viewer_mouse.c, viewer_ui.c);
-    besser vom Layout (GTK3: gtk_widget_get_window(layout), GTK4: gtk_widget_set_cursor).
- 5. Fenstersignale delete-event (Schließen mit Speichern) und motion-notify-event gehören in
-    die Hülle bzw. auf das Layout; der Kern bietet stattdessen "darf geschlossen werden?"
-    (viewer_save_and_close ist vorhanden, muss nur vom Fenster gelöst werden).
- 6. Lebenszyklus: gtk_widget_destroy(pv->vf) in viewer.c und der Weak-Pointer args->vf in
-    viewer.c hängen am Fenster; besser an der Session.
- Schritte: A Hauptbereich als Container liefern, Fenster nur Hülle; C Kopfzeile als Leiste des
- Widgets, Kürzel über Controller, Cursor vom Layout, Schließen als Anfrage nach außen;
- B pv->vf in pv->widget (Kern) und pv->fenster (optional) teilen, Elternfenster über Helfer;
- D (Callbacks von arr_pv auf Signale, Stufe 2 in #257) ist erledigt (HISTORY.md). Empfehlung:
- A und C, dann B.
+ können (Kern als Widget, Fenster nur Hülle; umgesetzt, Embedder fehlt noch).
  GTK4: GtkLayout, show_all und Container-API fehlen dort; die Zeichenfläche müsste ersetzt
  werden (der GTK4-Viewer im Client macht das bereits eigenständig). Siehe auch die Idee
  viewer_host GTK-frei.
- Verzeichnis: Der Viewer (zond/40viewer) baut auch als eigenständige Anwendung (make viewer) und
- hängt nur an zond/zond_pdf_document.[ch] und znd/, nicht an zond selbst. Beim Schritt B
- zond_pdf_document und 40viewer zusammen aus zond/ herauslösen (z. B. nach src/viewer/);
- viewer_host bleibt in zond/ als zond-Seite der Schnittstelle. Dann Makefile (Ziel viewer und
- zond) und rund 40 Includes anpassen. Früher lohnt der Umzug nicht, solange zond_pdf_document
- in zond/ bleibt.
 ```
 
 ## Ideen

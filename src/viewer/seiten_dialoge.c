@@ -25,7 +25,7 @@
 #include "../gtk3/sond_dialoge.h"
 #include "../misc_stdlib.h"
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 #include "viewer.h"
 #include "seiten.h"

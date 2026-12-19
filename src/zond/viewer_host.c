@@ -34,7 +34,7 @@
 #include "zond_init.h"
 #include "../znd/zond_dbase.h"
 #include "../znd/dbase_zond.h"
-#include "../viewer/zond_pdf_document.h"
+#include "../viewer/viewer_pdf_document.h"
 #include "../viewer/anbindung_zaehlung.h"
 #include "../znd/anbindung.h"
 #include "20allgemein/project.h"
@@ -57,7 +57,7 @@ static gint viewer_host_anbindung_int(ZondDBase* zond_dbase,
 	gchar* filepart = NULL;
 
 	filepart = sond_file_part_get_filepart(SOND_FILE_PART(
-			zond_pdf_document_get_sfp_pdf(pdf_document_page->document)));
+			viewer_pdf_document_get_sfp_pdf(pdf_document_page->document)));
 
 	rc = zond_dbase_get_arr_sections(zond_dbase, filepart, &arr_sections, error);
 	g_free(filepart);
@@ -132,7 +132,7 @@ static gint viewer_host_update_section_schema(sqlite3 *db, gchar const *schema,
 	gchar *filepart = NULL;
 	g_autoptr(GArray) arr_sections = NULL;
 
-	sfp_pdf = zond_pdf_document_get_sfp_pdf(dd->zpdfd_part->zond_pdf_document);
+	sfp_pdf = viewer_pdf_document_get_sfp_pdf(dd->zpdfd_part->viewer_pdf_document);
 	filepart = sond_file_part_get_filepart(SOND_FILE_PART(sfp_pdf));
 
 	sql = g_strdup_printf("SELECT ID, section FROM %s.knoten WHERE file_part=?1;",
@@ -180,7 +180,7 @@ static gint viewer_host_update_section_schema(sqlite3 *db, gchar const *schema,
 		sqlite3_stmt *stmt_update = NULL;
 
 		anbindung_parse_file_section(section.section, &anbindung_int);
-		anbindung_aktualisieren(dd->zpdfd_part->zond_pdf_document, &anbindung_int);
+		anbindung_aktualisieren(dd->zpdfd_part->viewer_pdf_document, &anbindung_int);
 		// Recalculate changes that will be removed during save
 		anbindung_korrigieren(dd->zpdfd_part, &anbindung_int);
 		anbindung_build_file_section(anbindung_int, &section_new);
@@ -251,7 +251,7 @@ static gint viewer_host_update_sections(DBaseZond* dbase_zond,
  * inserted-Flags werden gelöscht/page_akt neu gesetzt) genau das ist,
  * was anbindung_korrigieren() auswertet - danach sind die Flags weg. */
 //Seitenzahl in der Zählung der Datei auf der Platte (vor dem Speichern): so zählt der Index
-static gint viewer_host_page_platte(ZondPdfDocument *zpdfd, gint page_live) {
+static gint viewer_host_page_platte(ViewerPdfDocument *zpdfd, gint page_live) {
 	Anbindung anbindung = { { page_live, 0 }, { page_live, EOP } };
 
 	anbindung_get_orig(zpdfd, &anbindung);
@@ -272,8 +272,8 @@ static void viewer_host_update_index_for_save(Projekt *zond, DisplayedDocument *
 		return;
 
 	filename = sond_file_part_get_filepart(
-			SOND_FILE_PART(zond_pdf_document_get_sfp_pdf(
-					dd->zpdfd_part->zond_pdf_document)));
+			SOND_FILE_PART(viewer_pdf_document_get_sfp_pdf(
+					dd->zpdfd_part->viewer_pdf_document)));
 
 	/* OCR: Inhalt der betroffenen Seite ändert sich - verwerfen, UND
 	 * (nur hier, nicht bei reinem Löschen/Umnumerieren weiter unten - dort
@@ -291,7 +291,7 @@ static void viewer_host_update_index_for_save(Projekt *zond, DisplayedDocument *
 	{
 		GArray *inserted_pages = g_array_new(FALSE, FALSE, sizeof(gint));
 
-		arr_journal = zond_pdf_document_get_arr_journal(dd->zpdfd_part->zond_pdf_document);
+		arr_journal = viewer_pdf_document_get_arr_journal(dd->zpdfd_part->viewer_pdf_document);
 		for (guint u = 0; u < arr_journal->len; u++) {
 			JournalEntry entry = g_array_index(arr_journal, JournalEntry, u);
 
@@ -303,7 +303,7 @@ static void viewer_host_update_index_for_save(Projekt *zond, DisplayedDocument *
 
 			if (entry.type == JOURNAL_TYPE_OCR) {
 				if (!sond_index_ctx_clear_page(index_ctx, filename,
-						viewer_host_page_platte(dd->zpdfd_part->zond_pdf_document,
+						viewer_host_page_platte(dd->zpdfd_part->viewer_pdf_document,
 								entry.pdf_document_page->page_akt), &error)) {
 					LOG_WARN("%s\n", error->message);
 					g_clear_error(&error);
@@ -357,14 +357,14 @@ static void viewer_host_update_index_for_save(Projekt *zond, DisplayedDocument *
 		/* Der Index zählt wie die Datei auf der Platte, das Seiten-Array live (mit gelöschten
 		 * Seiten als Karteileichen): erst umrechnen, dann nachsehen, dann zurück auf die
 		 * Zählung nach dem Speichern. */
-		anbindung_aktualisieren(dd->zpdfd_part->zond_pdf_document, &anbindung);
+		anbindung_aktualisieren(dd->zpdfd_part->viewer_pdf_document, &anbindung);
 		page_live = anbindung.von.seite;
 
 		/* Verteidigung gegen g_ptr_array_index() ohne Bounds-Check:
 		 * sollte der Index eine Seitenzahl kennen, die es (mehr) gar
 		 * nicht gibt, verwerfen statt out-of-bounds zuzugreifen. */
-		if (page_live >= zond_pdf_document_get_number_of_pages(
-				dd->zpdfd_part->zond_pdf_document)) {
+		if (page_live >= viewer_pdf_document_get_number_of_pages(
+				dd->zpdfd_part->viewer_pdf_document)) {
 			if (!sond_index_ctx_clear_page(index_ctx, filename, page_nr, &error)) {
 				LOG_WARN("%s\n", error->message);
 				g_clear_error(&error);
@@ -372,8 +372,8 @@ static void viewer_host_update_index_for_save(Projekt *zond, DisplayedDocument *
 			continue;
 		}
 
-		pdfp = zond_pdf_document_get_pdf_document_page(
-				dd->zpdfd_part->zond_pdf_document, page_live);
+		pdfp = viewer_pdf_document_get_pdf_document_page(
+				dd->zpdfd_part->viewer_pdf_document, page_live);
 
 		if (!pdfp || pdfp->deleted) {
 			if (!sond_index_ctx_clear_page(index_ctx, filename, page_nr, &error)) {
@@ -408,8 +408,8 @@ static void viewer_host_update_index_for_save(Projekt *zond, DisplayedDocument *
 	 * bleiben als stabile "Karteileichen" stehen, eingefügte Seiten außerhalb dieses Teils sind
 	 * noch nicht in der Datei. Deshalb wird hier nach der Zählung der Datei durchgezählt. */
 	{
-		GPtrArray *arr_pages = zond_pdf_document_get_arr_pages(
-				dd->zpdfd_part->zond_pdf_document);
+		GPtrArray *arr_pages = viewer_pdf_document_get_arr_pages(
+				dd->zpdfd_part->viewer_pdf_document);
 		GArray *pages_now = sond_index_ctx_get_pages_for_file(index_ctx, filename);
 		g_autofree gboolean *erwartet = g_new0(gboolean, arr_pages->len ? arr_pages->len : 1);
 		Anbindung teil = { 0 };

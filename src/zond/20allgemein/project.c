@@ -37,7 +37,7 @@
 #include "../../znd/zond_dbase.h"
 #include "../zond_treeview.h"
 #include "../zond_treeviewfm.h"
-#include "../../viewer/zond_pdf_document.h"
+#include "../../viewer/viewer_pdf_document.h"
 
 #include "../10init/app_window.h"
 #include "../10init/headerbar.h"

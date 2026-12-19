@@ -22,8 +22,8 @@
  * Datei auf der Platte, der Live-Zählung des geöffneten Dokuments (mit gelöschten und noch nicht
  * gespeicherten eingefügten Seiten) und der Zählung des Viewers um.
  *
- * Getestet wird die echte Datei, gegen die echten Zugriffsfunktionen von zond_pdf_document.c. Das
- * Dokument ist ein ZondPdfDocument ohne geöffnete Datei, dessen Seiten-Array der Test füllt;
+ * Getestet wird die echte Datei, gegen die echten Zugriffsfunktionen von viewer_pdf_document.c. Das
+ * Dokument ist ein ViewerPdfDocument ohne geöffnete Datei, dessen Seiten-Array der Test füllt;
  * PdfDocumentPage und ZPDFDPart sind die echten Strukturen.
  */
 
@@ -35,13 +35,13 @@
 /* ---------------------------------------------------------------------------------------- */
 /* Dokument und Abschnitt ohne PDF-Datei                                                     */
 
-/* Ein ZondPdfDocument ohne geöffnete Datei: das Seiten-Array wird im Test gefüllt. Es hängt nie
+/* Ein ViewerPdfDocument ohne geöffnete Datei: das Seiten-Array wird im Test gefüllt. Es hängt nie
  * an einer Datei und wird deshalb nicht freigegeben (finalize braucht die geöffnete Datei); die
  * Zählung liest nur die Seiten und die Grenzen des Abschnitts über die echten Zugriffsfunktionen. */
 
 #define A(vs, vi, bs, bi) ((Anbindung) { { (vs), (vi) }, { (bs), (bi) } })
 
-static PdfDocumentPage* neue_seite(ZondPdfDocument *d) {
+static PdfDocumentPage* neue_seite(ViewerPdfDocument *d) {
 	PdfDocumentPage *p = g_new0(PdfDocumentPage, 1);
 
 	p->document = d;
@@ -49,34 +49,34 @@ static PdfDocumentPage* neue_seite(ZondPdfDocument *d) {
 	return p;
 }
 
-static ZondPdfDocument* neues_dokument(gint n) {
-	ZondPdfDocument *d = g_object_new(ZOND_TYPE_PDF_DOCUMENT, NULL);
+static ViewerPdfDocument* neues_dokument(gint n) {
+	ViewerPdfDocument *d = g_object_new(VIEWER_TYPE_PDF_DOCUMENT, NULL);
 
 	for (gint i = 0; i < n; i++) {
 		PdfDocumentPage *p = neue_seite(d);
 
 		p->page_akt = i;
-		g_ptr_array_add(zond_pdf_document_get_arr_pages(d), p);
+		g_ptr_array_add(viewer_pdf_document_get_arr_pages(d), p);
 	}
 
 	return d;
 }
 
-static void dokument_frei(ZondPdfDocument *d) {
-	GPtrArray *pages = zond_pdf_document_get_arr_pages(d);
+static void dokument_frei(ViewerPdfDocument *d) {
+	GPtrArray *pages = viewer_pdf_document_get_arr_pages(d);
 
 	//die Seiten gibt das Array frei (ohne geladene Seite, ohne Kontext); das Dokument bleibt liegen
 	g_ptr_array_set_size(pages, 0);
 }
 
-static PdfDocumentPage* seite(ZondPdfDocument *d, gint i) {
-	return g_ptr_array_index(zond_pdf_document_get_arr_pages(d), i);
+static PdfDocumentPage* seite(ViewerPdfDocument *d, gint i) {
+	return g_ptr_array_index(viewer_pdf_document_get_arr_pages(d), i);
 }
 
-static ZPDFDPart* neuer_teil(ZondPdfDocument *d, gint von, gint bis) {
+static ZPDFDPart* neuer_teil(ViewerPdfDocument *d, gint von, gint bis) {
 	ZPDFDPart *t = g_new0(ZPDFDPart, 1);
 
-	t->zond_pdf_document = d;
+	t->viewer_pdf_document = d;
 	t->first_page = seite(d, von);
 	t->first_index = 0;
 	t->last_page = seite(d, bis);
@@ -104,15 +104,15 @@ static Anbindung ganze_seiten(gint von, gint bis) {
 
 /* Wie viewer_host_update_section_schema: Platte (vor dem Speichern) -> live -> Platte (danach) */
 static Anbindung speichern_nachfuehren(ZPDFDPart *teil, Anbindung db) {
-	anbindung_aktualisieren(teil->zond_pdf_document, &db);
+	anbindung_aktualisieren(teil->viewer_pdf_document, &db);
 	anbindung_korrigieren(teil, &db);
 
 	return db;
 }
 
 //Nach dem Speichern: gelöschte Seiten sind aus der Datei raus, eingefügte sind drin
-static void nach_dem_speichern(ZondPdfDocument *d) {
-	for (guint i = 0; i < zond_pdf_document_get_arr_pages(d)->len; i++) {
+static void nach_dem_speichern(ViewerPdfDocument *d) {
+	for (guint i = 0; i < viewer_pdf_document_get_arr_pages(d)->len; i++) {
 		PdfDocumentPage *p = seite(d, i);
 
 		p->inserted = FALSE;
@@ -127,7 +127,7 @@ static void nach_dem_speichern(ZondPdfDocument *d) {
 
 //Seite 4 (live) wird gelöscht und gespeichert
 static void test_loeschen_speichern(void) {
-	ZondPdfDocument *d = neues_dokument(20);
+	ViewerPdfDocument *d = neues_dokument(20);
 	ZPDFDPart *teil = neuer_teil(d, 0, 19);
 
 	seite(d, 4)->deleted = TRUE;
@@ -142,7 +142,7 @@ static void test_loeschen_speichern(void) {
 
 //danach, in derselben Sitzung: die gelöschte Seite steht noch als Karteileiche im Array
 static void test_nach_dem_speichern(void) {
-	ZondPdfDocument *d = neues_dokument(20);
+	ViewerPdfDocument *d = neues_dokument(20);
 	ZPDFDPart *teil = neuer_teil(d, 0, 19);
 
 	seite(d, 4)->deleted = TRUE;
@@ -184,7 +184,7 @@ static void test_nach_dem_speichern(void) {
 
 //Neustart: frisches Dokument ohne Karteileichen
 static void test_neustart(void) {
-	ZondPdfDocument *d = neues_dokument(19);
+	ViewerPdfDocument *d = neues_dokument(19);
 	Anbindung a = ganze_seiten(5, 6);
 	Anbindung o = ganze_seiten(10, 10);
 	Anbindung t = o;
@@ -201,7 +201,7 @@ static void test_neustart(void) {
 
 //gelöschte Seite liegt außerhalb des gespeicherten Teils
 static void test_loeschung_ausserhalb(void) {
-	ZondPdfDocument *d = neues_dokument(20);
+	ViewerPdfDocument *d = neues_dokument(20);
 	ZPDFDPart *teil = neuer_teil(d, 10, 15);
 
 	seite(d, 4)->deleted = TRUE; //noch nicht gespeichert, anderer Teil
@@ -214,7 +214,7 @@ static void test_loeschung_ausserhalb(void) {
 
 //früher gespeicherte Löschung (Seite 2) und neue Löschung (Seite 8) im Teil
 static void test_alte_und_neue_loeschung(void) {
-	ZondPdfDocument *d = neues_dokument(20);
+	ViewerPdfDocument *d = neues_dokument(20);
 	ZPDFDPart *teil = neuer_teil(d, 0, 19);
 
 	seite(d, 2)->deleted = TRUE;
@@ -233,7 +233,7 @@ static void test_alte_und_neue_loeschung(void) {
 
 //eingefügte und gleich wieder gelöschte Seite (Phantom) im Teil
 static void test_phantom_seite(void) {
-	ZondPdfDocument *d = neues_dokument(12);
+	ViewerPdfDocument *d = neues_dokument(12);
 	ZPDFDPart *teil = neuer_teil(d, 0, 11);
 	ZPDFDPart *block = neuer_teil(d, 5, 5);
 	Anbindung t = ganze_seiten(8, 8);
@@ -256,7 +256,7 @@ static void test_phantom_seite(void) {
  * an der Grenze einer Anbindung nicht als zu ihr gehörend; eine über einen lebenden Abschnitt
  * eingefügte, der die Anbindung umfasst, schon. */
 static void test_eingefuegt_randseite(void) {
-	ZondPdfDocument *d = neues_dokument(11);
+	ViewerPdfDocument *d = neues_dokument(11);
 	ZPDFDPart *teil = neuer_teil(d, 2, 5);
 	Anbindung a;
 
@@ -301,7 +301,7 @@ static void test_eigenschaften(void) {
 
 	for (gint run = 0; run < 3000; run++) {
 		gint n = 6 + g_rand_int_range(r, 0, 14);
-		ZondPdfDocument *d = neues_dokument(n);
+		ViewerPdfDocument *d = neues_dokument(n);
 		gint pv = g_rand_int_range(r, 0, n);
 		gint pb = g_rand_int_range(r, pv, n);
 		gboolean whole = g_rand_int_range(r, 0, 2);
@@ -442,8 +442,8 @@ static void test_eingefuegte_bloecke(void) {
 		gboolean neu_geloescht[40] = { FALSE };
 		gint live_d[40];  //Live-Position der Plattenseiten
 		gint first_blk[40], last_blk[40];
-		ZondPdfDocument *d = neues_dokument(0);
-		GPtrArray *pages = zond_pdf_document_get_arr_pages(d);
+		ViewerPdfDocument *d = neues_dokument(0);
+		GPtrArray *pages = viewer_pdf_document_get_arr_pages(d);
 		ZPDFDPart *teil = NULL;
 		gint tv, tb;
 
@@ -496,7 +496,7 @@ static void test_eingefuegte_bloecke(void) {
 		tv = blk_count[pv] ? first_blk[pv] : live_d[pv];
 		tb = blk_count[pb + 1] ? last_blk[pb + 1] : live_d[pb];
 		teil = g_new0(ZPDFDPart, 1);
-		teil->zond_pdf_document = d;
+		teil->viewer_pdf_document = d;
 		teil->first_page = g_ptr_array_index(pages, tv);
 		teil->first_index = 0;
 		teil->last_page = g_ptr_array_index(pages, tb);

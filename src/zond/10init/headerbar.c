@@ -39,7 +39,7 @@
 #include "../../gtk3/sond_seadrive_load_dialog.h"
 #include "../../gtk3/sond_treeviewfm_seadrive.h"
 
-#include "../../viewer/zond_pdf_document.h"
+#include "../../viewer/viewer_pdf_document.h"
 #include "../zond_tree_store.h"
 #include "../zond_treeview.h"
 #include "../../znd/zond_dbase.h"

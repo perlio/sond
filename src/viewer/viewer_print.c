@@ -25,7 +25,7 @@
 
 #include "../gtk3/sond_dialoge.h"
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 #include "viewer.h"
 #include "viewer_render.h"
@@ -70,7 +70,7 @@ static void cb_viewer_render_page_for_printing(GtkPrintOperation *op,
 	zoom_y = height / (viewer_page->crop.y1 - viewer_page->crop.y0);
 	zoom = (zoom_x <= zoom_y) ? zoom_x : zoom_y;
 
-	ctx = fz_clone_context(zond_pdf_document_get_ctx(viewer_page->pdf_document_page->document));
+	ctx = fz_clone_context(viewer_pdf_document_get_ctx(viewer_page->pdf_document_page->document));
 	if (!ctx) {
 		gchar *errmsg = g_strdup_printf("Seite Nr. %i", page_nr);
 		display_message(viewer_parent(pdfv), "Fehler Drucken ", errmsg,

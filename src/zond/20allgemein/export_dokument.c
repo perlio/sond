@@ -24,7 +24,7 @@
 #include "../../sond_text_extract.h"
 #include "../../sond_pdf_helper.h"
 
-#include "../../viewer/zond_pdf_document.h"
+#include "../../viewer/viewer_pdf_document.h"
 #include "../../viewer/anbindung_zaehlung.h"
 #include "../../znd/anbindung.h"
 
@@ -38,7 +38,7 @@
 typedef struct {
 	SondFilePart *sfp;
 	pdf_document *doc;      //NULL, wenn keine PDF oder nicht zu öffnen
-	ZondPdfDocument *zpdfd; //PDF ist im Viewer offen: doc gehört diesem
+	ViewerPdfDocument *zpdfd; //PDF ist im Viewer offen: doc gehört diesem
 	gchar *hinweis;         //NULL, wenn geöffnet
 } Quelle;
 
@@ -159,12 +159,12 @@ static Quelle* quelle_holen(ExportDokumentCtx *dctx, const gchar *datei) {
 
 	//im Viewer offen: dessen Dokument nehmen, es kennt auch ungespeicherte Seiten
 	{
-		ZondPdfDocument *zpdfd = zond_pdf_document_is_open(
+		ViewerPdfDocument *zpdfd = viewer_pdf_document_is_open(
 				SOND_FILE_PART_PDF(q->sfp));
 
 		if (zpdfd) {
 			q->zpdfd = g_object_ref(zpdfd);
-			q->doc = zond_pdf_document_get_pdf_doc(zpdfd);
+			q->doc = viewer_pdf_document_get_pdf_doc(zpdfd);
 
 			return q;
 		}
@@ -181,7 +181,7 @@ static Quelle* quelle_holen(ExportDokumentCtx *dctx, const gchar *datei) {
 }
 
 void export_dokument_oeffnen(ExportDokumentCtx *dctx, const gchar *datei,
-		pdf_document **doc, ZondPdfDocument **zpdfd, const gchar **hinweis) {
+		pdf_document **doc, ViewerPdfDocument **zpdfd, const gchar **hinweis) {
 	Quelle *q = quelle_holen(dctx, datei);
 
 	*doc = q->doc;
@@ -189,14 +189,14 @@ void export_dokument_oeffnen(ExportDokumentCtx *dctx, const gchar *datei,
 	*hinweis = q->hinweis;
 }
 
-void export_dokument_sperren(ZondPdfDocument *zpdfd) {
+void export_dokument_sperren(ViewerPdfDocument *zpdfd) {
 	if (zpdfd)
-		zond_pdf_document_mutex_lock(zpdfd);
+		viewer_pdf_document_mutex_lock(zpdfd);
 }
 
-void export_dokument_entsperren(ZondPdfDocument *zpdfd) {
+void export_dokument_entsperren(ViewerPdfDocument *zpdfd) {
 	if (zpdfd)
-		zond_pdf_document_mutex_unlock(zpdfd);
+		viewer_pdf_document_mutex_unlock(zpdfd);
 }
 
 void export_dokument_bereich_clear(ExportPdfBereich *b) {
@@ -205,13 +205,13 @@ void export_dokument_bereich_clear(ExportPdfBereich *b) {
 }
 
 gint export_dokument_bereich(fz_context *ctx, pdf_document *src,
-		ZondPdfDocument *zpdfd, const ExportEintrag *e, ExportPdfBereich *b,
+		ViewerPdfDocument *zpdfd, const ExportEintrag *e, ExportPdfBereich *b,
 		gchar **hinweis, GError **error) {
 	gint n = 0;
 	Anbindung a = e->anb;
 
 	if (zpdfd)
-		n = zond_pdf_document_get_number_of_pages(zpdfd);
+		n = viewer_pdf_document_get_number_of_pages(zpdfd);
 	else {
 		fz_try(ctx)
 			n = pdf_count_pages(ctx, src);
@@ -258,7 +258,7 @@ gint export_dokument_bereich(fz_context *ctx, pdf_document *src,
 	//im Viewer gelöschte Seiten bleiben im Dokument, werden aber nicht gezeigt
 	if (zpdfd) {
 		for (gint i = b->von; i <= b->bis; i++) {
-			PdfDocumentPage *pdfp = zond_pdf_document_get_pdf_document_page(
+			PdfDocumentPage *pdfp = viewer_pdf_document_get_pdf_document_page(
 					zpdfd, i);
 
 			if (pdfp && pdfp->deleted) {
@@ -338,13 +338,13 @@ static ExportEinheit* export_seite_rendern(fz_context *ctx, pdf_document *doc,
 }
 
 static void export_pdf_einheiten(ExportDokumentCtx *dctx, pdf_document *doc,
-		ZondPdfDocument *zpdfd, const ExportEintrag *e, GPtrArray *einheiten) {
+		ViewerPdfDocument *zpdfd, const ExportEintrag *e, GPtrArray *einheiten) {
 	ExportPdfBereich b = { 0 };
 	gchar *hinweis = NULL;
 	GError *error = NULL;
 	gint rc = 0;
 	//ein im Viewer offenes Dokument wird mit seinem eigenen Kontext gelesen
-	fz_context *ctx = zpdfd ? zond_pdf_document_get_ctx(zpdfd) : dctx->zond->app.ctx;
+	fz_context *ctx = zpdfd ? viewer_pdf_document_get_ctx(zpdfd) : dctx->zond->app.ctx;
 
 	rc = export_dokument_bereich(dctx->zond->app.ctx, doc, zpdfd, e, &b, &hinweis,
 			&error);

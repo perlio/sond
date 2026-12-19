@@ -39,7 +39,7 @@
 #include "zond_init.h"
 #include "zond_treeviewfm.h"
 #include "zond_treeview.h"
-#include "../viewer/zond_pdf_document.h"
+#include "../viewer/viewer_pdf_document.h"
 #include "../viewer/anbindung_zaehlung.h"
 
 #include "10init/app_window.h"
@@ -146,7 +146,7 @@ zond_indexsuche_row_activated(GtkTreeView *treeview, GtkTreePath *tree_path,
         } else {
             if (SOND_IS_FILE_PART_PDF(sfp)) {
             	DisplayedDocument* dd = NULL;
-            	ZondPdfDocument* zpdfd_open = NULL;
+            	ViewerPdfDocument* zpdfd_open = NULL;
             	/* Ein Treffer ohne Seite (Nicht-PDF, page_nr -1): die
             	 * PDF wird dann an ihrem Anfang geöffnet, ohne Markierung */
             	gboolean has_pos = page_nr >= 0;
@@ -159,7 +159,7 @@ zond_indexsuche_row_activated(GtkTreeView *treeview, GtkTreePath *tree_path,
             	 * und dort inzwischen (auch erst nach Öffnen der Liste)
             	 * Seiten eingefügt/gelöscht wurden, ändert sich sonst die
             	 * Zielseite zwischen Anzeige und Klick. */
-            	zpdfd_open = zond_pdf_document_is_open(SOND_FILE_PART_PDF(sfp));
+            	zpdfd_open = viewer_pdf_document_is_open(SOND_FILE_PART_PDF(sfp));
             	if (zpdfd_open) {
             		Anbindung anbindung = { { page_start, 0 }, { page_start, EOP } };
             		GPtrArray *arr_pages = NULL;
@@ -177,7 +177,7 @@ zond_indexsuche_row_activated(GtkTreeView *treeview, GtkTreePath *tree_path,
             		 * nach wie vor gültig (Index bzw. gespeicherte PDF-Datei
             		 * unverändert) - nur die aktuelle Sitzung würde die Seite
             		 * nicht mehr anzeigen können. */
-            		arr_pages = zond_pdf_document_get_arr_pages(zpdfd_open);
+            		arr_pages = viewer_pdf_document_get_arr_pages(zpdfd_open);
             		if (page_nr_akt >= 0 && (guint) page_nr_akt < arr_pages->len)
             			pdfp = g_ptr_array_index(arr_pages, page_nr_akt);
             		if (pdfp && pdfp->deleted) {
@@ -1186,8 +1186,8 @@ zond_indexsuche_do(Projekt *zond, GHashTable* ht_filter, GHashTable *ht_coverage
                  * schon hier - vor dem Speichern - auf den aktuellen Stand
                  * übersetzen, damit die angezeigte Seitenzahl stimmt. */
                 if (page_nr_akt >= 0) {
-                    ZondPdfDocument *zpdfd_open =
-                            zond_pdf_document_find_by_filename(hit->filename);
+                    ViewerPdfDocument *zpdfd_open =
+                            viewer_pdf_document_find_by_filename(hit->filename);
 
                     if (zpdfd_open) {
                         Anbindung anbindung = { { page_nr_akt, 0 },

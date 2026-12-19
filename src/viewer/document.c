@@ -2,7 +2,7 @@
 
 #include "viewer.h"
 #include "document.h"
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 #include "anbindung_zaehlung.h"
 #include "pdf_annot_ops.h"
 
@@ -30,7 +30,7 @@ void document_free_displayed_documents(DisplayedDocument *dd) {
 
 /* Nicht mehr static, Deklaration in document.h - direkt von document.c
  * (hier) und zond_treeview.c genutzt (s. Doc-Kommentar dort). */
-PdfPos get_pdf_pos(ZondPdfDocument* zpdfd, gboolean was_opened,
+PdfPos get_pdf_pos(ViewerPdfDocument* zpdfd, gboolean was_opened,
 		Anbindung* anbindung_ges, Anbindung* anbindung_node, gboolean end) {
 	PdfPos pdf_pos = { 0 };
 	gint ges_von_seite = 0;
@@ -48,7 +48,7 @@ PdfPos get_pdf_pos(ZondPdfDocument* zpdfd, gboolean was_opened,
 		ges_bis_seite = anbindung_ges->bis.seite;
 	}
 	else
-		ges_bis_seite = zond_pdf_document_get_number_of_pages(zpdfd) - 1;
+		ges_bis_seite = viewer_pdf_document_get_number_of_pages(zpdfd) - 1;
 
 	if (anbindung_node && !anbindung_is_empty(anbindung_node)) {
 		node_von_seite = anbindung_node->von.seite;
@@ -91,7 +91,7 @@ PdfPos get_pdf_pos(ZondPdfDocument* zpdfd, gboolean was_opened,
 
 		for (guint i = (guint) ges_von_seite; i < bis_seite_abs; i++) {
 			PdfDocumentPage* pdfp = g_ptr_array_index(
-					zond_pdf_document_get_arr_pages(zpdfd), i);
+					viewer_pdf_document_get_arr_pages(zpdfd), i);
 			if (pdfp && pdfp->deleted)
 				pdf_pos.seite--;
 		}
@@ -104,12 +104,12 @@ DisplayedDocument*
 document_new_displayed_document(SondFilePartPDF* sfp_pdf,
 		Anbindung *anbindung_ges, Anbindung* anbindung_node, gboolean end,
 		PdfPos* pdf_pos, GError **error) {
-	ZondPdfDocument* zpdfd = NULL;
+	ViewerPdfDocument* zpdfd = NULL;
 	ZPDFDPart* zpdfd_part = NULL;
 	DisplayedDocument *dd = NULL;
 	PdfPos pdf_pos_int = { 0 };
 
-	zpdfd = zond_pdf_document_is_open(sfp_pdf);
+	zpdfd = viewer_pdf_document_is_open(sfp_pdf);
 	if (zpdfd) {
 		if (anbindung_node && !anbindung_is_empty(anbindung_node))
 			anbindung_aktualisieren(zpdfd, anbindung_node);
@@ -122,7 +122,7 @@ document_new_displayed_document(SondFilePartPDF* sfp_pdf,
 		return NULL;
 
 	//Position node berechnen
-	pdf_pos_int = get_pdf_pos(zpdfd_part->zond_pdf_document,
+	pdf_pos_int = get_pdf_pos(zpdfd_part->viewer_pdf_document,
 			(zpdfd != NULL), anbindung_ges, anbindung_node, end);
 
 	dd = g_malloc0(sizeof(DisplayedDocument));
@@ -221,8 +221,8 @@ void document_reset_dirty(PdfViewer* pdfv) {
 	DisplayedDocument* dd = pdfv->dd;
 
 	do {
-		GPtrArray* arr_parts = zond_pdf_document_get_arr_parts(dd->zpdfd_part->zond_pdf_document);
-		GArray* arr_journal = zond_pdf_document_get_arr_journal(dd->zpdfd_part->zond_pdf_document);
+		GPtrArray* arr_parts = viewer_pdf_document_get_arr_parts(dd->zpdfd_part->viewer_pdf_document);
+		GArray* arr_journal = viewer_pdf_document_get_arr_journal(dd->zpdfd_part->viewer_pdf_document);
 
 		for (guint i = 0; i < arr_parts->len; i++) {
 			ZPDFDPart* zpdfd_part = g_ptr_array_index(arr_parts, i);

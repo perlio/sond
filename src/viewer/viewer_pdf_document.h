@@ -1,5 +1,5 @@
-#ifndef ZOND_PDF_DOCUMENT_H_INCLUDED
-#define ZOND_PDF_DOCUMENT_H_INCLUDED
+#ifndef VIEWER_PDF_DOCUMENT_H_INCLUDED
+#define VIEWER_PDF_DOCUMENT_H_INCLUDED
 
 #include <glib-object.h>
 
@@ -14,13 +14,13 @@ typedef struct fz_context fz_context;
 
 G_BEGIN_DECLS
 
-#define ZOND_TYPE_PDF_DOCUMENT zond_pdf_document_get_type( )
-G_DECLARE_DERIVABLE_TYPE(ZondPdfDocument, zond_pdf_document, ZOND, PDF_DOCUMENT,
+#define VIEWER_TYPE_PDF_DOCUMENT viewer_pdf_document_get_type( )
+G_DECLARE_DERIVABLE_TYPE(ViewerPdfDocument, viewer_pdf_document, VIEWER, PDF_DOCUMENT,
 		GObject)
 
 
 typedef struct _Pdf_Document_Page {
-	ZondPdfDocument *document; //erhält keine ref - muß das mal mit dem const kapieren...
+	ViewerPdfDocument *document; //erhält keine ref - muß das mal mit dem const kapieren...
 	fz_rect rect;
 	gint rotate;
 	pdf_page *page;
@@ -50,8 +50,8 @@ typedef struct _Pdf_Document_Page {
 
 /* Abschnitt eines Dokuments (von mehreren Viewern geteilt). Ein GObject, damit Viewer die Signale
  * ihrer Abschnitte abonnieren können; die Felder sind öffentlich. */
-#define ZOND_TYPE_PDF_PART zond_pdf_part_get_type( )
-GType zond_pdf_part_get_type(void);
+#define VIEWER_TYPE_PDF_PART viewer_pdf_part_get_type( )
+GType viewer_pdf_part_get_type(void);
 
 typedef struct _ZPDFD_PartClass {
 	GObjectClass parent_class;
@@ -59,7 +59,7 @@ typedef struct _ZPDFD_PartClass {
 
 struct _ZPDFD_Part {
 	GObject parent;
-	ZondPdfDocument *zond_pdf_document;
+	ViewerPdfDocument *viewer_pdf_document;
 	gboolean has_anbindung;
 	PdfDocumentPage* first_page;
 	gint first_index;
@@ -142,7 +142,7 @@ typedef struct _Journal_Entry {
 
 typedef struct _SondFilePart SondFilePart;
 
-struct _ZondPdfDocumentClass {
+struct _ViewerPdfDocumentClass {
 	GObjectClass parent_class;
 
 	GPtrArray* arr_pdf_documents;
@@ -158,60 +158,60 @@ Annot annot_deep_copy(Annot);
 
 void annot_free(Annot*);
 
-gint zond_pdf_document_page_load_annots(PdfDocumentPage*, GError**);
+gint viewer_pdf_document_page_load_annots(PdfDocumentPage*, GError**);
 
-gint zond_pdf_document_load_page(PdfDocumentPage*, fz_context*, GError**);
+gint viewer_pdf_document_load_page(PdfDocumentPage*, fz_context*, GError**);
 
 //Gibt Zeiger auf geöffnetes document mit gchar* == path zurück; keine neue ref!
-ZondPdfDocument* zond_pdf_document_is_open(SondFilePartPDF*);
+ViewerPdfDocument* viewer_pdf_document_is_open(SondFilePartPDF*);
 
 //Wie oben, aber Suche über Dateiname statt SondFilePartPDF*; keine neue ref!
-ZondPdfDocument* zond_pdf_document_find_by_filename(const gchar*);
+ViewerPdfDocument* viewer_pdf_document_find_by_filename(const gchar*);
 
 /* Dateiteil-Strings (sond_file_part_get_filepart()) aller geöffneten Dokumente.
  * Aufrufer: g_ptr_array_unref() (Elemente g_free). */
-GPtrArray* zond_pdf_document_get_open_fileparts(void);
+GPtrArray* viewer_pdf_document_get_open_fileparts(void);
 
-void zond_pdf_document_close(ZondPdfDocument*);
+void viewer_pdf_document_close(ViewerPdfDocument*);
 
-pdf_document* zond_pdf_document_get_pdf_doc(ZondPdfDocument*);
+pdf_document* viewer_pdf_document_get_pdf_doc(ViewerPdfDocument*);
 
-GPtrArray* zond_pdf_document_get_arr_pages(ZondPdfDocument const*);
+GPtrArray* viewer_pdf_document_get_arr_pages(ViewerPdfDocument const*);
 
-GArray* zond_pdf_document_get_arr_journal(ZondPdfDocument const*);
+GArray* viewer_pdf_document_get_arr_journal(ViewerPdfDocument const*);
 
 //Alle Abschnitte (ZPDFDPart*) des Dokuments, auch die in fremden Viewern; keine neue ref
-GPtrArray* zond_pdf_document_get_arr_parts(ZondPdfDocument const*);
+GPtrArray* viewer_pdf_document_get_arr_parts(ViewerPdfDocument const*);
 
-PdfDocumentPage* zond_pdf_document_get_pdf_document_page(ZondPdfDocument*, gint);
+PdfDocumentPage* viewer_pdf_document_get_pdf_document_page(ViewerPdfDocument*, gint);
 
-gint zond_pdf_document_get_number_of_pages(ZondPdfDocument*);
+gint viewer_pdf_document_get_number_of_pages(ViewerPdfDocument*);
 
-fz_context* zond_pdf_document_get_ctx(ZondPdfDocument*);
+fz_context* viewer_pdf_document_get_ctx(ViewerPdfDocument*);
 
-SondFilePartPDF* zond_pdf_document_get_sfp_pdf(ZondPdfDocument*);
+SondFilePartPDF* viewer_pdf_document_get_sfp_pdf(ViewerPdfDocument*);
 
-void zond_pdf_document_mutex_lock(const ZondPdfDocument*);
+void viewer_pdf_document_mutex_lock(const ViewerPdfDocument*);
 
-void zond_pdf_document_mutex_unlock(const ZondPdfDocument*);
+void viewer_pdf_document_mutex_unlock(const ViewerPdfDocument*);
 
-gint zond_pdf_document_insert_pages(ZondPdfDocument*, gint, ZPDFDPart*,
+gint viewer_pdf_document_insert_pages(ViewerPdfDocument*, gint, ZPDFDPart*,
 		pdf_document*, GError**);
 
 /* Öffnet das Dokument (oder liefert das schon offene) mit einer neuen Referenz; initialisiert
  * die Seiten von bis (bis == -1: alle). Für zpdfd_part_peek(). */
-ZondPdfDocument* zond_pdf_document_open(SondFilePartPDF*, gint von, gint bis, GError**);
+ViewerPdfDocument* viewer_pdf_document_open(SondFilePartPDF*, gint von, gint bis, GError**);
 
-gint zond_pdf_document_get_ocr_num(ZondPdfDocument*);
+gint viewer_pdf_document_get_ocr_num(ViewerPdfDocument*);
 
-void zond_pdf_document_set_ocr_num(ZondPdfDocument*, gint );
+void viewer_pdf_document_set_ocr_num(ViewerPdfDocument*, gint );
 
 /* Signale eines Abschnitts (ZPDFDPart):
  *   "page-changed" (PdfDocumentPage*, ZPDFDPartChange, gpointer data): Seite des Abschnitts gedreht
  *                  (data: Winkel), gelöscht, eingefügt oder per OCR verändert
  *   "annot-changed" (PdfDocumentPage*, Annot*): Annotation einer Seite des Abschnitts geändert
  *   "dirty-changed": dirty hat sich geändert
- * Gesendet werden sie vom Dokument über die zond_pdf_document_notify_*-Funktionen an alle
+ * Gesendet werden sie vom Dokument über die viewer_pdf_document_notify_*-Funktionen an alle
  * Abschnitte, die die Seite umfassen. */
 
 //Liegt die Seite im Seitenbereich des Abschnitts (Randseiten eingeschlossen)?
@@ -223,10 +223,10 @@ gboolean zpdfd_part_wird_angezeigt(ZPDFDPart*);
 //Setzt dirty; sendet "dirty-changed" nur bei einer Änderung
 void zpdfd_part_set_dirty(ZPDFDPart*, gboolean);
 
-void zond_pdf_document_notify_page_changed(ZondPdfDocument*, PdfDocumentPage*, ZPDFDPartChange,
+void viewer_pdf_document_notify_page_changed(ViewerPdfDocument*, PdfDocumentPage*, ZPDFDPartChange,
 		gpointer data);
 
-void zond_pdf_document_notify_annot_changed(ZondPdfDocument*, PdfDocumentPage*, Annot*);
+void viewer_pdf_document_notify_annot_changed(ViewerPdfDocument*, PdfDocumentPage*, Annot*);
 
 void zpdfd_part_drop(ZPDFDPart*);
 
@@ -238,5 +238,5 @@ ZPDFDPart* zpdfd_part_peek(SondFilePartPDF*, Anbindung*, GError** );
 
 G_END_DECLS
 
-#endif // ZOND_PDF_DOCUMENT_H_INCLUDED
+#endif // VIEWER_PDF_DOCUMENT_H_INCLUDED
 

@@ -8,7 +8,7 @@
 #include "../sond_fileparts.h"
 #include "../gtk3/sond_dialoge.h"
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 #include "viewer.h"
 #include "viewer_draw.h"
@@ -265,7 +265,7 @@ static gint viewer_render_thumb(fz_context *ctx, ViewerPageNew *viewer_page,
 	}
 
 	pixbuf = viewer_render_pixbuf_from_pixmap(
-			zond_pdf_document_get_ctx(viewer_page->pdf_document_page->document),
+			viewer_pdf_document_get_ctx(viewer_page->pdf_document_page->document),
 			pixmap);
 	if (!pixbuf) {
 		fz_drop_pixmap(ctx, pixmap);
@@ -325,7 +325,7 @@ static gint viewer_render_pixmap(fz_context *ctx, ViewerPageNew *viewer_page,
 	}
 
 	pixbuf = viewer_render_pixbuf_from_pixmap(
-			zond_pdf_document_get_ctx(viewer_page->pdf_document_page->document),
+			viewer_pdf_document_get_ctx(viewer_page->pdf_document_page->document),
 			pixmap);
 	if (!pixbuf) {
 		fz_drop_pixmap(ctx, pixmap);
@@ -384,7 +384,7 @@ static gint viewer_render_stext_page_from_page(
 
 	fz_stext_options opts = { FZ_STEXT_DEHYPHENATE };
 
-	fz_context *ctx = zond_pdf_document_get_ctx(
+	fz_context *ctx = viewer_pdf_document_get_ctx(
 			pdf_document_page->document);
 
 	fz_try(ctx)
@@ -401,13 +401,13 @@ static gint viewer_render_stext_page_from_page(
 	}
 
 	//doc-lock muß gesetzt werden, da _load_page auf document zugreift
-	zond_pdf_document_mutex_lock(pdf_document_page->document);
+	viewer_pdf_document_mutex_lock(pdf_document_page->document);
 
 	//page durchs list-device laufen lassen
 	fz_try( ctx )
 		pdf_run_page(ctx, pdf_document_page->page, s_t_device, fz_identity, NULL);
 	fz_always(ctx) {
-		zond_pdf_document_mutex_unlock(pdf_document_page->document);
+		viewer_pdf_document_mutex_unlock(pdf_document_page->document);
 		fz_close_device(ctx, s_t_device);
 		fz_drop_device(ctx, s_t_device);
 	}
@@ -436,9 +436,9 @@ gint viewer_render_stext_page_fast(fz_context *ctx,
 		if (!(pdf_document_page->thread & 2)) {
 			gint rc = 0;
 
-			zond_pdf_document_mutex_lock(pdf_document_page->document);
-			rc = zond_pdf_document_load_page(pdf_document_page, ctx, error);
-			zond_pdf_document_mutex_unlock(pdf_document_page->document);
+			viewer_pdf_document_mutex_lock(pdf_document_page->document);
+			rc = viewer_pdf_document_load_page(pdf_document_page, ctx, error);
+			viewer_pdf_document_mutex_unlock(pdf_document_page->document);
 			if (rc)
 				return -1;
 
@@ -482,13 +482,13 @@ static gint viewer_render_display_list(fz_context *ctx,
 		ERROR_PDF
 	}
 
-	zond_pdf_document_mutex_lock(pdf_document_page->document);
+	viewer_pdf_document_mutex_lock(pdf_document_page->document);
 	//page durchs list-device laufen lassen
 	fz_try( ctx )
 		pdf_run_page(ctx, pdf_document_page->page, list_device, fz_identity,
 				NULL);
 	fz_always(ctx) {
-		zond_pdf_document_mutex_unlock(pdf_document_page->document);
+		viewer_pdf_document_mutex_unlock(pdf_document_page->document);
 		fz_close_device(ctx, list_device);
 		fz_drop_device(ctx, list_device);
 	}fz_catch(ctx) {
@@ -518,9 +518,9 @@ static gint render_schritte(PdfViewer *pv, ViewerPageNew *viewer_page, fz_contex
 	gint rc = 0;
 
 	if (thread_data & 1) {
-		zond_pdf_document_mutex_lock(viewer_page->pdf_document_page->document);
-		rc = zond_pdf_document_load_page(viewer_page->pdf_document_page, ctx, error);
-		zond_pdf_document_mutex_unlock(viewer_page->pdf_document_page->document);
+		viewer_pdf_document_mutex_lock(viewer_page->pdf_document_page->document);
+		rc = viewer_pdf_document_load_page(viewer_page->pdf_document_page, ctx, error);
+		viewer_pdf_document_mutex_unlock(viewer_page->pdf_document_page->document);
 		if (rc == -1)
 			return 2;
 	}
@@ -572,7 +572,7 @@ void viewer_render_page(gpointer data, gpointer user_data) {
 	viewer_page = g_ptr_array_index(pv->arr_pages, render_response.page_pv);
 
 	ctx = fz_clone_context(
-			zond_pdf_document_get_ctx(
+			viewer_pdf_document_get_ctx(
 					viewer_page->pdf_document_page->document));
 	if (!ctx) {
 		render_response.error = 1;
@@ -767,7 +767,7 @@ void cb_viewer_render_visible_pages(PdfViewer* pv) {
 	viewer_page = g_ptr_array_index(pv->arr_pages, erste);
 
 	//in Headerbar angezeigte Datei und Seite anzeigen
-	SondFilePartPDF* sfp_pdf = zond_pdf_document_get_sfp_pdf(
+	SondFilePartPDF* sfp_pdf = viewer_pdf_document_get_sfp_pdf(
 			viewer_page->pdf_document_page->document);
 	path_doc = sond_file_part_get_path(SOND_FILE_PART(sfp_pdf));
 	file = g_strrstr(path_doc, "/");

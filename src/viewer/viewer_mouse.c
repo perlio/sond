@@ -25,7 +25,7 @@
 
 #include "../sond_log_and_error.h"
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 #include "../znd/anbindung.h"
 
@@ -316,7 +316,7 @@ static void motion_markieren(PdfViewer *pv, PdfPunkt pdf_punkt, ViewerPageNew *v
 					viewer_page_loop->crop.y1);
 		}
 
-		ctx = zond_pdf_document_get_ctx(viewer_page_loop->pdf_document_page->document);
+		ctx = viewer_pdf_document_get_ctx(viewer_page_loop->pdf_document_page->document);
 
 		n = fz_highlight_selection(ctx, viewer_page_loop->pdf_document_page->stext_page,
 				point_start, point_end, &pv->highlight.quad[zaehler], 999 - zaehler);

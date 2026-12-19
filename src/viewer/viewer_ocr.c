@@ -28,7 +28,7 @@
 #include "../gtk3/sond_info_window.h"
 #include "../misc_stdlib.h"
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 #include "viewer.h"
 #include "viewer_ocr.h"
@@ -48,13 +48,13 @@ static void seiten_ocr_idle(gpointer data) {
 }
 
 /* Sperre des Dokuments fuer sond_ocr_do_tasks()/sond_ocr_task_free() (SondOcrTask.lock_func): derselbe
- * Mutex wie bei den Render-Threads, die dieselbe Seite laden und zeichnen. data = ZondPdfDocument. */
+ * Mutex wie bei den Render-Threads, die dieselbe Seite laden und zeichnen. data = ViewerPdfDocument. */
 static void seiten_ocr_lock(gpointer data) {
-	zond_pdf_document_mutex_lock(data);
+	viewer_pdf_document_mutex_lock(data);
 }
 
 static void seiten_ocr_unlock(gpointer data) {
-	zond_pdf_document_mutex_unlock(data);
+	viewer_pdf_document_mutex_unlock(data);
 }
 
 /*
@@ -122,13 +122,13 @@ static gint seiten_ocr_seite_laden(InfoWindow *info_window, PdfDocumentPage *pdf
 	if (pdf_document_page->page)
 		return 0;
 
-	/* zond_pdf_document_load_page() statt isoliertem pdf_load_page():
+	/* viewer_pdf_document_load_page() statt isoliertem pdf_load_page():
 	 * legt dabei auch arr_annots an. page != NULL ohne arr_annots
 	 * würde die Invariante brechen, dass beide immer zusammen
 	 * gesetzt werden (siehe seiten_drehen()/viewer.c). */
-	zond_pdf_document_mutex_lock(pdf_document_page->document);
-	rc_load = zond_pdf_document_load_page(pdf_document_page, ctx, &error);
-	zond_pdf_document_mutex_unlock(pdf_document_page->document);
+	viewer_pdf_document_mutex_lock(pdf_document_page->document);
+	rc_load = viewer_pdf_document_load_page(pdf_document_page, ctx, &error);
+	viewer_pdf_document_mutex_unlock(pdf_document_page->document);
 	if (!rc_load)
 		pdf_document_page->thread |= 2; //Seite geladen: der Renderer lädt sie nicht noch einmal
 	if (rc_load) {
@@ -155,9 +155,9 @@ static gint seiten_ocr_modus(PdfViewer *pv, InfoWindow *info_window,
 
 	*mode = SOND_OCR_MODE_CHECK;
 
-	zond_pdf_document_mutex_lock(pdf_document_page->document);
+	viewer_pdf_document_mutex_lock(pdf_document_page->document);
 	rc_hidden = pdf_page_has_text(ctx, pdf_document_page->page, &has_text, NULL, &error);
-	zond_pdf_document_mutex_unlock(pdf_document_page->document);
+	viewer_pdf_document_mutex_unlock(pdf_document_page->document);
 	if (rc_hidden) {
 		info_window_set_message(info_window,
 				"Seite %u konnte nicht auf vorhandenen Text geprüft werden: %s",
@@ -216,13 +216,13 @@ static gint seiten_ocr_modus(PdfViewer *pv, InfoWindow *info_window,
 static gint seiten_ocr_font_intern(InfoWindow *info_window, PdfDocumentPage *pdf_document_page,
 		fz_context *ctx, pdf_obj **font_ref) {
 	GError *error = NULL;
-	gint font_num = zond_pdf_document_get_ocr_num(pdf_document_page->document);
+	gint font_num = viewer_pdf_document_get_ocr_num(pdf_document_page->document);
 
 	*font_ref = NULL;
 
 	if (font_num) {
 		fz_try(ctx)
-			*font_ref = pdf_new_indirect(ctx, zond_pdf_document_get_pdf_doc(
+			*font_ref = pdf_new_indirect(ctx, viewer_pdf_document_get_pdf_doc(
 					pdf_document_page->document), font_num, 0);
 		fz_catch(ctx) {
 			info_window_set_message(info_window, "Konnte Font-Objekt nicht erzeugen: %s",
@@ -235,7 +235,7 @@ static gint seiten_ocr_font_intern(InfoWindow *info_window, PdfDocumentPage *pdf
 	}
 
 	//eigene Referenz - gefunden oder neu angelegt
-	if (pdf_get_or_put_sond_font(ctx, zond_pdf_document_get_pdf_doc(pdf_document_page->document),
+	if (pdf_get_or_put_sond_font(ctx, viewer_pdf_document_get_pdf_doc(pdf_document_page->document),
 			font_ref, &error)) {
 		info_window_set_message(info_window,
 				"SOND-Schriftart konnte nicht gefunden oder erzeugt werden: %s", error->message);
@@ -256,7 +256,7 @@ static gint seiten_ocr_font_intern(InfoWindow *info_window, PdfDocumentPage *pdf
 		return -1;
 	}
 
-	zond_pdf_document_set_ocr_num(pdf_document_page->document, font_num);
+	viewer_pdf_document_set_ocr_num(pdf_document_page->document, font_num);
 
 	return 0;
 }
@@ -266,9 +266,9 @@ static gint seiten_ocr_font(InfoWindow *info_window, PdfDocumentPage *pdf_docume
 		fz_context *ctx, pdf_obj **font_ref) {
 	gint rc = 0;
 
-	zond_pdf_document_mutex_lock(pdf_document_page->document);
+	viewer_pdf_document_mutex_lock(pdf_document_page->document);
 	rc = seiten_ocr_font_intern(info_window, pdf_document_page, ctx, font_ref);
-	zond_pdf_document_mutex_unlock(pdf_document_page->document);
+	viewer_pdf_document_mutex_unlock(pdf_document_page->document);
 
 	return rc;
 }
@@ -292,14 +292,14 @@ static gint seiten_ocr_ausfuehren(InfoWindow *info_window, SondOcrPool *pool, So
 	*stop_after = FALSE;
 
 	//Seite laden und Font-Referenz abgeben: Dokumentzugriffe unter dem Dokument-Mutex
-	zond_pdf_document_mutex_lock(pdf_document_page->document);
+	viewer_pdf_document_mutex_lock(pdf_document_page->document);
 	task = sond_ocr_task_new(ctx,
-			zond_pdf_document_get_pdf_doc(pdf_document_page->document),
+			viewer_pdf_document_get_pdf_doc(pdf_document_page->document),
 			pdf_document_page->page_akt, font_ref,
 			(void(*)(void*, gchar const*, ...)) info_window_set_message_thread_safe,
 			(gpointer) info_window, &error);
 	pdf_drop_obj(ctx, font_ref);
-	zond_pdf_document_mutex_unlock(pdf_document_page->document);
+	viewer_pdf_document_mutex_unlock(pdf_document_page->document);
 	if (!task) {
 		info_window_set_message(info_window, "OCR-Task konnte nicht erzeugt werden: %s",
 				error->message);
@@ -360,7 +360,7 @@ static gint seiten_ocr_get_rotate(PdfDocumentPage *pdf_document_page, fz_context
 	pdf_obj *rotate_obj = NULL;
 	gint rc = 0;
 
-	zond_pdf_document_mutex_lock(pdf_document_page->document);
+	viewer_pdf_document_mutex_lock(pdf_document_page->document);
 	fz_try(ctx) {
 		rotate_obj = pdf_dict_get_inheritable(ctx, pdf_document_page->page->obj,
 				PDF_NAME(Rotate));
@@ -368,7 +368,7 @@ static gint seiten_ocr_get_rotate(PdfDocumentPage *pdf_document_page, fz_context
 	}
 	fz_catch(ctx)
 		rc = -1;
-	zond_pdf_document_mutex_unlock(pdf_document_page->document);
+	viewer_pdf_document_mutex_unlock(pdf_document_page->document);
 
 	return rc;
 }
@@ -405,24 +405,24 @@ static void seiten_ocr_einpflegen(PdfViewer *pv, PdfDocumentPage *pdf_document_p
 
 	entry->ocr.buf_new = buf_content_new; //übernimmt ref
 
-	arr_entries = zond_pdf_document_get_arr_journal(pdf_document_page->document);
+	arr_entries = viewer_pdf_document_get_arr_journal(pdf_document_page->document);
 	g_array_append_val(arr_entries, *entry);
 
 	//fz_stext_list droppen und auf NULL setzen
 	viewer_render_wait_for_transfer(pdf_document_page);
 
-	fz_drop_display_list(zond_pdf_document_get_ctx(pdf_document_page->document),
+	fz_drop_display_list(viewer_pdf_document_get_ctx(pdf_document_page->document),
 			pdf_document_page->display_list);
 	pdf_document_page->display_list = NULL;
 
-	fz_drop_stext_page(zond_pdf_document_get_ctx(pdf_document_page->document),
+	fz_drop_stext_page(viewer_pdf_document_get_ctx(pdf_document_page->document),
 			pdf_document_page->stext_page);
 	pdf_document_page->stext_page = NULL;
 
 	pdf_document_page->thread &= 2;
 
 	//Damit speichern angeht
-	zond_pdf_document_notify_page_changed(pdf_document_page->document, pdf_document_page,
+	viewer_pdf_document_notify_page_changed(pdf_document_page->document, pdf_document_page,
 			ZPDFD_PART_CHANGE_OCR, NULL);
 }
 
@@ -496,7 +496,7 @@ void cb_pv_seiten_ocr(GtkMenuItem *item, gpointer data) {
 		PdfDocumentPage *pdf_document_page = g_ptr_array_index(
 				arr_document_page, i);
 
-		fz_context *ctx = zond_pdf_document_get_ctx(
+		fz_context *ctx = viewer_pdf_document_get_ctx(
 				pdf_document_page->document);
 
 		if (seiten_ocr_seite_laden(info_window, pdf_document_page, ctx))
@@ -510,9 +510,9 @@ void cb_pv_seiten_ocr(GtkMenuItem *item, gpointer data) {
 		else if (rc == 2)
 			break;
 
-		zond_pdf_document_mutex_lock(pdf_document_page->document);
+		viewer_pdf_document_mutex_lock(pdf_document_page->document);
 		buf_content = pdf_get_content_stream_as_buffer(ctx, pdf_document_page->page->obj, &error);
-		zond_pdf_document_mutex_unlock(pdf_document_page->document);
+		viewer_pdf_document_mutex_unlock(pdf_document_page->document);
 		if (!buf_content) {
 			info_window_set_message(info_window, "Alter Content-Stream nicht gefunden: %s",
 					error->message, NULL);

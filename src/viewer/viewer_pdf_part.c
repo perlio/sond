@@ -1,5 +1,5 @@
 /*
- zond (zond_pdf_part.c) - Akten, Beweisstücke, Unterlagen
+ zond (viewer_pdf_part.c) - Akten, Beweisstücke, Unterlagen
  Copyright (C) 2026  pelo america
 
  This program is free software: you can redistribute it and/or modify
@@ -19,7 +19,7 @@
 /* Abschnitt (ZPDFDPart) eines geöffneten Dokuments: der Bereich, den ein Viewer oder eine
  * Anbindung zeigt, mit den Signalen, über die die Viewer Änderungen am Dokument erfahren. */
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 #include "../sond_fileparts.h"
 #include "../sond_log_and_error.h"
@@ -27,7 +27,7 @@
 #include "../znd/anbindung.h"
 
 /**
- * ZPDF_PART ist das Objekt, das Zugriff auf zond_pdf_document hat
+ * ZPDF_PART ist das Objekt, das Zugriff auf viewer_pdf_document hat
  */
 enum {
 	PART_PAGE_CHANGED,
@@ -38,13 +38,13 @@ enum {
 
 static guint part_signals[PART_N_SIGNALS] = { 0 };
 
-G_DEFINE_TYPE(ZPDFDPart, zond_pdf_part, G_TYPE_OBJECT)
+G_DEFINE_TYPE(ZPDFDPart, viewer_pdf_part, G_TYPE_OBJECT)
 
-static void zond_pdf_part_finalize(GObject *self) {
+static void viewer_pdf_part_finalize(GObject *self) {
 	ZPDFDPart *zpdfd_part = (ZPDFDPart*) self;
 
-	if (zpdfd_part->zond_pdf_document) {
-		GPtrArray *arr_pages = zond_pdf_document_get_arr_pages(zpdfd_part->zond_pdf_document);
+	if (zpdfd_part->viewer_pdf_document) {
+		GPtrArray *arr_pages = viewer_pdf_document_get_arr_pages(zpdfd_part->viewer_pdf_document);
 
 		//eingefügte Seiten verweisen nicht mehr auf den Abschnitt (kein Zeiger auf freigegebenen Speicher)
 		for (guint i = 0; i < arr_pages->len; i++) {
@@ -54,21 +54,21 @@ static void zond_pdf_part_finalize(GObject *self) {
 				pdf_document_page->inserted_in = NULL;
 		}
 
-		if (!g_ptr_array_remove_fast(zond_pdf_document_get_arr_parts(zpdfd_part->zond_pdf_document),
+		if (!g_ptr_array_remove_fast(viewer_pdf_document_get_arr_parts(zpdfd_part->viewer_pdf_document),
 				zpdfd_part))
 			LOG_WARN("zpdfd_part nicht in Array vorhanden");
-		g_object_unref(zpdfd_part->zond_pdf_document);
+		g_object_unref(zpdfd_part->viewer_pdf_document);
 	}
 
-	G_OBJECT_CLASS(zond_pdf_part_parent_class)->finalize(self);
+	G_OBJECT_CLASS(viewer_pdf_part_parent_class)->finalize(self);
 
 	return;
 }
 
-static void zond_pdf_part_class_init(ZPDFDPartClass *klass) {
+static void viewer_pdf_part_class_init(ZPDFDPartClass *klass) {
 	GObjectClass *object_class = G_OBJECT_CLASS(klass);
 
-	object_class->finalize = zond_pdf_part_finalize;
+	object_class->finalize = viewer_pdf_part_finalize;
 
 	part_signals[PART_PAGE_CHANGED] = g_signal_new("page-changed",
 			G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
@@ -83,7 +83,7 @@ static void zond_pdf_part_class_init(ZPDFDPartClass *klass) {
 	return;
 }
 
-static void zond_pdf_part_init(ZPDFDPart *self) {
+static void viewer_pdf_part_init(ZPDFDPart *self) {
 	return;
 }
 
@@ -118,9 +118,9 @@ void zpdfd_part_set_dirty(ZPDFDPart *zpdfd_part, gboolean dirty) {
 
 /* Sendet an alle Abschnitte, die die Seite umfassen. Über eine Kopie mit eigenen Referenzen, damit
  * ein Handler Abschnitte freigeben darf. */
-static GPtrArray* zond_pdf_document_parts_der_seite(ZondPdfDocument *zond_pdf_document,
+static GPtrArray* viewer_pdf_document_parts_der_seite(ViewerPdfDocument *viewer_pdf_document,
 		PdfDocumentPage *pdf_document_page) {
-	GPtrArray *arr_parts = zond_pdf_document_get_arr_parts(zond_pdf_document);
+	GPtrArray *arr_parts = viewer_pdf_document_get_arr_parts(viewer_pdf_document);
 	GPtrArray *arr = g_ptr_array_new_with_free_func(g_object_unref);
 
 	for (guint i = 0; i < arr_parts->len; i++) {
@@ -133,9 +133,9 @@ static GPtrArray* zond_pdf_document_parts_der_seite(ZondPdfDocument *zond_pdf_do
 	return arr;
 }
 
-void zond_pdf_document_notify_page_changed(ZondPdfDocument *zond_pdf_document,
+void viewer_pdf_document_notify_page_changed(ViewerPdfDocument *viewer_pdf_document,
 		PdfDocumentPage *pdf_document_page, ZPDFDPartChange art, gpointer data) {
-	GPtrArray *arr = zond_pdf_document_parts_der_seite(zond_pdf_document, pdf_document_page);
+	GPtrArray *arr = viewer_pdf_document_parts_der_seite(viewer_pdf_document, pdf_document_page);
 
 	for (guint i = 0; i < arr->len; i++)
 		g_signal_emit(g_ptr_array_index(arr, i), part_signals[PART_PAGE_CHANGED], 0,
@@ -145,9 +145,9 @@ void zond_pdf_document_notify_page_changed(ZondPdfDocument *zond_pdf_document,
 	return;
 }
 
-void zond_pdf_document_notify_annot_changed(ZondPdfDocument *zond_pdf_document,
+void viewer_pdf_document_notify_annot_changed(ViewerPdfDocument *viewer_pdf_document,
 		PdfDocumentPage *pdf_document_page, Annot *annot) {
-	GPtrArray *arr = zond_pdf_document_parts_der_seite(zond_pdf_document, pdf_document_page);
+	GPtrArray *arr = viewer_pdf_document_parts_der_seite(viewer_pdf_document, pdf_document_page);
 
 	for (guint i = 0; i < arr->len; i++)
 		g_signal_emit(g_ptr_array_index(arr, i), part_signals[PART_ANNOT_CHANGED], 0,
@@ -168,7 +168,7 @@ void zpdfd_part_get_anbindung(ZPDFDPart* zpdfd_part, Anbindung* anbindung) {
 
 ZPDFDPart* zpdfd_part_peek(SondFilePartPDF* sfp_pdf, Anbindung* anbindung,
 		GError** error) {
-	ZondPdfDocument* zpdfd = NULL;
+	ViewerPdfDocument* zpdfd = NULL;
 	GPtrArray* arr_parts = NULL;
 	GPtrArray* arr_pages = NULL;
 	ZPDFDPart* zpdfd_part = NULL;
@@ -176,15 +176,15 @@ ZPDFDPart* zpdfd_part_peek(SondFilePartPDF* sfp_pdf, Anbindung* anbindung,
 	if (anbindung && anbindung_is_empty(anbindung))
 		anbindung = NULL;
 
-	zpdfd = zond_pdf_document_open(sfp_pdf,
+	zpdfd = viewer_pdf_document_open(sfp_pdf,
 			(anbindung) ? anbindung->von.seite : 0,
 					(anbindung) ? anbindung->bis.seite : -1,
 							error);
 	if (!zpdfd)
 		return NULL;
 
-	arr_parts = zond_pdf_document_get_arr_parts(zpdfd);
-	arr_pages = zond_pdf_document_get_arr_pages(zpdfd);
+	arr_parts = viewer_pdf_document_get_arr_parts(zpdfd);
+	arr_pages = viewer_pdf_document_get_arr_pages(zpdfd);
 
 	//in Array von Parts suchen, ob schon vorhanden
 	for (guint i = 0; i < arr_parts->len; i++) {
@@ -211,9 +211,9 @@ ZPDFDPart* zpdfd_part_peek(SondFilePartPDF* sfp_pdf, Anbindung* anbindung,
 	}
 
 	//nicht gefunden, dann neu
-	zpdfd_part = g_object_new(ZOND_TYPE_PDF_PART, NULL);
+	zpdfd_part = g_object_new(VIEWER_TYPE_PDF_PART, NULL);
 
-	zpdfd_part->zond_pdf_document = zpdfd;
+	zpdfd_part->viewer_pdf_document = zpdfd;
 
 	zpdfd_part->first_page = g_ptr_array_index(arr_pages,
 			(anbindung) ? anbindung->von.seite : 0);

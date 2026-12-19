@@ -11,7 +11,7 @@ typedef struct _Anbindung Anbindung;
 typedef struct _Pdf_Pos PdfPos;
 typedef struct _SondFilePartPDF SondFilePartPDF;
 typedef struct _Displayed_Document DisplayedDocument;
-typedef struct _ZondPdfDocument ZondPdfDocument;
+typedef struct _ViewerPdfDocument ViewerPdfDocument;
 typedef int gint;
 
 G_BEGIN_DECLS

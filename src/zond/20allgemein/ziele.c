@@ -23,7 +23,7 @@
 #include "../../sond_log_and_error.h"
 #include "../../sond_fileparts.h"
 
-#include "../../viewer/zond_pdf_document.h"
+#include "../../viewer/viewer_pdf_document.h"
 #include "../../viewer/anbindung_zaehlung.h"
 
 #include "../../znd/zond_dbase.h"
@@ -585,7 +585,7 @@ gint zond_anbindung_erzeugen(Projekt *zond, PdfViewer *pv, GError **error) {
 	}
 
 	filepart = sond_file_part_get_filepart(SOND_FILE_PART(
-			zond_pdf_document_get_sfp_pdf(pv->dd->zpdfd_part->zond_pdf_document)));
+			viewer_pdf_document_get_sfp_pdf(pv->dd->zpdfd_part->viewer_pdf_document)));
 
 	/* Der Viewer zählt live: ausgeschlossene Seiten bleiben als Karteileichen mitgezählt, neue
 	 * Seiten zählen schon mit. Datenbank, Abschnitt und Dateibaum zählen wie die Datei auf der
@@ -593,9 +593,9 @@ gint zond_anbindung_erzeugen(Projekt *zond, PdfViewer *pv, GError **error) {
 	 * Der Text zeigt die Seitenzahlen, die der Viewer anzeigt (ohne gelöschte Seiten), wie sie
 	 * nach dem Speichern in der Datei stehen. */
 	anbindung = pv->anbindung;
-	anbindung_get_orig(pv->dd->zpdfd_part->zond_pdf_document, &anbindung);
+	anbindung_get_orig(pv->dd->zpdfd_part->viewer_pdf_document, &anbindung);
 	anbindung_text = pv->anbindung;
-	anbindung_get_sichtbar(pv->dd->zpdfd_part->zond_pdf_document, &anbindung_text);
+	anbindung_get_sichtbar(pv->dd->zpdfd_part->viewer_pdf_document, &anbindung_text);
 
 	rc = zond_anbindung_insert_pdf_abschnitt_in_dbase(zond, filepart,
 			anbindung, anbindung_text, &anchor_pdf_abschnitt, &child, &node_inserted,
@@ -606,7 +606,7 @@ gint zond_anbindung_erzeugen(Projekt *zond, PdfViewer *pv, GError **error) {
 	}
 
 	rc = zond_anbindung_trees(zond, anchor_pdf_abschnitt, child, node_inserted,
-			anbindung, filepart, zond_pdf_document_get_sfp_pdf(pv->dd->zpdfd_part->zond_pdf_document),
+			anbindung, filepart, viewer_pdf_document_get_sfp_pdf(pv->dd->zpdfd_part->viewer_pdf_document),
 			node_text, error);
 	g_free(filepart);
 	g_free(node_text);

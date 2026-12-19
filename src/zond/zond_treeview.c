@@ -42,7 +42,7 @@
 #include "../znd/zond_dbase.h"
 #include "zond_tree_store.h"
 #include "zond_treeviewfm.h"
-#include "../viewer/zond_pdf_document.h"
+#include "../viewer/viewer_pdf_document.h"
 
 #include "10init/app_window.h"
 #include "10init/headerbar.h"
@@ -3218,10 +3218,10 @@ static gint zond_treeview_open_auszug(ZondTreeview* ztv, GtkTreeIter* iter_paren
 			anbindung_ges = anbindung_node;
 
 		/* Muss VOR document_new_displayed_document() (öffnet dieses PDF)
-		 * festgehalten werden - danach wäre zond_pdf_document_is_open()
+		 * festgehalten werden - danach wäre viewer_pdf_document_is_open()
 		 * für dieses sfp immer TRUE. Gebraucht weiter unten für
 		 * get_pdf_pos() bei einem verschachtelten iter_pos-Treffer. */
-		was_opened_tmp = (zond_pdf_document_is_open(SOND_FILE_PART_PDF(sfp))
+		was_opened_tmp = (viewer_pdf_document_is_open(SOND_FILE_PART_PDF(sfp))
 				!= NULL);
 
 		dd_tmp = document_new_displayed_document(SOND_FILE_PART_PDF(sfp),
@@ -3288,13 +3288,13 @@ static gint zond_treeview_open_auszug(ZondTreeview* ztv, GtkTreeIter* iter_paren
 									&& !g_strcmp0(
 											sond_file_part_get_path(sfp_click),
 											sond_file_part_get_path(sfp))) {
-								/* dd_tmp->zpdfd_part->zond_pdf_document ist
-								 * dasselbe, längst offene ZondPdfDocument,
+								/* dd_tmp->zpdfd_part->viewer_pdf_document ist
+								 * dasselbe, längst offene ViewerPdfDocument,
 								 * das zu anbindung_ges gehört - kein
 								 * erneutes Peeken nötig, s. get_pdf_pos()
 								 * (document.h). */
 								PdfPos pos_click = get_pdf_pos(
-										dd_tmp->zpdfd_part->zond_pdf_document,
+										dd_tmp->zpdfd_part->viewer_pdf_document,
 										was_opened_tmp, &anbindung_ges,
 										&anbindung_click, end);
 

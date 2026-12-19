@@ -138,7 +138,7 @@ SRCS += $(SRC_DIRS)/tests/test_main.c \
 	$(SRC_DIRS)/tests/test_tvfm_search.c \
 	$(SRC_DIRS)/tests/test_tvfm_container.c \
 	$(SRC_DIRS)/tests/tvfm_test_support.c \
-	$(SRC_DIRS)/tests/test_zond_pdf_document.c \
+	$(SRC_DIRS)/tests/test_viewer_pdf_document.c \
 	$(SRC_DIRS)/tests/test_projekt_pflege.c \
 	$(SRC_DIRS)/tests/test_tvfm_index_sync.c \
 	$(SRC_DIRS)/tvfm/sond_tvfm_index_sync.c \
@@ -167,8 +167,8 @@ SRCS += $(SRC_DIRS)/tests/test_main.c \
 	$(SRC_DIRS)/sond_index.c $(SRC_DIRS)/sond_index_nodes.c \
 	$(SRC_DIRS)/sond_process_file.c \
 	$(SRC_DIRS)/sond_ocr.c \
-	$(SRC_DIRS)/viewer/zond_pdf_document.c \
-	$(SRC_DIRS)/viewer/zond_pdf_part.c \
+	$(SRC_DIRS)/viewer/viewer_pdf_document.c \
+	$(SRC_DIRS)/viewer/viewer_pdf_part.c \
 	$(SRC_DIRS)/znd/zond_error.c \
 	$(SRC_DIRS)/tvfm/sond_tvfm_search.c \
 	$(SRC_DIRS)/tvfm/sond_tvfm_load.c \

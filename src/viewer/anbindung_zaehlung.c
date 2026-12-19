@@ -22,11 +22,11 @@
 
 #include "anbindung_zaehlung.h"
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 
 #include "../znd/anbindung.h"
 
-void anbindung_get_orig(ZondPdfDocument* zpdfd, Anbindung* anbindung) {
+void anbindung_get_orig(ViewerPdfDocument* zpdfd, Anbindung* anbindung) {
 	Anbindung anbindung_akt = { 0 };
 
 	if (!anbindung)
@@ -34,10 +34,10 @@ void anbindung_get_orig(ZondPdfDocument* zpdfd, Anbindung* anbindung) {
 
 	anbindung_akt = *anbindung;
 
-	for (guint i = 0; i < zond_pdf_document_get_number_of_pages(zpdfd); i++) {
+	for (guint i = 0; i < viewer_pdf_document_get_number_of_pages(zpdfd); i++) {
 		PdfDocumentPage* pdfp = NULL;
 
-		pdfp = zond_pdf_document_get_pdf_document_page(zpdfd, i);
+		pdfp = viewer_pdf_document_get_pdf_document_page(zpdfd, i);
 
 		/* Seiten, die in der frisch von der Platte geöffneten Kopie
 		 * (doc) NICHT (mehr) vorhanden sind, verschieben die Live-
@@ -71,7 +71,7 @@ void anbindung_korrigieren(ZPDFDPart* zpdfd_part, Anbindung* anbindung) {
 	Anbindung anbindung_zpdfd_part = { 0 };
 
 	zpdfd_part_get_anbindung(zpdfd_part, &anbindung_zpdfd_part);
-	arr_pages = zond_pdf_document_get_arr_pages(zpdfd_part->zond_pdf_document);
+	arr_pages = viewer_pdf_document_get_arr_pages(zpdfd_part->viewer_pdf_document);
 
 	for (gint i = anbindung->bis.seite; i >= 0; i--) {
 		PdfDocumentPage* pdfp = NULL;
@@ -112,7 +112,7 @@ void anbindung_korrigieren(ZPDFDPart* zpdfd_part, Anbindung* anbindung) {
 /* Von der Live-Numerierung in die Zählung, die der Viewer anzeigt: gelöschte Seiten sind nicht
  * sichtbar und zählen nicht mit, eingefügte schon. Das ist die Numerierung der Datei nach dem
  * Speichern. */
-void anbindung_get_sichtbar(ZondPdfDocument* zpdfd, Anbindung* anbindung) {
+void anbindung_get_sichtbar(ViewerPdfDocument* zpdfd, Anbindung* anbindung) {
 	Anbindung anbindung_akt = { 0 };
 
 	if (!anbindung)
@@ -120,8 +120,8 @@ void anbindung_get_sichtbar(ZondPdfDocument* zpdfd, Anbindung* anbindung) {
 
 	anbindung_akt = *anbindung;
 
-	for (guint i = 0; i < zond_pdf_document_get_number_of_pages(zpdfd); i++) {
-		PdfDocumentPage* pdfp = zond_pdf_document_get_pdf_document_page(zpdfd, i);
+	for (guint i = 0; i < viewer_pdf_document_get_number_of_pages(zpdfd); i++) {
+		PdfDocumentPage* pdfp = viewer_pdf_document_get_pdf_document_page(zpdfd, i);
 
 		if (pdfp && pdfp->deleted) {
 			if (i <= anbindung_akt.von.seite) {
@@ -150,9 +150,9 @@ static gboolean seite_auf_platte(PdfDocumentPage* pdfp) {
  * Seiten eingefügt wurden, ganz ein oder ist sie ihm gleich? Dann gehören eingefügte Seiten an
  * ihrer Grenze zu ihr. Der Teil steht live mit seinen eingefügten Randseiten im Array: seine
  * Grenzen auf der Platte sind die erste und letzte Plattenseite darin. */
-static gboolean anbindung_umfasst_teil(ZondPdfDocument* zpdfd, Anbindung anbindung,
+static gboolean anbindung_umfasst_teil(ViewerPdfDocument* zpdfd, Anbindung anbindung,
 		ZPDFDPart* part) {
-	GPtrArray* arr_pages = zond_pdf_document_get_arr_pages(zpdfd);
+	GPtrArray* arr_pages = viewer_pdf_document_get_arr_pages(zpdfd);
 	Anbindung part_live = { 0 };
 	Anbindung part_platte = { 0 };
 	gint rang = 0;
@@ -191,7 +191,7 @@ static gboolean anbindung_umfasst_teil(ZondPdfDocument* zpdfd, Anbindung anbindu
  * gehören zu ihr, wenn sie in einen Teil eingefügt wurden, den die Anbindung umfasst oder dem sie
  * gleicht (im Viewer eines Abschnitts eingefügte Seiten sind in dem Abschnitt). Gegenstück zu
  * anbindung_get_orig(). */
-void anbindung_aktualisieren(ZondPdfDocument* zpdfd, Anbindung* anbindung) {
+void anbindung_aktualisieren(ViewerPdfDocument* zpdfd, Anbindung* anbindung) {
 	GPtrArray* arr_pages = NULL;
 	g_autofree gint* live_der_platte = NULL; //Live-Position der k-ten Plattenseite
 	gint n_platte = 0;
@@ -204,7 +204,7 @@ void anbindung_aktualisieren(ZondPdfDocument* zpdfd, Anbindung* anbindung) {
 
 	anbindung_orig = *anbindung;
 
-	arr_pages = zond_pdf_document_get_arr_pages(zpdfd);
+	arr_pages = viewer_pdf_document_get_arr_pages(zpdfd);
 	live_der_platte = g_new(gint, arr_pages->len + 1);
 
 	for (gint i = 0; i < (gint) arr_pages->len; i++)

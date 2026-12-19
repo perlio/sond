@@ -11,7 +11,7 @@ typedef struct _Anbindung Anbindung;
 typedef struct _Pdf_Viewer PdfViewer;
 typedef struct _SondFilePartPDF SondFilePartPDF;
 typedef struct _Pdf_Pos PdfPos;
-typedef struct _ZondPdfDocument ZondPdfDocument;
+typedef struct _ViewerPdfDocument ViewerPdfDocument;
 
 typedef struct _Displayed_Document {
 	ZPDFDPart* zpdfd_part;
@@ -40,11 +40,11 @@ document_new_displayed_document(SondFilePartPDF* sfp_pdf,
  * Bereinigung um gelöschte Seiten, falls was_opened - s. Doc-Kommentar an
  * der Definition, document.c). zpdfd muss vom Aufrufer bereits offen
  * vorliegen (z.B. aus einem schon existierenden DisplayedDocument->
- * zpdfd_part->zond_pdf_document); was_opened muss der Aufrufer VOR dem
+ * zpdfd_part->viewer_pdf_document); was_opened muss der Aufrufer VOR dem
  * eigenen Öffnen dieses zpdfd separat ermittelt haben
- * (zond_pdf_document_is_open() wäre hier sonst immer TRUE, weil der
+ * (viewer_pdf_document_is_open() wäre hier sonst immer TRUE, weil der
  * Aufrufer das Dokument ja selbst gerade geöffnet hat). */
-PdfPos get_pdf_pos(ZondPdfDocument* zpdfd, gboolean was_opened,
+PdfPos get_pdf_pos(ViewerPdfDocument* zpdfd, gboolean was_opened,
 		Anbindung* anbindung_ges, Anbindung* anbindung_node, gboolean end);
 
 	#endif // DOCUMENT_H_INCLUDED

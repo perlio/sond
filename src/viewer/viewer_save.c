@@ -35,7 +35,7 @@
 #include "../sond_log_and_error.h"
 #include "../sond_pdf_helper.h"
 
-#include "zond_pdf_document.h"
+#include "viewer_pdf_document.h"
 #include "anbindung_zaehlung.h"
 
 #include "../znd/anbindung.h"
@@ -134,11 +134,11 @@ static gint viewer_save_seite_vorbereiten(SaveCtx* s, PdfDocumentPage* pdfp, gin
 
 		//mit Annotationen aus dem Live-Dokument, auch den versteckten:
 		//die Löschschleife arbeitet positionsweise über arr_annots
-		zond_pdf_document_mutex_lock(s->dd->zpdfd_part->zond_pdf_document);
+		viewer_pdf_document_mutex_lock(s->dd->zpdfd_part->viewer_pdf_document);
 		rc = pdf_copy_page(ctx,
-				zond_pdf_document_get_pdf_doc(s->dd->zpdfd_part->zond_pdf_document),
+				viewer_pdf_document_get_pdf_doc(s->dd->zpdfd_part->viewer_pdf_document),
 				i, i, doc, *page_orig, TRUE, error);
-		zond_pdf_document_mutex_unlock(s->dd->zpdfd_part->zond_pdf_document);
+		viewer_pdf_document_mutex_unlock(s->dd->zpdfd_part->viewer_pdf_document);
 		if (rc) {
 			pdf_drop_document(ctx, doc);
 
@@ -329,7 +329,7 @@ static void viewer_save_buchfuehrung_nachziehen(DisplayedDocument* dd) {
 	do {
 		PdfDocumentPage* pdfp = NULL;
 
-		pdfp = zond_pdf_document_get_pdf_document_page(dd->zpdfd_part->zond_pdf_document, i);
+		pdfp = viewer_pdf_document_get_pdf_document_page(dd->zpdfd_part->viewer_pdf_document, i);
 
 		if (pdfp) {
 			pdfp->inserted = FALSE;
@@ -366,16 +366,16 @@ static gint viewer_do_save_dd(PdfViewer* pv, DisplayedDocument* dd,
 	//welche Seite im doc die letzte Seite vor 1. Seite des dd ist
 	zpdfd_part_get_anbindung(dd->zpdfd_part, &anbindung);
 	anbindung_orig = anbindung;
-	anbindung_get_orig(dd->zpdfd_part->zond_pdf_document, &anbindung_orig);
+	anbindung_get_orig(dd->zpdfd_part->viewer_pdf_document, &anbindung_orig);
 	page_orig = anbindung_orig.bis.seite;
 
-	s.arr_journal = zond_pdf_document_get_arr_journal(dd->zpdfd_part->zond_pdf_document);
+	s.arr_journal = viewer_pdf_document_get_arr_journal(dd->zpdfd_part->viewer_pdf_document);
 
 	for (gint i = anbindung.bis.seite; i >= anbindung.von.seite; i--) {
 		PdfDocumentPage* pdfp = NULL;
 		pdf_page* page = NULL;
 
-		pdfp = zond_pdf_document_get_pdf_document_page(dd->zpdfd_part->zond_pdf_document, i);
+		pdfp = viewer_pdf_document_get_pdf_document_page(dd->zpdfd_part->viewer_pdf_document, i);
 
 		rc = viewer_save_seite_vorbereiten(&s, pdfp, i, &page_orig, &page, error);
 		if (rc == 1)
@@ -400,10 +400,10 @@ static gint viewer_do_save_dd(PdfViewer* pv, DisplayedDocument* dd,
 	}
 
 	//alles geändert, dann speichern
-	zond_pdf_document_mutex_lock(dd->zpdfd_part->zond_pdf_document);
+	viewer_pdf_document_mutex_lock(dd->zpdfd_part->viewer_pdf_document);
 	rc = sond_file_part_pdf_save_and_close(ctx, doc,
-			zond_pdf_document_get_sfp_pdf(dd->zpdfd_part->zond_pdf_document), error);
-	zond_pdf_document_mutex_unlock(dd->zpdfd_part->zond_pdf_document);
+			viewer_pdf_document_get_sfp_pdf(dd->zpdfd_part->viewer_pdf_document), error);
+	viewer_pdf_document_mutex_unlock(dd->zpdfd_part->viewer_pdf_document);
 	if (rc)
 		return -1;
 
@@ -433,9 +433,9 @@ gint viewer_save_dirty_dds(PdfViewer *pdfv, GError** error) {
 			continue;
 
 		//PDF-Datei in buf laden
-		ctx = zond_pdf_document_get_ctx(dd->zpdfd_part->zond_pdf_document);
+		ctx = viewer_pdf_document_get_ctx(dd->zpdfd_part->viewer_pdf_document);
 		doc = sond_file_part_pdf_open_document(ctx,
-				zond_pdf_document_get_sfp_pdf(dd->zpdfd_part->zond_pdf_document),
+				viewer_pdf_document_get_sfp_pdf(dd->zpdfd_part->viewer_pdf_document),
 				FALSE, error);
 		if (!doc)
 			return -1;
