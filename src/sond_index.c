@@ -829,6 +829,8 @@ static void gmessage_record_node_tree(SondIndexCtx *ctx, gchar const *filename,
 
     node_inherit(ctx, filename, &state, &mode);
 
+    //die Mail braucht eine Zeile, sonst bricht das Ableiten aus den Kindern an ihr ab
+    sond_index_nodes_ensure(ctx, filename, SOND_NODE_STATE_OFFEN, 0, SOND_NODE_ROLE_NONE, NULL);
     sond_index_nodes_ensure(ctx, header, state, mode, SOND_NODE_ROLE_INLINE, NULL);
     if (root)
         gmessage_record_nodes(ctx, filename, root, NULL, state, mode, leaves);

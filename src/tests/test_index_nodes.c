@@ -237,6 +237,37 @@ static void test_container(void) {
 	fx_free(fx);
 }
 
+//Mail-Struktur anlegen: die Mail bekommt eine Zeile und leitet sich aus Header und Teilen ab
+static void test_mail_struktur_zeile(void) {
+	Fx *fx = fx_new();
+	GError *error = NULL;
+	gchar const *eml = "From: a@b.de\r\nTo: c@d.de\r\nSubject: t\r\nMIME-Version: 1.0\r\n"
+			"Content-Type: multipart/mixed; boundary=\"B\"\r\n\r\n--B\r\nContent-Type: text/plain\r\n\r\nHallo\r\n--B\r\n"
+			"Content-Type: text/plain; name=\"a.txt\"\r\nContent-Disposition: attachment; filename=\"a.txt\"\r\n\r\nAnhang\r\n--B--\r\n";
+	SondNodeState state = SOND_NODE_STATE_OFFEN;
+
+	g_assert_true(sond_index_ctx_record_gmessage_structure(fx->ctx, "d/m.eml",
+			(guchar const*) eml, strlen(eml), &error));
+	g_assert_no_error(error);
+	g_assert_true(sond_index_nodes_get(fx->ctx, "d/m.eml", &state, NULL, NULL));
+	g_assert_cmpint(state, ==, SOND_NODE_STATE_OFFEN);
+
+	//nur der Header fertig: die Mail ist teilweise
+	done(fx, "d/m.eml//header", 1);
+	g_assert_true(sond_index_nodes_get(fx->ctx, "d/m.eml", &state, NULL, NULL));
+	g_assert_cmpint(state, ==, SOND_NODE_STATE_PARTIAL);
+
+	//Index der ganzen Mail löschen: alles darunter wieder offen
+	g_assert_true(sond_index_nodes_invalidated(fx->ctx, "d/m.eml", &error));
+	g_assert_no_error(error);
+	g_assert_true(sond_index_nodes_get(fx->ctx, "d/m.eml//header", &state, NULL, NULL));
+	g_assert_cmpint(state, ==, SOND_NODE_STATE_OFFEN);
+	g_assert_true(sond_index_nodes_get(fx->ctx, "d/m.eml", &state, NULL, NULL));
+	g_assert_cmpint(state, ==, SOND_NODE_STATE_OFFEN);
+
+	fx_free(fx);
+}
+
 //Mail mit Multipart: ist die Mail fertig, ist alles darunter fertig
 static void test_abwaerts(void) {
 	Fx *fx = fx_new();
@@ -526,6 +557,7 @@ void test_index_nodes_register(void) {
 	g_test_add_func("/index_nodes/verschachtelt", test_verschachtelt);
 	g_test_add_func("/index_nodes/oberste_ebene", test_oberste_ebene);
 	g_test_add_func("/index_nodes/container", test_container);
+	g_test_add_func("/index_nodes/mail_struktur_zeile", test_mail_struktur_zeile);
 	g_test_add_func("/index_nodes/abwaerts", test_abwaerts);
 	g_test_add_func("/index_nodes/entwerten", test_entwerten);
 	g_test_add_func("/index_nodes/hinzufuegen_entfernen", test_hinzufuegen_entfernen);
