@@ -528,6 +528,9 @@ static gboolean on_query_tooltip(GtkWidget  *widget,
 		markup = g_strdup_printf("Fehler: %s", error_message_escaped);
 		g_free(error_message_escaped);
 		g_error_free(error);
+
+		gtk_tooltip_set_markup(tooltip, markup);
+		g_free(markup);
 	}
 	else if (file_part) {
 		if (section) {
@@ -4260,7 +4263,9 @@ static gint zond_treeview_insert_links_foreach(ZondTreeview *ztv,
 		gtk_tree_model_get(gtk_tree_view_get_model(GTK_TREE_VIEW(ztv)), iter, 0,
 				&icon_name, 2, &node_id, -1);
 
-		head_nr = atoi(icon_name);
+		//nur ein Link-Platzhalter (node_id < 0) trägt die Nummer im Icon-Feld
+		if (node_id < 0 && icon_name)
+			head_nr = atoi(icon_name);
 		g_free(icon_name);
 	}
 
@@ -4499,48 +4504,51 @@ static gint zond_treeview_get_filepart_and_section(ZondTreeview *ztv,
 			error);
 }
 
-/* Bündelt die Parameter für zond_treeview_get_selected_fileparts_foreach()
- * in EINEM gpointer - die Funktion wird über sond_treeview_selection_foreach()
- * mit generischer gpointer-data-Signatur aufgerufen und auch rekursiv für
- * Kind-Knoten wiederverwendet, kann also nicht einfach einen zweiten
- * Parameter bekommen. */
+/* Parameter für zond_treeview_get_selected_fileparts_foreach() und
+ * zond_treeview_fileparts_walk() in EINEM gpointer - die Funktion wird über
+ * sond_treeview_selection_foreach() mit generischer gpointer-data-Signatur
+ * aufgerufen, kann also nicht einfach einen zweiten Parameter bekommen. */
 typedef struct {
 	GHashTable *ht_fileparts;
 	gboolean reject_unterseitig;
 } ZondTreeviewGetFilepartsData;
 
-static gint zond_treeview_get_selected_fileparts_foreach(ZondTreeview *ztv,
-		GtkTreeIter *iter, gpointer data, GError **error) {
-	gint node_id = 0;
+/* Trägt die Anbindung des Knotens node_id in die Auswahl ein. *had_file_part:
+ * der Knoten hat eine Anbindung. Rückgabe 0 oder -1 (Fehler). */
+static gint zond_treeview_fileparts_sammeln(ZondTreeview *ztv, gint node_id,
+		ZondTreeviewGetFilepartsData *gfd, gboolean *had_file_part, GError **error) {
 	gchar *file_part = NULL;
 	gchar *section = NULL;
 	SondPageRange *range = NULL;
 	Anbindung anbindung = { 0 };
-	gboolean had_file_part = FALSE;
 
-	ZondTreeviewGetFilepartsData *gfd = (ZondTreeviewGetFilepartsData*) data;
-	GHashTable *ht_fileparts = gfd->ht_fileparts;
+	*had_file_part = FALSE;
 
-	node_id = zond_treeview_get_filepart_and_section(ztv, iter, &file_part, &section, error);
-	if (node_id == -1)
+	if (zond_treeview_get_filepart_for_node(ztv, node_id, &file_part, &section,
+			error) == -1)
 		return -1;
-
-	had_file_part = (file_part != NULL);
 
 	/* Knoten ohne file_part (z.B. rein strukturierende Ordner-/Kategorie-
 	 * Knoten im Auswertungsbaum ohne eigene Dateianbindung) tragen selbst
-	 * nichts zur Auswahl bei - übernehmen unten einfach nichts in
-	 * ht_fileparts. Gesammelt wird nur der file_part-String aus der
+	 * nichts zur Auswahl bei. Gesammelt wird nur der file_part-String aus der
 	 * Datenbank, ohne Dateizugriff und ohne Objekte (kein Lesen, keine
 	 * SeaDrive-Hydrierung); die Objekte entstehen erst beim Verarbeiten,
 	 * s. sond_auswahl_aufloesen(). Die Dateiart ergibt sich nur aus der Endung. */
-	if (file_part) {
+	if (!file_part) {
+		g_free(section);
+
+		return 0;
+	}
+
+	*had_file_part = TRUE;
+
+	{
 		gchar const *mime = mime_from_extension(file_part);
 
 		/* Anbindung auswerten: kein section (oder komplett leer) -> ganze
 		 * Datei (range == NULL). Sonst wird nur der referenzierte
 		 * Seitenbereich (nur ganze Seiten, Zeichen-Index wird bewusst
-		 * ignoriert - s. Absprache) (neu) indiziert. Ein reiner Text-Punkt
+		 * ignoriert) (neu) indiziert. Ein reiner Text-Punkt
 		 * (anbindung_is_pdf_punkt) hat kein "bis" - dann gilt bis == von
 		 * (eine einzelne Seite). */
 		anbindung_parse_file_section(section, &anbindung);
@@ -4561,6 +4569,7 @@ static gint zond_treeview_get_selected_fileparts_foreach(ZondTreeview *ztv,
 						"Die Auswahl enthält eine unterseitige Anbindung "
 						"(beginnt/endet nicht an einer Seitengrenze) - das "
 						"ist für Indizierung/Index löschen nicht zulässig.");
+
 				return -1;
 			}
 
@@ -4579,14 +4588,35 @@ static gint zond_treeview_get_selected_fileparts_foreach(ZondTreeview *ztv,
 		 * sind eigene Fileparts */
 		else if (!g_strcmp0(mime, "message/rfc822"))
 			range = sond_page_range_new_gmessage_message();
+	}
 
-		/* Mehrere ausgewählte Punkte können dieselbe Datei referenzieren -
-		 * dann Vereinigung bilden: ganze Datei (range == NULL) vor "nur
-		 * Seiten" vor Seitenbereichen (disjunkte Bereiche bleiben getrennt).
-		 * Die Tabelle übernimmt file_part. */
-		sond_auswahl_merge(ht_fileparts, file_part, range);
-	} else
-		g_free(section);
+	/* Mehrere ausgewählte Punkte können dieselbe Datei referenzieren -
+	 * dann Vereinigung bilden: ganze Datei (range == NULL) vor "nur
+	 * Seiten" vor Seitenbereichen (disjunkte Bereiche bleiben getrennt).
+	 * Die Tabelle übernimmt file_part. */
+	sond_auswahl_merge(gfd->ht_fileparts, file_part, range);
+
+	return 0;
+}
+
+/* Sammelt den Knoten iter (in model) und seine Nachkommen. Bei einer Link-Zeile
+ * wird in den Kindern des Original-Knotens weitergemacht, nicht in den
+ * gespiegelten Kindern: sie sind bei einer zugeklappten Zeile noch gar nicht
+ * geladen (nur ein Dummy), das Ergebnis soll nicht vom Aufklappen abhängen.
+ * visited verhindert Endlosschleifen bei Link-Kreisen. */
+static gint zond_treeview_fileparts_walk(ZondTreeview *ztv, GtkTreeModel *model,
+		GtkTreeIter *iter, GHashTable *visited, ZondTreeviewGetFilepartsData *gfd,
+		GError **error) {
+	gint node_id = 0;
+	gboolean had_file_part = FALSE;
+	GtkTreeIter start = *iter;
+	GtkTreeIter iter_child = { 0 };
+	GtkTreeModel *model_start = model;
+
+	gtk_tree_model_get(model, iter, 2, &node_id, -1);
+
+	if (zond_treeview_fileparts_sammeln(ztv, node_id, gfd, &had_file_part, error))
+		return -1;
 
 	/* In die Kinder absteigen - aber nur, wenn das überhaupt neue
 	 * Information bringen kann:
@@ -4603,22 +4633,46 @@ static gint zond_treeview_get_selected_fileparts_foreach(ZondTreeview *ztv,
 	 *   Anbindung, ihr Seitenbereich ist also bereits durch den
 	 *   Elternbereich abgedeckt. Absteigen würde dort nur unnötig Arbeit
 	 *   kosten, ohne das Ergebnis zu verändern - also weglassen. */
-	if (!had_file_part || sond_treeview_get_id(SOND_TREEVIEW(ztv)) == BAUM_AUSWERTUNG) {
-		GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(ztv));
-		GtkTreeIter iter_child = { 0 };
+	if (had_file_part
+			&& zond_tree_store_get_root(ZOND_TREE_STORE(model)) != BAUM_AUSWERTUNG)
+		return 0;
 
-		for (gboolean valid = gtk_tree_model_iter_children(model, &iter_child, iter);
-				valid; valid = gtk_tree_model_iter_next(model, &iter_child)) {
-			gint rc = 0;
+	if (zond_tree_store_is_link(iter)) {
+		ZondTreeStore *store_target = NULL;
 
-			rc = zond_treeview_get_selected_fileparts_foreach(ztv, &iter_child,
-					data, error);
-			if (rc)
-				return -1;
-		}
+		zond_tree_store_get_iter_target(iter, &start);
+		if (g_hash_table_contains(visited, start.user_data))
+			return 0;
+		g_hash_table_add(visited, start.user_data);
+
+		store_target = zond_tree_store_get_tree_store(&start);
+		if (!store_target)
+			return 0;
+		model_start = GTK_TREE_MODEL(store_target);
+	}
+
+	for (gboolean valid = gtk_tree_model_iter_children(model_start, &iter_child,
+			&start); valid; valid = gtk_tree_model_iter_next(model_start,
+			&iter_child)) {
+		if (zond_treeview_fileparts_walk(ztv, model_start, &iter_child, visited,
+				gfd, error))
+			return -1;
 	}
 
 	return 0;
+}
+
+static gint zond_treeview_get_selected_fileparts_foreach(ZondTreeview *ztv,
+		GtkTreeIter *iter, gpointer data, GError **error) {
+	gint rc = 0;
+	GHashTable *visited = g_hash_table_new(g_direct_hash, g_direct_equal);
+
+	rc = zond_treeview_fileparts_walk(ztv,
+			gtk_tree_view_get_model(GTK_TREE_VIEW(ztv)), iter, visited,
+			(ZondTreeviewGetFilepartsData*) data, error);
+	g_hash_table_destroy(visited);
+
+	return rc;
 }
 
 GHashTable* zond_treeview_get_selected_fileparts(ZondTreeview *ztv,
