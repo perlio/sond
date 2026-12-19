@@ -1223,6 +1223,8 @@ void zond_tree_store_move_node(GtkTreeIter *iter_src,
 			new_iter.stamp = ZOND_TREE_STORE(model_src)->priv->stamp;
 			new_iter.user_data = node_src_parent;
 			gtk_tree_model_row_has_child_toggled(model_src, path, &new_iter);
+
+			zond_tree_store_dummies_entfernen(node_src_parent);
 		}
 	}
 	gtk_tree_path_free(path);
