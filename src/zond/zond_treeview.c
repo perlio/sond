@@ -420,6 +420,7 @@ static void zond_treeview_class_init(ZondTreeviewClass *klass) {
 	g_menu_append(sec_edit, "L\u00f6schen",            "stv.loeschen");
 	g_menu_append(sec_edit, "Anbindung entfernen", "stv.anb-entf");
 	g_menu_append(sec_edit, "Zu Ursprung springen","stv.jump");
+	g_menu_append(sec_edit, "Herkunft und Verwendung", "stv.verwendung");
 	g_menu_append_section(gmenu, NULL, G_MENU_MODEL(sec_edit));
 	g_object_unref(sec_edit);
 
@@ -1354,24 +1355,12 @@ static gint zond_treeview_remove_childish_anbindungen(ZondTreeview *ztv,
 /** Fehler: -1
  eingefügt: node_id
  nicht eingefügt, weil schon angebunden: 0 **/
-/* Wichtig für das Verständnis dieser Funktion: Beim Anbinden einer Datei
- entstehen zwei unterschiedliche Knoten:
- 1. Ein "Anker"-Knoten vom Typ BAUM_INHALT_FILE (Rückgabewert new_node_id
-    unten), der ohne eigenen icon_name/node_text angelegt wird. Er dient
-    ausschließlich dazu, im knoten-Baum eine Position (parent_ID/
-    older_sibling_ID) an der Anbindungsstelle zu belegen - er wird selbst
-    NIE im Treeview angezeigt.
- 2. Die dauerhafte file_part-Zeile (ID_file_part), die unabhängig von der
-    Anbindungsstelle existiert (ggf. schon vorher angelegt, falls die Datei
-    an anderer Stelle bereits angebunden war) und deren icon_name/node_text
-    tatsächlich im Treeview dargestellt werden (siehe
-    zond_treeview_walk_tree/zond_treeview_insert_file_parts unten, das mit
-    ID_file_part - nicht mit new_node_id - aufgerufen wird).
- Dadurch kann dieselbe Datei an mehreren Stellen im Baum eingehängt werden,
- ohne Name/Icon/Unterstruktur zu duplizieren. Für nachfolgende Geschwister
- (siehe Aufrufer) ist trotzdem new_node_id (der Anker) die relevante ID,
- weil older_sibling_ID/parent_ID sich auf den knoten-Baum beziehen, nicht
- auf die Anzeige. */
+/* Beim Anbinden entstehen zwei Knoten: ein Anker (BAUM_INHALT_FILE, new_node_id), der nur
+ * die Position im Baum belegt und nie angezeigt wird, und die dauerhafte file_part-Zeile
+ * (ID_file_part), die Name und Icon trägt und bei mehrfacher Anbindung derselben Datei
+ * gemeinsam ist (zond_treeview_walk_tree, zond_treeview_insert_file_parts). Für das nächste
+ * Geschwister zählt der Anker, denn parent_ID und older_sibling_ID beziehen sich auf den
+ * knoten-Baum, nicht auf die Anzeige. */
 static gint zond_treeview_leaf_anbinden(ZondTreeview *ztv,
 		GtkTreeIter *anchor_iter, gint anchor_id, gboolean child,
 		SondTVFMItem* stvfm_item, InfoWindow *info_window,
@@ -1398,21 +1387,9 @@ static gint zond_treeview_leaf_anbinden(ZondTreeview *ztv,
 	info_window_set_message(info_window, info_text);
 	g_free(info_text);
 
-	/* Ohne dies bleibt das Info-Window während der gesamten (bei vielen
-	 * Dateien ggf. sehr langen) Anbinden-Operation komplett eingefroren -
-	 * GTK zeichnet die oben per info_window_set_message() eingefügte
-	 * Zeile erst, wenn die Hauptschleife wieder erreicht wird, was bei
-	 * dieser synchronen, rekursiven Funktion sonst erst nach dem
-	 * allerletzten Element passiert. Pumpt außerdem anstehende Events -
-	 * insbesondere das "clicked"-Signal des Abbrechen-Buttons
-	 * (cb_abbrechen_clicked -> gtk_dialog_response -> cb_info_window_
-	 * response setzt info_window->cancel, gtk3/sond_info_window.c), das ohne diese Pumpe
-	 * nie verarbeitet wird und der Button dadurch faktisch wirkungslos
-	 * bleibt. Der eigentliche Abbruch erfolgt weiterhin über die
-	 * bestehende Prüfung von *(info_window->cancel) am Anfang von
-	 * zond_treeview_anbinden_rekursiv() (Aufrufer) - hier wird nur dafür
-	 * gesorgt, dass das Setzen des Flags überhaupt eine Chance hat,
-	 * rechtzeitig zu passieren. */
+	/* Hauptschleife pumpen: Sonst zeichnet GTK die Meldung erst nach dem letzten Element, und das
+	 * Clicked-Signal des Abbrechen-Buttons (setzt info_window->cancel) wird nie verarbeitet. Der
+	 * Abbruch selbst wird am Anfang von zond_treeview_anbinden_rekursiv() geprüft. */
 	while (g_main_context_pending(NULL))
 		g_main_context_iteration(NULL, FALSE);
 
@@ -1499,16 +1476,10 @@ static void zond_treeview_anbinden_error_message(InfoWindow *info_window,
 	return;
 }
 
-/* Rückt anchor_id/child für das nächste Geschwister-Element beim Anbinden
- * (Mehrfachauswahl im Dateiverzeichnis wie auch Verzeichnis-Rekursion) auf
- * das gerade eingefügte Element vor - aber nur, wenn wirklich etwas
- * eingefügt wurde (result > 0). result == 0 bedeutet "übersprungen, kein
- * Fehler" (z.B. Datei bereits anderweitig angebunden, s.
- * zond_treeview_leaf_anbinden) - in dem Fall muss der bisherige Ankerpunkt
- * unverändert bleiben, sonst würde das nächste Element mit anchor_id == 0
- * eingefügt (führt zu einem Knoten ohne gültigen Baum-Bezug, s.
- * zond_dbase_insert_node). result == -1 (abgebrochen) wird hier nicht
- * behandelt, das prüfen die Aufrufer weiterhin selbst. */
+/* Rückt anchor_id/child beim Anbinden auf das gerade eingefügte Element vor, aber nur, wenn
+ * etwas eingefügt wurde (result > 0). Bei 0 (übersprungen, z.B. schon angebunden) bleibt der
+ * Anker, sonst würde das nächste Element mit anchor_id 0 eingefügt (s. zond_dbase_insert_node).
+ * Bei -1 (Abbruch) entscheiden die Aufrufer. */
 static void zond_treeview_anbinden_advance_anchor(gint *anchor_id,
 		gboolean *child, gint result) {
 	if (result > 0) {
@@ -1895,17 +1866,9 @@ static void zond_treeview_clipboard_anbinden(Projekt *zond, gint anchor_id,
 	s_selection.dir_inserted = FALSE;
 	s_selection.info_window = info_window;
 
-	/* Die ganze Anbinden-Operation in EINER Transaktion: ohne das
-	 * committet jeder einzelne zond_dbase_insert_node()-Aufruf (SAVEPOINT/
-	 * RELEASE) für sich - bei dem hier erzwungenen journal_mode
-	 * (DELETE/TRUNCATE/PERSIST, nicht WAL) und synchronous=FULL (nötig für
-	 * atomare Mehrdatei-Transaktionen per ATTACH, s.
-	 * zond_dbase_check_journal_settings()) bedeutet das einen echten
-	 * fsync() PRO Knoten. Bei mehreren tausend Dateien macht allein das
-	 * den Löwenanteil der Laufzeit aus (gemessen: 2000 Dateien ~30s).
-	 * Mit einer Transaktion: ein einziger fsync für
-	 * die ganze Operation - analog zum bestehenden Muster in
-	 * zond_treeview_clipboard_kopieren_foreach(). */
+	/* Die ganze Anbinden-Operation in EINER Transaktion: Sonst gibt es bei synchronous=FULL einen
+	 * fsync pro Knoten (2000 Dateien etwa 30 s), s. zond_dbase_check_journal_settings().
+	 * Vorbild ist zond_treeview_clipboard_kopieren_foreach(). */
 	rc = zond_dbase_begin(zond->proj.dbase_zond->zond_dbase_work, &error);
 	if (rc) {
 		text = g_strdup_printf("Transaktion konnte nicht gestartet werden:\n%s",
@@ -2334,19 +2297,10 @@ static gint zond_treeview_paste_clipboard(Projekt *zond, Baum baum,
 	return 0;
 }
 
-/* Prüft, ob auf iter (ein Origin-Knoten in BAUM_INHALT) noch ein "echter",
- vom Nutzer angelegter Link zeigt (head_nr > 0). Reine Mirror-Links
- (head_nr == 0), die automatisch für Kinder eines bereits gelinkten
- Elternknotens entstehen, zählen NICHT - sie bilden nur einen bereits
- bestehenden Link nach und stellen keine eigenständige, vom Nutzer
- sichtbare Verknüpfung auf GENAU diesen Knoten dar.
- Deckt NICHT den Fall ab, dass iter (nur) kopiert wurde (BAUM_AUSWERTUNG_COPY) -
- eine Copy wird beim Anlegen als komplett eigenständiger Knoten mit eigenen,
- per g_strdup() kopierten Daten angelegt (kein RowData->target, keine
- Registrierung in RowData->links); die Copy-Beziehung existiert also nur in
- der Spalte "link" der DB (type = BAUM_AUSWERTUNG_COPY) und ist im Baum/
- RowData nicht sichtbar - dafür bleibt die schon vorhandene DB-Prüfung
- (zond_dbase_get_baum_auswertung_copy(), s.u.) weiterhin erforderlich. */
+/* Prüft, ob auf iter (Origin-Knoten in BAUM_INHALT) noch ein vom Nutzer angelegter Link zeigt
+ * (head_nr > 0). Gespiegelte Links (head_nr == 0) auf Kinder eines gelinkten Elternknotens
+ * zählen nicht. Eine Copy (BAUM_AUSWERTUNG_COPY) ist ein eigenständiger Knoten ohne target und
+ * steht nur in der DB-Spalte link; dafür bleibt zond_dbase_get_baum_auswertung_copy() nötig. */
 static gboolean zond_treeview_node_still_linked(GtkTreeIter *iter) {
 	GList *list = NULL;
 
@@ -3099,26 +3053,14 @@ static gint get_filepart_from_iter(ZondTreeview* ztv, GtkTreeIter* iter,
 }
 
 #ifdef _WIN32
-/* Der Auszug-Fall (Klick auf einen Strukturpunkt im Auswertungsverzeichnis,
- * der mehrere Kind-Anbindungen zu einer gemeinsamen Ansicht zusammenfasst -
- * s. zond_treeview_open_auszug() unten) kann mehrere verschiedene reale
- * Dateien betreffen: für alle betroffenen PDFs muss erforderlichenfalls die
- * Hydrierung angestoßen werden. Sammelt dafür die vollen Pfade aller
- * zugrundeliegenden realen PDF-Dateien unter iter_parent
- * (Dateisystem-Vorfahre mit parent==NULL je Anbindung), dedupliziert -
- * mehrere Seiten/Anbindungen derselben Datei liefern denselben Pfad nur
- * einmal.
+/* Sammelt die vollen Pfade aller realen PDF-Dateien unter iter_parent (je Anbindung der
+ * Dateisystem-Vorfahre mit parent == NULL), dedupliziert, für die Hydrierung beim Auszug
+ * (zond_treeview_open_auszug()). Arbeitet nur mit dem file_part-String aus der DB, ohne
+ * Dateizugriff (ein Lesen einer nicht hydrierten SeaDrive-Datei würde hier synchron hydrieren):
+ * die Datei ist der Teil vor dem ersten "//", PDF entscheidet die Endung des letzten Segments.
  *
- * Arbeitet nur mit dem file_part-String aus der Datenbank, ohne SondFilePart-Objekte
- * und ohne Dateizugriff (ein Lesezugriff auf eine nicht hydrierte SeaDrive-Datei
- * würde schon synchron hydrieren und genau hier blockieren): die äußere Datei ist
- * der Teil vor dem ersten "//", ob es ein PDF ist, entscheidet die Endung des
- * letzten Segments.
- *
- * Rückgabe: neu allokiertes GPtrArray* mit g_free-baren gchar*-
- * Einträgen (auch bei 0 Treffern nie NULL), vom Aufrufer per
- * g_ptr_array_free(arr, TRUE) freizugeben. NULL nur bei echtem Fehler
- * (*error gesetzt). */
+ * Rückgabe: GPtrArray mit g_free-baren gchar* (auch leer nie NULL), mit g_ptr_array_free(arr,
+ * TRUE) freizugeben; NULL nur bei Fehler (*error gesetzt). */
 static GPtrArray* zond_treeview_auszug_collect_paths(ZondTreeview *ztv,
 		GtkTreeIter *iter_parent, const gchar *root, GError **error) {
 	GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(ztv));
@@ -3302,23 +3244,12 @@ static gint zond_treeview_open_auszug(ZondTreeview* ztv, GtkTreeIter* iter_paren
 
 		if (iter_pos || end) {
 			if (iter_pos && !found) {
-				/* iter_pos (die Klickposition) kann durchs Link-Klettern
-				 * mehrere Ebenen tiefer liegen als iter_tmp (direktes Kind
-				 * von iter_parent), z.B. wenn iter_tmp ein Link ist, dessen
-				 * gespiegelte Unterabschnitte erst darunter liegen. Daher:
-				 * iter_tmp ist Treffer, wenn es iter_pos selbst ODER dessen
-				 * Vorfahre ist (per GtkTreePath).
-				 *
-				 * Ist iter_tmp nur Vorfahre (is_self == FALSE), wird nicht
-				 * pauschal an den Anfang/das Ende von iter_tmp gesprungen,
-				 * sondern die exakte Unterposition von iter_pos ermittelt:
-				 * dessen eigene Anbindung (get_filepart_from_iter()) wird
-				 * per get_pdf_pos() relativ zu anbindung_ges (demselben
-				 * Bezugsrahmen wie pdf_pos_loop) eingeordnet. Setzt voraus,
-				 * dass iter_pos in derselben Datei wie iter_tmp liegt (bei
-				 * verschachtelten Links/Copies der Normalfall) - geprüft
-				 * per sond_file_part_get_path()-Vergleich; bei Abweichung
-				 * greift ersatzweise die grobe Anfang/Ende-Lösung. */
+				/* iter_pos (Klickposition) kann durch das Link-Klettern tiefer liegen als iter_tmp (direktes
+				 * Kind von iter_parent). iter_tmp ist Treffer, wenn es iter_pos selbst oder dessen Vorfahre
+				 * ist (per GtkTreePath). Bei einem Vorfahren wird die genaue Position über die Anbindung von
+				 * iter_pos (get_filepart_from_iter(), get_pdf_pos() relativ zu anbindung_ges) bestimmt. Das
+				 * setzt dieselbe Datei wie bei iter_tmp voraus (sond_file_part_get_path()-Vergleich), sonst
+				 * gilt ersatzweise Anfang/Ende von iter_tmp. */
 				GtkTreePath *path_tmp = gtk_tree_model_get_path(model,
 						&iter_tmp);
 				GtkTreePath *path_pos = gtk_tree_model_get_path(model,
@@ -3431,13 +3362,12 @@ static gint zond_treeview_open_single_view(Projekt* zond, SondFilePart* sfp,
 	return 0;
 }
 
-/* Ermittelt iter_parent für einen Klick in BAUM_AUSWERTUNG: direkter
- * Strukturpunkt-Treffer, direkter Copy-Treffer, oder Hochklettern durch
- * Link-Ketten (verschachtelte Anbindungen mehrfach gespiegelter Dateien).
+/* Ermittelt iter_parent für einen Klick in BAUM_AUSWERTUNG: Treffer auf einen Strukturpunkt,
+ * auf eine Copy, oder Hochklettern durch Link-Ketten (verschachtelte Anbindungen mehrfach
+ * gespiegelter Dateien):
  *
  *   do {
- *       iter_target = get_iter_target(iter_click);  //volle GNode-target-
- *                                                    //Kette, s.u.
+ *       iter_target = get_iter_target(iter_click);
  *       if (iter_target -> Strukturpunkt) { iter_parent = iter_click; break; }
  *       else if (iter_target -> Copy)     { iter_parent = parent(iter_click); break; }
  *       else {
@@ -3448,25 +3378,15 @@ static gint zond_treeview_open_single_view(Projekt* zond, SondFilePart* sfp,
  *       }
  *   } while (TRUE);
  *
- * get_iter_target ist zond_tree_store_get_iter_target() - löst nur die
- * GNode-target-Kette (Link-Spiegelungen) auf, nicht die DB-Spalte "link"
- * einer Copy; eine Copy hat deshalb nie ein weiteres target, auch wenn sie
- * inhaltlich eine Anbindung repräsentiert - "iter_target -> Copy" trifft
- * also genau dann zu, wenn iter_click bei einer (echten oder gespiegelten)
- * Copy ankommt. Eine gespiegelte Copy zählt für ihre eigenen Kinder
- * trotzdem als weiterer Link-Schritt (deckt Ketten wie "Strukturpunkt ->
- * head-link auf anderen Strukturpunkt -> dessen gespiegelte Copy -> deren
- * gespiegelter Link auf dieselbe Anbindung" ab).
+ * zond_tree_store_get_iter_target() löst nur die GNode-target-Kette auf, nicht die DB-Spalte
+ * link einer Copy; eine Copy hat nie ein weiteres target. Eine gespiegelte Copy zählt für ihre
+ * Kinder als weiterer Link-Schritt.
  *
- * ist_file_link prüft über zond_dbase_find_baum_inhalt_file(): kein
- * baum_inhalt_file gefunden -> iter_target liegt nicht in BAUM_INHALT;
- * id_file_part == node_id von iter_target -> bereits unmittelbar
- * angebunden (oberste Ebene erreicht).
+ * ist_file_link über zond_dbase_find_baum_inhalt_file(): kein baum_inhalt_file heißt, iter_target
+ * liegt nicht in BAUM_INHALT; id_file_part == node_id heißt, es ist unmittelbar angebunden.
  *
- * Rein DB-basiert, kein Dateizugriff - deshalb sowohl für die günstige
- * Hydrierungs-Vorprüfung (#ifdef _WIN32-Block in
- * zond_treeview_open_node()) als auch die eigentliche Öffnen-Entscheidung
- * dort nutzbar. */
+ * Rein DB-basiert, ohne Dateizugriff, deshalb auch für die Hydrierungs-Vorprüfung im
+ * _WIN32-Block von zond_treeview_open_node() nutzbar. */
 static gint zond_treeview_determine_iter_parent(ZondTreeview *ztv,
 		GtkTreeIter *iter_click_start, GtkTreeIter *iter_parent,
 		GError **error) {
@@ -3629,16 +3549,11 @@ static gint zond_treeview_open_node(Projekt *zond, GtkTreeIter *iter,
 	zond_tree_store_get_iter_target(iter, &iter_target);
 	baum = zond_tree_store_get_root(zond_tree_store_get_tree_store(&iter_target));
 
-	/* iter_parent wird hier EINMALIG ermittelt, sobald feststeht, dass der
-	 * Klick in den Auszug-Pfad mündet: Umfang Auszug, oder Knoten ohne
-	 * eigenen Inhalt (Strukturpunkt). Sowohl der SeaDrive-Hydrierungs-
-	 * Vorabcheck unten (_WIN32) als auch die open_auszug()-Weiche ganz unten
-	 * verwenden danach nur noch diesen Wert - zwischen beiden Stellen ändert
-	 * sich der Baum nicht (SeaDrive-Hydrierung wirkt nur auf BAUM_FS),
-	 * iter_parent bleibt also gültig. Die leichte, rein DB-basierte
-	 * zond_treeview_get_filepart_and_section() reicht hier aus, da sie für
-	 * denselben Knoten dasselbe NULL/nicht-NULL-Ergebnis liefert wie das
-	 * spätere "echte" sfp aus get_filepart_from_iter(). */
+	/* iter_parent wird einmal ermittelt, sobald der Klick in den Auszug-Pfad mündet (Umfang
+	 * Auszug oder Knoten ohne eigenen Inhalt). Der Hydrierungs-Vorabcheck (_WIN32) und die
+	 * open_auszug()-Weiche unten verwenden nur noch diesen Wert; der Baum ändert sich dazwischen
+	 * nicht. get_filepart_and_section() (DB-basiert) reicht, da sie dasselbe NULL/nicht-NULL wie
+	 * get_filepart_from_iter() liefert. */
 	{
 		gint ret = 0;
 
@@ -3684,32 +3599,15 @@ static gint zond_treeview_open_node(Projekt *zond, GtkTreeIter *iter,
 	}
 
 #ifdef _WIN32
-	/* Doppelklick auf eine noch nicht hydrierte SeaDrive-Datei im
-	 * Bestands-/Auswertungsverzeichnis darf die UI nicht blockieren - der
-	 * Hydrierungscheck muss daher VOR jedem Dateizugriff laufen und darf
-	 * dafür selbst keinen Dateizugriff brauchen. get_filepart_from_iter()
-	 * scheidet deshalb aus (baut ein SondFilePart auf, das dafür die
-	 * ersten 2048 Bytes liest, was bei einer nicht hydrierten Datei selbst
-	 * schon die synchrone Hydrierung auslöst). Stattdessen rein per
-	 * zond_treeview_get_filepart_and_section() (DB-/Baum-Abfrage, kein
-	 * Dateizugriff): der Dateisystem-Vorfahre wird direkt aus dem
-	 * file_part-String bestimmt (Teil vor einem evtl. "//"). get_filepart_
-	 * from_iter() (mit echtem Inhaltssniffing) läuft erst NACH positivem
-	 * Hydrierungs-Check.
-	 *
-	 * Die Auszug-Entscheidung (Anzeige-Elternknoten ist Strukturpunkt?)
-	 * wird ebenfalls hier vorgezogen, damit je nach Ergebnis genau EINMAL
-	 * der Einzel- oder der Multi-Hydrierungscheck läuft, nie beide - sonst
-	 * würde bei einem Klick auf eine Anbindung mit Strukturpunkt-Eltern
-	 * zunächst eine Einzeldatei-Hydrierung für nur diese eine Datei
-	 * angestoßen, bevor der Auszug-Pfad mit
-	 * sond_seadrive_load_sync() ohnehin alle Geschwister
-	 * gebündelt behandelt. Die spätere Neuberechnung von iter_parent per
-	 * get_filepart_from_iter() weiter unten bleibt bestehen und
-	 * entscheidet weiterhin, ob zond_treeview_open_auszug() oder
-	 * zond_treeview_open_single_view() aufgerufen wird - ist an dieser
-	 * Stelle aber gefahrlos, weil die betroffenen Dateien bereits
-	 * hydriert sind. */
+	/* Doppelklick auf eine nicht hydrierte SeaDrive-Datei darf die UI nicht blockieren: Der
+	 * Hydrierungscheck läuft vor jedem Dateizugriff und braucht selbst keinen. Deshalb nicht
+	 * get_filepart_from_iter() (liest die ersten 2048 Bytes und hydriert dabei synchron), sondern
+	 * get_filepart_and_section() (DB/Baum); der Dateisystem-Vorfahre ist der Teil vor einem
+	 * evtl. "//". Die Auszug-Entscheidung wird hier vorgezogen, damit genau ein Check läuft, der
+	 * Einzel- oder der Multi-Check, sonst würde vor dem gebündelten sond_seadrive_load_sync()
+	 * noch eine Einzel-Hydrierung angestoßen. Die spätere Neuberechnung von iter_parent per
+	 * get_filepart_from_iter() entscheidet weiter, ob open_auszug() oder open_single_view()
+	 * läuft, jetzt gefahrlos, die Dateien sind hydriert. */
 	SondTreeviewFM *stvfm_fs = SOND_TREEVIEWFM(zond->trees.treeview[BAUM_FS]);
 
 	if (stvfm_fs && sond_treeviewfm_is_seadrive_path(stvfm_fs)) {
@@ -3911,15 +3809,9 @@ static void zond_treeview_action_loeschen(GSimpleAction *a, GVariant *p, gpointe
 	Projekt *zond = ztv_zond(d); gint rc = 0; gint rc_commit = 0; GError *error = NULL;
 	g_autoptr(SLoeschen) s = zond_treeview_loeschen_new(zond);
 
-	/* Das Löschen mehrerer hundert Unterknoten würde >20 Sek. dauern:
-	 * jeder einzelne zond_dbase_remove_node()-Aufruf committet für sich
-	 * (SAVEPOINT/RELEASE) - bei erzwungenem synchronous=FULL ein echter
-	 * fsync() PRO gelöschtem Knoten (wie beim Anbinden). Deshalb ist die
-	 * ganze Lösch-Operation in eine Transaktion eingepackt - ein einziger
-	 * fsync für alles. Anders als beim Anbinden (das bei Abbruch/Fehler
-	 * bewusst trotzdem committet) gibt es bei rc == -1 (echter DB-Fehler,
-	 * kommt praktisch nie vor) ein echtes ROLLBACK - kein halb gelöschter
-	 * Baum bei einem echten DB-Fehler. */
+	/* Das ganze Löschen in einer Transaktion: Sonst gibt es bei synchronous=FULL einen fsync pro
+	 * Knoten (mehrere hundert Unterknoten über 20 s). Anders als beim Anbinden gibt es bei
+	 * rc == -1 (DB-Fehler) ein ROLLBACK, damit kein halb gelöschter Baum bleibt. */
 	rc = zond_dbase_begin(zond->proj.dbase_zond->zond_dbase_work, &error);
 	if (rc) {
 		display_message(zond->win.app_window, "Transaktion konnte nicht gestartet werden\n\n", error->message, NULL);
@@ -4071,15 +3963,10 @@ static void zond_treeview_action_index_loeschen_auswahl(GSimpleAction *a,
 	zond_index_loeschen_activate_fuer_baum(zond, ztv_baum(d));
 }
 
-/* Wendet pin_state auf alle real referenzierten Dateien der aktuellen
- * Auswahl in ztv an. Nutzt dieselbe Aggregation wie die Indexsuche
- * (zond_treeview_get_selected_fileparts()) - Seitenbereiche werden dabei
- * ignoriert (Pinnen ist dateiweise; Pin entfernen und Cache leeren wirken
- * nur auf ganze Dateien, Teile werden übersprungen), mehrere Anbindungen auf dieselbe
- * Datei ergeben in der Auswahl ohnehin nur einen Eintrag. Verschachtelte Fileparts
- * (Seite in PDF, ZIP-Eintrag, Mail-Anhang) werden auf die äußere Datei (Teil vor
- * dem ersten "//") zurückgeführt - analog zu
- * zond_treeview_get_seadrive_badge() weiter oben. */
+/* Wendet pin_state auf alle real referenzierten Dateien der Auswahl an, mit derselben
+ * Aggregation wie die Indexsuche (zond_treeview_get_selected_fileparts()). Pinnen ist
+ * dateiweise, Seitenbereiche werden ignoriert. Verschachtelte Fileparts (Seite in PDF,
+ * ZIP-Eintrag, Mail-Anhang) gehen auf die äußere Datei zurück (Teil vor dem ersten "//"). */
 void zond_treeview_seadrive_apply_to_selection(ZondTreeview *ztv,
 		guint pin_state) {
 	ZondTreeviewPrivate *ztv_priv = zond_treeview_get_instance_private(ztv);
