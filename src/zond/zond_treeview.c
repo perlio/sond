@@ -61,6 +61,7 @@
 typedef struct {
 	Projekt *zond;
 	GHashTable *seadrive_agg; //node_id -> ZondSeadriveAgg, Cache der Strukturpunkte
+	GHashTable *index_agg; //node_id -> ZondIndexAgg, Cache des Index-Status der Strukturpunkte
 } ZondTreeviewPrivate;
 
 /* SeaDrive-Zusammenfassung unter einem Strukturpunkt: je verschiedener
@@ -70,6 +71,13 @@ typedef struct {
 	guint pinned;  //davon gepinnt (Badge PINNED oder PENDING)
 	guint offline; //davon nicht gepinnt und nicht geladen (Badge OFFLINE)
 } ZondSeadriveAgg;
+
+/* Index-Zusammenfassung unter einem Strukturpunkt, je Anbindung gezählt. changes ist der
+ * Zählerstand der Index-DB beim Berechnen: ändert sie sich, ist der Eintrag veraltet. */
+typedef struct {
+	SondIndexStatus status;
+	gint changes;
+} ZondIndexAgg;
 
 G_DEFINE_TYPE_WITH_PRIVATE(ZondTreeview, zond_treeview, SOND_TYPE_TREEVIEW)
 
@@ -368,6 +376,7 @@ static void zond_treeview_finalize(GObject *object) {
 			zond_treeview_get_instance_private(ZOND_TREEVIEW(object));
 
 	g_clear_pointer(&ztv_priv->seadrive_agg, g_hash_table_destroy);
+	g_clear_pointer(&ztv_priv->index_agg, g_hash_table_destroy);
 
 	G_OBJECT_CLASS(zond_treeview_parent_class)->finalize(object);
 }
@@ -648,13 +657,17 @@ static SondSeadriveBadge zond_treeview_get_seadrive_badge(ZondTreeview *ztv,
 	return badge;
 }
 
-/* Zählt die Dateien unter node (rekursiv, jede Datei einmal). Eine noch nicht
- * geladene Link-Zeile hat nur einen Dummy als Kind; dann wird das Original
- * (das eigentliche Ziel, ggf. in einem anderen Store) ausgewertet. visited
+/* Wird für jede Anbindung (file_part, section) unter einem Strukturpunkt aufgerufen. */
+typedef void (*ZondTreeviewAggFunc)(ZondTreeview *ztv, const gchar *file_part,
+		const gchar *section, gpointer data);
+
+/* Läuft durch alle Knoten unter node (rekursiv, auch unter Anbindungen) und ruft func für jede
+ * Anbindung auf. Eine noch nicht geladene Link-Zeile hat nur einen Dummy als Kind; dann wird
+ * das Original (das eigentliche Ziel, ggf. in einem anderen Store) ausgewertet. visited
  * verhindert Endlosschleifen bei Link-Kreisen. */
-static void zond_treeview_seadrive_agg_collect(ZondTreeview *ztv,
-		GtkTreeModel *model, GtkTreeIter *node, GHashTable *seen,
-		GHashTable *visited, ZondSeadriveAgg *agg) {
+static void zond_treeview_agg_walk(ZondTreeview *ztv, GtkTreeModel *model,
+		GtkTreeIter *node, GHashTable *visited, ZondTreeviewAggFunc func,
+		gpointer data) {
 	GtkTreeIter start = *node;
 	GtkTreeIter child = { 0 };
 
@@ -677,41 +690,50 @@ static void zond_treeview_seadrive_agg_collect(ZondTreeview *ztv,
 
 	do {
 		gchar *file_part = NULL;
+		gchar *section = NULL;
 		GError *error = NULL;
 		gint node_id = 0;
 
 		gtk_tree_model_get(model, &child, 2, &node_id, -1);
-		if (zond_treeview_get_filepart_for_node(ztv, node_id, &file_part, NULL,
+		if (zond_treeview_get_filepart_for_node(ztv, node_id, &file_part, &section,
 				&error) == -1) {
 			g_clear_error(&error);
 			continue;
 		}
 
-		if (file_part) {
-			const gchar *sep = g_strstr_len(file_part, -1, "//");
-			gchar *rel = sep ? g_strndup(file_part, sep - file_part) :
-					g_strdup(file_part);
-
-			if (!g_hash_table_contains(seen, rel)) {
-				SondSeadriveBadge badge = zond_treeview_get_seadrive_badge(ztv, rel);
-
-				agg->total++;
-				if (badge == SOND_SEADRIVE_BADGE_PINNED ||
-						badge == SOND_SEADRIVE_BADGE_PENDING)
-					agg->pinned++;
-				else if (badge == SOND_SEADRIVE_BADGE_OFFLINE)
-					agg->offline++;
-				g_hash_table_add(seen, rel);
-			} else
-				g_free(rel);
-
-			g_free(file_part);
-		}
+		if (file_part)
+			func(ztv, file_part, section, data);
+		g_free(file_part);
+		g_free(section);
 
 		if (gtk_tree_model_iter_has_child(model, &child))
-			zond_treeview_seadrive_agg_collect(ztv, model, &child, seen, visited,
-					agg);
+			zond_treeview_agg_walk(ztv, model, &child, visited, func, data);
 	} while (gtk_tree_model_iter_next(model, &child));
+}
+
+typedef struct {
+	GHashTable *seen;
+	ZondSeadriveAgg *agg;
+} ZondSeadriveAggData;
+
+/* SeaDrive: jede verschiedene Datei einmal zählen */
+static void zond_treeview_seadrive_agg_count(ZondTreeview *ztv, const gchar *file_part,
+		const gchar *section, gpointer data) {
+	ZondSeadriveAggData *d = data;
+	const gchar *sep = g_strstr_len(file_part, -1, "//");
+	gchar *rel = sep ? g_strndup(file_part, sep - file_part) : g_strdup(file_part);
+
+	if (!g_hash_table_contains(d->seen, rel)) {
+		SondSeadriveBadge badge = zond_treeview_get_seadrive_badge(ztv, rel);
+
+		d->agg->total++;
+		if (badge == SOND_SEADRIVE_BADGE_PINNED || badge == SOND_SEADRIVE_BADGE_PENDING)
+			d->agg->pinned++;
+		else if (badge == SOND_SEADRIVE_BADGE_OFFLINE)
+			d->agg->offline++;
+		g_hash_table_add(d->seen, rel);
+	} else
+		g_free(rel);
 }
 
 /* Zusammenfassung für einen Strukturpunkt, aus dem Cache oder neu berechnet.
@@ -736,9 +758,15 @@ static gboolean zond_treeview_seadrive_agg_get(ZondTreeview *ztv,
 				NULL);
 		GHashTable *visited = g_hash_table_new(g_direct_hash, g_direct_equal);
 
+		ZondSeadriveAggData data = { 0 };
+
 		cached = g_new0(ZondSeadriveAgg, 1);
+		data.seen = seen;
+		data.agg = cached;
 		g_hash_table_add(visited, iter->user_data);
-		zond_treeview_seadrive_agg_collect(ztv, model, iter, seen, visited, cached);
+
+		zond_treeview_agg_walk(ztv, model, iter, visited, zond_treeview_seadrive_agg_count,
+				&data);
 		g_hash_table_destroy(visited);
 		g_hash_table_destroy(seen);
 		g_hash_table_insert(ztv_priv->seadrive_agg, GINT_TO_POINTER(node_id),
@@ -767,11 +795,86 @@ static SondSeadriveDirStatus zond_treeview_seadrive_agg_status(
 	return SOND_SEADRIVE_DIR_STATUS_MIXED;
 }
 
+typedef struct {
+	guint full;    //Anbindungen vollständig indiziert
+	guint partial; //Anbindungen teilweise indiziert
+	guint open;    //indizierbare Anbindungen ohne Index
+} ZondIndexAggCount;
+
+/* Index: jede Anbindung für sich zählen; Dateien, die sich am Namen als nicht indizierbar
+ * erkennen lassen, zählen nicht mit. */
+static void zond_treeview_index_agg_count(ZondTreeview *ztv, const gchar *file_part,
+		const gchar *section, gpointer data) {
+	ZondIndexAggCount *count = data;
+
+	if (sond_file_name_not_indexable(file_part))
+		return;
+
+	switch (zond_treeview_get_index_status_for_filepart(ztv, file_part, section)) {
+	case SOND_INDEX_STATUS_FULL:
+		count->full++;
+		break;
+	case SOND_INDEX_STATUS_PARTIAL:
+		count->partial++;
+		break;
+	default:
+		count->open++;
+	}
+}
+
+/* Index-Status eines Strukturpunkts aus den Anbindungen darunter: nichts indiziert = kein Badge;
+ * alles Indizierbare voll = voll; sonst teilweise. Das Ergebnis liegt im Zwischenspeicher, solange
+ * sich weder der Baum noch die Index-DB ändern. */
+static SondIndexStatus zond_treeview_index_agg_status(ZondTreeview *ztv,
+		GtkTreeIter *iter) {
+	ZondTreeviewPrivate *ztv_priv = zond_treeview_get_instance_private(ztv);
+	GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(ztv));
+	SondIndexCtx *index_ctx = NULL;
+	ZondIndexAgg *cached = NULL;
+	gint node_id = 0;
+	gint changes = 0;
+
+	if (!ztv_priv->zond || !ztv_priv->zond->proj.wctx)
+		return SOND_INDEX_STATUS_NONE;
+
+	index_ctx = ztv_priv->zond->proj.wctx->index_ctx;
+	if (!index_ctx || !index_ctx->db)
+		return SOND_INDEX_STATUS_NONE;
+
+	gtk_tree_model_get(model, iter, 2, &node_id, -1);
+	changes = sqlite3_total_changes(index_ctx->db);
+
+	cached = g_hash_table_lookup(ztv_priv->index_agg, GINT_TO_POINTER(node_id));
+	if (!cached || cached->changes != changes) {
+		ZondIndexAggCount count = { 0 };
+		GHashTable *visited = g_hash_table_new(g_direct_hash, g_direct_equal);
+
+		g_hash_table_add(visited, iter->user_data);
+		zond_treeview_agg_walk(ztv, model, iter, visited, zond_treeview_index_agg_count,
+				&count);
+		g_hash_table_destroy(visited);
+
+		cached = g_new0(ZondIndexAgg, 1);
+		cached->changes = changes;
+		if (count.full + count.partial == 0)
+			cached->status = SOND_INDEX_STATUS_NONE;
+		else if (count.partial == 0 && count.open == 0)
+			cached->status = SOND_INDEX_STATUS_FULL;
+		else
+			cached->status = SOND_INDEX_STATUS_PARTIAL;
+		g_hash_table_insert(ztv_priv->index_agg, GINT_TO_POINTER(node_id), cached);
+	}
+
+	return cached->status;
+}
+
 void zond_treeview_seadrive_invalidate(ZondTreeview *ztv) {
 	ZondTreeviewPrivate *ztv_priv = zond_treeview_get_instance_private(ztv);
 
 	if (ztv_priv->seadrive_agg)
 		g_hash_table_remove_all(ztv_priv->seadrive_agg);
+	if (ztv_priv->index_agg)
+		g_hash_table_remove_all(ztv_priv->index_agg);
 }
 
 static void zond_treeview_render_icon(GtkTreeViewColumn *column,
@@ -806,6 +909,7 @@ static void zond_treeview_render_icon(GtkTreeViewColumn *column,
 		else {
 			ZondSeadriveAgg agg = { 0 };
 
+			index_status = zond_treeview_index_agg_status(ztv, iter);
 			if (zond_treeview_seadrive_agg_get(ztv, iter, &agg))
 				agg_status = zond_treeview_seadrive_agg_status(&agg);
 		}
@@ -872,6 +976,8 @@ static void zond_treeview_init(ZondTreeview *ztv) {
 	ZondTreeStore *tree_store = g_object_new( ZOND_TYPE_TREE_STORE, NULL);
 
 	ztv_priv->seadrive_agg = g_hash_table_new_full(g_direct_hash, g_direct_equal,
+			NULL, g_free);
+	ztv_priv->index_agg = g_hash_table_new_full(g_direct_hash, g_direct_equal,
 			NULL, g_free);
 	g_signal_connect(tree_store, "row-inserted",
 			G_CALLBACK(zond_treeview_agg_row_changed), ztv);

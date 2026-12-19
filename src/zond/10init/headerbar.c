@@ -69,13 +69,24 @@
 /* ============================================================================
  * HILFSFUNKTIONEN
  * ========================================================================== */
-static void activate_baum_action(Projekt *zond, const gchar *action_name) {
-	if (zond_baum_aktuell(zond) == KEIN_BAUM)
+//parameter: nur für Aktionen mit Parametertyp (floating, wird von GLib übernommen), sonst NULL
+static void activate_baum_action_param(Projekt *zond, const gchar *action_name,
+		GVariant *parameter) {
+	if (zond_baum_aktuell(zond) == KEIN_BAUM) {
+		if (parameter)
+			g_variant_unref(g_variant_ref_sink(parameter));
 		return;
+	}
 	GActionGroup *ag = gtk_widget_get_action_group(
 			GTK_WIDGET(zond->trees.treeview[zond_baum_aktuell(zond)]), "stv");
 	if (ag && g_action_group_has_action(ag, action_name))
-		g_action_group_activate_action(ag, action_name, NULL);
+		g_action_group_activate_action(ag, action_name, parameter);
+	else if (parameter)
+		g_variant_unref(g_variant_ref_sink(parameter));
+}
+
+static void activate_baum_action(Projekt *zond, const gchar *action_name) {
+	activate_baum_action_param(zond, action_name, NULL);
 }
 
 /* ============================================================================
@@ -962,8 +973,12 @@ static void cb_win_verwendung(GSimpleAction *a, GVariant *p, gpointer d) {
 		g_error_free(error);
 	}
 }
+//stv.oeffnen hat in den Projektbäumen einen Boolean-Parameter, im Dateibaum keinen
 static void cb_win_oeffnen(GSimpleAction *a, GVariant *p, gpointer d) {
-	activate_baum_action((Projekt*) d, "oeffnen"); }
+	Projekt *zond = (Projekt*) d;
+
+	activate_baum_action_param(zond, "oeffnen",
+			zond_baum_aktuell(zond) == BAUM_FS ? NULL : g_variant_new_boolean(FALSE)); }
 static void cb_win_oeffnen_mit(GSimpleAction *a, GVariant *p, gpointer d) {
 	activate_baum_action((Projekt*) d, "oeffnen-mit"); }
 
