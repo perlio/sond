@@ -614,8 +614,11 @@ static SondIndexStatus zond_treeview_get_index_status_for_filepart(
 		Anbindung anbindung = { 0 };
 
 		anbindung_parse_file_section(section, &anbindung);
-		von_seite = anbindung.von.seite;
-		bis_seite = anbindung_bis_seite(anbindung);
+		//leere Section: ganze Datei
+		if (!anbindung_is_empty(&anbindung)) {
+			von_seite = anbindung.von.seite;
+			bis_seite = anbindung_bis_seite(anbindung);
+		}
 	}
 
 	return sond_index_nodes_status(index_ctx, file_part, von_seite, bis_seite);
@@ -3709,7 +3712,7 @@ static gint zond_treeview_open_node(Projekt *zond, GtkTreeIter *iter,
 	 * hydriert sind. */
 	SondTreeviewFM *stvfm_fs = SOND_TREEVIEWFM(zond->trees.treeview[BAUM_FS]);
 
-	if (sond_treeviewfm_is_seadrive_path(stvfm_fs)) {
+	if (stvfm_fs && sond_treeviewfm_is_seadrive_path(stvfm_fs)) {
 		const gchar *root = sond_treeviewfm_get_root(stvfm_fs);
 
 		/* file_part_target und iter_parent/have_iter_parent wurden bereits
@@ -4658,8 +4661,9 @@ static gint zond_treeview_fileparts_besuchen(ZondTreeview *ztv,
 	return 0;
 }
 
-static gint zond_treeview_get_selected_fileparts_foreach(ZondTreeview *ztv,
+static gint zond_treeview_get_selected_fileparts_foreach(SondTreeview *stv,
 		GtkTreeIter *iter, gpointer data, GError **error) {
+	ZondTreeview *ztv = ZOND_TREEVIEW(stv);
 	gint rc = 0;
 	GHashTable *visited = g_hash_table_new(g_direct_hash, g_direct_equal);
 
@@ -4683,7 +4687,6 @@ GHashTable* zond_treeview_get_selected_fileparts(ZondTreeview *ztv,
 	gfd.reject_unterseitig = reject_unterseitig;
 
 	rc = sond_treeview_selection_foreach(SOND_TREEVIEW(ztv),
-			(gint(*)(SondTreeview*, GtkTreeIter*, gpointer, GError**))
 			zond_treeview_get_selected_fileparts_foreach, &gfd, error);
 
 	if (rc) {
