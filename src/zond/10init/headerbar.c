@@ -1516,16 +1516,10 @@ static GMenuModel* build_menu(Projekt *zond) {
 
 void init_headerbar(Projekt *zond) {
 	GtkWidget *headerbar = gtk_header_bar_new();
-#if GTK_MAJOR_VERSION >= 4
-	gtk_header_bar_set_decoration_layout(GTK_HEADER_BAR(headerbar),
-			":minimize,maximize,close");
-	gtk_header_bar_set_show_title_buttons(GTK_HEADER_BAR(headerbar), TRUE);
-#else
 	gtk_header_bar_set_has_subtitle(GTK_HEADER_BAR(headerbar), FALSE);
 	gtk_header_bar_set_decoration_layout(GTK_HEADER_BAR(headerbar),
 			":minimize,maximize,close");
 	gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(headerbar), TRUE);
-#endif
 
 	gtk_window_set_titlebar(GTK_WINDOW(zond->win.app_window), headerbar);
 

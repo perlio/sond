@@ -258,13 +258,7 @@ Baum zond_baum_aktuell(Projekt *zond) {
 		return KEIN_BAUM;
 
 	for (Baum baum = BAUM_FS; baum < NUM_BAUM; baum++)
-#if GTK_MAJOR_VERSION >= 4
-		//GTK4: den Fokus hat eine Zelle im Baum, nicht der Baum selbst
-		if (gtk_widget_is_ancestor(focus, GTK_WIDGET(zond->trees.treeview[baum]))
-				|| focus == GTK_WIDGET(zond->trees.treeview[baum]))
-#else
 		if (focus == GTK_WIDGET(zond->trees.treeview[baum]))
-#endif
 			return baum;
 
 	//Menü-Popover (GTK4-Menüleiste) hält den Fokus - gemeint ist der Baum davor
