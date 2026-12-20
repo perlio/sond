@@ -103,7 +103,7 @@ SRCS += $(shell find $(SRC_DIRS)/sond_client -name '*.c') \
 	$(SRC_DIRS)/sond_zond_schema.c $(SRC_DIRS)/znd/sond_projekt_pflege.c $(SRC_DIRS)/sond_process_file.c \
 	$(SRC_DIRS)/znd/dbase_zond_index.c $(SRC_DIRS)/znd/zond_error.c \
 	$(SRC_DIRS)/sond_eingang_cache.c $(SRC_DIRS)/sond_eingang_pflege.c \
-	$(SRC_DIRS)/gtk4/sond_eingang_dialog.c \
+	$(SRC_DIRS)/gtk4/sond_eingang_dialog.c $(SRC_DIRS)/gtk4/sond_datum_feld.c \
 	$(SRC_DIRS)/sond_renderer.c $(SRC_DIRS)/sond_render_doc.c $(SRC_DIRS)/sond_gtk_compat.c
 CFLAGS += $(shell pkg-config --cflags gtk4 libsoup-3.0 json-glib-1.0 libmariadb gmime-3.0 libmagic libxml-2.0 libzip) \
 	-DCONFIG_$(CONFIG)
@@ -111,6 +111,26 @@ LDFLAGS += $(shell pkg-config --libs gtk4 libsoup-3.0 json-glib-1.0 libmariadb l
 ifneq ($(CONFIG), Debug_Linux)
 LDFLAGS += -lshlwapi -llexbor
 endif
+endif
+
+ifneq (,$(filter sond_graph_viewer,$(MAKECMDGOALS)))
+SRCS += $(shell find $(SRC_DIRS)/sond_graph_viewer -name '*.c') \
+	$(shell find $(SRC_DIRS)/sond_graph -name '*.c') \
+	$(SRC_DIRS)/sond_log_and_error.c $(SRC_DIRS)/sond_file_helper.c \
+	$(SRC_DIRS)/misc_stdlib.c $(SRC_DIRS)/sond_mime.c
+CFLAGS += $(shell pkg-config --cflags gtk4 json-glib-1.0 libmariadb libmagic) \
+	-DCONFIG_$(CONFIG)
+LDFLAGS += $(shell pkg-config --libs gtk4 json-glib-1.0 libmariadb libmagic zlib)
+endif
+
+ifneq (,$(filter sond_caldav,$(MAKECMDGOALS)))
+SRCS += $(SRC_DIRS)/sond_caldav/sond_caldav.c \
+	$(shell find $(SRC_DIRS)/sond_graph -name '*.c') \
+	$(SRC_DIRS)/sond_log_and_error.c $(SRC_DIRS)/sond_file_helper.c \
+	$(SRC_DIRS)/misc_stdlib.c $(SRC_DIRS)/sond_mime.c
+CFLAGS += $(shell pkg-config --cflags libsoup-3.0 json-glib-1.0 libxml-2.0 libmariadb libmagic) \
+	-DCONFIG_$(CONFIG)
+LDFLAGS += $(shell pkg-config --libs libsoup-3.0 json-glib-1.0 libxml-2.0 libmariadb libmagic zlib)
 endif
 
 ifneq (,$(filter zond_installer,$(MAKECMDGOALS)))
@@ -210,7 +230,7 @@ all: zond
 
 # Include dependency files
 -include $(DEPS)
-.PHONY: zond viewer sond_server sond_client zond_installer seafile_test
+.PHONY: zond viewer sond_server sond_client sond_graph_viewer sond_caldav zond_installer seafile_test
 zond: $(GSCHEMAS_COMPILED) $(BIN_DIR)/zond.exe
 
 viewer: $(GSCHEMAS_COMPILED) $(BIN_DIR)/viewer.exe
@@ -218,6 +238,10 @@ viewer: $(GSCHEMAS_COMPILED) $(BIN_DIR)/viewer.exe
 sond_server: $(BIN_DIR)/sond_server.exe
 
 sond_client: $(BIN_DIR)/sond_client.exe
+
+sond_graph_viewer: $(BIN_DIR)/sond_graph_viewer.exe
+
+sond_caldav: $(BIN_DIR)/sond_caldav.exe
 
 zond_installer: $(BIN_DIR)/zond_installer.exe
 
