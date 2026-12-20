@@ -1146,6 +1146,168 @@ GPtrArray* sond_client_search_nodes(SondClient *client,
     return result_nodes;
 }
 
+void sond_client_edge_node_free(SondClientEdgeNode *en) {
+    if (en == NULL)
+        return;
+
+    g_clear_object(&en->edge);
+    g_clear_object(&en->node);
+    g_free(en);
+}
+
+/* Gemeinsamer Teil: url enthält den Pfad mit Richtung und Label, ids (nullable)
+ * die Knoten-IDs für ?ids= */
+static GPtrArray* load_edges_url(SondClient *client, GString *url, GError **error);
+
+GPtrArray* sond_client_load_edges(SondClient *client, gint64 node_id,
+                                  const gchar *label, gboolean incoming,
+                                  GError **error) {
+    g_return_val_if_fail(SOND_IS_CLIENT(client), NULL);
+    g_return_val_if_fail(node_id > 0, NULL);
+
+    if (!ensure_authenticated(client, error))
+        return NULL;
+
+    GString *url = g_string_new(NULL);
+    g_string_append_printf(url, "%s/node/edges/%" G_GINT64_FORMAT "?direction=%s",
+            client->server_url, node_id, incoming ? "in" : "out");
+    if (label != NULL && label[0] != '\0') {
+        gchar *escaped = g_uri_escape_string(label, NULL, FALSE);
+
+        g_string_append_printf(url, "&label=%s", escaped);
+        g_free(escaped);
+    }
+
+    GPtrArray *result = load_edges_url(client, url, error);
+
+    g_string_free(url, TRUE);
+
+    return result;
+}
+
+GPtrArray* sond_client_load_edges_multi(SondClient *client, const gint64 *ids, guint n_ids,
+                                        const gchar *label, gboolean incoming,
+                                        GError **error) {
+    g_return_val_if_fail(SOND_IS_CLIENT(client), NULL);
+    g_return_val_if_fail(ids != NULL && n_ids > 0, NULL);
+
+    if (!ensure_authenticated(client, error))
+        return NULL;
+
+    GString *url = g_string_new(NULL);
+    g_string_append_printf(url, "%s/node/edges?direction=%s&ids=", client->server_url,
+            incoming ? "in" : "out");
+    for (guint i = 0; i < n_ids; i++)
+        g_string_append_printf(url, "%s%" G_GINT64_FORMAT, i ? "," : "", ids[i]);
+    if (label != NULL && label[0] != '\0') {
+        gchar *escaped = g_uri_escape_string(label, NULL, FALSE);
+
+        g_string_append_printf(url, "&label=%s", escaped);
+        g_free(escaped);
+    }
+
+    GPtrArray *result = load_edges_url(client, url, error);
+
+    g_string_free(url, TRUE);
+
+    return result;
+}
+
+static GPtrArray* load_edges_url(SondClient *client, GString *url, GError **error) {
+
+    GPtrArray *result = NULL;
+    gboolean retry = TRUE;
+
+    while (retry) {
+        retry = FALSE;
+
+        SoupMessage *msg = soup_message_new("GET", url->str);
+
+        add_auth_header(client, msg);
+
+        GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+        if (!response) {
+            g_object_unref(msg);
+            break;
+        }
+
+        guint status = soup_message_get_status(msg);
+
+        if (status == 401) {
+            g_bytes_unref(response);
+            g_object_unref(msg);
+            if (handle_auth_error(client, error)) {
+                retry = TRUE;
+                continue;
+            }
+            break;
+        }
+        if (status != 200) {
+            g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                       "Server returned status %u", status);
+            g_bytes_unref(response);
+            g_object_unref(msg);
+            break;
+        }
+
+        gsize size;
+        const gchar *data = g_bytes_get_data(response, &size);
+        JsonParser *parser = json_parser_new();
+
+        if (json_parser_load_from_data(parser, data, size, NULL)) {
+            JsonNode *root = json_parser_get_root(parser);
+            JsonObject *obj = JSON_NODE_HOLDS_OBJECT(root) ? json_node_get_object(root) : NULL;
+            JsonArray *arr = (obj != NULL && json_object_has_member(obj, "data")) ?
+                    json_object_get_array_member(obj, "data") : NULL;
+
+            if (arr != NULL) {
+                result = g_ptr_array_new_with_free_func((GDestroyNotify)sond_client_edge_node_free);
+
+                for (guint i = 0; i < json_array_get_length(arr); i++) {
+                    JsonObject *entry = json_array_get_object_element(arr, i);
+
+                    if (entry == NULL || !json_object_has_member(entry, "edge") ||
+                            !json_object_has_member(entry, "node"))
+                        continue;
+
+                    JsonGenerator *gen = json_generator_new();
+                    gchar *edge_str, *node_str;
+
+                    json_generator_set_root(gen, json_object_get_member(entry, "edge"));
+                    edge_str = json_generator_to_data(gen, NULL);
+                    json_generator_set_root(gen, json_object_get_member(entry, "node"));
+                    node_str = json_generator_to_data(gen, NULL);
+                    g_object_unref(gen);
+
+                    SondClientEdgeNode *en = g_new0(SondClientEdgeNode, 1);
+
+                    en->edge = sond_graph_edge_from_json(edge_str, NULL);
+                    en->node = sond_graph_node_from_json(node_str, NULL);
+                    g_free(edge_str);
+                    g_free(node_str);
+
+                    if (en->edge != NULL && en->node != NULL)
+                        g_ptr_array_add(result, en);
+                    else
+                        sond_client_edge_node_free(en);
+                }
+            } else {
+                g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                           "Unerwartete Antwort des Servers");
+            }
+        } else {
+            g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                       "Antwort des Servers nicht lesbar");
+        }
+
+        g_object_unref(parser);
+        g_bytes_unref(response);
+        g_object_unref(msg);
+    }
+
+    return result;
+}
+
 gboolean sond_client_save_node(SondClient *client,
                                 gpointer node_ptr,
                                 GError **error) {
@@ -1316,6 +1478,147 @@ gboolean sond_client_delete_node(SondClient *client,
     }
 
     return success;
+}
+
+/* Anfrage an den Graph-Server mit Auto-Login; liefert den Antwortkörper oder NULL (error gesetzt) */
+static GBytes* graph_anfrage(SondClient *client, const gchar *methode, const gchar *pfad,
+        const gchar *body, GError **error) {
+    if (!ensure_authenticated(client, error)) {
+        return NULL;
+    }
+
+    for (;;) {
+        gchar *url = g_strdup_printf("%s%s", client->server_url, pfad);
+        SoupMessage *msg = soup_message_new(methode, url);
+
+        g_free(url);
+        add_auth_header(client, msg);
+        if (body != NULL)
+            soup_message_set_request_body_from_bytes(msg, "application/json",
+                    g_bytes_new(body, strlen(body)));
+
+        GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+
+        if (!response) {
+            g_object_unref(msg);
+            return NULL;
+        }
+
+        guint status = soup_message_get_status(msg);
+
+        g_object_unref(msg);
+        if (status == 401) {
+            g_bytes_unref(response);
+            if (handle_auth_error(client, error))
+                continue;
+            return NULL;
+        }
+        if (status != 200) {
+            set_write_error(status, response, error);
+            g_bytes_unref(response);
+            return NULL;
+        }
+
+        return response;
+    }
+}
+
+gboolean sond_client_save_edge(SondClient *client, gpointer edge_ptr, GError **error) {
+    g_return_val_if_fail(SOND_IS_CLIENT(client), FALSE);
+    g_return_val_if_fail(SOND_IS_GRAPH_EDGE(edge_ptr), FALSE);
+
+    SondGraphEdge *edge = SOND_GRAPH_EDGE(edge_ptr);
+    gchar *edge_json = sond_graph_edge_to_json(edge);
+    GBytes *response = graph_anfrage(client, "POST", "/edge/save", edge_json, error);
+
+    g_free(edge_json);
+    if (!response)
+        return FALSE;
+
+    gsize size;
+    const gchar *data = g_bytes_get_data(response, &size);
+    JsonParser *parser = json_parser_new();
+
+    if (json_parser_load_from_data(parser, data, size, NULL)) {
+        JsonNode *root = json_parser_get_root(parser);
+        JsonObject *obj = JSON_NODE_HOLDS_OBJECT(root) ? json_node_get_object(root) : NULL;
+
+        if (obj != NULL && json_object_has_member(obj, "data")) {
+            JsonGenerator *gen = json_generator_new();
+
+            json_generator_set_root(gen, json_object_get_member(obj, "data"));
+
+            gchar *saved = json_generator_to_data(gen, NULL);
+            SondGraphEdge *neu = sond_graph_edge_from_json(saved, NULL);
+
+            if (neu != NULL) {
+                sond_graph_edge_set_id(edge, sond_graph_edge_get_id(neu));
+                g_object_unref(neu);
+            }
+            g_free(saved);
+            g_object_unref(gen);
+        }
+    }
+    g_object_unref(parser);
+    g_bytes_unref(response);
+
+    return TRUE;
+}
+
+SondGraphNode* sond_client_load_node(SondClient *client, gint64 node_id, GError **error) {
+    g_return_val_if_fail(SOND_IS_CLIENT(client), NULL);
+    g_return_val_if_fail(node_id > 0, NULL);
+
+    gchar *pfad = g_strdup_printf("/node/load/%" G_GINT64_FORMAT, node_id);
+    GBytes *response = graph_anfrage(client, "GET", pfad, NULL, error);
+
+    g_free(pfad);
+    if (!response)
+        return NULL;
+
+    gsize size;
+    const gchar *data = g_bytes_get_data(response, &size);
+    JsonParser *parser = json_parser_new();
+    SondGraphNode *node = NULL;
+
+    if (json_parser_load_from_data(parser, data, size, NULL)) {
+        JsonNode *root = json_parser_get_root(parser);
+        JsonObject *obj = JSON_NODE_HOLDS_OBJECT(root) ? json_node_get_object(root) : NULL;
+
+        if (obj != NULL && json_object_has_member(obj, "data")) {
+            JsonGenerator *gen = json_generator_new();
+
+            json_generator_set_root(gen, json_object_get_member(obj, "data"));
+
+            gchar *text = json_generator_to_data(gen, NULL);
+
+            node = sond_graph_node_from_json(text, error);
+            g_free(text);
+            g_object_unref(gen);
+        }
+    }
+    if (node == NULL && (error == NULL || *error == NULL))
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Knoten %" G_GINT64_FORMAT
+                " nicht lesbar", node_id);
+    g_object_unref(parser);
+    g_bytes_unref(response);
+
+    return node;
+}
+
+gboolean sond_client_delete_edge(SondClient *client, gint64 edge_id, GError **error) {
+    g_return_val_if_fail(SOND_IS_CLIENT(client), FALSE);
+    g_return_val_if_fail(edge_id > 0, FALSE);
+
+    gchar *pfad = g_strdup_printf("/edge/delete/%" G_GINT64_FORMAT, edge_id);
+    GBytes *response = graph_anfrage(client, "DELETE", pfad, NULL, error);
+
+    g_free(pfad);
+    if (!response)
+        return FALSE;
+    g_bytes_unref(response);
+
+    return TRUE;
 }
 
 gchar* sond_client_check_lock(SondClient *client,

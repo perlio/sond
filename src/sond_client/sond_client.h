@@ -22,6 +22,9 @@
 #include <glib-object.h>
 #include <gio/gio.h>
 
+#include "../sond_graph/sond_graph_node.h"
+#include "../sond_graph/sond_graph_edge.h"
+
 G_BEGIN_DECLS
 
 typedef struct _SondClient SondClient;
@@ -352,6 +355,44 @@ gboolean sond_client_force_unlock_node(SondClient *client,
                                         GError **error);
 
 /**
+ * sond_client_load_node:
+ * @client: SondClient
+ * @node_id: Knoten-ID
+ * @error: (nullable): Fehler-Rückgabe
+ *
+ * Lädt einen Knoten (nur Lesen, ohne Lock und ohne Edges).
+ *
+ * Returns: (transfer full) (nullable): der Knoten oder %NULL bei Fehler
+ */
+SondGraphNode* sond_client_load_node(SondClient *client, gint64 node_id, GError **error);
+
+/**
+ * sond_client_save_edge:
+ * @client: SondClient
+ * @edge: (type SondGraphEdge): Edge; bei id 0 wird sie angelegt, sonst geändert
+ * @error: (nullable): Fehler-Rückgabe
+ *
+ * Speichert eine Edge. Erlaubt nur, wenn der Client den Lock auf Quelle oder Ziel hält
+ * (bei einer bestehenden Edge auch auf einem Ende der gespeicherten). Die ID wird übernommen.
+ * Fehler: LOCK_NOT_HELD, GONE.
+ *
+ * Returns: %TRUE bei Erfolg
+ */
+gboolean sond_client_save_edge(SondClient *client, gpointer edge, GError **error);
+
+/**
+ * sond_client_delete_edge:
+ * @client: SondClient
+ * @edge_id: ID der Edge
+ * @error: (nullable): Fehler-Rückgabe
+ *
+ * Löscht eine Edge; gleiche Lock-Regel wie sond_client_save_edge().
+ *
+ * Returns: %TRUE bei Erfolg
+ */
+gboolean sond_client_delete_edge(SondClient *client, gint64 edge_id, GError **error);
+
+/**
  * sond_client_check_lock:
  * @client: SondClient
  * @node_id: Node-ID
@@ -380,6 +421,47 @@ gchar* sond_client_check_lock(SondClient *client,
 GPtrArray* sond_client_search_nodes(SondClient *client,
                                      gpointer criteria,
                                      GError **error);
+
+/**
+ * SondClientEdgeNode:
+ * @edge: die Edge
+ * @node: der Gegenknoten (Ziel bei ausgehenden, Quelle bei eingehenden Edges), ohne Edges
+ */
+typedef struct {
+    SondGraphEdge *edge;
+    SondGraphNode *node;
+} SondClientEdgeNode;
+
+void sond_client_edge_node_free(SondClientEdgeNode *en);
+
+/**
+ * sond_client_load_edges:
+ * @client: SondClient
+ * @node_id: Knoten, dessen Edges geladen werden
+ * @label: (nullable): nur Edges mit diesem Label
+ * @incoming: %TRUE für eingehende, %FALSE für ausgehende Edges
+ * @error: (nullable): Fehler-Rückgabe
+ *
+ * Lädt die Edges eines Knotens samt Gegenknoten vom Server (nur lesend, keine Sperre).
+ * Führt automatisch Login durch falls nicht authentifiziert.
+ *
+ * Returns: (transfer full) (element-type SondClientEdgeNode) (nullable): Array oder NULL bei Fehler;
+ *          mit g_ptr_array_unref() freigeben (Elemente werden mitfreigegeben)
+ */
+GPtrArray* sond_client_load_edges(SondClient *client, gint64 node_id,
+                                  const gchar *label, gboolean incoming,
+                                  GError **error);
+
+/**
+ * sond_client_load_edges_multi:
+ * @ids: Knoten, deren Edges geladen werden (höchstens 1000)
+ *
+ * Wie sond_client_load_edges() für mehrere Knoten in einer Anfrage. Welche Edge zu
+ * welchem Knoten gehört, steht in der Edge (Quelle und Ziel).
+ */
+GPtrArray* sond_client_load_edges_multi(SondClient *client, const gint64 *ids, guint n_ids,
+                                        const gchar *label, gboolean incoming,
+                                        GError **error);
 
 /**
  * sond_client_save_node:

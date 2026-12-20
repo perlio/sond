@@ -100,11 +100,27 @@ gboolean sond_graph_db_setup(MYSQL *conn, GError **error);
  */
 typedef struct _SondPropertyFilter SondPropertyFilter;
 
+/**
+ * SondFilterOp:
+ * @SOND_FILTER_OP_EQ: gleich (auch mit Wildcards), wie bisher
+ * @SOND_FILTER_OP_LE: erster Wert der Property kleiner oder gleich (Textvergleich)
+ * @SOND_FILTER_OP_GE: erster Wert der Property größer oder gleich (Textvergleich)
+ *
+ * Die Vergleiche sind reine Zeichenkettenvergleiche. ISO-Zeitangaben sortieren
+ * dabei richtig; was ein Wert bedeutet, weiß die Datenbank nicht.
+ */
+typedef enum {
+    SOND_FILTER_OP_EQ = 0,
+    SOND_FILTER_OP_LE,
+    SOND_FILTER_OP_GE
+} SondFilterOp;
+
 struct _SondPropertyFilter {
     gchar *key;       /* Property-Name */
     gchar *value;     /* Property-Wert (kann Wildcards enthalten) */
     gint array_index; /* Array-Index: -1 = beliebig, 0+ = spezifischer Index */
     gchar *path;      /* Pfad für verschachtelte Properties (optional) */
+    SondFilterOp op;  /* Vergleich, Voreinstellung gleich */
 };
 
 /**
@@ -288,6 +304,21 @@ void sond_graph_node_search_criteria_add_property_filter(SondGraphNodeSearchCrit
                                                           const gchar *value);
 
 /**
+ * sond_graph_node_search_criteria_add_property_filter_op:
+ * @criteria: Such-Kriterien
+ * @key: Property-Name
+ * @value: Vergleichswert
+ * @op: Vergleich
+ *
+ * Fügt einen Property-Filter mit Vergleichsoperator hinzu (verglichen wird der
+ * erste Wert der Property als Text).
+ */
+void sond_graph_node_search_criteria_add_property_filter_op(SondGraphNodeSearchCriteria *criteria,
+                                                             const gchar *key,
+                                                             const gchar *value,
+                                                             SondFilterOp op);
+
+/**
  * sond_graph_node_search_criteria_add_nested_property_filter:
  * @criteria: Such-Kriterien
  * @key: Property-Name
@@ -339,6 +370,77 @@ void sond_graph_node_search_criteria_add_simple_edge_filter(SondGraphNodeSearchC
  * Returns: (transfer full) (nullable): Geladener Node oder %NULL bei Fehler
  */
 SondGraphNode* sond_graph_db_load_node(MYSQL *conn, gint64 node_id, GError **error);
+
+/**
+ * sond_graph_db_load_node_plain:
+ * @conn: MySQL-Verbindung
+ * @node_id: ID des Nodes
+ * @error: (nullable): Fehler-Rückgabe
+ *
+ * Lädt Label, Properties und Zeitstempel eines Nodes, ohne seine Edges.
+ *
+ * Returns: (transfer full) (nullable): Node oder %NULL bei Fehler
+ */
+SondGraphNode* sond_graph_db_load_node_plain(MYSQL *conn, gint64 node_id, GError **error);
+
+/**
+ * sond_graph_db_load_nodes_plain:
+ * @conn: MySQL-Verbindung
+ * @ids: Node-IDs
+ * @n_ids: Anzahl der IDs
+ * @error: (nullable): Fehler-Rückgabe
+ *
+ * Lädt mehrere Nodes ohne Edges in einer Abfrage. Fehlende IDs fehlen im
+ * Ergebnis, die Reihenfolge ist nicht festgelegt.
+ *
+ * Returns: (transfer full) (element-type SondGraphNode) (nullable): Nodes oder %NULL
+ */
+GPtrArray* sond_graph_db_load_nodes_plain(MYSQL *conn, const gint64 *ids, guint n_ids,
+                                          GError **error);
+
+/**
+ * sond_graph_db_load_edge:
+ * @conn: MySQL-Verbindung
+ * @edge_id: ID der Edge
+ * @error: (nullable): Fehler-Rückgabe
+ *
+ * Lädt eine einzelne Edge mit Properties.
+ *
+ * Returns: (transfer full) (nullable): Edge oder %NULL bei Fehler
+ */
+SondGraphEdge* sond_graph_db_load_edge(MYSQL *conn, gint64 edge_id, GError **error);
+
+/**
+ * sond_graph_db_load_incoming_edges:
+ * @conn: MySQL-Verbindung
+ * @node_id: Zielknoten
+ * @limit: höchstens so viele Edges
+ * @offset: so viele überspringen
+ * @total: (out) (nullable): Gesamtzahl der eingehenden Edges
+ * @error: (nullable): Fehler-Rückgabe
+ *
+ * Lädt eingehende Edges nach ID sortiert, seitenweise.
+ *
+ * Returns: (transfer full) (element-type SondGraphEdge) (nullable): Edges oder %NULL
+ */
+GPtrArray* sond_graph_db_load_incoming_edges(MYSQL *conn, gint64 node_id, guint limit,
+                                             guint offset, guint *total, GError **error);
+
+/**
+ * sond_graph_db_load_edges:
+ * @conn: MySQL-Verbindung
+ * @node_id: Knoten, dessen Edges geladen werden
+ * @incoming: %TRUE für eingehende (node_id ist Ziel), %FALSE für ausgehende Edges
+ * @label: (nullable): nur Edges mit diesem Label (undurchsichtiger Text)
+ * @error: (nullable): Fehler-Rückgabe
+ *
+ * Lädt alle ausgehenden oder eingehenden Edges eines Knotens mit Properties,
+ * nach ID sortiert. Die Gegenknoten werden nicht geladen.
+ *
+ * Returns: (transfer full) (element-type SondGraphEdge) (nullable): Edges oder %NULL
+ */
+GPtrArray* sond_graph_db_load_edges(MYSQL *conn, gint64 node_id, gboolean incoming,
+                                    const gchar *label, GError **error);
 
 /**
  * sond_graph_db_save_node:
@@ -489,6 +591,31 @@ gboolean sond_graph_db_save_edge(MYSQL *conn, SondGraphEdge *edge, GError **erro
  * Returns: %TRUE bei Erfolg
  */
 gboolean sond_graph_db_delete_edge(MYSQL *conn, gint64 edge_id, GError **error);
+
+/**
+ * sond_graph_db_save_edge_locked:
+ * @conn: MySQL-Verbindung
+ * @edge: Zu speichernde Edge
+ * @client_id: Client-Instanz des Aufrufers
+ * @konflikt_id: (out) (optional): bei Fehler das Ende der Edge, dessen Lock-Fehler gemeldet wird
+ * @error: (nullable): Fehler-Rückgabe
+ *
+ * Wie sond_graph_db_save_edge(), aber nur, wenn der Client den Lock auf die Quelle oder das Ziel
+ * der Edge hält (bei einer bestehenden Edge: der gespeicherten und der neuen). Fehler:
+ * SOND_GRAPH_DB_ERROR_LOCK_NOT_HELD, SOND_GRAPH_DB_ERROR_GONE.
+ *
+ * Returns: %TRUE bei Erfolg
+ */
+gboolean sond_graph_db_save_edge_locked(MYSQL *conn, SondGraphEdge *edge, const gchar *client_id,
+                                        gint64 *konflikt_id, GError **error);
+
+/**
+ * sond_graph_db_delete_edge_locked:
+ *
+ * Wie sond_graph_db_delete_edge(), mit derselben Lock-Regel wie sond_graph_db_save_edge_locked().
+ */
+gboolean sond_graph_db_delete_edge_locked(MYSQL *conn, gint64 edge_id, const gchar *client_id,
+                                          gint64 *konflikt_id, GError **error);
 
 /* ========================================================================
  * Node Locking

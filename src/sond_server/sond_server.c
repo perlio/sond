@@ -653,6 +653,186 @@ static void handle_node_load(SoupServer *soup_server,
 }
 
 /**
+ * handle_node_edges:
+ * GET /node/edges/{id}?label=XXX&direction=out|in
+ *
+ * Liefert die ausgehenden (Voreinstellung) oder eingehenden Edges eines Knotens
+ * samt Gegenknoten (Ziel bei out, Quelle bei in). Label und Properties sind für
+ * den Server undurchsichtiger Text; label filtert nur nach Gleichheit.
+ * Statt {id} im Pfad geht auch ?ids=1,2,3 (höchstens 1000): die Edges aller dieser
+ * Knoten, in einer Antwort (die Edge nennt Quelle und Ziel).
+ *
+ * Response: { "success": true, "data": [ { "edge": {Edge}, "node": {Node} }, ... ] }
+ */
+static void handle_node_edges(SoupServer *soup_server,
+                               SoupServerMessage *msg,
+                               const char *path,
+                               GHashTable *query,
+                               gpointer user_data) {
+    SondServer *server = SOND_SERVER(user_data);
+
+    if (strcmp(soup_server_message_get_method(msg), "GET") != 0) {
+        send_error_response(msg, SOUP_STATUS_METHOD_NOT_ALLOWED,
+                           "Only GET allowed");
+        return;
+    }
+
+    const gchar *username = NULL;
+    if (!sond_server_check_authorization(server, msg, &username)) {
+        return;
+    }
+
+    GArray *start_ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+    const gchar *ids_param = query ? g_hash_table_lookup(query, "ids") : NULL;
+
+    if (ids_param != NULL) {
+        gchar **parts = g_strsplit(ids_param, ",", -1);
+
+        for (guint i = 0; parts[i] != NULL; i++) {
+            gint64 id = g_ascii_strtoll(parts[i], NULL, 10);
+
+            if (id > 0)
+                g_array_append_val(start_ids, id);
+        }
+        g_strfreev(parts);
+
+        if (start_ids->len == 0 || start_ids->len > 1000) {
+            g_array_unref(start_ids);
+            send_error_response(msg, SOUP_STATUS_BAD_REQUEST,
+                               "ids must contain 1 to 1000 node IDs");
+            return;
+        }
+    } else {
+        const char *id_str = strrchr(path, '/');
+        gint64 node_id = (id_str && strlen(id_str) > 1) ? g_ascii_strtoll(id_str + 1, NULL, 10) : 0;
+
+        if (node_id == 0) {
+            g_array_unref(start_ids);
+            send_error_response(msg, SOUP_STATUS_BAD_REQUEST,
+                               "Missing or invalid node ID in path");
+            return;
+        }
+        g_array_append_val(start_ids, node_id);
+    }
+
+    const gchar *label = query ? g_hash_table_lookup(query, "label") : NULL;
+    const gchar *direction = query ? g_hash_table_lookup(query, "direction") : NULL;
+    gboolean incoming = (g_strcmp0(direction, "in") == 0);
+
+    if (direction != NULL && !incoming && g_strcmp0(direction, "out") != 0) {
+        send_error_response(msg, SOUP_STATUS_BAD_REQUEST,
+                           "direction must be 'in' or 'out'");
+        return;
+    }
+
+    GError *error = NULL;
+    GPtrArray *edges = g_ptr_array_new_with_free_func(g_object_unref);
+
+    for (guint i = 0; i < start_ids->len; i++) {
+        GPtrArray *part = sond_graph_db_load_edges(server->db_conn,
+                g_array_index(start_ids, gint64, i), incoming, label, &error);
+
+        if (!part) {
+            gchar *err_msg = g_strdup_printf("Failed to load edges: %s",
+                                            error ? error->message : "unknown");
+            send_error_response(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, err_msg);
+            g_free(err_msg);
+            g_clear_error(&error);
+            g_ptr_array_unref(edges);
+            g_array_unref(start_ids);
+            return;
+        }
+        for (guint k = 0; k < part->len; k++)
+            g_ptr_array_add(edges, g_object_ref(g_ptr_array_index(part, k)));
+        g_ptr_array_unref(part);
+    }
+    g_array_unref(start_ids);
+
+    /* Gegenknoten in einer Abfrage laden */
+    GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+    for (guint i = 0; i < edges->len; i++) {
+        SondGraphEdge *edge = g_ptr_array_index(edges, i);
+        gint64 other = incoming ? sond_graph_edge_get_source_id(edge)
+                                : sond_graph_edge_get_target_id(edge);
+
+        g_array_append_val(ids, other);
+    }
+
+    GPtrArray *nodes = NULL;
+    if (ids->len > 0) {
+        nodes = sond_graph_db_load_nodes_plain(server->db_conn, (gint64*)ids->data,
+                                               ids->len, &error);
+        if (!nodes) {
+            gchar *err_msg = g_strdup_printf("Failed to load nodes: %s",
+                                            error ? error->message : "unknown");
+            send_error_response(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, err_msg);
+            g_free(err_msg);
+            g_clear_error(&error);
+            g_array_unref(ids);
+            g_ptr_array_unref(edges);
+            return;
+        }
+    }
+
+    JsonBuilder *builder = json_builder_new();
+    json_builder_begin_array(builder);
+
+    for (guint i = 0; i < edges->len; i++) {
+        SondGraphEdge *edge = g_ptr_array_index(edges, i);
+        gint64 other = g_array_index(ids, gint64, i);
+        SondGraphNode *node = NULL;
+
+        for (guint k = 0; nodes != NULL && k < nodes->len; k++) {
+            SondGraphNode *cand = g_ptr_array_index(nodes, k);
+
+            if (sond_graph_node_get_id(cand) == other) {
+                node = cand;
+                break;
+            }
+        }
+        if (node == NULL)
+            continue;
+
+        gchar *edge_json = sond_graph_edge_to_json(edge);
+        gchar *node_json = sond_graph_node_to_json(node);
+        JsonParser *edge_parser = json_parser_new();
+        JsonParser *node_parser = json_parser_new();
+
+        if (json_parser_load_from_data(edge_parser, edge_json, -1, NULL) &&
+                json_parser_load_from_data(node_parser, node_json, -1, NULL)) {
+            json_builder_begin_object(builder);
+            json_builder_set_member_name(builder, "edge");
+            json_builder_add_value(builder, json_node_copy(json_parser_get_root(edge_parser)));
+            json_builder_set_member_name(builder, "node");
+            json_builder_add_value(builder, json_node_copy(json_parser_get_root(node_parser)));
+            json_builder_end_object(builder);
+        }
+        g_object_unref(edge_parser);
+        g_object_unref(node_parser);
+        g_free(edge_json);
+        g_free(node_json);
+    }
+
+    json_builder_end_array(builder);
+
+    JsonGenerator *generator = json_generator_new();
+    JsonNode *root = json_builder_get_root(builder);
+    json_generator_set_root(generator, root);
+
+    gchar *response_json = json_generator_to_data(generator, NULL);
+    send_success_response(msg, response_json);
+
+    g_free(response_json);
+    json_node_free(root);
+    g_object_unref(generator);
+    g_object_unref(builder);
+    if (nodes != NULL)
+        g_ptr_array_unref(nodes);
+    g_array_unref(ids);
+    g_ptr_array_unref(edges);
+}
+
+/**
  * handle_node_delete:
  * DELETE /node/delete/{id}
  *
@@ -797,10 +977,78 @@ static void handle_edge_save(SoupServer *soup_server,
         return;
     }
 
-    /* Edge aus JSON deserialisieren - komplette Node laden, dann Edge extrahieren */
-    /* Vereinfacht: erwarten wir ein Edge-JSON-Format */
-    send_error_response(msg, SOUP_STATUS_NOT_IMPLEMENTED,
-                       "Edge save not yet implemented - use node/save-with-edges");
+    GError *error = NULL;
+    SondGraphEdge *edge = sond_graph_edge_from_json(body->data, &error);
+
+    if (!edge) {
+        gchar *err_msg = g_strdup_printf("Invalid JSON: %s", error ? error->message : "unknown");
+        send_error_response(msg, SOUP_STATUS_BAD_REQUEST, err_msg);
+        g_free(err_msg);
+        g_clear_error(&error);
+        return;
+    }
+
+    gint64 konflikt_id = sond_graph_edge_get_target_id(edge);
+
+    if (!sond_graph_db_save_edge_locked(server->db_conn, edge, get_request_client_id(msg), &konflikt_id,
+            &error)) {
+        send_db_write_error(server, msg, error, konflikt_id, NULL, "Failed to save edge");
+        g_clear_error(&error);
+        g_object_unref(edge);
+        return;
+    }
+
+    gchar *response_json = sond_graph_edge_to_json(edge);
+
+    send_success_response(msg, response_json);
+    g_free(response_json);
+    g_object_unref(edge);
+}
+
+/**
+ * handle_edge_delete:
+ * DELETE /edge/delete/{id}
+ *
+ * Erlaubt nur mit dem Lock auf Quelle oder Ziel der Edge.
+ * Response: { "success": true }
+ */
+static void handle_edge_delete(SoupServer *soup_server,
+                                SoupServerMessage *msg,
+                                const char *path,
+                                GHashTable *query,
+                                gpointer user_data) {
+    SondServer *server = SOND_SERVER(user_data);
+
+    if (strcmp(soup_server_message_get_method(msg), "DELETE") != 0) {
+        send_error_response(msg, SOUP_STATUS_METHOD_NOT_ALLOWED,
+                           "Only DELETE allowed");
+        return;
+    }
+
+    const gchar *username = NULL;
+    if (!sond_server_check_authorization(server, msg, &username)) {
+        return;  /* 401 wurde bereits gesendet */
+    }
+
+    const char *id_str = strrchr(path, '/');
+    gint64 edge_id = (id_str && strlen(id_str) > 1) ? g_ascii_strtoll(id_str + 1, NULL, 10) : 0;
+
+    if (edge_id == 0) {
+        send_error_response(msg, SOUP_STATUS_BAD_REQUEST, "Missing or invalid edge ID");
+        return;
+    }
+
+    GError *error = NULL;
+    gint64 konflikt_id = 0;
+
+    if (!sond_graph_db_delete_edge_locked(server->db_conn, edge_id, get_request_client_id(msg),
+            &konflikt_id, &error)) {
+        send_db_write_error(server, msg, error, konflikt_id, NULL, "Failed to delete edge");
+        g_clear_error(&error);
+        return;
+    }
+
+    send_success_response(msg, NULL);
 }
 
 /**
@@ -1512,7 +1760,7 @@ static gboolean sond_server_init_db_conn(SondServer *server,
     }
 
     gpointer suc = mysql_real_connect(server->db_conn, data_config->db_host,
-    		data_config->db_user, db_password, data_config->db_name, 0, NULL, 0);
+    		data_config->db_user, db_password, data_config->db_name, (guint)data_config->db_port, NULL, 0);
 
     // Passwort überschreiben
 	memset(db_password, 0, strlen(db_password));
@@ -1642,6 +1890,8 @@ static gboolean sond_server_prepare(SondServer*server,
                            handle_node_save, server, NULL);
     soup_server_add_handler(server->soup_server, "/node/load",
                            handle_node_load, server, NULL);
+    soup_server_add_handler(server->soup_server, "/node/edges",
+                            handle_node_edges, server, NULL);
     soup_server_add_handler(server->soup_server, "/node/delete",
                            handle_node_delete, server, NULL);
     soup_server_add_handler(server->soup_server, "/node/save-with-edges",
@@ -1656,6 +1906,8 @@ static gboolean sond_server_prepare(SondServer*server,
                            handle_node_unlock, server, NULL);
     soup_server_add_handler(server->soup_server, "/edge/save",
                            handle_edge_save, server, NULL);
+    soup_server_add_handler(server->soup_server, "/edge/delete",
+                           handle_edge_delete, server, NULL);
 
     /* Seafile Endpoints registrieren */
     sond_server_seafile_register_handlers(server);

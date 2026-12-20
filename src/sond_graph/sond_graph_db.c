@@ -659,6 +659,270 @@ cleanup:
     return node;
 }
 
+/* ========================================================================
+ * Lesezugriffe ohne Seiteneffekt (Text-Protokoll)
+ * ======================================================================== */
+
+/* Eine Ergebniszeile als Edge; Spalten: id, source_id, target_id, label,
+ * properties, created_at, updated_at */
+static SondGraphEdge* edge_from_text_row(MYSQL_ROW row, unsigned long *lengths) {
+    SondGraphEdge *edge = sond_graph_edge_new();
+
+    sond_graph_edge_set_id(edge, g_ascii_strtoll(row[0], NULL, 10));
+    sond_graph_edge_set_source_id(edge, g_ascii_strtoll(row[1], NULL, 10));
+    sond_graph_edge_set_target_id(edge, g_ascii_strtoll(row[2], NULL, 10));
+    sond_graph_edge_set_label(edge, row[3] ? row[3] : "");
+
+    if (row[4] != NULL) {
+        gchar *json = g_strndup(row[4], lengths[4]);
+        GError *json_error = NULL;
+        GPtrArray *props = sond_graph_property_list_from_json(json, &json_error);
+
+        if (props != NULL) {
+            sond_graph_edge_set_properties(edge, props);
+            g_ptr_array_unref(props);
+        } else if (json_error != NULL) {
+            LOG_WARN("Failed to parse edge properties: %s", json_error->message);
+            g_clear_error(&json_error);
+        }
+        g_free(json);
+    }
+
+    if (row[5] != NULL) {
+        GDateTime *dt = parse_mysql_timestamp(row[5]);
+        if (dt) {
+            sond_graph_edge_set_created_at(edge, dt);
+            g_date_time_unref(dt);
+        }
+    }
+    if (row[6] != NULL) {
+        GDateTime *dt = parse_mysql_timestamp(row[6]);
+        if (dt) {
+            sond_graph_edge_set_updated_at(edge, dt);
+            g_date_time_unref(dt);
+        }
+    }
+
+    return edge;
+}
+
+/* Eine Ergebniszeile als Node ohne Edges; Spalten: id, label, properties,
+ * created_at, updated_at */
+static SondGraphNode* node_from_text_row(MYSQL_ROW row, unsigned long *lengths) {
+    SondGraphNode *node = sond_graph_node_new();
+
+    sond_graph_node_set_id(node, g_ascii_strtoll(row[0], NULL, 10));
+    sond_graph_node_set_label(node, row[1] ? row[1] : "");
+
+    if (row[2] != NULL) {
+        gchar *json = g_strndup(row[2], lengths[2]);
+        GError *json_error = NULL;
+        GPtrArray *props = sond_graph_property_list_from_json(json, &json_error);
+
+        if (props != NULL) {
+            sond_graph_node_set_properties(node, props);
+            g_ptr_array_unref(props);
+        } else if (json_error != NULL) {
+            LOG_WARN("Failed to parse node properties: %s", json_error->message);
+            g_clear_error(&json_error);
+        }
+        g_free(json);
+    }
+
+    if (row[3] != NULL) {
+        GDateTime *dt = parse_mysql_timestamp(row[3]);
+        if (dt) {
+            sond_graph_node_set_created_at(node, dt);
+            g_date_time_unref(dt);
+        }
+    }
+    if (row[4] != NULL) {
+        GDateTime *dt = parse_mysql_timestamp(row[4]);
+        if (dt) {
+            sond_graph_node_set_updated_at(node, dt);
+            g_date_time_unref(dt);
+        }
+    }
+
+    return node;
+}
+
+/* Fuehrt query aus und liefert das gespeicherte Ergebnis (oder NULL + error) */
+static MYSQL_RES* query_store(MYSQL *conn, const gchar *query, GError **error) {
+    if (mysql_query(conn, query)) {
+        g_set_error(error, SOND_GRAPH_DB_ERROR, SOND_GRAPH_DB_ERROR_QUERY,
+                   "Query failed: %s", mysql_error(conn));
+        return NULL;
+    }
+
+    MYSQL_RES *res = mysql_store_result(conn);
+    if (res == NULL) {
+        g_set_error(error, SOND_GRAPH_DB_ERROR, SOND_GRAPH_DB_ERROR_QUERY,
+                   "Result failed: %s", mysql_error(conn));
+    }
+    return res;
+}
+
+SondGraphNode* sond_graph_db_load_node_plain(MYSQL *conn, gint64 node_id, GError **error) {
+    g_return_val_if_fail(conn != NULL, NULL);
+
+    gchar *query = g_strdup_printf(
+        "SELECT id, label, properties, created_at, updated_at FROM nodes WHERE id = %"
+        G_GINT64_FORMAT, node_id);
+    MYSQL_RES *res = query_store(conn, query, error);
+    g_free(query);
+    if (res == NULL) {
+        g_prefix_error(error, "%s: ", __func__);
+        return NULL;
+    }
+
+    SondGraphNode *node = NULL;
+    MYSQL_ROW row = mysql_fetch_row(res);
+    if (row != NULL) {
+        node = node_from_text_row(row, mysql_fetch_lengths(res));
+    } else {
+        g_set_error(error, SOND_GRAPH_DB_ERROR, SOND_GRAPH_DB_ERROR_QUERY,
+                   "Node with ID %" G_GINT64_FORMAT " not found", node_id);
+        g_prefix_error(error, "%s: ", __func__);
+    }
+    mysql_free_result(res);
+
+    return node;
+}
+
+GPtrArray* sond_graph_db_load_nodes_plain(MYSQL *conn, const gint64 *ids, guint n_ids,
+                                          GError **error) {
+    g_return_val_if_fail(conn != NULL, NULL);
+
+    GPtrArray *nodes = g_ptr_array_new_with_free_func(g_object_unref);
+    if (n_ids == 0) {
+        return nodes;
+    }
+
+    GString *query = g_string_new(
+        "SELECT id, label, properties, created_at, updated_at FROM nodes WHERE id IN (");
+    for (guint i = 0; i < n_ids; i++) {
+        g_string_append_printf(query, "%s%" G_GINT64_FORMAT, i ? "," : "", ids[i]);
+    }
+    g_string_append_c(query, ')');
+
+    MYSQL_RES *res = query_store(conn, query->str, error);
+    g_string_free(query, TRUE);
+    if (res == NULL) {
+        g_prefix_error(error, "%s: ", __func__);
+        g_ptr_array_unref(nodes);
+        return NULL;
+    }
+
+    MYSQL_ROW row;
+    while ((row = mysql_fetch_row(res)) != NULL) {
+        g_ptr_array_add(nodes, node_from_text_row(row, mysql_fetch_lengths(res)));
+    }
+    mysql_free_result(res);
+
+    return nodes;
+}
+
+SondGraphEdge* sond_graph_db_load_edge(MYSQL *conn, gint64 edge_id, GError **error) {
+    g_return_val_if_fail(conn != NULL, NULL);
+
+    gchar *query = g_strdup_printf(
+        "SELECT id, source_id, target_id, label, properties, created_at, updated_at "
+        "FROM edges WHERE id = %" G_GINT64_FORMAT, edge_id);
+    MYSQL_RES *res = query_store(conn, query, error);
+    g_free(query);
+    if (res == NULL) {
+        g_prefix_error(error, "%s: ", __func__);
+        return NULL;
+    }
+
+    SondGraphEdge *edge = NULL;
+    MYSQL_ROW row = mysql_fetch_row(res);
+    if (row != NULL) {
+        edge = edge_from_text_row(row, mysql_fetch_lengths(res));
+    } else {
+        g_set_error(error, SOND_GRAPH_DB_ERROR, SOND_GRAPH_DB_ERROR_QUERY,
+                   "Edge with ID %" G_GINT64_FORMAT " not found", edge_id);
+        g_prefix_error(error, "%s: ", __func__);
+    }
+    mysql_free_result(res);
+
+    return edge;
+}
+
+GPtrArray* sond_graph_db_load_incoming_edges(MYSQL *conn, gint64 node_id, guint limit,
+                                             guint offset, guint *total, GError **error) {
+    g_return_val_if_fail(conn != NULL, NULL);
+
+    if (total != NULL) {
+        gchar *count_query = g_strdup_printf(
+            "SELECT COUNT(*) FROM edges WHERE target_id = %" G_GINT64_FORMAT, node_id);
+        MYSQL_RES *count_res = query_store(conn, count_query, error);
+        g_free(count_query);
+        if (count_res == NULL) {
+            g_prefix_error(error, "%s: ", __func__);
+            return NULL;
+        }
+        MYSQL_ROW count_row = mysql_fetch_row(count_res);
+        *total = count_row && count_row[0] ? (guint)g_ascii_strtoull(count_row[0], NULL, 10) : 0;
+        mysql_free_result(count_res);
+    }
+
+    gchar *query = g_strdup_printf(
+        "SELECT id, source_id, target_id, label, properties, created_at, updated_at "
+        "FROM edges WHERE target_id = %" G_GINT64_FORMAT " ORDER BY id LIMIT %u OFFSET %u",
+        node_id, limit, offset);
+    MYSQL_RES *res = query_store(conn, query, error);
+    g_free(query);
+    if (res == NULL) {
+        g_prefix_error(error, "%s: ", __func__);
+        return NULL;
+    }
+
+    GPtrArray *edges = g_ptr_array_new_with_free_func(g_object_unref);
+    MYSQL_ROW row;
+    while ((row = mysql_fetch_row(res)) != NULL) {
+        g_ptr_array_add(edges, edge_from_text_row(row, mysql_fetch_lengths(res)));
+    }
+    mysql_free_result(res);
+
+    return edges;
+}
+
+GPtrArray* sond_graph_db_load_edges(MYSQL *conn, gint64 node_id, gboolean incoming,
+                                    const gchar *label, GError **error) {
+    g_return_val_if_fail(conn != NULL, NULL);
+
+    GString *query = g_string_new(
+        "SELECT id, source_id, target_id, label, properties, created_at, updated_at FROM edges WHERE ");
+
+    g_string_append_printf(query, "%s = %" G_GINT64_FORMAT, incoming ? "target_id" : "source_id", node_id);
+    if (label != NULL && label[0] != '\0') {
+        gsize len = strlen(label);
+        gchar *escaped = g_malloc(len * 2 + 1);
+
+        mysql_real_escape_string(conn, escaped, label, len);
+        g_string_append_printf(query, " AND label = '%s'", escaped);
+        g_free(escaped);
+    }
+    g_string_append(query, " ORDER BY id");
+
+    MYSQL_RES *res = query_store(conn, query->str, error);
+    g_string_free(query, TRUE);
+    if (res == NULL) {
+        g_prefix_error(error, "%s: ", __func__);
+        return NULL;
+    }
+
+    GPtrArray *edges = g_ptr_array_new_with_free_func(g_object_unref);
+    MYSQL_ROW row;
+    while ((row = mysql_fetch_row(res)) != NULL)
+        g_ptr_array_add(edges, edge_from_text_row(row, mysql_fetch_lengths(res)));
+    mysql_free_result(res);
+
+    return edges;
+}
+
 /**
  * SondPropertyFilter:
  */
@@ -751,6 +1015,19 @@ void sond_graph_node_search_criteria_free(SondGraphNodeSearchCriteria *criteria)
         g_ptr_array_unref(criteria->edge_filters);
     }
     g_free(criteria);
+}
+
+void sond_graph_node_search_criteria_add_property_filter_op(SondGraphNodeSearchCriteria *criteria,
+                                                             const gchar *key,
+                                                             const gchar *value,
+                                                             SondFilterOp op) {
+    g_return_if_fail(criteria != NULL);
+    g_return_if_fail(key != NULL);
+    g_return_if_fail(value != NULL);
+
+    SondPropertyFilter *filter = sond_property_filter_new(key, value);
+    filter->op = op;
+    g_ptr_array_add(criteria->property_filters, filter);
 }
 
 void sond_graph_node_search_criteria_add_property_filter(SondGraphNodeSearchCriteria *criteria,
@@ -882,7 +1159,25 @@ static void build_property_filters_sql(MYSQL *conn,
 
         gboolean use_like = sond_graph_db_has_wildcards(filter->value);
 
-        if (use_like) {
+        if (filter->op != SOND_FILTER_OP_EQ) {
+            /* Textvergleich mit dem ersten Wert der Property */
+            char *escaped_value = g_malloc(strlen(filter->value) * 2 + 1);
+            mysql_real_escape_string(conn, escaped_value, filter->value, strlen(filter->value));
+
+            g_string_append_printf(query,
+                " AND EXISTS ("
+                "   SELECT 1 FROM JSON_TABLE(%s.properties, '$[*]' COLUMNS("
+                "     prop_key VARCHAR(255) PATH '$[0]',"
+                "     prop_value VARCHAR(255) PATH '$[1][0]'"
+                "   )) AS jt"
+                "   WHERE jt.prop_key = '%s'"
+                "   AND jt.prop_value %s '%s'"
+                " )",
+                table_alias, escaped_key,
+                filter->op == SOND_FILTER_OP_LE ? "<=" : ">=", escaped_value);
+
+            g_free(escaped_value);
+        } else if (use_like) {
             /* FIXED: Proper escaping für LIKE Pattern */
             gchar *sql_pattern = sond_graph_db_escape_sql_like_pattern(filter->value);
             char *escaped_pattern = g_malloc(strlen(sql_pattern) * 2 + 1);
@@ -1641,6 +1936,97 @@ gboolean sond_graph_db_delete_edge(MYSQL *conn, gint64 edge_id, GError **error) 
     return TRUE;
 }
 
+/* Schreibzugriff auf eine Edge: erlaubt, wenn der Client den Lock auf Quelle oder Ziel haelt.
+ * Scheitern beide: GONE, wenn ein Ende fehlt, sonst LOCK_NOT_HELD. @konflikt_id (nullable)
+ * bekommt das Ende, dessen Fehler gemeldet wird. */
+static gboolean check_edge_write_lock(MYSQL *conn, gint64 source_id, gint64 target_id,
+                                      const gchar *client_id, gint64 *konflikt_id, GError **error) {
+    GError *e_ziel = NULL;
+    GError *e_quelle = NULL;
+
+    if (check_write_lock(conn, target_id, client_id, &e_ziel))
+        return TRUE;
+    if (check_write_lock(conn, source_id, client_id, &e_quelle)) {
+        g_clear_error(&e_ziel);
+        return TRUE;
+    }
+
+    /* Fehlt ein Ende, ist das der Fehler; sonst der des Ziels */
+    GError *gewaehlt = e_ziel;
+    gint64 id = target_id;
+
+    if (!g_error_matches(e_ziel, SOND_GRAPH_DB_ERROR, SOND_GRAPH_DB_ERROR_GONE) &&
+            g_error_matches(e_quelle, SOND_GRAPH_DB_ERROR, SOND_GRAPH_DB_ERROR_GONE)) {
+        gewaehlt = e_quelle;
+        id = source_id;
+    }
+    if (konflikt_id != NULL)
+        *konflikt_id = id;
+    g_propagate_error(error, g_error_copy(gewaehlt));
+    g_clear_error(&e_ziel);
+    g_clear_error(&e_quelle);
+
+    return FALSE;
+}
+
+/**
+ * sond_graph_db_save_edge_locked:
+ */
+gboolean sond_graph_db_save_edge_locked(MYSQL *conn, SondGraphEdge *edge, const gchar *client_id,
+                                        gint64 *konflikt_id, GError **error) {
+    g_return_val_if_fail(conn != NULL, FALSE);
+    g_return_val_if_fail(SOND_IS_GRAPH_EDGE(edge), FALSE);
+
+    gint64 id = sond_graph_edge_get_id(edge);
+
+    if (id > 0) {
+        /* Bestehende Edge: Lock auf ein Ende der gespeicherten Edge noetig */
+        SondGraphEdge *alt = sond_graph_db_load_edge(conn, id, NULL);
+
+        if (alt == NULL) {
+            g_set_error(error, SOND_GRAPH_DB_ERROR, SOND_GRAPH_DB_ERROR_GONE,
+                       "Edge %" G_GINT64_FORMAT " existiert nicht mehr", id);
+            return FALSE;
+        }
+        gboolean ok = check_edge_write_lock(conn, sond_graph_edge_get_source_id(alt),
+                sond_graph_edge_get_target_id(alt), client_id, konflikt_id, error);
+
+        g_object_unref(alt);
+        if (!ok)
+            return FALSE;
+    }
+    if (!check_edge_write_lock(conn, sond_graph_edge_get_source_id(edge),
+            sond_graph_edge_get_target_id(edge), client_id, konflikt_id, error))
+        return FALSE;
+
+    return sond_graph_db_save_edge(conn, edge, error);
+}
+
+/**
+ * sond_graph_db_delete_edge_locked:
+ */
+gboolean sond_graph_db_delete_edge_locked(MYSQL *conn, gint64 edge_id, const gchar *client_id,
+                                          gint64 *konflikt_id, GError **error) {
+    g_return_val_if_fail(conn != NULL, FALSE);
+
+    SondGraphEdge *edge = sond_graph_db_load_edge(conn, edge_id, NULL);
+
+    if (edge == NULL) {
+        g_set_error(error, SOND_GRAPH_DB_ERROR, SOND_GRAPH_DB_ERROR_GONE,
+                   "Edge %" G_GINT64_FORMAT " existiert nicht mehr", edge_id);
+        return FALSE;
+    }
+
+    gboolean ok = check_edge_write_lock(conn, sond_graph_edge_get_source_id(edge),
+            sond_graph_edge_get_target_id(edge), client_id, konflikt_id, error);
+
+    g_object_unref(edge);
+    if (!ok)
+        return FALSE;
+
+    return sond_graph_db_delete_edge(conn, edge_id, error);
+}
+
 /* ========================================================================
  * Node Lock Functions
  * ======================================================================== */
@@ -1985,6 +2371,11 @@ static void property_filter_to_json(SondPropertyFilter *filter, JsonBuilder *bui
         json_builder_add_string_value(builder, filter->path);
     }
 
+    if (filter->op != SOND_FILTER_OP_EQ) {
+        json_builder_set_member_name(builder, "op");
+        json_builder_add_string_value(builder, filter->op == SOND_FILTER_OP_LE ? "le" : "ge");
+    }
+
     json_builder_end_object(builder);
 }
 
@@ -2123,14 +2514,27 @@ static SondPropertyFilter* property_filter_from_json(JsonObject *obj) {
         array_index = json_object_get_int_member(obj, "array_index");
     }
 
+    SondPropertyFilter *filter = NULL;
+
     if (json_object_has_member(obj, "path")) {
         const gchar *path = json_object_get_string_member(obj, "path");
-        return sond_property_filter_new_with_path(key, value, path);
+        filter = sond_property_filter_new_with_path(key, value, path);
     } else if (array_index >= 0) {
-        return sond_property_filter_new_with_index(key, value, array_index);
+        filter = sond_property_filter_new_with_index(key, value, array_index);
     } else {
-        return sond_property_filter_new(key, value);
+        filter = sond_property_filter_new(key, value);
     }
+
+    if (json_object_has_member(obj, "op")) {
+        const gchar *op = json_object_get_string_member(obj, "op");
+
+        if (g_strcmp0(op, "le") == 0)
+            filter->op = SOND_FILTER_OP_LE;
+        else if (g_strcmp0(op, "ge") == 0)
+            filter->op = SOND_FILTER_OP_GE;
+    }
+
+    return filter;
 }
 
 /**
