@@ -530,6 +530,99 @@ Bau durch den Nutzer steht aus); Rest aus #265 zurückgestellt
  viewer_host GTK-frei.
 ```
 
+### #294 Graph-Viewer (sond_graph_viewer)
+
+Status: erste Fassung gebaut, noch nicht erprobt. Eigenes GTK4-Programm (src/sond_graph_viewer,
+`make sond_graph_viewer`), liest die Graph-DB direkt und nur lesend (Sitzung READ ONLY, Konto nur mit
+SELECT). Knotenansicht: ID, Label, Properties als Baum, ausgehende und eingehende Kanten (eingehende
+seitenweise zu 200); Doppelklick auf Kante öffnet die Kantenansicht (beide Knoten mit Properties, ohne
+weitere Kanten), Doppelklick auf den Gegenknoten wechselt dorthin. Zurück/Vor, ID-Feld (123 Knoten,
+e123 Kante), einfache Suche nach Label und Property. Neu in sond_graph_db: load_node_plain,
+load_nodes_plain, load_edge, load_incoming_edges (der Server kann sie später als Endpunkte nutzen).
+Das Datenmodell der Test-DB nutzt das Label Kontakt (Behörden und Einheiten über Teil von), siehe Notiz
+ramicro-graph-modell. Offen: Viewer über den Server statt direkt auf der DB (dann als Modul im Client),
+Bearbeiten.
+
+### #295 Termine im Aktenmodul (Client)
+
+Status: gebaut, noch nicht erprobt. Server: GET /node/edges/{id}?label=&direction=out|in liefert die
+Kanten eines Knotens samt Gegenknoten; der Server kennt keine Bedeutung von Labels und Properties
+(label filtert nur auf Gleichheit). Neu in sond_graph_db: load_edges. Client: sond_client_load_edges.
+Aktenmodul: Liste "Termine" unter den Feldern (nur Anzeige, nach beginn sortiert, aufgehobene
+gedämpft, Kante "Termin"). Offen: Terminliste je Sachbearbeiter, Anlegen und Ändern von Terminen,
+Beteiligte der Akte anzeigen.
+
+### #296 Kalendermodul (Client)
+
+Status: gebaut, noch nicht erprobt. Modul "Kalender" im Hauptfenster mit Tages-, Wochen- und
+Monatsansicht (eigene Zeichenflächen mit Cairo und Pango). Datum eingeben, im Kalender-Popover wählen
+oder mit "<" und ">" verschieben ("Heute"); Doppelklick auf einen Tag im Monat und Klick auf eine
+Tagesüberschrift in der Woche öffnen die Tagesansicht. Tag und Woche: Stundenraster (überlappende
+Termine nebeneinander), ganz- und mehrtägige Einträge als Balken im festen Kopf. Monat: Zellen mit
+Einträgen, "+ n weitere". Farbe je Sachbearbeiter, vorläufig gestrichelt und blass, aufgehoben
+durchgestrichen; Tooltip mit allen Angaben und der Akte. Sachbearbeiter und Status (vorläufig,
+aufgehoben) werden ohne neuen Serveraufruf aus dem Zwischenspeicher gefiltert.
+Ein Eintrag berührt den Zeitraum, wenn beginn <= Ende 23:59 und ende >= Anfang 00:00. Dafür: Suchfilter
+mit Operator (SondFilterOp: gleich, kleiner-gleich, größer-gleich, Textvergleich; JSON "op": "le"/"ge"),
+GET /node/edges?ids=1,2,3 (höchstens 1000 Knoten), sond_client_load_edges_multi. Import: ganztaegig
+entfällt, beginn und ende immer gesetzt (ganztägig 00:00 bis 23:59 des letzten Tages, Wiedervorlage
+00:00 bis 23:59).
+Leiste der ganz- und mehrtägigen Einträge: höchstens 6 Zeilen hoch, darüber scrollt sie; die
+Tagesüberschriften stehen fest. Sperrzeiten (Kategorie "Sperrzeit") stehen immer in den obersten
+Zeilen. Wiedervorlage mit Symbol "↻" und Frist (typ "Frist", noch nicht importiert) mit "⚑"; zeigt der
+Titel nur den Typ, steht die Akte als Text, sonst Akte, Gedankenstrich, Titel.
+Termine anlegen und ändern: Normale Termine im Kalender (sond_kalender_termin.c): "Neuer Termin" oder
+Doppelklick auf eine leere Stelle im Raster (Beginn dort), Doppelklick auf einen Eintrag öffnet ihn (Sperre
+auf dem Termin, frisch geladen). Felder: Titel, Beginn, Ende, ganztägig, Ort, Raum, Kategorie,
+Sachbearbeiter, Akte (Aktenzeichen), Status (fest, vorläufig, aufgehoben, mit Bemerkung), Notiz; Löschen mit
+Rückfrage. Ein Termin braucht eine Akte oder einen Sachbearbeiter. Statuswechsel: neuer Wert, Sub-Property
+von (Datum) mit bemerkung, der frühere Zustand als vorher darunter. vorläufig nach fest: die übrigen
+vorläufigen Termine der Akte werden zum Aufheben angeboten.
+Wiedervorlagen und Fristen (sond_kalender_frist.c) haben ein eigenes Fenster, gehören zu genau einer Akte
+(feste Anzeige, kein Wechsel), haben keinen Status und werden nur im Aktenmodul angelegt ("Neue
+Wiedervorlage", "Neue Frist"); bearbeitet werden sie per Doppelklick im Aktenmodul oder im Kalender.
+Wiedervorlage: Datum (Ende), optional grund ("Akte da?"); ein neues oder geändertes Datum muss in der
+Zukunft liegen, eine fällige öffnet mit "morgen" (Speichern = vortragen), sonst löschen. Frist: Fristbeginn,
+Fristablauf (Ende, Datum und Uhrzeit, Standard bis Tagesende), grund
+("Revisionsbegründung", "Einspruch", "Klage"), ausloeser ("Urteilszustellung am 23.12.2026"). Neue Properties
+am Termin-Knoten: grund, ausloeser; der Import schreibt den Text der Wiedervorlage nach grund (statt titel).
+Kategorien und Arten: Knoten Terminkategorie (name, akte = pflicht/optional/keine, sperre = ja,
+sort, bis) und Terminart (name, kuerzel, kategorie, sort, bis) im Graph; Test-DB: Gerichtstermin
+(Akte Pflicht), Sonstiger dienstlicher Termin, Privat, Sperrzeit. Der Termin trägt Namen als Text (kategorie, art), dazu wichtig = ja (außer Haus
+ergibt sich aus einem eingetragenen Ort, ohne Ort gilt Büro). Termindialog: Kategorie und Art als Auswahl, Akte nach
+den Regeln der Kategorie, bei einem neuen Termin nur der angemeldete Sachbearbeiter vorgewählt; Kalender: ★ bei wichtig, Sperrzeiten über die Kategorie-Eigenschaft sperre; CalDAV:
+CATEGORIES mit Kategorie und Art, PRIORITY:1 bei wichtig. Offen: Verwaltung der Listen im Modul Verwaltung, Farben
+je Kategorie, Zuordnung der Kürzel OW, GV, FG, VH, VB, ZB, Filter nach Kategorie im Kalender.
+Hilfen in sond_kalender_hilfen.c. Datumsfelder: gemeinsames Widget src/gtk4/sond_datum_feld.c
+(GtkEntry mit Kalender-Symbol und Popover, sond_datum_feld_parse); eingesetzt in Termin-, Wiedervorlage-/
+Fristfenster und Kalender, noch nicht in den übrigen Dialogen. Dafür neu: Server POST /edge/save und DELETE /edge/delete/{id} (erlaubt
+nur mit dem Lock auf Quelle oder Ziel der Kante, sond_graph_db_save_edge_locked/_delete_edge_locked),
+Client sond_client_save_edge, _delete_edge, _load_node. Server muss neu gebaut werden.
+Offen: Verlegen als eigener Knopf, Fristen ohne Importquelle (nur von Hand).
+Sachbearbeiter: Knoten "Sachbearbeiter" im Graph (kuerzel, name, farbe, optional konto = Seafile-
+Anmeldung, von, bis); Ehemalige (bis in der Vergangenheit) nur mit Schalter "Ehemalige"; gehört ein
+Konto zum angemeldeten Nutzer, ist anfangs nur dessen Kürzel gewählt. Test-DB: 5 Knoten aus dem
+Import, Namen und Farben vorläufig.
+Offen: Anlegen und Ändern von Terminen (Status vorläufig/fest/aufgehoben), Fristen, Pflege der
+Sachbearbeiter (Verwaltungsmodul), Klick auf einen Eintrag (Akte öffnen), Server neu bauen.
+
+### #297 CalDAV-Brücke (nur lesend)
+
+Status: gebaut (Syntaxprüfung), noch nicht erprobt. Eigenes Programm src/sond_caldav/sond_caldav.c,
+Make-Ziel `make CONFIG=Debug sond_caldav` (oder Debug_Linux), Conf SondCaldav.dev.conf (url des
+SondServers, port 8008, Zeitfenster, Cache). Spricht wie der Client mit dem SondServer (POST /auth/login,
+POST /node/search, GET /node/edges?ids=); der Server bleibt unverändert und kennt keine Termine.
+Anmeldung: HTTP Basic mit den Seafile-Zugangsdaten, Sitzung 10 Minuten gemerkt. Kalender: je
+Sachbearbeiter-Knoten (ohne Ehemalige) und "alle"; aufgehobene Termine fehlen; vorläufig = TENTATIVE.
+Ablauf der Geräte: /.well-known/caldav, PROPFIND (Prinzipal, calendar-home-set, Kalender mit getctag,
+Ereignisse mit getetag), REPORT calendar-query und calendar-multiget, GET. ETag = MD5 des Eintrags,
+CTag = MD5 über alle ETags. Schreibende Methoden: 403. Zeiten als Europe/Berlin, Ganztägiges (00:00 bis
+23:59) als Datum. Ohne sync-collection, ohne VTODO (Wiedervorlagen und Fristen als Termine).
+Erproben: Thunderbird (Neuer Kalender, Im Netzwerk, CalDAV, URL http://host:8008/), DAVx5 (Basis-URL
+http://host:8008/). Für Telefone alle_schnittstellen=true und TLS davor (Reverse-Proxy), Basic im Klartext
+nur im Test.
+Offen: Schreiben (PUT/DELETE, Sperren, Statuslogik), sync-collection, VTODO, TLS in der Brücke, Outlook.
+
 ## Ideen
 
 ### #167 Import fremder Projekte

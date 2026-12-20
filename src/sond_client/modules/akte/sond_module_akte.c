@@ -23,6 +23,7 @@
 #include "../../../sond_graph/sond_graph_property.h"
 #include "../../../sond_graph/sond_graph_db.h"
 #include "../sond_akten.h"
+#include "../kalender/sond_kalender_frist.h"
 #include "../sond_akten_suche.h"
 #include "../sond_archiv_kandidaten.h"
 #include "../sond_import.h"
@@ -64,6 +65,9 @@ typedef struct {
     GtkWidget *btn_abbrechen;
     
     GtkWidget *akte_fields_box;    /* Container für Akte-Felder */
+    GtkWidget *termine_liste;      /* GtkListBox: Termine der Akte; Doppelklick öffnet Wiedervorlage/Frist */
+    GtkWidget *btn_neue_wv;        /* Neue Wiedervorlage zur Akte */
+    GtkWidget *btn_neue_frist;     /* Neue Frist zur Akte */
     
     /* Ablage/Reaktivierung */
     GtkWidget *status_label;       /* Zeigt "Aktiv" oder "Abgelegt" */
@@ -102,6 +106,8 @@ static void wh_beim_auswaehlen(SondModuleAktePrivate *priv);
 static void wiederherstellung_vormerkung_loeschen(SondModuleAktePrivate *priv);
 static void update_ui_from_node(SondModuleAktePrivate *priv);
 static void clear_akte_fields(SondModuleAktePrivate *priv);
+static void termine_leeren(SondModuleAktePrivate *priv);
+static void termine_laden(SondModuleAktePrivate *priv);
 static void update_status_display(SondModuleAktePrivate *priv);
 static void suggest_last_regnr(SondModuleAktePrivate *priv);
 static gboolean ist_akte_aktiv(SondGraphNode *node);
@@ -308,7 +314,8 @@ static void clear_akte_fields(SondModuleAktePrivate *priv) {
     gtk_editable_set_text(GTK_EDITABLE(priv->regnr_entry), "");
     gtk_editable_set_text(GTK_EDITABLE(priv->entry_kurzbezeichnung), "");
     gtk_editable_set_text(GTK_EDITABLE(priv->textview_gegenstand), "");  /* Jetzt Entry */
-    
+    termine_leeren(priv);
+
     /* Status zurücksetzen */
 	gtk_label_set_text(GTK_LABEL(priv->status_label), "Status: -");
 	gtk_widget_set_visible(priv->btn_ablegen, FALSE);
@@ -689,6 +696,216 @@ static void update_status_display(SondModuleAktePrivate *priv) {
     }
 }
 
+static void on_wvfrist_fertig(gpointer user_data) {
+    termine_laden(user_data);
+}
+
+static void wvfrist_oeffnen(SondModuleAktePrivate *priv, gint64 termin_id, gboolean frist) {
+    GtkRoot *root = gtk_widget_get_root(priv->termine_liste);
+    gint64 akte_id = priv->current_node ? sond_graph_node_get_id(priv->current_node) : 0;
+
+    if (termin_id == 0 && akte_id <= 0)
+        return;
+    kalender_wvfrist_dialog(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, priv->client, termin_id, frist,
+            akte_id, on_wvfrist_fertig, priv);
+}
+
+static void on_neue_wv_clicked(GtkButton *button, gpointer user_data) {
+    wvfrist_oeffnen(user_data, 0, FALSE);
+}
+
+static void on_neue_frist_clicked(GtkButton *button, gpointer user_data) {
+    wvfrist_oeffnen(user_data, 0, TRUE);
+}
+
+/* Doppelklick auf eine Wiedervorlage oder Frist der Liste: Fenster dazu öffnen */
+static void on_termine_pressed(GtkGestureClick *gesture, gint n_press, gdouble x, gdouble y, gpointer user_data) {
+    SondModuleAktePrivate *priv = user_data;
+    GtkListBoxRow *row = NULL;
+    GtkWidget *label = NULL;
+
+    if (n_press < 2)
+        return;
+    row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(priv->termine_liste), (gint)y);
+    if (row == NULL)
+        return;
+    label = gtk_list_box_row_get_child(row);
+
+    gint64 id = (gint64)GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(label), "termin-id"));
+    gint art = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(label), "termin-art"));
+
+    if (id > 0 && art > 0)
+        wvfrist_oeffnen(priv, id, art == 2);
+}
+
+static void termine_leeren(SondModuleAktePrivate *priv) {
+    GtkWidget *child = NULL;
+
+    if (!priv->termine_liste)
+        return;
+
+    if (priv->btn_neue_wv)
+        gtk_widget_set_sensitive(priv->btn_neue_wv, FALSE);
+    if (priv->btn_neue_frist)
+        gtk_widget_set_sensitive(priv->btn_neue_frist, FALSE);
+
+    while ((child = gtk_widget_get_first_child(priv->termine_liste)) != NULL)
+        gtk_list_box_remove(GTK_LIST_BOX(priv->termine_liste), child);
+}
+
+/* "2026-01-15T09:30" -> "15.01.2026 09:30", "2026-01-15" und "...T23:59" -> "15.01.2026" */
+static gchar* termin_beginn_anzeige(const gchar *iso) {
+    if (iso == NULL || strlen(iso) < 10)
+        return g_strdup(iso ? iso : "");
+
+    gchar *datum = g_strdup_printf("%.2s.%.2s.%.4s", iso + 8, iso + 5, iso);
+
+    /* 23:59 ist das Tagesende einer Frist oder Wiedervorlage, keine Uhrzeit */
+    if (strlen(iso) >= 16 && iso[10] == 'T' && strncmp(iso + 11, "23:59", 5) != 0) {
+        gchar *voll = g_strdup_printf("%s %.5s", datum, iso + 11);
+
+        g_free(datum);
+        return voll;
+    }
+
+    return datum;
+}
+
+/* Maßgeblicher Zeitpunkt: bei Wiedervorlage und Frist das Ende (Vorlage- bzw. Ablauftag), sonst der Beginn */
+static gchar* termin_zeitpunkt(SondGraphNode *node) {
+    gchar *typ = sond_graph_node_get_property_string(node, "typ");
+    gboolean ende_zaehlt = g_strcmp0(typ, "Wiedervorlage") == 0 || g_strcmp0(typ, "Frist") == 0;
+    gchar *z = ende_zaehlt ? sond_graph_node_get_property_string(node, "ende") : NULL;
+
+    g_free(typ);
+    if (z == NULL || z[0] == '\0') {
+        g_free(z);
+        z = sond_graph_node_get_property_string(node, "beginn");
+    }
+
+    return z;
+}
+
+static gint termin_vergleich(gconstpointer a, gconstpointer b) {
+    const SondClientEdgeNode *x = *(SondClientEdgeNode* const*)a;
+    const SondClientEdgeNode *y = *(SondClientEdgeNode* const*)b;
+    gchar *bx = termin_zeitpunkt(x->node);
+    gchar *by = termin_zeitpunkt(y->node);
+    gint cmp = g_strcmp0(bx, by);
+
+    g_free(bx);
+    g_free(by);
+
+    return cmp;
+}
+
+static void termine_zeile_anhaengen(SondModuleAktePrivate *priv, const gchar *text,
+        gboolean gedaempft, gboolean kursiv, gint64 termin_id, gint art) {
+    GtkWidget *label = gtk_label_new(text);
+
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0);
+    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+    gtk_widget_set_margin_start(label, 6);
+    gtk_widget_set_margin_end(label, 6);
+    if (gedaempft)
+        gtk_widget_add_css_class(label, "dim-label");
+    if (kursiv) {
+        PangoAttrList *attrs = pango_attr_list_new();
+
+        pango_attr_list_insert(attrs, pango_attr_style_new(PANGO_STYLE_ITALIC));
+        gtk_label_set_attributes(GTK_LABEL(label), attrs);
+        pango_attr_list_unref(attrs);
+    }
+    if (termin_id > 0) {
+        g_object_set_data(G_OBJECT(label), "termin-id", GSIZE_TO_POINTER((gsize)termin_id));
+        g_object_set_data(G_OBJECT(label), "termin-art", GINT_TO_POINTER(art));
+    }
+    gtk_list_box_append(GTK_LIST_BOX(priv->termine_liste), label);
+}
+
+/* Termine der Akte: Knoten, auf die die Akte mit einer Kante "Termin" zeigt */
+static void termine_laden(SondModuleAktePrivate *priv) {
+    GError *error = NULL;
+    guint alt_timeout = 0;
+    GPtrArray *termine = NULL;
+
+    termine_leeren(priv);
+    if (!priv->termine_liste || !priv->current_node || sond_graph_node_get_id(priv->current_node) <= 0)
+        return;
+
+    gtk_widget_set_sensitive(priv->btn_neue_wv, TRUE);
+    gtk_widget_set_sensitive(priv->btn_neue_frist, TRUE);
+
+    alt_timeout = sond_client_set_io_timeout(priv->client, SERVER_KURZ_TIMEOUT);
+    termine = sond_client_load_edges(priv->client, sond_graph_node_get_id(priv->current_node),
+            "Termin", FALSE, &error);
+    sond_client_set_io_timeout(priv->client, alt_timeout);
+
+    if (!termine) {
+        termine_zeile_anhaengen(priv, "Termine konnten nicht geladen werden.", TRUE, FALSE, 0, 0);
+        g_clear_error(&error);
+        return;
+    }
+    if (termine->len == 0) {
+        termine_zeile_anhaengen(priv, "Keine Termine", TRUE, FALSE, 0, 0);
+        g_ptr_array_unref(termine);
+        return;
+    }
+
+    g_ptr_array_sort(termine, termin_vergleich);
+
+    for (guint i = 0; i < termine->len; i++) {
+        SondClientEdgeNode *en = g_ptr_array_index(termine, i);
+        gchar *beginn_roh = termin_zeitpunkt(en->node);
+        gchar *beginn = termin_beginn_anzeige(beginn_roh);
+        gchar *titel = sond_graph_node_get_property_string(en->node, "titel");
+        gchar *grund = sond_graph_node_get_property_string(en->node, "grund");
+        gchar *typ = sond_graph_node_get_property_string(en->node, "typ");
+        gint art = g_strcmp0(typ, "Wiedervorlage") == 0 ? 1 : (g_strcmp0(typ, "Frist") == 0 ? 2 : 0);
+        gchar *ort = sond_graph_node_get_property_string(en->node, "ort");
+        gchar *status = sond_graph_node_get_property_string(en->node, "status");
+        GPtrArray *sb_werte = sond_graph_node_get_property(en->node, "sb");
+        GString *sb = g_string_new(NULL);
+        GString *zeile = g_string_new(beginn);
+        gboolean aufgehoben = (g_strcmp0(status, "aufgehoben") == 0);
+        gboolean vorlaeufig = (g_strcmp0(status, "vorläufig") == 0);
+
+        for (guint k = 0; sb_werte != NULL && k < sb_werte->len; k++)
+            g_string_append_printf(sb, "%s%s", k ? ", " : "", (gchar*)g_ptr_array_index(sb_werte, k));
+
+        if (art > 0)
+            g_string_append(zeile, art == 1 ? "   \xE2\x86\xBB" : "   \xE2\x9A\x91");
+        if (grund && grund[0])
+            g_string_append_printf(zeile, "   %s", grund);
+        else if (titel && titel[0] && !(art > 0 && g_strcmp0(titel, typ) == 0))
+            g_string_append_printf(zeile, "   %s", titel);
+        if (ort && ort[0])
+            g_string_append_printf(zeile, "   (%s)", ort);
+        if (sb->len > 0)
+            g_string_append_printf(zeile, "   [%s]", sb->str);
+        if (aufgehoben)
+            g_string_append(zeile, "   - aufgehoben");
+        else if (vorlaeufig)
+            g_string_append(zeile, "   - vorläufig");
+
+        termine_zeile_anhaengen(priv, zeile->str, aufgehoben, vorlaeufig, sond_graph_node_get_id(en->node), art);
+
+        g_string_free(zeile, TRUE);
+        g_string_free(sb, TRUE);
+        if (sb_werte)
+            g_ptr_array_unref(sb_werte);
+        g_free(beginn_roh);
+        g_free(beginn);
+        g_free(titel);
+        g_free(grund);
+        g_free(typ);
+        g_free(ort);
+        g_free(status);
+    }
+
+    g_ptr_array_unref(termine);
+}
+
 static void update_ui_from_node(SondModuleAktePrivate *priv) {
 	guint year = 0;
 	guint lfd_nr = 0;
@@ -739,6 +956,8 @@ static void update_ui_from_node(SondModuleAktePrivate *priv) {
     if (sond_graph_node_get_id(priv->current_node) > 0) {
         priv->library_name = sond_akten_library_name(lfd_nr, year);
     }
+
+    termine_laden(priv);
 }
 
 static SondGraphNode* search_node_by_regnr(SondModuleAktePrivate *priv,
@@ -2814,6 +3033,38 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     priv->textview_gegenstand = gtk_entry_new();  /* Jetzt Entry statt TextView! */
     gtk_widget_set_hexpand(priv->textview_gegenstand, TRUE);
     gtk_grid_attach(GTK_GRID(grid), priv->textview_gegenstand, 1, 1, 1, 1);
+
+    /* Termine der Akte: bewusst nicht in akte_fields_box, die ausgegraut ist,
+     * solange nicht bearbeitet wird; die Liste soll immer scrollbar sein */
+    GtkWidget *termine_kopf = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *label_termine = gtk_label_new("Termine:");
+
+    gtk_widget_set_hexpand(label_termine, TRUE);
+    gtk_widget_set_halign(label_termine, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(termine_kopf), label_termine);
+    priv->btn_neue_wv = gtk_button_new_with_label("Neue Wiedervorlage");
+    priv->btn_neue_frist = gtk_button_new_with_label("Neue Frist");
+    gtk_widget_set_sensitive(priv->btn_neue_wv, FALSE);
+    gtk_widget_set_sensitive(priv->btn_neue_frist, FALSE);
+    g_signal_connect(priv->btn_neue_wv, "clicked", G_CALLBACK(on_neue_wv_clicked), priv);
+    g_signal_connect(priv->btn_neue_frist, "clicked", G_CALLBACK(on_neue_frist_clicked), priv);
+    gtk_box_append(GTK_BOX(termine_kopf), priv->btn_neue_wv);
+    gtk_box_append(GTK_BOX(termine_kopf), priv->btn_neue_frist);
+    gtk_box_append(GTK_BOX(main_box), termine_kopf);
+
+    priv->termine_liste = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(priv->termine_liste), GTK_SELECTION_NONE);
+
+    GtkGesture *klick_termine = gtk_gesture_click_new();
+
+    g_signal_connect(klick_termine, "pressed", G_CALLBACK(on_termine_pressed), priv);
+    gtk_widget_add_controller(priv->termine_liste, GTK_EVENT_CONTROLLER(klick_termine));
+
+    GtkWidget *termine_scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(termine_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(termine_scroll), 140);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(termine_scroll), priv->termine_liste);
+    gtk_box_append(GTK_BOX(main_box), termine_scroll);
 
     /* Status-Anzeige und Ablage/Reaktivierungs-Buttons (NICHT in akte_fields_box!) */
     GtkWidget *status_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);

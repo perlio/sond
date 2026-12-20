@@ -1,0 +1,652 @@
+/*
+ sond (sond_kalender_frist.c) - Akten, Beweisstücke, Unterlagen
+ Copyright (C) 2026 pelo america
+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU Affero General Public License as
+ published by the Free Software Foundation, either version 3 of the
+ License, or (at your option) any later version.
+
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU Affero General Public License for more details.
+
+ You should have received a copy of the GNU Affero General Public License
+ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#include "sond_kalender_frist.h"
+#include "sond_kalender_hilfen.h"
+#include "../../../gtk4/sond_datum_feld.h"
+#include "../../../sond_graph/sond_graph_node.h"
+#include "../../../sond_graph/sond_graph_edge.h"
+
+#include <string.h>
+#include <stdio.h>
+
+#define LOCK_GRUND "Bearbeitung"
+
+typedef struct {
+    SondClient *client;
+    GtkWidget *fenster;
+    gint64 id;                  /* 0 = neu */
+    SondGraphNode *node;
+    gboolean gesperrt;
+    gboolean frist;             /* sonst Wiedervorlage */
+    gint64 akte_id;
+    gint64 edge_id;
+    gchar *ende_alt;
+    gchar *beginn_alt;
+    GtkWidget *dd_sb;           /* genau ein Sachbearbeiter */
+    GPtrArray *sb_namen;        /* Kürzel der Auswahl von dd_sb */
+    gchar *akte_sb;             /* Sachbearbeiter der Akte, wird vorgeschlagen */
+
+    GtkWidget *l_akte;
+    GtkWidget *e_beginn;        /* nur Frist: Fristbeginn */
+    GtkWidget *e_ende_datum;
+    GtkWidget *e_ende_zeit;     /* nur Frist */
+    GtkWidget *chk_tagesende;   /* nur Frist */
+    GtkWidget *e_grund;
+    GtkWidget *e_ausloeser;     /* nur Frist */
+    GtkWidget *l_meldung;
+    GtkWidget *btn_ok;
+
+    KalenderTerminFertig fertig;
+    gpointer fertig_data;
+} Dlg;
+
+static void meldung(Dlg *d, const gchar *text, gboolean fehler) {
+    gtk_label_set_text(GTK_LABEL(d->l_meldung), text ? text : "");
+    if (fehler)
+        gtk_widget_add_css_class(d->l_meldung, "error");
+    else
+        gtk_widget_remove_css_class(d->l_meldung, "error");
+}
+
+static void entsperren(Dlg *d) {
+    if (d->gesperrt && d->id > 0) {
+        GError *error = NULL;
+
+        if (!sond_client_unlock_node(d->client, d->id, &error))
+            g_warning("Termin %" G_GINT64_FORMAT " nicht entsperrt: %s", d->id, error ? error->message : "?");
+        g_clear_error(&error);
+        d->gesperrt = FALSE;
+    }
+}
+
+static void on_destroy(GtkWidget *w, gpointer user_data) {
+    Dlg *d = user_data;
+
+    entsperren(d);
+    if (d->node)
+        g_object_unref(d->node);
+    g_free(d->ende_alt);
+    g_free(d->beginn_alt);
+    if (d->sb_namen)
+        g_ptr_array_unref(d->sb_namen);
+    g_free(d->akte_sb);
+    g_free(d);
+}
+
+static void fertig_schliessen(Dlg *d, gboolean aenderung) {
+    KalenderTerminFertig fertig = aenderung ? d->fertig : NULL;
+    gpointer daten = d->fertig_data;
+
+    entsperren(d);
+    gtk_window_destroy(GTK_WINDOW(d->fenster));
+    if (fertig)
+        fertig(daten);
+}
+
+static GPtrArray* sb_gewaehlt(Dlg *d) {
+    GPtrArray *liste = g_ptr_array_new_with_free_func(g_free);
+
+    guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(d->dd_sb));
+
+    if (i != GTK_INVALID_LIST_POSITION && i < d->sb_namen->len)
+        g_ptr_array_add(liste, g_strdup(g_ptr_array_index(d->sb_namen, i)));
+
+    return liste;
+}
+
+static gchar* datum_in_tagen(gint tage) {
+    GDateTime *jetzt = g_date_time_new_now_local();
+    GDate *datum = g_date_new_dmy((GDateDay)g_date_time_get_day_of_month(jetzt),
+            (GDateMonth)g_date_time_get_month(jetzt), (GDateYear)g_date_time_get_year(jetzt));
+    gchar *iso;
+
+    g_date_add_days(datum, (guint)tage);
+    iso = g_strdup_printf("%04d-%02d-%02d", (gint)g_date_get_year(datum), (gint)g_date_get_month(datum),
+            (gint)g_date_get_day(datum));
+    g_date_free(datum);
+    g_date_time_unref(jetzt);
+
+    return iso;
+}
+
+/* ========================================================================
+ * Speichern
+ * ======================================================================== */
+
+static gboolean kante_anlegen(Dlg *d, GError **error) {
+    SondGraphEdge *kante = sond_graph_edge_new();
+    gboolean ok;
+
+    sond_graph_edge_set_label(kante, "Termin");
+    sond_graph_edge_set_source_id(kante, d->akte_id);
+    sond_graph_edge_set_target_id(kante, d->id);
+    ok = sond_client_save_edge(d->client, kante, error);
+    if (ok)
+        d->edge_id = sond_graph_edge_get_id(kante);
+    g_object_unref(kante);
+
+    return ok;
+}
+
+static void on_ok_clicked(GtkButton *button, gpointer user_data) {
+    Dlg *d = user_data;
+    GError *error = NULL;
+    GPtrArray *sb = NULL;
+    gchar *ende_datum = NULL, *beginn_datum = NULL, *zeit = NULL, *beginn = NULL, *ende = NULL;
+    gchar *heute = kal_heute_iso();
+
+    meldung(d, "", FALSE);
+
+    ende_datum = kal_datum_zu_iso(gtk_editable_get_text(GTK_EDITABLE(d->e_ende_datum)));
+    if (ende_datum == NULL) {
+        meldung(d, d->frist ? "Fristablauf: Das Datum ist nicht lesbar (TT.MM.JJJJ)."
+                : "Das Datum ist nicht lesbar (TT.MM.JJJJ).", TRUE);
+        goto ende;
+    }
+
+    if (d->frist) {
+        beginn_datum = kal_datum_zu_iso(gtk_editable_get_text(GTK_EDITABLE(d->e_beginn)));
+        if (beginn_datum == NULL) {
+            meldung(d, "Fristbeginn: Das Datum ist nicht lesbar (TT.MM.JJJJ).", TRUE);
+            goto ende;
+        }
+        if (gtk_check_button_get_active(GTK_CHECK_BUTTON(d->chk_tagesende))) {
+            zeit = g_strdup("23:59");
+        } else {
+            zeit = kal_zeit_zu_text(gtk_editable_get_text(GTK_EDITABLE(d->e_ende_zeit)));
+            if (zeit == NULL) {
+                meldung(d, "Fristablauf: Die Uhrzeit ist nicht lesbar (HH:MM).", TRUE);
+                goto ende;
+            }
+        }
+        beginn = g_strdup_printf("%sT00:00", beginn_datum);
+        ende = g_strdup_printf("%sT%s", ende_datum, zeit);
+        if (strcmp(ende, beginn) < 0) {
+            meldung(d, "Der Fristablauf liegt vor dem Fristbeginn.", TRUE);
+            goto ende;
+        }
+    } else {
+        ende = g_strdup_printf("%sT23:59", ende_datum);
+        /* Beginn: bei einer neuen Wiedervorlage der Tag selbst, sonst der bisherige, solange er nicht
+         * nach dem neuen Ende liegt */
+        if (d->beginn_alt != NULL && d->beginn_alt[0] != '\0' && strncmp(d->beginn_alt, ende_datum, 10) <= 0)
+            beginn = g_strdup(d->beginn_alt);
+        else
+            beginn = g_strdup_printf("%sT00:00", ende_datum);
+
+        /* Ein neues oder geändertes Datum muss in der Zukunft liegen */
+        if (g_strcmp0(ende, d->ende_alt) != 0 && strncmp(ende_datum, heute, 10) <= 0) {
+            meldung(d, "Eine Wiedervorlage muss in der Zukunft liegen.", TRUE);
+            goto ende;
+        }
+    }
+
+    SondGraphNode *node = d->node ? d->node : sond_graph_node_new();
+
+    sb = sb_gewaehlt(d);
+    sond_graph_node_set_label(node, "Termin");
+    kal_eigenschaft_setzen(node, "typ", d->frist ? "Frist" : "Wiedervorlage");
+    kal_eigenschaft_setzen(node, "beginn", beginn);
+    kal_eigenschaft_setzen(node, "ende", ende);
+
+    gchar *grund = g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(d->e_grund))));
+
+    kal_eigenschaft_setzen(node, "grund", grund);
+    g_free(grund);
+    sond_graph_node_remove_property(node, "titel");
+    if (d->frist) {
+        gchar *ausloeser = g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(d->e_ausloeser))));
+
+        kal_eigenschaft_setzen(node, "ausloeser", ausloeser);
+        g_free(ausloeser);
+    } else {
+        sond_graph_node_remove_property(node, "ausloeser");
+    }
+    if (sb->len > 0)
+        sond_graph_node_set_property(node, "sb", (const gchar**)sb->pdata, sb->len);
+    else
+        sond_graph_node_remove_property(node, "sb");
+
+    gboolean ok;
+
+    if (d->node == NULL) {
+        ok = sond_client_create_and_lock_node(d->client, node, LOCK_GRUND, &error);
+        if (ok) {
+            d->node = node;
+            d->id = sond_graph_node_get_id(node);
+            d->gesperrt = TRUE;
+            ok = kante_anlegen(d, &error);
+            if (!ok) {
+                /* Ohne Akte bliebe ein Eintrag zurück, den niemand findet: wieder entfernen */
+                GError *e2 = NULL;
+
+                sond_client_delete_node(d->client, node, &e2);
+                g_clear_error(&e2);
+                d->gesperrt = FALSE;
+                g_object_unref(d->node);
+                d->node = NULL;
+                d->id = 0;
+            }
+        } else {
+            g_object_unref(node);
+        }
+    } else {
+        ok = sond_client_save_node(d->client, node, &error);
+    }
+
+    if (!ok) {
+        gchar *m = kal_fehlertext(error);
+
+        meldung(d, m, TRUE);
+        g_free(m);
+        g_clear_error(&error);
+        goto ende;
+    }
+    fertig_schliessen(d, TRUE);
+
+ende:
+    if (sb)
+        g_ptr_array_unref(sb);
+    g_free(ende_datum);
+    g_free(beginn_datum);
+    g_free(zeit);
+    g_free(beginn);
+    g_free(ende);
+    g_free(heute);
+}
+
+static void on_loeschen_antwort(GObject *quelle, GAsyncResult *res, gpointer user_data) {
+    Dlg *d = user_data;
+    GError *error = NULL;
+    gint wahl = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(quelle), res, &error);
+
+    g_clear_error(&error);
+    if (wahl != 0)
+        return;
+    if (!sond_client_delete_node(d->client, d->node, &error)) {
+        gchar *m = kal_fehlertext(error);
+
+        meldung(d, m, TRUE);
+        g_free(m);
+        g_clear_error(&error);
+
+        return;
+    }
+    d->gesperrt = FALSE;
+    fertig_schliessen(d, TRUE);
+}
+
+static void on_loeschen_clicked(GtkButton *button, gpointer user_data) {
+    Dlg *d = user_data;
+    GtkAlertDialog *dialog = gtk_alert_dialog_new(d->frist ? "Diese Frist löschen?" : "Diese Wiedervorlage löschen?");
+    const gchar *knoepfe[] = { "Löschen", "Abbrechen", NULL };
+
+    gtk_alert_dialog_set_buttons(dialog, knoepfe);
+    gtk_alert_dialog_set_default_button(dialog, 1);
+    gtk_alert_dialog_set_cancel_button(dialog, 1);
+    gtk_alert_dialog_choose(dialog, GTK_WINDOW(d->fenster), NULL, on_loeschen_antwort, d);
+    g_object_unref(dialog);
+}
+
+static void on_abbrechen_clicked(GtkButton *button, gpointer user_data) {
+    fertig_schliessen(user_data, FALSE);
+}
+
+/* ========================================================================
+ * Maske
+ * ======================================================================== */
+
+static void on_tagesende_toggled(GtkCheckButton *button, gpointer user_data) {
+    Dlg *d = user_data;
+
+    gtk_widget_set_sensitive(d->e_ende_zeit, !gtk_check_button_get_active(button));
+}
+
+static void zeile(GtkWidget *grid, gint reihe, const gchar *text, GtkWidget *widget) {
+    GtkWidget *l = gtk_label_new(text);
+
+    gtk_label_set_xalign(GTK_LABEL(l), 1.0f);
+    gtk_widget_set_valign(l, GTK_ALIGN_CENTER);
+    gtk_grid_attach(GTK_GRID(grid), l, 0, reihe, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), widget, 1, reihe, 1, 1);
+    gtk_widget_set_hexpand(widget, TRUE);
+}
+
+static GtkWidget* entry_neu(const gchar *platzhalter, gint breite) {
+    GtkWidget *e = gtk_entry_new();
+
+    if (platzhalter)
+        gtk_entry_set_placeholder_text(GTK_ENTRY(e), platzhalter);
+    if (breite > 0)
+        gtk_editable_set_width_chars(GTK_EDITABLE(e), breite);
+
+    return e;
+}
+
+static void akte_anzeigen(Dlg *d, SondGraphNode *akte) {
+    gchar *text = kal_akte_text(akte);
+
+    d->akte_id = sond_graph_node_get_id(akte);
+    g_free(d->akte_sb);
+    d->akte_sb = sond_graph_node_get_property_string(akte, "sb");
+    gtk_label_set_text(GTK_LABEL(d->l_akte), text);
+    g_free(text);
+}
+
+static void maske_fuellen(Dlg *d, GPtrArray *sb_alle, const gchar *eigenes) {
+    gchar *beginn = NULL, *ende = NULL, *grund = NULL, *ausloeser = NULL, *titel = NULL;
+    GPtrArray *sb = NULL;
+    gchar *s;
+
+    if (d->node != NULL) {
+        beginn = sond_graph_node_get_property_string(d->node, "beginn");
+        ende = sond_graph_node_get_property_string(d->node, "ende");
+        grund = sond_graph_node_get_property_string(d->node, "grund");
+        ausloeser = sond_graph_node_get_property_string(d->node, "ausloeser");
+        titel = sond_graph_node_get_property_string(d->node, "titel");
+        sb = sond_graph_node_get_property(d->node, "sb");
+        if (ende == NULL || ende[0] == '\0')
+            ende = g_strdup(beginn);
+        d->ende_alt = g_strdup(ende);
+        d->beginn_alt = g_strdup(beginn);
+
+        /* Eintrag aus dem Import: der Text stand im Titel, "Wiedervorlage" sagt nichts */
+        if ((grund == NULL || grund[0] == '\0') && titel != NULL && g_strcmp0(titel, "Wiedervorlage") != 0 &&
+                g_strcmp0(titel, "Frist") != 0) {
+            g_free(grund);
+            grund = g_strdup(titel);
+        }
+    } else {
+        gchar *heute = kal_heute_iso();
+
+        d->ende_alt = g_strdup("");
+        d->beginn_alt = g_strdup("");
+        beginn = g_strdup_printf("%sT00:00", heute);
+        if (d->frist) {
+            ende = g_strdup_printf("%sT23:59", heute);
+        } else {
+            gchar *morgen = datum_in_tagen(1);
+
+            ende = g_strdup_printf("%sT23:59", morgen);
+            g_free(morgen);
+        }
+        g_free(heute);
+    }
+
+    /* Fällige oder überfällige Wiedervorlage: auf morgen vorschlagen, "Speichern" trägt sie vor */
+    if (d->node != NULL && !d->frist && ende != NULL) {
+        gchar *heute = kal_heute_iso();
+
+        if (strncmp(ende, heute, 10) <= 0) {
+            gchar *morgen = datum_in_tagen(1);
+
+            g_free(ende);
+            ende = g_strdup_printf("%sT23:59", morgen);
+            g_free(morgen);
+            gchar *alt_anzeige = kal_datum_anzeige(d->ende_alt);
+            gchar *neu_anzeige = kal_datum_anzeige(ende);
+            gchar *text = g_strdup_printf("Fällig seit %s. \"Vortragen\" setzt diese Wiedervorlage auf den %s "
+                    "(Datum oben änderbar); \"Löschen\" erledigt sie.", alt_anzeige, neu_anzeige);
+
+            meldung(d, text, FALSE);
+            gtk_button_set_label(GTK_BUTTON(d->btn_ok), "Vortragen");
+            g_free(text);
+            g_free(alt_anzeige);
+            g_free(neu_anzeige);
+        }
+        g_free(heute);
+    }
+
+    if (d->frist) {
+        s = kal_datum_anzeige(beginn);
+        gtk_editable_set_text(GTK_EDITABLE(d->e_beginn), s);
+        g_free(s);
+        s = kal_zeit_anzeige(ende);
+        gtk_editable_set_text(GTK_EDITABLE(d->e_ende_zeit), s);
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(d->chk_tagesende), g_strcmp0(s, "23:59") == 0);
+        g_free(s);
+        on_tagesende_toggled(GTK_CHECK_BUTTON(d->chk_tagesende), d);
+        gtk_editable_set_text(GTK_EDITABLE(d->e_ausloeser), ausloeser ? ausloeser : "");
+    }
+    s = kal_datum_anzeige(ende);
+    gtk_editable_set_text(GTK_EDITABLE(d->e_ende_datum), s);
+    g_free(s);
+    gtk_editable_set_text(GTK_EDITABLE(d->e_grund), grund ? grund : "");
+
+    /* Vorbelegung: bei einem vorhandenen Eintrag seine Sachbearbeiter, sonst der Sachbearbeiter der Akte,
+     * ersatzweise das eigene Kürzel */
+    const gchar *vorschlag = (d->akte_sb != NULL && d->akte_sb[0] != '\0') ? d->akte_sb : eigenes;
+
+    const gchar *wunsch = (d->node != NULL && sb != NULL && sb->len > 0) ? g_ptr_array_index(sb, 0) : vorschlag;
+
+    for (guint i = 0; wunsch != NULL && i < d->sb_namen->len; i++) {
+        if (g_strcmp0(g_ptr_array_index(d->sb_namen, i), wunsch) == 0)
+            gtk_drop_down_set_selected(GTK_DROP_DOWN(d->dd_sb), i);
+    }
+
+    g_free(beginn);
+    g_free(ende);
+    g_free(grund);
+    g_free(ausloeser);
+    g_free(titel);
+    if (sb)
+        g_ptr_array_unref(sb);
+}
+
+static void fehler_zeigen(GtkWindow *parent, const gchar *text) {
+    GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", text);
+
+    gtk_alert_dialog_show(dialog, parent);
+    g_object_unref(dialog);
+}
+
+void kalender_wvfrist_dialog(GtkWindow *parent, SondClient *client, gint64 termin_id, gboolean frist,
+        gint64 akte_id, KalenderTerminFertig fertig, gpointer user_data) {
+    Dlg *d = g_new0(Dlg, 1);
+    GError *error = NULL;
+    SondGraphNode *akte = NULL;
+
+    d->client = client;
+    d->id = termin_id;
+    d->frist = frist;
+    d->fertig = fertig;
+    d->fertig_data = user_data;
+
+    if (termin_id > 0) {
+        /* Vorhandenen Eintrag sperren, frisch laden und seine Akte suchen */
+        gchar *von = NULL;
+
+        if (!sond_client_lock_node_ex(client, termin_id, LOCK_GRUND, &von, NULL, NULL, &error)) {
+            gchar *text = (von != NULL && von[0] != '\0') ? g_strdup_printf("Wird gerade von %s bearbeitet.", von)
+                    : g_strdup(error ? error->message : "Der Eintrag ist gesperrt.");
+
+            fehler_zeigen(parent, text);
+            g_free(text);
+            g_free(von);
+            g_clear_error(&error);
+            g_free(d);
+
+            return;
+        }
+        g_free(von);
+        d->gesperrt = TRUE;
+        d->node = sond_client_load_node(client, termin_id, &error);
+        if (d->node == NULL) {
+            fehler_zeigen(parent, error ? error->message : "Eintrag nicht lesbar.");
+            g_clear_error(&error);
+            entsperren(d);
+            g_free(d);
+
+            return;
+        }
+        gchar *typ = sond_graph_node_get_property_string(d->node, "typ");
+
+        d->frist = g_strcmp0(typ, "Frist") == 0;
+        g_free(typ);
+
+        GPtrArray *kanten = sond_client_load_edges(client, termin_id, "Termin", TRUE, NULL);
+
+        if (kanten != NULL && kanten->len > 0) {
+            SondClientEdgeNode *en = g_ptr_array_index(kanten, 0);
+
+            akte = g_object_ref(en->node);
+            d->edge_id = sond_graph_edge_get_id(en->edge);
+        }
+        if (kanten != NULL)
+            g_ptr_array_unref(kanten);
+    } else {
+        akte = akte_id > 0 ? sond_client_load_node(client, akte_id, &error) : NULL;
+        g_clear_error(&error);
+        if (akte == NULL) {
+            fehler_zeigen(parent, "Die Akte ist nicht lesbar.");
+            g_free(d);
+
+            return;
+        }
+    }
+
+    d->fenster = gtk_window_new();
+    gtk_window_set_title(GTK_WINDOW(d->fenster), d->frist ? (termin_id > 0 ? "Frist" : "Neue Frist")
+            : (termin_id > 0 ? "Wiedervorlage" : "Neue Wiedervorlage"));
+    gtk_window_set_modal(GTK_WINDOW(d->fenster), TRUE);
+    gtk_window_set_transient_for(GTK_WINDOW(d->fenster), parent);
+    gtk_window_set_default_size(GTK_WINDOW(d->fenster), 480, -1);
+    g_signal_connect(d->fenster, "destroy", G_CALLBACK(on_destroy), d);
+
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    GtkWidget *grid = gtk_grid_new();
+
+    gtk_widget_set_margin_top(box, 12);
+    gtk_widget_set_margin_bottom(box, 12);
+    gtk_widget_set_margin_start(box, 12);
+    gtk_widget_set_margin_end(box, 12);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
+
+    gint r = 0;
+
+    d->l_akte = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(d->l_akte), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(d->l_akte), PANGO_ELLIPSIZE_END);
+    gtk_widget_add_css_class(d->l_akte, "heading");
+    zeile(grid, r++, "Akte", d->l_akte);
+
+    if (d->frist) {
+        d->e_beginn = sond_datum_feld_new();
+        zeile(grid, r++, "Fristbeginn", d->e_beginn);
+    }
+
+    d->e_ende_datum = sond_datum_feld_new();
+    if (d->frist) {
+        GtkWidget *ende_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+
+        d->e_ende_zeit = entry_neu("HH:MM", 6);
+        d->chk_tagesende = gtk_check_button_new_with_label("bis Tagesende");
+        g_signal_connect(d->chk_tagesende, "toggled", G_CALLBACK(on_tagesende_toggled), d);
+        gtk_box_append(GTK_BOX(ende_box), d->e_ende_datum);
+        gtk_box_append(GTK_BOX(ende_box), d->e_ende_zeit);
+        gtk_box_append(GTK_BOX(ende_box), d->chk_tagesende);
+        zeile(grid, r++, "Fristablauf", ende_box);
+    } else {
+        zeile(grid, r++, "Wiedervorlage am", d->e_ende_datum);
+    }
+
+    d->e_grund = entry_neu(d->frist ? "z. B. Revisionsbegründung, Einspruch, Klage" : "z. B. Akte da?", 0);
+    zeile(grid, r++, d->frist ? "Grund" : "Grund (optional)", d->e_grund);
+    if (d->frist) {
+        d->e_ausloeser = entry_neu("z. B. Urteilszustellung am 23.12.2026", 0);
+        zeile(grid, r++, "Auslöser", d->e_ausloeser);
+    }
+
+    gchar *eigenes = NULL;
+    GPtrArray *sb_alle = kal_sb_kuerzel_laden(client, &eigenes);
+    GtkWidget *sb_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+
+    /* Jeweils genau ein Sachbearbeiter; für mehrere gibt es mehrere Einträge */
+    GtkStringList *namen = gtk_string_list_new(NULL);
+
+    d->sb_namen = g_ptr_array_new_with_free_func(g_free);
+    for (guint i = 0; i < sb_alle->len; i++) {
+        gtk_string_list_append(namen, g_ptr_array_index(sb_alle, i));
+        g_ptr_array_add(d->sb_namen, g_strdup(g_ptr_array_index(sb_alle, i)));
+    }
+    /* Ehemaliger Sachbearbeiter eines vorhandenen Eintrags bleibt wählbar */
+    if (d->node != NULL) {
+        gchar *alt = sond_graph_node_get_property_string(d->node, "sb");
+
+        if (alt != NULL && alt[0] != '\0') {
+            gboolean da = FALSE;
+
+            for (guint i = 0; i < d->sb_namen->len; i++)
+                da = da || g_strcmp0(g_ptr_array_index(d->sb_namen, i), alt) == 0;
+            if (!da) {
+                gtk_string_list_append(namen, alt);
+                g_ptr_array_add(d->sb_namen, g_strdup(alt));
+            }
+        }
+        g_free(alt);
+    }
+    d->dd_sb = gtk_drop_down_new(G_LIST_MODEL(namen), NULL);
+    gtk_box_append(GTK_BOX(sb_box), d->dd_sb);
+
+    zeile(grid, r++, d->frist ? "Sachbearbeiter" : "Vorlage an", sb_box);
+    gtk_box_append(GTK_BOX(box), grid);
+
+    d->l_meldung = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(d->l_meldung), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(d->l_meldung), TRUE);
+    gtk_box_append(GTK_BOX(box), d->l_meldung);
+
+    GtkWidget *knoepfe = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *btn_loeschen = gtk_button_new_with_label("Löschen");
+
+    gtk_widget_set_sensitive(btn_loeschen, termin_id > 0);
+    g_signal_connect(btn_loeschen, "clicked", G_CALLBACK(on_loeschen_clicked), d);
+    gtk_box_append(GTK_BOX(knoepfe), btn_loeschen);
+
+    GtkWidget *abstand = gtk_label_new("");
+
+    gtk_widget_set_hexpand(abstand, TRUE);
+    gtk_box_append(GTK_BOX(knoepfe), abstand);
+
+    GtkWidget *btn_abbrechen = gtk_button_new_with_label("Abbrechen");
+
+    g_signal_connect(btn_abbrechen, "clicked", G_CALLBACK(on_abbrechen_clicked), d);
+    gtk_box_append(GTK_BOX(knoepfe), btn_abbrechen);
+    d->btn_ok = gtk_button_new_with_label("Speichern");
+    gtk_widget_add_css_class(d->btn_ok, "suggested-action");
+    g_signal_connect(d->btn_ok, "clicked", G_CALLBACK(on_ok_clicked), d);
+    gtk_box_append(GTK_BOX(knoepfe), d->btn_ok);
+    gtk_box_append(GTK_BOX(box), knoepfe);
+
+    gtk_window_set_child(GTK_WINDOW(d->fenster), box);
+    gtk_window_set_default_widget(GTK_WINDOW(d->fenster), d->btn_ok);
+
+    if (akte != NULL) {
+        akte_anzeigen(d, akte);
+        g_object_unref(akte);
+    } else {
+        gtk_label_set_text(GTK_LABEL(d->l_akte), "(Akte nicht gefunden)");
+    }
+    maske_fuellen(d, sb_alle, eigenes);
+    g_ptr_array_unref(sb_alle);
+    g_free(eigenes);
+
+    gtk_window_present(GTK_WINDOW(d->fenster));
+}

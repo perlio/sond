@@ -21,6 +21,7 @@
 #include "modules/akte/sond_module_akte.h"
 #include "modules/verwaltung/sond_module_verwaltung.h"
 #include "modules/projekt/sond_module_projekt.h"
+#include "modules/kalender/sond_module_kalender.h"
 #include "../sond_log_and_error.h"
 
 struct _SondClientWindow {
@@ -36,6 +37,7 @@ struct _SondClientWindow {
     GtkWidget *module_akte;
     GtkWidget *module_verwaltung;
     GtkWidget *module_projekt;
+    GtkWidget *module_kalender;
 };
 
 G_DEFINE_TYPE(SondClientWindow, sond_client_window, GTK_TYPE_APPLICATION_WINDOW)
@@ -95,6 +97,12 @@ static void sond_client_window_init(SondClientWindow *self) {
     g_signal_connect(btn_akte, "clicked", G_CALLBACK(on_module_button_clicked), self);
     gtk_box_append(GTK_BOX(module_box), btn_akte);
 
+    /* Button für "Kalender"-Modul */
+    GtkWidget *btn_kalender = gtk_button_new_with_label("Kalender");
+    g_object_set_data(G_OBJECT(btn_kalender), "module-name", (gpointer)"kalender");
+    g_signal_connect(btn_kalender, "clicked", G_CALLBACK(on_module_button_clicked), self);
+    gtk_box_append(GTK_BOX(module_box), btn_kalender);
+
     /* Button für "Projekt"-Modul */
     GtkWidget *btn_projekt = gtk_button_new_with_label("Projekt");
     g_object_set_data(G_OBJECT(btn_projekt), "module-name", (gpointer)"projekt");
@@ -136,6 +144,10 @@ SondClientWindow* sond_client_window_new(GtkApplication *app, SondClient *client
     /* Akte-Modul erstellen */
     window->module_akte = sond_module_akte_new(client);
     gtk_stack_add_named(GTK_STACK(window->main_stack), window->module_akte, "akte");
+
+    /* Kalender-Modul erstellen */
+    window->module_kalender = sond_module_kalender_new(client);
+    gtk_stack_add_named(GTK_STACK(window->main_stack), window->module_kalender, "kalender");
 
     /* Projekt-Modul erstellen (verwaltet auch die Schreibberechtigung der Akten) */
     window->module_projekt = sond_module_projekt_new(client);
