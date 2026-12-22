@@ -591,7 +591,13 @@ sort, bis) und Terminart (name, kuerzel, kategorie, sort, bis) im Graph; Test-DB
 (Akte Pflicht), Sonstiger dienstlicher Termin, Privat, Sperrzeit. Der Termin trägt Namen als Text (kategorie, art), dazu wichtig = ja (außer Haus
 ergibt sich aus einem eingetragenen Ort, ohne Ort gilt Büro). Termindialog: Kategorie und Art als Auswahl, Akte nach
 den Regeln der Kategorie, bei einem neuen Termin nur der angemeldete Sachbearbeiter vorgewählt; Kalender: ★ bei wichtig, Sperrzeiten über die Kategorie-Eigenschaft sperre; CalDAV:
-CATEGORIES mit Kategorie und Art, PRIORITY:1 bei wichtig. Offen: Verwaltung der Listen im Modul Verwaltung, Farben
+CATEGORIES mit Kategorie und Art, PRIORITY:1 bei wichtig. Verwaltungsmodul: Reiter Archivierung und Sachbearbeiter
+(sond_verwaltung_sb.c: anlegen mit von, bearbeiten, ausscheiden lassen, Konto zuordnen oder lösen; der Kalender liest die Liste bei jedem Laden neu).
+Gerichtstermine: Eigenschaften gericht und aktenzeichen am Termin (Kategorie-Eigenschaft gericht = ja), der Ort nur bei
+Abweichung vom Gericht (ohne Ort gilt der Sitz des Gerichts, also außer Haus); der Termindialog schlägt die Gerichte unter den
+Beteiligten der Akte vor und liest das Aktenzeichen aus den Betreffzeilen der Beteiligter-Kante; Kalender: Akte, Gericht (AG, LG, OLG),
+Aktenzeichen, Art-Kürzel, abweichender Ort. Offen: CalDAV-Brücke (LOCATION aus gericht), Kurzname des Gerichts am Kontakt.
+Offen: Reiter Termine (Kategorien und Arten verwalten), Farben
 je Kategorie, Zuordnung der Kürzel OW, GV, FG, VH, VB, ZB, Filter nach Kategorie im Kalender.
 Hilfen in sond_kalender_hilfen.c. Datumsfelder: gemeinsames Widget src/gtk4/sond_datum_feld.c
 (GtkEntry mit Kalender-Symbol und Popover, sond_datum_feld_parse); eingesetzt in Termin-, Wiedervorlage-/

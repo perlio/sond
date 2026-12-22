@@ -17,6 +17,7 @@
  */
 
 #include "sond_module_verwaltung.h"
+#include "sond_verwaltung_sb.h"
 #include "../../sond_module.h"
 #include "../sond_archiv_kandidaten.h"
 #include "../akte/sond_module_akte.h"
@@ -836,7 +837,8 @@ static void on_main_destroy(GtkWidget *widget, VerwPrivate *priv) {
     g_free(priv);
 }
 
-GtkWidget* sond_module_verwaltung_new(SondClient *client) {
+/* Seite "Archivierung" */
+static GtkWidget* archiv_seite_new(SondClient *client) {
     VerwPrivate *priv = g_new0(VerwPrivate, 1);
     GtkWidget *main_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     GtkWidget *titel = gtk_label_new("Abgelegte Akten archivieren");
@@ -906,4 +908,23 @@ GtkWidget* sond_module_verwaltung_new(SondClient *client) {
     sond_module_set_abort(main_box, verwaltung_abort_cb, priv);
 
     return main_box;
+}
+
+/* Der Abbruch (Beenden des Clients) gilt der Archivierung, nur sie hält Sperren */
+static void verwaltung_modul_abort_cb(GtkWidget *module, gpointer user_data) {
+    (void) module;
+
+    sond_module_abort(GTK_WIDGET(user_data));
+}
+
+GtkWidget* sond_module_verwaltung_new(SondClient *client) {
+    GtkWidget *notebook = gtk_notebook_new();
+    GtkWidget *archiv = archiv_seite_new(client);
+
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), archiv, gtk_label_new("Archivierung"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), sond_verwaltung_sb_seite_new(client),
+            gtk_label_new("Sachbearbeiter"));
+    sond_module_set_abort(notebook, verwaltung_modul_abort_cb, archiv);
+
+    return notebook;
 }

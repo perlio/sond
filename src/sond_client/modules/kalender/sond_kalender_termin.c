@@ -56,6 +56,12 @@ typedef struct {
     GtkWidget *chk_ganz;
     GtkWidget *e_ort;
     GtkWidget *e_raum;
+    GtkWidget *gericht_box;     /* Gericht mit Vorschlägen aus den Beteiligten der Akte */
+    GtkWidget *e_gericht;
+    GtkWidget *dd_gericht;
+    GtkWidget *e_az;            /* Aktenzeichen des Gerichts */
+    GPtrArray *gerichte;        /* KalGericht* der gewählten Akte */
+    gboolean gericht_aufbau;    /* Vorschlagsliste wird gerade gefüllt */
     GtkWidget *dd_kategorie;
     GtkWidget *dd_art;
     GtkWidget *chk_wichtig;
@@ -187,6 +193,8 @@ static void on_destroy(GtkWidget *w, gpointer user_data) {
         g_ptr_array_unref(d->kat_namen);
     if (d->art_namen)
         g_ptr_array_unref(d->art_namen);
+    if (d->gerichte)
+        g_ptr_array_unref(d->gerichte);
     g_free(d);
 }
 
@@ -250,10 +258,71 @@ static void arten_fuellen(Dlg *d, const gchar *kategorie, const gchar *vorwahl) 
     g_object_unref(namen);
 }
 
-/* Regeln der Kategorie auf die Maske anwenden: Akte */
+/* Vorschläge für das Gericht: die Gerichte unter den Beteiligten der gewählten Akte. Ist das Feld leer
+ * und gibt es genau eines, wird es eingetragen. */
+static void gerichte_aktualisieren(Dlg *d) {
+    const KalKategorie *k = kategorie_gewaehlt(d);
+    GtkStringList *namen = gtk_string_list_new(NULL);
+
+    if (d->gerichte != NULL)
+        g_ptr_array_unref(d->gerichte);
+    d->gerichte = (k != NULL && k->gericht && d->akte_id > 0) ? kal_gerichte_der_akte(d->client, d->akte_id)
+            : g_ptr_array_new_with_free_func(NULL);
+
+    gtk_string_list_append(namen, "Vorschlag aus der Akte");
+    for (guint i = 0; i < d->gerichte->len; i++) {
+        KalGericht *g = g_ptr_array_index(d->gerichte, i);
+        gchar *kurz = kal_gericht_kurz(g->name);
+        gchar *text = g_strdup_printf("%s%s%s%s%s", kurz, g->aktenzeichen ? " \xE2\x80\x93 " : "",
+                g->aktenzeichen ? g->aktenzeichen : "", (g->instanz && g->instanz[0]) ? ", Instanz " : "",
+                (g->instanz && g->instanz[0]) ? g->instanz : "");
+
+        gtk_string_list_append(namen, text);
+        g_free(text);
+        g_free(kurz);
+    }
+    d->gericht_aufbau = TRUE;
+    gtk_drop_down_set_model(GTK_DROP_DOWN(d->dd_gericht), G_LIST_MODEL(namen));
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(d->dd_gericht), 0);
+    d->gericht_aufbau = FALSE;
+    g_object_unref(namen);
+    gtk_widget_set_visible(d->dd_gericht, d->gerichte->len > 0);
+
+    if (d->gerichte->len == 1 && gtk_editable_get_text(GTK_EDITABLE(d->e_gericht))[0] == '\0') {
+        KalGericht *g = g_ptr_array_index(d->gerichte, 0);
+
+        gtk_editable_set_text(GTK_EDITABLE(d->e_gericht), g->name);
+        if (gtk_editable_get_text(GTK_EDITABLE(d->e_az))[0] == '\0')
+            gtk_editable_set_text(GTK_EDITABLE(d->e_az), g->aktenzeichen ? g->aktenzeichen : "");
+    }
+}
+
+static void on_gericht_vorschlag(GObject *object, GParamSpec *pspec, gpointer user_data) {
+    Dlg *d = user_data;
+    guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(d->dd_gericht));
+
+    if (d->gericht_aufbau || i == GTK_INVALID_LIST_POSITION || i == 0 || d->gerichte == NULL
+            || i > d->gerichte->len)
+        return;
+
+    KalGericht *g = g_ptr_array_index(d->gerichte, i - 1);
+
+    gtk_editable_set_text(GTK_EDITABLE(d->e_gericht), g->name);
+    gtk_editable_set_text(GTK_EDITABLE(d->e_az), g->aktenzeichen ? g->aktenzeichen : "");
+    d->gericht_aufbau = TRUE;
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(d->dd_gericht), 0);
+    d->gericht_aufbau = FALSE;
+}
+
+/* Regeln der Kategorie auf die Maske anwenden: Akte, Gericht */
 static void kategorie_anwenden(Dlg *d) {
     const KalKategorie *k = kategorie_gewaehlt(d);
     gboolean akte_da = k == NULL || g_strcmp0(k->akte, "keine") != 0;
+    gboolean gericht_da = k != NULL && k->gericht;
+
+    zeile_zeigen(d->gericht_box, gericht_da);
+    zeile_zeigen(d->e_az, gericht_da);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_ort), gericht_da ? "nur wenn nicht am Gericht" : NULL);
 
     zeile_zeigen(d->e_akte, akte_da);
     gtk_widget_set_visible(d->l_akte, akte_da);
@@ -264,6 +333,7 @@ static void kategorie_anwenden(Dlg *d) {
         gtk_label_set_text(GTK_LABEL(d->l_akte), "keine Akte");
         d->akte_offen = FALSE;
     }
+    gerichte_aktualisieren(d);
 }
 
 static void on_kategorie_changed(GObject *object, GParamSpec *pspec, gpointer user_data) {
@@ -291,6 +361,7 @@ static gboolean akte_aufloesen(Dlg *d) {
         d->akte_id = 0;
         gtk_label_set_text(GTK_LABEL(d->l_akte), "keine Akte");
         g_free(t);
+        gerichte_aktualisieren(d);
 
         return TRUE;
     }
@@ -328,6 +399,7 @@ static gboolean akte_aufloesen(Dlg *d) {
     g_free(kurzb);
     g_object_unref(akte);
     meldung(d, "", FALSE);
+    gerichte_aktualisieren(d);
 
     return TRUE;
 }
@@ -493,6 +565,17 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
     kal_eigenschaft_setzen(node, "ende", e.ende);
     kal_eigenschaft_setzen(node, "ort", gtk_editable_get_text(GTK_EDITABLE(d->e_ort)));
     kal_eigenschaft_setzen(node, "raum", gtk_editable_get_text(GTK_EDITABLE(d->e_raum)));
+    {
+        gchar *gericht = (kat != NULL && kat->gericht)
+                ? g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(d->e_gericht)))) : NULL;
+        gchar *az = (kat != NULL && kat->gericht)
+                ? g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(d->e_az)))) : NULL;
+
+        kal_eigenschaft_setzen(node, "gericht", gericht);
+        kal_eigenschaft_setzen(node, "aktenzeichen", az);
+        g_free(gericht);
+        g_free(az);
+    }
     kal_eigenschaft_setzen(node, "kategorie", kat ? kat->name : NULL);
     {
         guint ai = gtk_drop_down_get_selected(GTK_DROP_DOWN(d->dd_art));
@@ -747,6 +830,7 @@ static GtkWidget* entry_neu(const gchar *platzhalter, gint breite) {
 static void maske_fuellen(Dlg *d, const gchar *beginn_vorgabe) {
     gchar *beginn = NULL, *ende = NULL, *typ = NULL, *titel = NULL, *ort = NULL, *raum = NULL;
     gchar *kategorie = NULL, *notiz = NULL, *status = NULL, *art = NULL, *wichtig = NULL;
+    gchar *gericht = NULL, *az = NULL;
     GPtrArray *sb = NULL;
     gboolean ganz = FALSE;
 
@@ -759,6 +843,8 @@ static void maske_fuellen(Dlg *d, const gchar *beginn_vorgabe) {
         titel = sond_graph_node_get_property_string(n, "titel");
         ort = sond_graph_node_get_property_string(n, "ort");
         raum = sond_graph_node_get_property_string(n, "raum");
+        gericht = sond_graph_node_get_property_string(n, "gericht");
+        az = sond_graph_node_get_property_string(n, "aktenzeichen");
         kategorie = sond_graph_node_get_property_string(n, "kategorie");
         art = sond_graph_node_get_property_string(n, "art");
         wichtig = sond_graph_node_get_property_string(n, "wichtig");
@@ -810,6 +896,8 @@ static void maske_fuellen(Dlg *d, const gchar *beginn_vorgabe) {
 
     gtk_editable_set_text(GTK_EDITABLE(d->e_ort), ort ? ort : "");
     gtk_editable_set_text(GTK_EDITABLE(d->e_raum), raum ? raum : "");
+    gtk_editable_set_text(GTK_EDITABLE(d->e_gericht), gericht ? gericht : "");
+    gtk_editable_set_text(GTK_EDITABLE(d->e_az), az ? az : "");
 
     /* Kategorie wählen; ein unbekannter alter Wert bleibt als eigener Eintrag erhalten */
     {
@@ -879,6 +967,8 @@ static void maske_fuellen(Dlg *d, const gchar *beginn_vorgabe) {
     g_free(titel);
     g_free(ort);
     g_free(raum);
+    g_free(gericht);
+    g_free(az);
     g_free(kategorie);
     g_free(art);
     g_free(wichtig);
@@ -1028,6 +1118,18 @@ void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin
     gtk_box_append(GTK_BOX(bis_box), d->e_bis_datum);
     gtk_box_append(GTK_BOX(bis_box), d->e_bis_zeit);
     zeile(grid, r++, "Ende", bis_box);
+
+    d->gericht_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    d->e_gericht = entry_neu(NULL, 0);
+    gtk_widget_set_hexpand(d->e_gericht, TRUE);
+    d->dd_gericht = gtk_drop_down_new(NULL, NULL);
+    gtk_widget_set_visible(d->dd_gericht, FALSE);
+    g_signal_connect(d->dd_gericht, "notify::selected", G_CALLBACK(on_gericht_vorschlag), d);
+    gtk_box_append(GTK_BOX(d->gericht_box), d->e_gericht);
+    gtk_box_append(GTK_BOX(d->gericht_box), d->dd_gericht);
+    zeile(grid, r++, "Gericht", d->gericht_box);
+    d->e_az = entry_neu("z. B. 12 Ls 345/26", 0);
+    zeile(grid, r++, "Az. des Gerichts", d->e_az);
 
     d->e_ort = entry_neu(NULL, 0);
     zeile(grid, r++, "Ort", d->e_ort);

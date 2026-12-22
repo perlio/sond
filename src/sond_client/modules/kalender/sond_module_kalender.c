@@ -332,6 +332,8 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
     gchar *kategorie = sond_graph_node_get_property_string(termin, "kategorie");
     gchar *art_name = sond_graph_node_get_property_string(termin, "art");
     gchar *wichtig = sond_graph_node_get_property_string(termin, "wichtig");
+    gchar *gericht = sond_graph_node_get_property_string(termin, "gericht");
+    gchar *aktenzeichen = sond_graph_node_get_property_string(termin, "aktenzeichen");
     GPtrArray *sb_werte = sond_graph_node_get_property(termin, "sb");
 
     if (ende == NULL || ende[0] == '\0') {
@@ -400,6 +402,22 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
         } else {
             g_string_append(kopf, eigener_titel ? titel : (typ ? typ : ""));
         }
+    } else if (kat != NULL && kat->gericht && gericht != NULL && gericht[0] != '\0') {
+        /* Gerichtstermin: Akte, Gericht, Aktenzeichen, Art als Kürzel, ein abweichender Ort */
+        gchar *kurz = kal_gericht_kurz(gericht);
+        const gchar *art_kurz = kal_listen_art_kurz(listen, art_name);
+
+        if (e->akte_text[0] != '\0')
+            g_string_append_printf(kopf, "%s \xC2\xB7 ", e->akte_text);
+        g_string_append(kopf, kurz);
+        if (aktenzeichen != NULL && aktenzeichen[0] != '\0')
+            g_string_append_printf(kopf, " \xC2\xB7 %s", aktenzeichen);
+        if (art_kurz != NULL)
+            g_string_append_printf(kopf, " \xC2\xB7 %s", art_kurz);
+        if (ort != NULL && ort[0] != '\0')
+            g_string_append_printf(kopf, " \xC2\xB7 %s", ort);
+        e->akte_im_titel = TRUE;
+        g_free(kurz);
     } else {
         if (typ != NULL && typ[0] != '\0' && g_strcmp0(typ, "Termin") != 0)
             g_string_append_printf(kopf, "[%s] ", typ);
@@ -411,6 +429,9 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
     if ((kategorie && kategorie[0]) || (art_name && art_name[0]))
         g_string_append_printf(tip, "\n%s%s%s", kategorie ? kategorie : "", (kategorie && kategorie[0] && art_name && art_name[0]) ? ": " : "",
                 art_name ? art_name : "");
+    if (gericht != NULL && gericht[0] != '\0')
+        g_string_append_printf(tip, "\nGericht: %s%s%s", gericht, (aktenzeichen && aktenzeichen[0]) ? ", Az. " : "",
+                aktenzeichen ? aktenzeichen : "");
     if (ausloeser != NULL && ausloeser[0] != '\0')
         g_string_append_printf(tip, "\nAuslöser: %s", ausloeser);
     if ((ort && ort[0]) || (raum && raum[0]))
@@ -453,6 +474,8 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
     g_free(kategorie);
     g_free(art_name);
     g_free(wichtig);
+    g_free(gericht);
+    g_free(aktenzeichen);
 
     return e;
 }
@@ -551,7 +574,19 @@ static void sb_laden(KalenderPrivate *priv) {
         g_free(konto);
     }
 
+    /* Bei erneutem Laden bleibt die Wahl der bekannten Sachbearbeiter erhalten */
+    GHashTable *alt = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+
+    for (GtkWidget *w = gtk_widget_get_first_child(priv->sb_box); w != NULL; w = gtk_widget_get_next_sibling(w)) {
+        const gchar *k = g_object_get_data(G_OBJECT(w), "kuerzel");
+
+        if (k != NULL)
+            g_hash_table_insert(alt, g_strdup(k), GINT_TO_POINTER(gtk_check_button_get_active(GTK_CHECK_BUTTON(w)) ? 2 : 1));
+    }
+
     priv->aufbau = TRUE;
+    for (GtkWidget *w = gtk_widget_get_first_child(priv->sb_box); w != NULL; w = gtk_widget_get_first_child(priv->sb_box))
+        gtk_box_remove(GTK_BOX(priv->sb_box), w);
     for (guint i = 0; i < knoten->len; i++) {
         SondGraphNode *n = g_ptr_array_index(knoten, i);
         gchar *kuerzel = sond_graph_node_get_property_string(n, "kuerzel");
@@ -575,9 +610,11 @@ static void sb_laden(KalenderPrivate *priv) {
             g_object_set_data_full(G_OBJECT(button), "kuerzel", g_strdup(kuerzel), g_free);
             g_object_set_data_full(G_OBJECT(button), "farbe", g_strdup(farbe), g_free);
             g_object_set_data(G_OBJECT(button), "ehemalig", GINT_TO_POINTER(ehemalig ? 1 : 0));
-            gtk_check_button_set_active(GTK_CHECK_BUTTON(button),
-                    eigener ? g_strcmp0(konto, nutzer) == 0 : !ehemalig);
-            gtk_widget_set_visible(button, !ehemalig);
+            gpointer vorher = g_hash_table_lookup(alt, kuerzel);
+
+            gtk_check_button_set_active(GTK_CHECK_BUTTON(button), vorher != NULL ? GPOINTER_TO_INT(vorher) == 2
+                    : (eigener ? g_strcmp0(konto, nutzer) == 0 : !ehemalig));
+            gtk_widget_set_visible(button, !ehemalig || gtk_check_button_get_active(GTK_CHECK_BUTTON(priv->chk_ehemalige)));
             g_signal_connect(button, "toggled", G_CALLBACK(on_filter_toggled), priv);
             gtk_box_append(GTK_BOX(priv->sb_box), button);
         }
@@ -591,6 +628,7 @@ static void sb_laden(KalenderPrivate *priv) {
     priv->aufbau = FALSE;
     priv->sb_geladen = TRUE;
 
+    g_hash_table_unref(alt);
     g_free(heute);
     g_ptr_array_unref(knoten);
 }
@@ -1160,8 +1198,7 @@ static void laden(KalenderPrivate *priv) {
         priv->laden_timer = 0;
     }
 
-    if (!priv->sb_geladen)
-        sb_laden(priv);
+    sb_laden(priv);
 
     bereich_berechnen(priv, von, bis);
     priv->erster = (gint)g_date_get_julian(von);

@@ -203,6 +203,7 @@ static void kategorie_free(KalKategorie *k) {
 
 static void art_free(KalArt *a) {
     g_free(a->name);
+    g_free(a->kuerzel);
     g_free(a->kategorie);
     g_free(a);
 }
@@ -220,6 +221,7 @@ KalListen* kal_listen_laden(SondClient *client) {
         SondGraphNode *n = g_ptr_array_index(knoten, i);
         gchar *name = sond_graph_node_get_property_string(n, "name");
         gchar *sperre = sond_graph_node_get_property_string(n, "sperre");
+        gchar *gericht = sond_graph_node_get_property_string(n, "gericht");
 
         if (name != NULL && name[0] != '\0' && !abgelaufen(n, heute)) {
             KalKategorie *k = g_new0(KalKategorie, 1);
@@ -228,10 +230,12 @@ KalListen* kal_listen_laden(SondClient *client) {
             k->name = g_strdup(name);
             k->akte = (akte != NULL && akte[0] != '\0') ? akte : (g_free(akte), g_strdup("optional"));
             k->sperre = g_strcmp0(sperre, "ja") == 0;
+            k->gericht = g_strcmp0(gericht, "ja") == 0;
             g_ptr_array_add(l->kategorien, k);
         }
         g_free(name);
         g_free(sperre);
+        g_free(gericht);
     }
     if (knoten != NULL)
         g_ptr_array_unref(knoten);
@@ -246,6 +250,7 @@ KalListen* kal_listen_laden(SondClient *client) {
             gchar *kat = sond_graph_node_get_property_string(n, "kategorie");
 
             a->name = g_strdup(name);
+            a->kuerzel = sond_graph_node_get_property_string(n, "kuerzel");
             a->kategorie = kat != NULL ? kat : g_strdup("");
             g_ptr_array_add(l->arten, a);
         }
@@ -275,4 +280,117 @@ const KalKategorie* kal_listen_kategorie(const KalListen *listen, const gchar *n
     }
 
     return NULL;
+}
+
+const gchar* kal_listen_art_kurz(const KalListen *listen, const gchar *name) {
+    if (name == NULL || name[0] == '\0')
+        return NULL;
+    for (guint i = 0; listen != NULL && i < listen->arten->len; i++) {
+        const KalArt *a = g_ptr_array_index(listen->arten, i);
+
+        if (g_strcmp0(a->name, name) == 0)
+            return (a->kuerzel != NULL && a->kuerzel[0] != '\0') ? a->kuerzel : a->name;
+    }
+
+    return name;
+}
+
+/* ========================================================================
+ * Gerichte einer Akte
+ * ======================================================================== */
+
+gchar* kal_aktenzeichen_suchen(const gchar *text) {
+    static GRegex *muster = NULL;
+    GMatchInfo *info = NULL;
+    gchar *az = NULL;
+
+    if (text == NULL)
+        return NULL;
+    if (muster == NULL)
+        muster = g_regex_new("\\b\\d{1,4}\\s+[A-ZÄÖÜ][A-Za-zÄÖÜäöüß]{0,6}\\.?\\s+\\d{1,6}(?:\\s*-\\s*\\d+)?/\\d{2,4}\\b",
+                G_REGEX_OPTIMIZE, 0, NULL);
+    if (muster != NULL && g_regex_match(muster, text, 0, &info))
+        az = g_match_info_fetch(info, 0);
+    g_match_info_free(info);
+
+    return az;
+}
+
+gchar* kal_gericht_kurz(const gchar *name) {
+    static const gchar *kurz[][2] = {
+        { "Oberlandesgericht", "OLG" }, { "Landesarbeitsgericht", "LAG" }, { "Landessozialgericht", "LSG" },
+        { "Landgericht", "LG" }, { "Amtsgericht", "AG" }, { "Arbeitsgericht", "ArbG" }, { "Sozialgericht", "SG" },
+        { "Oberverwaltungsgericht", "OVG" }, { "Verwaltungsgericht", "VG" }, { "Finanzgericht", "FG" },
+        { "Bundesverwaltungsgericht", "BVerwG" }, { "Bundesverfassungsgericht", "BVerfG" },
+        { "Bundesgerichtshof", "BGH" }, { "Bundesfinanzhof", "BFH" }, { "Bundesarbeitsgericht", "BAG" },
+        { "Bundessozialgericht", "BSG" }
+    };
+
+    if (name == NULL)
+        return g_strdup("");
+    for (guint i = 0; i < G_N_ELEMENTS(kurz); i++) {
+        if (g_str_has_prefix(name, kurz[i][0]))
+            return g_strconcat(kurz[i][1], name + strlen(kurz[i][0]), NULL);
+    }
+
+    return g_strdup(name);
+}
+
+static void gericht_free(KalGericht *g) {
+    g_free(g->name);
+    g_free(g->aktenzeichen);
+    g_free(g->instanz);
+    g_free(g);
+}
+
+/* Rolle ist eine Gerichtsgattung: enthält "gericht", aber nicht "gerichts" (Gerichtsvollzieher) */
+static gboolean rolle_ist_gericht(const gchar *rolle) {
+    gchar *klein;
+    const gchar *p;
+    gboolean ja = FALSE;
+
+    if (rolle == NULL)
+        return FALSE;
+    klein = g_utf8_strdown(rolle, -1);
+    p = strstr(klein, "gericht");
+    ja = p != NULL && p[7] != 's';
+    g_free(klein);
+
+    return ja;
+}
+
+GPtrArray* kal_gerichte_der_akte(SondClient *client, gint64 akte_id) {
+    GPtrArray *liste = g_ptr_array_new_with_free_func((GDestroyNotify)gericht_free);
+    GPtrArray *kanten;
+
+    if (akte_id <= 0)
+        return liste;
+    kanten = sond_client_load_edges(client, akte_id, "Beteiligter", FALSE, NULL);
+    for (guint i = 0; kanten != NULL && i < kanten->len; i++) {
+        SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+        gchar *rolle = sond_graph_edge_get_property_string(en->edge, "rolle");
+
+        if (rolle_ist_gericht(rolle)) {
+            KalGericht *g = g_new0(KalGericht, 1);
+            const gchar *schluessel[] = { "betreff1", "betreff2", "betreff3" };
+
+            g->name = sond_graph_node_get_property_string(en->node, "name");
+            g->instanz = sond_graph_edge_get_property_string(en->edge, "instanz");
+            for (guint k = 0; k < G_N_ELEMENTS(schluessel) && g->aktenzeichen == NULL; k++) {
+                gchar *betreff = sond_graph_edge_get_property_string(en->edge, schluessel[k]);
+
+                g->aktenzeichen = kal_aktenzeichen_suchen(betreff);
+                g_free(betreff);
+            }
+            if (g->name != NULL && g->name[0] != '\0')
+                g_ptr_array_add(liste, g);
+            else
+                gericht_free(g);
+        }
+        g_free(rolle);
+    }
+    if (kanten != NULL)
+        g_ptr_array_unref(kanten);
+
+    return liste;
 }

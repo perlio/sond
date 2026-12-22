@@ -28,8 +28,9 @@ G_BEGIN_DECLS
  * sond_module_verwaltung_new:
  * @client: SondClient
  *
- * Erstellt das Verwaltungs-Modul: "Abgelegte Akten archivieren" mit
- * Überliegedauer, Kandidatenliste und Sperren der Kandidaten.
+ * Erstellt das Verwaltungs-Modul mit den Reitern "Archivierung" (abgelegte Akten
+ * archivieren: Überliegedauer, Kandidatenliste, Sperren der Kandidaten) und
+ * "Sachbearbeiter".
  *
  * Returns: (transfer full): Neues Widget
  */

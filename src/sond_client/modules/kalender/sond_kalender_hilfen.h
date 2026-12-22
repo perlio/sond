@@ -47,10 +47,12 @@ typedef struct {
     gchar *name;
     gchar *akte;        /* "pflicht", "optional" oder "keine" */
     gboolean sperre;    /* Sperrzeiten: stehen oben in der Leiste */
+    gboolean gericht;   /* Gerichtstermine: Gericht und Aktenzeichen statt Ort */
 } KalKategorie;
 
 typedef struct {
     gchar *name;
+    gchar *kuerzel;     /* kurze Bezeichnung für Kalenderanzeige, leer = keines */
     gchar *kategorie;   /* Name der Kategorie, leer = keiner zugeordnet */
 } KalArt;
 
@@ -62,6 +64,20 @@ typedef struct {
 KalListen* kal_listen_laden(SondClient *client);
 void kal_listen_free(KalListen *listen);
 const KalKategorie* kal_listen_kategorie(const KalListen *listen, const gchar *name);
+
+/* Kürzel der Art, sonst ihr Name; NULL, wenn @name leer ist */
+const gchar* kal_listen_art_kurz(const KalListen *listen, const gchar *name);
+
+/* Gericht aus den Beteiligten einer Akte (Rolle Amtsgericht, Landgericht usw.) */
+typedef struct {
+    gchar *name;        /* Name des Kontakts */
+    gchar *aktenzeichen;/* aus den Betreffzeilen der Beteiligter-Kante, leer = keines gefunden */
+    gchar *instanz;
+} KalGericht;
+
+GPtrArray* kal_gerichte_der_akte(SondClient *client, gint64 akte_id);      /* KalGericht*, nie NULL */
+gchar* kal_gericht_kurz(const gchar *name);                                 /* "Amtsgericht Bonn" -> "AG Bonn" */
+gchar* kal_aktenzeichen_suchen(const gchar *text);                          /* "12 Ls 345/26" aus einem Text, sonst NULL */
 
 G_END_DECLS
 
