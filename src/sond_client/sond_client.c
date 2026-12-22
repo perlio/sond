@@ -30,7 +30,6 @@ struct _SondClient {
     
     /* Konfiguration */
     gchar *server_url;
-    guint server_port;
     
     /* Authentifizierung */
     gchar *session_token;  /* Session-Token vom Server */
@@ -275,7 +274,6 @@ static void sond_client_class_init(SondClientClass *klass) {
 
 static void sond_client_init(SondClient *self) {
     self->server_url = NULL;
-    self->server_port = 0;
     self->session = NULL;
     self->session_token = NULL;
     self->username = NULL;
@@ -307,19 +305,20 @@ static gboolean sond_client_load_config(SondClient *client,
         return FALSE;
     }
     
-    gchar *host = g_key_file_get_string(keyfile, "server", "host", NULL);
-    client->server_port = g_key_file_get_integer(keyfile, "server", "port", NULL);
-    
-    if (!host || client->server_port == 0) {
+    /* Vollständige Adresse, auch https hinter einem Reverse-Proxy */
+    gchar *url = g_key_file_get_string(keyfile, "server", "url", NULL);
+
+    if (url == NULL || (!g_str_has_prefix(g_strstrip(url), "http://") && !g_str_has_prefix(url, "https://"))) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                   "Invalid server configuration");
-        g_free(host);
+                   "Invalid server configuration: [server] url=http://host:port or https://... expected");
+        g_free(url);
         g_key_file_free(keyfile);
         return FALSE;
     }
-    
-    client->server_url = g_strdup_printf("http://%s:%u", host, client->server_port);
-    g_free(host);
+    /* Die Pfade werden mit führendem "/" angehängt */
+    for (gsize len = strlen(url); len > 0 && url[len - 1] == '/'; len--)
+        url[len - 1] = '\0';
+    client->server_url = url;
 
     /* SeaDrive-Wurzel (optional): Konto-Verzeichnis von SeaDrive. Ohne Angabe
      * wird sie beim Import automatisch ermittelt. */
