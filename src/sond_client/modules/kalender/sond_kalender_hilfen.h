@@ -41,19 +41,23 @@ void kal_eigenschaft_setzen(SondGraphNode *node, const gchar *key, const gchar *
 /* Kürzel der aktiven Sachbearbeiter, sortiert; @eigenes (nullable) = Kürzel des angemeldeten Kontos */
 GPtrArray* kal_sb_kuerzel_laden(SondClient *client, gchar **eigenes);
 
-/* Terminkategorien und -arten aus dem Graph (Knoten Terminkategorie, Terminart), nach "sort" geordnet,
- * abgelaufene (bis in der Vergangenheit) ausgenommen */
+/* Die Terminkategorien stehen fest; im Termin und an der Terminart steht unter "kat" nur das Kürzel.
+ * Die Terminarten sind Knoten Terminart im Graph. */
 typedef struct {
-    gchar *name;
-    gchar *akte;        /* "pflicht", "optional" oder "keine" */
-    gboolean sperre;    /* Sperrzeiten: stehen oben in der Leiste */
-    gboolean gericht;   /* Gerichtstermine: Gericht und Aktenzeichen statt Ort */
+    const gchar *kuerzel;   /* "G", "D", "P", "S" */
+    const gchar *name;
+    const gchar *akte;      /* "pflicht", "optional" oder "keine" */
+    gboolean sperre;        /* Sperrzeiten: stehen oben in der Leiste */
+    gboolean gericht;       /* Gerichtstermine: Gericht und Aktenzeichen statt Ort */
 } KalKategorie;
 
+/* Im Termin steht unter "art" das Kürzel der Art; es liegt fest, der Name ist änderbar */
 typedef struct {
+    gchar *kuerzel;
     gchar *name;
-    gchar *kuerzel;     /* kurze Bezeichnung für Kalenderanzeige, leer = keines */
-    gchar *kategorie;   /* Name der Kategorie, leer = keiner zugeordnet */
+    gchar *kategorie;       /* Kürzel der Kategorie, leer = keiner zugeordnet */
+    gboolean ausgelaufen;   /* wird nicht mehr angeboten */
+    gint sort;
 } KalArt;
 
 typedef struct {
@@ -63,10 +67,13 @@ typedef struct {
 
 KalListen* kal_listen_laden(SondClient *client);
 void kal_listen_free(KalListen *listen);
-const KalKategorie* kal_listen_kategorie(const KalListen *listen, const gchar *name);
+/* Die festen Kategorien, @n Anzahl */
+const KalKategorie* kal_kategorien(guint *n);
 
-/* Kürzel der Art, sonst ihr Name; NULL, wenn @name leer ist */
-const gchar* kal_listen_art_kurz(const KalListen *listen, const gchar *name);
+const KalKategorie* kal_listen_kategorie(const KalListen *listen, const gchar *kuerzel);
+
+/* Name zum Kürzel der Art; das Kürzel selbst, wenn es keine solche Art gibt */
+const gchar* kal_listen_art_name(const KalListen *listen, const gchar *kuerzel);
 
 /* Gericht aus den Beteiligten einer Akte (Rolle Amtsgericht, Landgericht usw.) */
 typedef struct {

@@ -586,19 +586,29 @@ Zukunft liegen, eine fällige öffnet mit "morgen" (Speichern = vortragen), sons
 Fristablauf (Ende, Datum und Uhrzeit, Standard bis Tagesende), grund
 ("Revisionsbegründung", "Einspruch", "Klage"), ausloeser ("Urteilszustellung am 23.12.2026"). Neue Properties
 am Termin-Knoten: grund, ausloeser; der Import schreibt den Text der Wiedervorlage nach grund (statt titel).
-Kategorien und Arten: Knoten Terminkategorie (name, akte = pflicht/optional/keine, sperre = ja,
-sort, bis) und Terminart (name, kuerzel, kategorie, sort, bis) im Graph; Test-DB: Gerichtstermin
-(Akte Pflicht), Sonstiger dienstlicher Termin, Privat, Sperrzeit. Der Termin trägt Namen als Text (kategorie, art), dazu wichtig = ja (außer Haus
+Kategorien stehen fest im Client: G Gerichtstermin (Akte Pflicht), D Sonstiger dienstlicher Termin, P Privat,
+S Sperrzeit; Termin und Terminart tragen nur das Kürzel unter kat. Arten sind Knoten Terminart (name, kuerzel, kat, sort, bis).
+Am Termin außerdem wichtig = ja (außer Haus
 ergibt sich aus einem eingetragenen Ort, ohne Ort gilt Büro). Termindialog: Kategorie und Art als Auswahl, Akte nach
-den Regeln der Kategorie, bei einem neuen Termin nur der angemeldete Sachbearbeiter vorgewählt; Kalender: ★ bei wichtig, Sperrzeiten über die Kategorie-Eigenschaft sperre; CalDAV:
+den Regeln der Kategorie, bei einem neuen Termin nur der angemeldete Sachbearbeiter vorgewählt; Kalender: ★ bei wichtig, Sperrzeiten über die Kategorie S; CalDAV:
 CATEGORIES mit Kategorie und Art, PRIORITY:1 bei wichtig. Verwaltungsmodul: Reiter Archivierung und Sachbearbeiter
 (sond_verwaltung_sb.c: anlegen mit von, bearbeiten, ausscheiden lassen, Konto zuordnen oder lösen; der Kalender liest die Liste bei jedem Laden neu).
-Gerichtstermine: Eigenschaften gericht und aktenzeichen am Termin (Kategorie-Eigenschaft gericht = ja), der Ort nur bei
+Neuer Termin: erst Kategorie wählen (im Fenster dann fest, bei vorhandenen änderbar), Felder je Kategorie;
+Gerichtstermin erst nach der Akte freigegeben, Sachbearbeiter der Akte vorgeschlagen; Statusverlauf im Dialog
+(ungetestet).
+Gerichtstermine: Eigenschaften gericht und aktenzeichen am Termin (nur Kategorie G), der Ort nur bei
 Abweichung vom Gericht (ohne Ort gilt der Sitz des Gerichts, also außer Haus); der Termindialog schlägt die Gerichte unter den
 Beteiligten der Akte vor und liest das Aktenzeichen aus den Betreffzeilen der Beteiligter-Kante; Kalender: Akte, Gericht (AG, LG, OLG),
 Aktenzeichen, Art-Kürzel, abweichender Ort. Offen: CalDAV-Brücke (LOCATION aus gericht), Kurzname des Gerichts am Kontakt.
-Offen: Reiter Termine (Kategorien und Arten verwalten), Farben
-je Kategorie, Zuordnung der Kürzel OW, GV, FG, VH, VB, ZB, Filter nach Kategorie im Kalender.
+Arten: Haftbefehlsverkündung (HB-V) statt Haftvorführung und HB-Verkündung; JVA ist keine Art, sondern Ort einer Besprechung.
+Ein eingetragener Ort steht in der Kalenderzeile. Im Termin steht unter art nur das Kürzel der Art (fest, eindeutig), der Name
+ist änderbar. Verwaltungsmodul, Reiter Termine (sond_verwaltung_termine.c, ungetestet): Arten anlegen, umbenennen,
+auslaufen lassen, wieder einsetzen, Reihenfolge.
+Grundstock (13 Gerichtstermin-, 3 dienstliche Arten) fest im Client, Knopf "Grundstock anlegen" nur ohne jede Terminart.
+Gerichtstermin: video = ja (Teilnahme per Video möglich) und zugang (Link u. a.), auch bei der Videokonferenz;
+Kalenderzeile "Video möglich", CalDAV: Beschreibung und URL (ungetestet).
+Offen: Farben
+je Kategorie, Filter nach Kategorie im Kalender.
 Hilfen in sond_kalender_hilfen.c. Datumsfelder: gemeinsames Widget src/gtk4/sond_datum_feld.c
 (GtkEntry mit Kalender-Symbol und Popover, sond_datum_feld_parse); eingesetzt in Termin-, Wiedervorlage-/
 Fristfenster und Kalender, noch nicht in den übrigen Dialogen. Dafür neu: Server POST /edge/save und DELETE /edge/delete/{id} (erlaubt

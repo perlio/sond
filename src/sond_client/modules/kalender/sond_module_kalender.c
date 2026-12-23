@@ -69,7 +69,7 @@ typedef struct {
     gboolean vorlaeufig;
     gboolean aufgehoben;
     gboolean eilig;         /* Frist, die im Lauf des Tages endet: rot, mit Uhrzeit */
-    gboolean sperre;        /* Kategorie "Sperrzeit": steht in der Leiste ganz oben */
+    gboolean sperre;        /* Kategorie Sperrzeit: steht in der Leiste ganz oben */
     gboolean akte_im_titel; /* der Titel nennt die Akte schon */
     gint lane;              /* Zeile in der Leiste, -1 = nicht im sichtbaren Bereich */
     GdkRGBA farbe;
@@ -329,9 +329,12 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
     gchar *raum = sond_graph_node_get_property_string(termin, "raum");
     gchar *status = sond_graph_node_get_property_string(termin, "status");
     gchar *notiz = sond_graph_node_get_property_string(termin, "notiz");
-    gchar *kategorie = sond_graph_node_get_property_string(termin, "kategorie");
-    gchar *art_name = sond_graph_node_get_property_string(termin, "art");
+    gchar *kategorie = sond_graph_node_get_property_string(termin, "kat");
+    gchar *art = sond_graph_node_get_property_string(termin, "art");     /* Kürzel */
+    const gchar *art_name = kal_listen_art_name(listen, art);
     gchar *wichtig = sond_graph_node_get_property_string(termin, "wichtig");
+    gchar *video = sond_graph_node_get_property_string(termin, "video");
+    gchar *zugang = sond_graph_node_get_property_string(termin, "zugang");
     gchar *gericht = sond_graph_node_get_property_string(termin, "gericht");
     gchar *aktenzeichen = sond_graph_node_get_property_string(termin, "aktenzeichen");
     GPtrArray *sb_werte = sond_graph_node_get_property(termin, "sb");
@@ -359,7 +362,7 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
 
     const KalKategorie *kat = kal_listen_kategorie(listen, kategorie);
 
-    e->sperre = kat != NULL ? kat->sperre : g_strcmp0(kategorie, "Sperrzeit") == 0;
+    e->sperre = kat != NULL && kat->sperre;
     e->akte_text = akte ? akte_anzeige(akte) : g_strdup("");
 
     /* Wiedervorlage und Frist: Symbol statt "[Typ]", und die Akte als Text, wenn der Titel nur den
@@ -405,15 +408,14 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
     } else if (kat != NULL && kat->gericht && gericht != NULL && gericht[0] != '\0') {
         /* Gerichtstermin: Akte, Gericht, Aktenzeichen, Art als Kürzel, ein abweichender Ort */
         gchar *kurz = kal_gericht_kurz(gericht);
-        const gchar *art_kurz = kal_listen_art_kurz(listen, art_name);
 
         if (e->akte_text[0] != '\0')
             g_string_append_printf(kopf, "%s \xC2\xB7 ", e->akte_text);
         g_string_append(kopf, kurz);
         if (aktenzeichen != NULL && aktenzeichen[0] != '\0')
             g_string_append_printf(kopf, " \xC2\xB7 %s", aktenzeichen);
-        if (art_kurz != NULL)
-            g_string_append_printf(kopf, " \xC2\xB7 %s", art_kurz);
+        if (art != NULL && art[0] != '\0')
+            g_string_append_printf(kopf, " \xC2\xB7 %s", art);
         if (ort != NULL && ort[0] != '\0')
             g_string_append_printf(kopf, " \xC2\xB7 %s", ort);
         e->akte_im_titel = TRUE;
@@ -422,12 +424,17 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
         if (typ != NULL && typ[0] != '\0' && g_strcmp0(typ, "Termin") != 0)
             g_string_append_printf(kopf, "[%s] ", typ);
         g_string_append(kopf, titel ? titel : "");
+        /* ein eingetragener Ort heißt außer Haus: in der Zeile zeigen */
+        if (ort != NULL && ort[0] != '\0')
+            g_string_append_printf(kopf, " \xC2\xB7 %s", ort);
     }
+    if (g_strcmp0(video, "ja") == 0)
+        g_string_append(kopf, " \xC2\xB7 Video m\xC3\xB6glich");
     e->titel = g_string_free(kopf, FALSE);
 
     g_string_append_printf(tip, "\n%s", titel ? titel : "");
-    if ((kategorie && kategorie[0]) || (art_name && art_name[0]))
-        g_string_append_printf(tip, "\n%s%s%s", kategorie ? kategorie : "", (kategorie && kategorie[0] && art_name && art_name[0]) ? ": " : "",
+    if (kat != NULL || (art_name && art_name[0]))
+        g_string_append_printf(tip, "\n%s%s%s", kat ? kat->name : "", (kat && art_name && art_name[0]) ? ": " : "",
                 art_name ? art_name : "");
     if (gericht != NULL && gericht[0] != '\0')
         g_string_append_printf(tip, "\nGericht: %s%s%s", gericht, (aktenzeichen && aktenzeichen[0]) ? ", Az. " : "",
@@ -437,6 +444,10 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
     if ((ort && ort[0]) || (raum && raum[0]))
         g_string_append_printf(tip, "\n%s%s%s", ort ? ort : "", (ort && ort[0] && raum && raum[0]) ? ", " : "",
                 raum ? raum : "");
+    if (g_strcmp0(video, "ja") == 0)
+        g_string_append(tip, "\nTeilnahme per Video möglich");
+    if (zugang != NULL && zugang[0] != '\0')
+        g_string_append_printf(tip, "\nZugang: %s", zugang);
     if (sb_werte != NULL && sb_werte->len > 0) {
         GStrvBuilder *b = g_strv_builder_new();
 
@@ -472,8 +483,10 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
     g_free(status);
     g_free(notiz);
     g_free(kategorie);
-    g_free(art_name);
+    g_free(art);
     g_free(wichtig);
+    g_free(video);
+    g_free(zugang);
     g_free(gericht);
     g_free(aktenzeichen);
 

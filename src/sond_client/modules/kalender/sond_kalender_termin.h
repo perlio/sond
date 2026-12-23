@@ -37,7 +37,9 @@ typedef void (*KalenderTerminFertig)(gpointer user_data);
  * @fertig: (nullable): Rückruf nach einer Änderung
  * @user_data: für @fertig
  *
- * Maske zum Anlegen und Ändern eines Termins samt Kategorie, Akte und Status. Bei einem neuen Termin ist
+ * Maske zum Anlegen und Ändern eines Termins samt Kategorie, Akte und Status. Bei einem neuen Termin wird
+ * zuerst die Kategorie abgefragt und steht dann fest; beim Gerichtstermin sind die Felder erst mit der Akte
+ * freigegeben. Bei einem neuen Termin ist
  * nur der angemeldete Sachbearbeiter vorgewählt. Die Sperre des Termins hält der Dialog, bis er geschlossen wird.
  */
 void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin_id,

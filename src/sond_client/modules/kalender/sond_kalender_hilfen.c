@@ -21,6 +21,7 @@
 #include "../../../gtk4/sond_datum_feld.h"
 
 #include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 
 gchar* kal_heute_iso(void) {
@@ -195,10 +196,18 @@ static gboolean abgelaufen(SondGraphNode *n, const gchar *heute) {
     return ja;
 }
 
-static void kategorie_free(KalKategorie *k) {
-    g_free(k->name);
-    g_free(k->akte);
-    g_free(k);
+static const KalKategorie KATEGORIEN[] = {
+    { "G", "Gerichtstermin", "pflicht", FALSE, TRUE },
+    { "D", "Sonstiger dienstlicher Termin", "optional", FALSE, FALSE },
+    { "P", "Privat", "keine", FALSE, FALSE },
+    { "S", "Sperrzeit", "keine", TRUE, FALSE }
+};
+
+static gint art_vergleich(gconstpointer a, gconstpointer b) {
+    const KalArt *x = *(KalArt* const*)a;
+    const KalArt *y = *(KalArt* const*)b;
+
+    return x->sort != y->sort ? x->sort - y->sort : g_utf8_collate(x->name, y->name);
 }
 
 static void art_free(KalArt *a) {
@@ -213,51 +222,36 @@ KalListen* kal_listen_laden(SondClient *client) {
     gchar *heute = kal_heute_iso();
     GPtrArray *knoten;
 
-    l->kategorien = g_ptr_array_new_with_free_func((GDestroyNotify)kategorie_free);
+    l->kategorien = g_ptr_array_new();
     l->arten = g_ptr_array_new_with_free_func((GDestroyNotify)art_free);
-
-    knoten = knoten_suchen(client, "Terminkategorie");
-    for (guint i = 0; knoten != NULL && i < knoten->len; i++) {
-        SondGraphNode *n = g_ptr_array_index(knoten, i);
-        gchar *name = sond_graph_node_get_property_string(n, "name");
-        gchar *sperre = sond_graph_node_get_property_string(n, "sperre");
-        gchar *gericht = sond_graph_node_get_property_string(n, "gericht");
-
-        if (name != NULL && name[0] != '\0' && !abgelaufen(n, heute)) {
-            KalKategorie *k = g_new0(KalKategorie, 1);
-            gchar *akte = sond_graph_node_get_property_string(n, "akte");
-
-            k->name = g_strdup(name);
-            k->akte = (akte != NULL && akte[0] != '\0') ? akte : (g_free(akte), g_strdup("optional"));
-            k->sperre = g_strcmp0(sperre, "ja") == 0;
-            k->gericht = g_strcmp0(gericht, "ja") == 0;
-            g_ptr_array_add(l->kategorien, k);
-        }
-        g_free(name);
-        g_free(sperre);
-        g_free(gericht);
-    }
-    if (knoten != NULL)
-        g_ptr_array_unref(knoten);
+    for (guint i = 0; i < G_N_ELEMENTS(KATEGORIEN); i++)
+        g_ptr_array_add(l->kategorien, (gpointer)&KATEGORIEN[i]);
 
     knoten = knoten_suchen(client, "Terminart");
     for (guint i = 0; knoten != NULL && i < knoten->len; i++) {
         SondGraphNode *n = g_ptr_array_index(knoten, i);
         gchar *name = sond_graph_node_get_property_string(n, "name");
 
-        if (name != NULL && name[0] != '\0' && !abgelaufen(n, heute)) {
+        if (name != NULL && name[0] != '\0') {
             KalArt *a = g_new0(KalArt, 1);
-            gchar *kat = sond_graph_node_get_property_string(n, "kategorie");
+            gchar *kat = sond_graph_node_get_property_string(n, "kat");
+            gchar *kuerzel = sond_graph_node_get_property_string(n, "kuerzel");
+            gchar *sort = sond_graph_node_get_property_string(n, "sort");
 
             a->name = g_strdup(name);
-            a->kuerzel = sond_graph_node_get_property_string(n, "kuerzel");
+            a->kuerzel = g_strdup(kuerzel != NULL && kuerzel[0] != '\0' ? kuerzel : name);
             a->kategorie = kat != NULL ? kat : g_strdup("");
+            a->ausgelaufen = abgelaufen(n, heute);
+            a->sort = sort != NULL ? atoi(sort) : 0;
             g_ptr_array_add(l->arten, a);
+            g_free(kuerzel);
+            g_free(sort);
         }
         g_free(name);
     }
     if (knoten != NULL)
         g_ptr_array_unref(knoten);
+    g_ptr_array_sort(l->arten, art_vergleich);
     g_free(heute);
 
     return l;
@@ -271,28 +265,32 @@ void kal_listen_free(KalListen *listen) {
     g_free(listen);
 }
 
-const KalKategorie* kal_listen_kategorie(const KalListen *listen, const gchar *name) {
-    for (guint i = 0; listen != NULL && name != NULL && i < listen->kategorien->len; i++) {
+const KalKategorie* kal_kategorien(guint *n) {
+    *n = G_N_ELEMENTS(KATEGORIEN);
+
+    return KATEGORIEN;
+}
+
+const KalKategorie* kal_listen_kategorie(const KalListen *listen, const gchar *kuerzel) {
+    for (guint i = 0; listen != NULL && kuerzel != NULL && i < listen->kategorien->len; i++) {
         const KalKategorie *k = g_ptr_array_index(listen->kategorien, i);
 
-        if (strcmp(k->name, name) == 0)
+        if (strcmp(k->kuerzel, kuerzel) == 0)
             return k;
     }
 
     return NULL;
 }
 
-const gchar* kal_listen_art_kurz(const KalListen *listen, const gchar *name) {
-    if (name == NULL || name[0] == '\0')
-        return NULL;
-    for (guint i = 0; listen != NULL && i < listen->arten->len; i++) {
+const gchar* kal_listen_art_name(const KalListen *listen, const gchar *kuerzel) {
+    for (guint i = 0; listen != NULL && kuerzel != NULL && i < listen->arten->len; i++) {
         const KalArt *a = g_ptr_array_index(listen->arten, i);
 
-        if (g_strcmp0(a->name, name) == 0)
-            return (a->kuerzel != NULL && a->kuerzel[0] != '\0') ? a->kuerzel : a->name;
+        if (strcmp(a->kuerzel, kuerzel) == 0)
+            return a->name;
     }
 
-    return name;
+    return kuerzel;
 }
 
 /* ========================================================================

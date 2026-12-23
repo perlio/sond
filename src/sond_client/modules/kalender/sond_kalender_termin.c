@@ -56,6 +56,8 @@ typedef struct {
     GtkWidget *chk_ganz;
     GtkWidget *e_ort;
     GtkWidget *e_raum;
+    GtkWidget *chk_video;       /* Gericht lässt Teilnahme per Video zu */
+    GtkWidget *e_zugang;        /* Link, Meeting-Nummer, Kennwort */
     GtkWidget *gericht_box;     /* Gericht mit Vorschlägen aus den Beteiligten der Akte */
     GtkWidget *e_gericht;
     GtkWidget *dd_gericht;
@@ -66,8 +68,8 @@ typedef struct {
     GtkWidget *dd_art;
     GtkWidget *chk_wichtig;
     KalListen *listen;
-    GPtrArray *kat_namen;       /* Namen der Auswahl von dd_kategorie (g_free) */
-    GPtrArray *art_namen;       /* Namen der Auswahl von dd_art, Eintrag 0 = leer */
+    GPtrArray *kat_namen;       /* Kürzel zur Auswahl von dd_kategorie (g_free) */
+    GPtrArray *art_namen;       /* Kürzel zur Auswahl von dd_art, Eintrag 0 = leer */
     gboolean aufbau;            /* Auswahl wird gerade gefüllt */
     GtkWidget *tv_notiz;
     GtkWidget *e_akte;
@@ -77,6 +79,17 @@ typedef struct {
     GtkWidget *l_meldung;
     GtkWidget *btn_loeschen;
     GtkWidget *btn_ok;
+    GtkWidget *grid;
+    GtkWidget *akte_label;
+    GtkWidget *kat_box;
+    GtkWidget *kat_label;
+    GtkWidget *l_verlauf;
+    gchar *kat_neu;             /* Kategorie eines neuen Termins, dort nicht änderbar */
+    gchar *eigenes;             /* Kürzel des angemeldeten Sachbearbeiters */
+    gboolean sb_setzen;         /* Haken werden vom Programm gesetzt */
+    gboolean sb_beruehrt;       /* Haken wurden von Hand geändert */
+    gint64 gerichte_akte;       /* Akte, zu der d->gerichte gehört */
+    gboolean schliesst;
 
     KalenderTerminFertig fertig;
     gpointer fertig_data;
@@ -161,6 +174,42 @@ static void status_neu(SondGraphNode *node, const gchar *wert, const gchar *beme
     g_free(heute);
 }
 
+static SondGraphProperty* unter_property(SondGraphProperty *p, const gchar *key) {
+    GPtrArray *subs = p ? sond_graph_property_get_properties(p) : NULL;
+
+    return subs ? sond_graph_property_find(subs, key) : NULL;
+}
+
+/* Status und frühere Stände als Text, je Zeile einer; leer, wenn nie gewechselt wurde */
+static gchar* verlauf_text(SondGraphNode *node) {
+    SondGraphProperty *p = sond_graph_property_find(sond_graph_node_get_properties(node), "status");
+    GString *text = g_string_new(NULL);
+
+    if (unter_property(p, "von") == NULL && unter_property(p, "vorher") == NULL)
+        return g_string_free(text, FALSE);
+
+    while (p != NULL) {
+        const gchar *wert = sond_graph_property_get_first_value(p);
+        SondGraphProperty *von = unter_property(p, "von");
+        SondGraphProperty *bemerkung = unter_property(von, "bemerkung");
+
+        if (text->len > 0)
+            g_string_append(text, "\ndavor ");
+        g_string_append(text, wert ? wert : "");
+        if (von != NULL) {
+            gchar *datum = kal_datum_anzeige(sond_graph_property_get_first_value(von));
+
+            g_string_append_printf(text, " seit %s", datum);
+            g_free(datum);
+        }
+        if (bemerkung != NULL)
+            g_string_append_printf(text, " (%s)", sond_graph_property_get_first_value(bemerkung));
+        p = unter_property(p, "vorher");
+    }
+
+    return g_string_free(text, FALSE);
+}
+
 /* ========================================================================
  * Aufräumen
  * ======================================================================== */
@@ -185,6 +234,8 @@ static void on_destroy(GtkWidget *w, gpointer user_data) {
     g_free(d->status_alt);
     g_free(d->ende_alt);
     g_free(d->bestimmt_am);
+    g_free(d->kat_neu);
+    g_free(d->eigenes);
     if (d->andere)
         g_array_unref(d->andere);
     g_ptr_array_unref(d->sb_check);
@@ -203,6 +254,7 @@ static void fertig_schliessen(Dlg *d, gboolean aenderung) {
     gpointer daten = d->fertig_data;
 
     entsperren(d);
+    d->schliesst = TRUE;
     gtk_window_destroy(GTK_WINDOW(d->fenster));
     if (fertig)
         fertig(daten);
@@ -243,13 +295,15 @@ static void arten_fuellen(Dlg *d, const gchar *kategorie, const gchar *vorwahl) 
 
         if (a->kategorie[0] != '\0' && g_strcmp0(a->kategorie, kategorie) != 0)
             continue;
+        if (a->ausgelaufen && g_strcmp0(a->kuerzel, vorwahl) != 0)
+            continue;
         gtk_string_list_append(namen, a->name);
-        g_ptr_array_add(d->art_namen, g_strdup(a->name));
-        if (g_strcmp0(a->name, vorwahl) == 0)
+        g_ptr_array_add(d->art_namen, g_strdup(a->kuerzel));
+        if (g_strcmp0(a->kuerzel, vorwahl) == 0)
             wahl = d->art_namen->len - 1;
     }
     if (vorwahl != NULL && vorwahl[0] != '\0' && wahl == 0) {
-        gtk_string_list_append(namen, vorwahl);
+        gtk_string_list_append(namen, kal_listen_art_name(d->listen, vorwahl));
         g_ptr_array_add(d->art_namen, g_strdup(vorwahl));
         wahl = d->art_namen->len - 1;
     }
@@ -258,11 +312,87 @@ static void arten_fuellen(Dlg *d, const gchar *kategorie, const gchar *vorwahl) 
     g_object_unref(namen);
 }
 
+/* Gerichtstermin: erst die Akte, vorher ist alles andere gesperrt */
+static void freischalten(Dlg *d) {
+    const KalKategorie *k = kategorie_gewaehlt(d);
+    gboolean frei = k == NULL || !k->gericht || d->akte_id > 0;
+
+    for (GtkWidget *w = gtk_widget_get_first_child(d->grid); w != NULL; w = gtk_widget_get_next_sibling(w)) {
+        if (w != d->e_akte && w != d->l_akte && w != d->akte_label && w != d->kat_box && w != d->kat_label)
+            gtk_widget_set_sensitive(w, frei);
+    }
+    gtk_widget_set_sensitive(d->dd_art, frei);
+    gtk_widget_set_sensitive(d->chk_wichtig, frei);
+    gtk_widget_set_sensitive(d->btn_ok, frei);
+}
+
+/* Genau die Haken der Sachbearbeiter in @kuerzel setzen; FALSE, wenn keiner davon wählbar ist */
+static gboolean sb_haken(Dlg *d, GPtrArray *kuerzel) {
+    gboolean gefunden = FALSE;
+
+    d->sb_setzen = TRUE;
+    for (guint i = 0; i < d->sb_check->len; i++) {
+        GtkWidget *b = g_ptr_array_index(d->sb_check, i);
+        const gchar *k = gtk_check_button_get_label(GTK_CHECK_BUTTON(b));
+        gboolean an = FALSE;
+
+        for (guint q = 0; kuerzel != NULL && q < kuerzel->len; q++)
+            an = an || g_strcmp0(k, g_ptr_array_index(kuerzel, q)) == 0;
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(b), an);
+        gefunden = gefunden || an;
+    }
+    d->sb_setzen = FALSE;
+
+    return gefunden;
+}
+
+/* Neuer Gerichtstermin: Sachbearbeiter der Akte (@akte nullable) vorschlagen, sonst den angemeldeten */
+static void sb_vorschlagen(Dlg *d, SondGraphNode *akte) {
+    const KalKategorie *k = kategorie_gewaehlt(d);
+
+    if (d->node != NULL || d->sb_beruehrt || k == NULL || !k->gericht)
+        return;
+
+    GPtrArray *sb = akte ? sond_graph_node_get_property(akte, "sb") : NULL;
+
+    if (!sb_haken(d, sb)) {
+        GPtrArray *eigene = g_ptr_array_new();
+
+        if (d->eigenes != NULL)
+            g_ptr_array_add(eigene, d->eigenes);
+        sb_haken(d, eigene);
+        g_ptr_array_unref(eigene);
+    }
+    if (sb != NULL)
+        g_ptr_array_unref(sb);
+}
+
+static void on_sb_toggled(GtkCheckButton *button, gpointer user_data) {
+    Dlg *d = user_data;
+
+    if (!d->sb_setzen)
+        d->sb_beruehrt = TRUE;
+}
+
 /* Vorschläge für das Gericht: die Gerichte unter den Beteiligten der gewählten Akte. Ist das Feld leer
  * und gibt es genau eines, wird es eingetragen. */
 static void gerichte_aktualisieren(Dlg *d) {
     const KalKategorie *k = kategorie_gewaehlt(d);
     GtkStringList *namen = gtk_string_list_new(NULL);
+
+    /* Gericht und Aktenzeichen der vorigen Akte nicht stehen lassen */
+    if (d->gerichte != NULL && d->gerichte_akte != d->akte_id) {
+        for (guint i = 0; i < d->gerichte->len; i++) {
+            KalGericht *g = g_ptr_array_index(d->gerichte, i);
+
+            if (g_strcmp0(g->name, gtk_editable_get_text(GTK_EDITABLE(d->e_gericht))) == 0) {
+                gtk_editable_set_text(GTK_EDITABLE(d->e_gericht), "");
+                gtk_editable_set_text(GTK_EDITABLE(d->e_az), "");
+                break;
+            }
+        }
+    }
+    d->gerichte_akte = d->akte_id;
 
     if (d->gerichte != NULL)
         g_ptr_array_unref(d->gerichte);
@@ -295,6 +425,7 @@ static void gerichte_aktualisieren(Dlg *d) {
         if (gtk_editable_get_text(GTK_EDITABLE(d->e_az))[0] == '\0')
             gtk_editable_set_text(GTK_EDITABLE(d->e_az), g->aktenzeichen ? g->aktenzeichen : "");
     }
+    freischalten(d);
 }
 
 static void on_gericht_vorschlag(GObject *object, GParamSpec *pspec, gpointer user_data) {
@@ -314,7 +445,24 @@ static void on_gericht_vorschlag(GObject *object, GParamSpec *pspec, gpointer us
     d->gericht_aufbau = FALSE;
 }
 
-/* Regeln der Kategorie auf die Maske anwenden: Akte, Gericht */
+/* Video nur beim Gerichtstermin; Zugang mit dem Haken oder bei der Videokonferenz */
+static void video_anzeigen(Dlg *d) {
+    const KalKategorie *k = kategorie_gewaehlt(d);
+    gboolean gericht = k != NULL && k->gericht;
+    guint ai = gtk_drop_down_get_selected(GTK_DROP_DOWN(d->dd_art));
+    gboolean konferenz = k != NULL && g_strcmp0(k->kuerzel, "D") == 0 && ai != GTK_INVALID_LIST_POSITION
+            && ai < d->art_namen->len && g_strcmp0(g_ptr_array_index(d->art_namen, ai), "V") == 0;
+
+    zeile_zeigen(d->chk_video, gericht);
+    zeile_zeigen(d->e_zugang, konferenz || (gericht && gtk_check_button_get_active(GTK_CHECK_BUTTON(d->chk_video)))
+            || gtk_editable_get_text(GTK_EDITABLE(d->e_zugang))[0] != '\0');
+}
+
+static void on_video_geaendert(GObject *object, GParamSpec *pspec, gpointer user_data) {
+    video_anzeigen(user_data);
+}
+
+/* Regeln der Kategorie auf die Maske anwenden: Akte, Gericht, Art, Ort und Raum */
 static void kategorie_anwenden(Dlg *d) {
     const KalKategorie *k = kategorie_gewaehlt(d);
     gboolean akte_da = k == NULL || g_strcmp0(k->akte, "keine") != 0;
@@ -323,6 +471,13 @@ static void kategorie_anwenden(Dlg *d) {
     zeile_zeigen(d->gericht_box, gericht_da);
     zeile_zeigen(d->e_az, gericht_da);
     gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_ort), gericht_da ? "nur wenn nicht am Gericht" : NULL);
+
+    /* Privat und Sperrzeit haben keine Art; Sperrzeiten auch weder Ort noch Raum (Vorhandenes bleibt sichtbar) */
+    gtk_widget_set_visible(d->dd_art, akte_da);
+    zeile_zeigen(d->e_ort, k == NULL || !k->sperre || gtk_editable_get_text(GTK_EDITABLE(d->e_ort))[0] != '\0');
+    zeile_zeigen(d->e_raum, k == NULL || !k->sperre || gtk_editable_get_text(GTK_EDITABLE(d->e_raum))[0] != '\0');
+    if (d->kat_neu != NULL)
+        gtk_label_set_text(GTK_LABEL(d->kat_label), akte_da ? "Art" : "");
 
     zeile_zeigen(d->e_akte, akte_da);
     gtk_widget_set_visible(d->l_akte, akte_da);
@@ -333,6 +488,7 @@ static void kategorie_anwenden(Dlg *d) {
         gtk_label_set_text(GTK_LABEL(d->l_akte), "keine Akte");
         d->akte_offen = FALSE;
     }
+    video_anzeigen(d);
     gerichte_aktualisieren(d);
 }
 
@@ -343,7 +499,7 @@ static void on_kategorie_changed(GObject *object, GParamSpec *pspec, gpointer us
     if (d->aufbau)
         return;
     k = kategorie_gewaehlt(d);
-    arten_fuellen(d, k ? k->name : "", NULL);
+    arten_fuellen(d, k ? k->kuerzel : "", NULL);
     kategorie_anwenden(d);
 }
 
@@ -361,6 +517,7 @@ static gboolean akte_aufloesen(Dlg *d) {
         d->akte_id = 0;
         gtk_label_set_text(GTK_LABEL(d->l_akte), "keine Akte");
         g_free(t);
+        sb_vorschlagen(d, NULL);
         gerichte_aktualisieren(d);
 
         return TRUE;
@@ -397,6 +554,7 @@ static gboolean akte_aufloesen(Dlg *d) {
     g_free(anzeige);
     g_free(regnr);
     g_free(kurzb);
+    sb_vorschlagen(d, akte);
     g_object_unref(akte);
     meldung(d, "", FALSE);
     gerichte_aktualisieren(d);
@@ -405,7 +563,17 @@ static gboolean akte_aufloesen(Dlg *d) {
 }
 
 static void on_akte_activate(GtkEntry *entry, gpointer user_data) {
-    akte_aufloesen(user_data);
+    Dlg *d = user_data;
+
+    if (akte_aufloesen(d) && d->akte_id > 0)
+        gtk_widget_grab_focus(d->e_titel);
+}
+
+static void on_akte_verlassen(GtkEventControllerFocus *controller, gpointer user_data) {
+    Dlg *d = user_data;
+
+    if (!d->schliesst && d->akte_offen)
+        akte_aufloesen(d);
 }
 
 static void on_akte_changed(GtkEditable *editable, gpointer user_data) {
@@ -565,6 +733,16 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
     kal_eigenschaft_setzen(node, "ende", e.ende);
     kal_eigenschaft_setzen(node, "ort", gtk_editable_get_text(GTK_EDITABLE(d->e_ort)));
     kal_eigenschaft_setzen(node, "raum", gtk_editable_get_text(GTK_EDITABLE(d->e_raum)));
+    kal_eigenschaft_setzen(node, "video", (kat != NULL && kat->gericht
+            && gtk_check_button_get_active(GTK_CHECK_BUTTON(d->chk_video))) ? "ja" : NULL);
+    {
+        /* ein ausgeblendetes Feld ist leer (s. video_anzeigen) oder gehört nicht mehr zum Termin */
+        gchar *zugang = gtk_widget_get_visible(d->e_zugang)
+                ? g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(d->e_zugang)))) : NULL;
+
+        kal_eigenschaft_setzen(node, "zugang", zugang);
+        g_free(zugang);
+    }
     {
         gchar *gericht = (kat != NULL && kat->gericht)
                 ? g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(d->e_gericht)))) : NULL;
@@ -576,7 +754,7 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
         g_free(gericht);
         g_free(az);
     }
-    kal_eigenschaft_setzen(node, "kategorie", kat ? kat->name : NULL);
+    kal_eigenschaft_setzen(node, "kat", kat ? kat->kuerzel : NULL);
     {
         guint ai = gtk_drop_down_get_selected(GTK_DROP_DOWN(d->dd_art));
 
@@ -789,6 +967,10 @@ static void on_abbrechen_clicked(GtkButton *button, gpointer user_data) {
 }
 
 static gboolean on_close_request(GtkWindow *fenster, gpointer user_data) {
+    Dlg *d = user_data;
+
+    d->schliesst = TRUE;
+
     return FALSE;
 }
 
@@ -830,7 +1012,7 @@ static GtkWidget* entry_neu(const gchar *platzhalter, gint breite) {
 static void maske_fuellen(Dlg *d, const gchar *beginn_vorgabe) {
     gchar *beginn = NULL, *ende = NULL, *typ = NULL, *titel = NULL, *ort = NULL, *raum = NULL;
     gchar *kategorie = NULL, *notiz = NULL, *status = NULL, *art = NULL, *wichtig = NULL;
-    gchar *gericht = NULL, *az = NULL;
+    gchar *gericht = NULL, *az = NULL, *video = NULL, *zugang = NULL;
     GPtrArray *sb = NULL;
     gboolean ganz = FALSE;
 
@@ -843,9 +1025,11 @@ static void maske_fuellen(Dlg *d, const gchar *beginn_vorgabe) {
         titel = sond_graph_node_get_property_string(n, "titel");
         ort = sond_graph_node_get_property_string(n, "ort");
         raum = sond_graph_node_get_property_string(n, "raum");
+        video = sond_graph_node_get_property_string(n, "video");
+        zugang = sond_graph_node_get_property_string(n, "zugang");
         gericht = sond_graph_node_get_property_string(n, "gericht");
         az = sond_graph_node_get_property_string(n, "aktenzeichen");
-        kategorie = sond_graph_node_get_property_string(n, "kategorie");
+        kategorie = sond_graph_node_get_property_string(n, "kat");
         art = sond_graph_node_get_property_string(n, "art");
         wichtig = sond_graph_node_get_property_string(n, "wichtig");
         notiz = sond_graph_node_get_property_string(n, "notiz");
@@ -896,6 +1080,8 @@ static void maske_fuellen(Dlg *d, const gchar *beginn_vorgabe) {
 
     gtk_editable_set_text(GTK_EDITABLE(d->e_ort), ort ? ort : "");
     gtk_editable_set_text(GTK_EDITABLE(d->e_raum), raum ? raum : "");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(d->chk_video), g_strcmp0(video, "ja") == 0);
+    gtk_editable_set_text(GTK_EDITABLE(d->e_zugang), zugang ? zugang : "");
     gtk_editable_set_text(GTK_EDITABLE(d->e_gericht), gericht ? gericht : "");
     gtk_editable_set_text(GTK_EDITABLE(d->e_az), az ? az : "");
 
@@ -905,13 +1091,8 @@ static void maske_fuellen(Dlg *d, const gchar *beginn_vorgabe) {
         guint wahl = 0;
         gboolean gefunden = FALSE;
 
-        /* Neuer Termin: die erste Kategorie, bei der die Akte optional ist */
-        for (guint i = 0; wunsch == NULL && i < d->listen->kategorien->len; i++) {
-            const KalKategorie *k = g_ptr_array_index(d->listen->kategorien, i);
-
-            if (g_strcmp0(k->akte, "optional") == 0)
-                wunsch = k->name;
-        }
+        if (d->node == NULL)
+            wunsch = d->kat_neu;
 
         for (guint i = 0; i < d->kat_namen->len; i++) {
             if (g_strcmp0(g_ptr_array_index(d->kat_namen, i), wunsch) == 0) {
@@ -935,38 +1116,34 @@ static void maske_fuellen(Dlg *d, const gchar *beginn_vorgabe) {
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(d->tv_notiz)), notiz ? notiz : "", -1);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(d->dd_status), (guint)dropdown_index(STATUS, d->status_alt, 0));
 
-    GPtrArray *vorwahl = sb;
-    GPtrArray *eigene = NULL;
-
+    /* Neuer Termin: nur der angemeldete Sachbearbeiter */
     if (d->node == NULL) {
-        gchar *eigenes = NULL;
-        GPtrArray *alle = kal_sb_kuerzel_laden(d->client, &eigenes);
+        GPtrArray *alle = kal_sb_kuerzel_laden(d->client, &d->eigenes);
+        GPtrArray *eigene = g_ptr_array_new();
 
-        eigene = g_ptr_array_new_with_free_func(g_free);
-        if (eigenes != NULL)
-            g_ptr_array_add(eigene, eigenes);
-        g_ptr_array_unref(alle);
-        vorwahl = eigene;
-    }
-
-    for (guint i = 0; i < d->sb_check->len; i++) {
-        GtkWidget *b = g_ptr_array_index(d->sb_check, i);
-        const gchar *k = gtk_check_button_get_label(GTK_CHECK_BUTTON(b));
-
-        for (guint q = 0; vorwahl != NULL && q < vorwahl->len; q++) {
-            if (g_strcmp0(k, g_ptr_array_index(vorwahl, q)) == 0)
-                gtk_check_button_set_active(GTK_CHECK_BUTTON(b), TRUE);
-        }
-    }
-
-    if (eigene)
+        if (d->eigenes != NULL)
+            g_ptr_array_add(eigene, d->eigenes);
+        sb_haken(d, eigene);
         g_ptr_array_unref(eigene);
+        g_ptr_array_unref(alle);
+    } else {
+        sb_haken(d, sb);
+    }
+
+    gchar *verlauf = d->node ? verlauf_text(d->node) : NULL;
+
+    gtk_label_set_text(GTK_LABEL(d->l_verlauf), verlauf ? verlauf : "");
+    zeile_zeigen(d->l_verlauf, verlauf != NULL && verlauf[0] != '\0');
+    g_free(verlauf);
+
     g_free(beginn);
     g_free(ende);
     g_free(typ);
     g_free(titel);
     g_free(ort);
     g_free(raum);
+    g_free(video);
+    g_free(zugang);
     g_free(gericht);
     g_free(az);
     g_free(kategorie);
@@ -1004,7 +1181,7 @@ static void akte_laden(Dlg *d) {
         g_ptr_array_unref(kanten);
 }
 
-void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin_id,
+static void maske_oeffnen(GtkWindow *parent, SondClient *client, gint64 termin_id, const gchar *kat_neu,
         const gchar *beginn_vorgabe, GPtrArray *sb_alle,
         KalenderTerminFertig fertig, gpointer user_data) {
     Dlg *d = g_new0(Dlg, 1);
@@ -1015,6 +1192,7 @@ void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin
     d->fertig = fertig;
     d->fertig_data = user_data;
     d->sb_check = g_ptr_array_new();
+    d->kat_neu = g_strdup(kat_neu);
 
     /* Vorhandenen Termin sperren und frisch laden; scheitert das, öffnet sich nichts */
     if (termin_id > 0) {
@@ -1032,6 +1210,7 @@ void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin
             g_free(seit);
             g_clear_error(&error);
             g_ptr_array_unref(d->sb_check);
+            g_free(d->kat_neu);
             g_free(d);
 
             return;
@@ -1048,6 +1227,7 @@ void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin
             g_clear_error(&error);
             entsperren(d);
             g_ptr_array_unref(d->sb_check);
+            g_free(d->kat_neu);
             g_free(d);
 
             return;
@@ -1055,7 +1235,22 @@ void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin
     }
 
     d->fenster = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(d->fenster), termin_id > 0 ? "Termin bearbeiten" : "Neuer Termin");
+    {
+        const KalKategorie *k = NULL;
+        guint n = 0;
+        const KalKategorie *alle = kal_kategorien(&n);
+
+        for (guint i = 0; i < n; i++) {
+            if (g_strcmp0(alle[i].kuerzel, kat_neu) == 0)
+                k = &alle[i];
+        }
+
+        gchar *titel = termin_id > 0 ? g_strdup("Termin bearbeiten")
+                : g_strdup_printf("Neuer Termin \xE2\x80\x93 %s", k ? k->name : "");
+
+        gtk_window_set_title(GTK_WINDOW(d->fenster), titel);
+        g_free(titel);
+    }
     gtk_window_set_modal(GTK_WINDOW(d->fenster), TRUE);
     gtk_window_set_transient_for(GTK_WINDOW(d->fenster), parent);
     gtk_window_set_default_size(GTK_WINDOW(d->fenster), 560, -1);
@@ -1074,6 +1269,7 @@ void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin
 
     gint r = 0;
 
+    d->grid = grid;
     d->listen = kal_listen_laden(client);
     d->kat_namen = g_ptr_array_new_with_free_func(g_free);
     d->art_namen = g_ptr_array_new_with_free_func(g_free);
@@ -1084,8 +1280,23 @@ void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin
         const KalKategorie *k = g_ptr_array_index(d->listen->kategorien, i);
 
         gtk_string_list_append(kat_modell, k->name);
-        g_ptr_array_add(d->kat_namen, g_strdup(k->name));
+        g_ptr_array_add(d->kat_namen, g_strdup(k->kuerzel));
     }
+
+    d->e_akte = entry_neu("Aktenzeichen, z. B. 69/26", 0);
+    g_signal_connect(d->e_akte, "activate", G_CALLBACK(on_akte_activate), d);
+    g_signal_connect(d->e_akte, "changed", G_CALLBACK(on_akte_changed), d);
+    {
+        GtkEventController *fokus = gtk_event_controller_focus_new();
+
+        g_signal_connect(fokus, "leave", G_CALLBACK(on_akte_verlassen), d);
+        gtk_widget_add_controller(d->e_akte, fokus);
+    }
+    d->akte_label = zeile(grid, r++, "Akte", d->e_akte);
+    d->l_akte = gtk_label_new("keine Akte");
+    gtk_label_set_xalign(GTK_LABEL(d->l_akte), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(d->l_akte), PANGO_ELLIPSIZE_END);
+    gtk_grid_attach(GTK_GRID(grid), d->l_akte, 1, r++, 1, 1);
 
     GtkWidget *kat_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 
@@ -1095,7 +1306,9 @@ void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin
     gtk_box_append(GTK_BOX(kat_box), d->dd_kategorie);
     gtk_box_append(GTK_BOX(kat_box), d->dd_art);
     gtk_box_append(GTK_BOX(kat_box), d->chk_wichtig);
-    zeile(grid, r++, "Kategorie / Art", kat_box);
+    d->kat_box = kat_box;
+    d->kat_label = zeile(grid, r++, "Kategorie / Art", kat_box);
+    gtk_widget_set_visible(d->dd_kategorie, kat_neu == NULL);
 
     d->e_titel = entry_neu(NULL, 0);
     zeile(grid, r++, "Titel", d->e_titel);
@@ -1135,28 +1348,28 @@ void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin
     zeile(grid, r++, "Ort", d->e_ort);
     d->e_raum = entry_neu(NULL, 0);
     zeile(grid, r++, "Raum", d->e_raum);
+    d->chk_video = gtk_check_button_new_with_label("per Video möglich");
+    zeile(grid, r++, "Video", d->chk_video);
+    d->e_zugang = entry_neu("Link, Meeting-Nummer, Kennwort", 0);
+    zeile(grid, r++, "Zugang", d->e_zugang);
 
     GtkWidget *sb_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
 
     for (guint i = 0; sb_alle != NULL && i < sb_alle->len; i++) {
         GtkWidget *b = gtk_check_button_new_with_label(g_ptr_array_index(sb_alle, i));
 
+        g_signal_connect(b, "toggled", G_CALLBACK(on_sb_toggled), d);
         gtk_box_append(GTK_BOX(sb_box), b);
         g_ptr_array_add(d->sb_check, b);
     }
     zeile(grid, r++, "Sachbearbeiter", sb_box);
 
-    d->e_akte = entry_neu("Aktenzeichen, z. B. 69/26", 0);
-    g_signal_connect(d->e_akte, "activate", G_CALLBACK(on_akte_activate), d);
-    g_signal_connect(d->e_akte, "changed", G_CALLBACK(on_akte_changed), d);
-    zeile(grid, r++, "Akte", d->e_akte);
-    d->l_akte = gtk_label_new("keine Akte");
-    gtk_label_set_xalign(GTK_LABEL(d->l_akte), 0.0f);
-    gtk_label_set_ellipsize(GTK_LABEL(d->l_akte), PANGO_ELLIPSIZE_END);
-    gtk_grid_attach(GTK_GRID(grid), d->l_akte, 1, r++, 1, 1);
-
     d->dd_status = dropdown_neu(STATUS);
     zeile(grid, r++, "Status", d->dd_status);
+    d->l_verlauf = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(d->l_verlauf), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(d->l_verlauf), TRUE);
+    zeile(grid, r++, "Verlauf", d->l_verlauf);
     d->e_bemerkung = entry_neu("Bemerkung zum Statuswechsel (z. B. Ladung vom 23.1.26)", 0);
     zeile(grid, r++, "Bemerkung", d->e_bemerkung);
 
@@ -1207,6 +1420,97 @@ void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin
     d->akte_offen = FALSE;
     kategorie_anwenden(d);
     g_signal_connect(d->dd_kategorie, "notify::selected", G_CALLBACK(on_kategorie_changed), d);
+    g_signal_connect(d->dd_art, "notify::selected", G_CALLBACK(on_video_geaendert), d);
+    g_signal_connect(d->chk_video, "notify::active", G_CALLBACK(on_video_geaendert), d);
 
     gtk_window_present(GTK_WINDOW(d->fenster));
+
+    const KalKategorie *k = kategorie_gewaehlt(d);
+
+    if (d->node == NULL && k != NULL && k->gericht)
+        gtk_widget_grab_focus(d->e_akte);
+}
+
+/* ========================================================================
+ * Neuer Termin: erst die Kategorie
+ * ======================================================================== */
+
+typedef struct {
+    GtkWindow *parent;
+    SondClient *client;
+    gchar *beginn_vorgabe;
+    GPtrArray *sb_alle;
+    KalenderTerminFertig fertig;
+    gpointer fertig_data;
+} Wahl;
+
+static void wahl_free(gpointer data) {
+    Wahl *w = data;
+
+    g_free(w->beginn_vorgabe);
+    if (w->sb_alle)
+        g_ptr_array_unref(w->sb_alle);
+    g_free(w);
+}
+
+static void on_wahl_clicked(GtkButton *button, gpointer user_data) {
+    Wahl *w = user_data;
+    GtkWidget *fenster = GTK_WIDGET(gtk_widget_get_root(GTK_WIDGET(button)));
+
+    maske_oeffnen(w->parent, w->client, 0, g_object_get_data(G_OBJECT(button), "kat"), w->beginn_vorgabe,
+            w->sb_alle, w->fertig, w->fertig_data);
+    gtk_window_destroy(GTK_WINDOW(fenster));
+}
+
+static void on_wahl_abbrechen(GtkButton *button, gpointer user_data) {
+    gtk_window_destroy(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(button))));
+}
+
+void kalender_termin_dialog(GtkWindow *parent, SondClient *client, gint64 termin_id,
+        const gchar *beginn_vorgabe, GPtrArray *sb_alle,
+        KalenderTerminFertig fertig, gpointer user_data) {
+    if (termin_id > 0) {
+        maske_oeffnen(parent, client, termin_id, NULL, beginn_vorgabe, sb_alle, fertig, user_data);
+        return;
+    }
+
+    Wahl *w = g_new0(Wahl, 1);
+    GtkWidget *fenster = gtk_window_new();
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    guint n = 0;
+    const KalKategorie *kategorien = kal_kategorien(&n);
+
+    w->parent = parent;
+    w->client = client;
+    w->beginn_vorgabe = g_strdup(beginn_vorgabe);
+    w->sb_alle = sb_alle ? g_ptr_array_ref(sb_alle) : NULL;
+    w->fertig = fertig;
+    w->fertig_data = user_data;
+
+    gtk_window_set_title(GTK_WINDOW(fenster), "Neuer Termin");
+    gtk_window_set_modal(GTK_WINDOW(fenster), TRUE);
+    gtk_window_set_transient_for(GTK_WINDOW(fenster), parent);
+    gtk_window_set_default_size(GTK_WINDOW(fenster), 300, -1);
+    g_object_set_data_full(G_OBJECT(fenster), "wahl", w, wahl_free);
+
+    gtk_widget_set_margin_top(box, 12);
+    gtk_widget_set_margin_bottom(box, 12);
+    gtk_widget_set_margin_start(box, 12);
+    gtk_widget_set_margin_end(box, 12);
+    for (guint i = 0; i < n; i++) {
+        GtkWidget *b = gtk_button_new_with_label(kategorien[i].name);
+
+        g_object_set_data(G_OBJECT(b), "kat", (gpointer)kategorien[i].kuerzel);
+        g_signal_connect(b, "clicked", G_CALLBACK(on_wahl_clicked), w);
+        gtk_box_append(GTK_BOX(box), b);
+    }
+
+    GtkWidget *abbrechen = gtk_button_new_with_label("Abbrechen");
+
+    gtk_widget_set_margin_top(abbrechen, 8);
+    g_signal_connect(abbrechen, "clicked", G_CALLBACK(on_wahl_abbrechen), NULL);
+    gtk_box_append(GTK_BOX(box), abbrechen);
+
+    gtk_window_set_child(GTK_WINDOW(fenster), box);
+    gtk_window_present(GTK_WINDOW(fenster));
 }

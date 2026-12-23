@@ -18,6 +18,7 @@
 
 #include "sond_module_verwaltung.h"
 #include "sond_verwaltung_sb.h"
+#include "sond_verwaltung_termine.h"
 #include "../../sond_module.h"
 #include "../sond_archiv_kandidaten.h"
 #include "../akte/sond_module_akte.h"
@@ -924,6 +925,8 @@ GtkWidget* sond_module_verwaltung_new(SondClient *client) {
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), archiv, gtk_label_new("Archivierung"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), sond_verwaltung_sb_seite_new(client),
             gtk_label_new("Sachbearbeiter"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), sond_verwaltung_termine_seite_new(client),
+            gtk_label_new("Termine"));
     sond_module_set_abort(notebook, verwaltung_modul_abort_cb, archiv);
 
     return notebook;

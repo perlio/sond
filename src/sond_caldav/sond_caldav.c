@@ -394,9 +394,22 @@ static gchar* akte_text(SondGraphNode *akte) {
     return ergebnis;
 }
 
+/* Kürzel der Terminkategorie ("kat") ausgeschrieben */
+static const gchar* kategorie_name(const gchar *kuerzel) {
+    static const gchar *namen[][2] = { { "G", "Gerichtstermin" }, { "D", "Sonstiger dienstlicher Termin" },
+            { "P", "Privat" }, { "S", "Sperrzeit" } };
+
+    for (guint i = 0; i < G_N_ELEMENTS(namen); i++)
+        if (g_strcmp0(kuerzel, namen[i][0]) == 0)
+            return namen[i][1];
+
+    return kuerzel;
+}
+
 /* Termin als Kalendereintrag (ohne DTSTAMP, damit der ETag nur vom Inhalt abhängt);
  * NULL, wenn der Termin nicht darstellbar ist */
-static gchar* termin_zu_ics_koerper(SondGraphNode *termin, SondGraphNode *akte, gchar ***sb_aus) {
+static gchar* termin_zu_ics_koerper(SondGraphNode *termin, SondGraphNode *akte, GHashTable *arten,
+        gchar ***sb_aus) {
     gchar *beginn = sond_graph_node_get_property_string(termin, "beginn");
     gchar *ende = sond_graph_node_get_property_string(termin, "ende");
     gchar *typ = sond_graph_node_get_property_string(termin, "typ");
@@ -405,7 +418,8 @@ static gchar* termin_zu_ics_koerper(SondGraphNode *termin, SondGraphNode *akte, 
     gchar *raum = sond_graph_node_get_property_string(termin, "raum");
     gchar *status = sond_graph_node_get_property_string(termin, "status");
     gchar *notiz = sond_graph_node_get_property_string(termin, "notiz");
-    gchar *kategorie = sond_graph_node_get_property_string(termin, "kategorie");
+    gchar *zugang = sond_graph_node_get_property_string(termin, "zugang");
+    gchar *kategorie = sond_graph_node_get_property_string(termin, "kat");
     gchar *art = sond_graph_node_get_property_string(termin, "art");
     gchar *wichtig = sond_graph_node_get_property_string(termin, "wichtig");
     GPtrArray *sb_werte = sond_graph_node_get_property(termin, "sb");
@@ -457,6 +471,15 @@ static gchar* termin_zu_ics_koerper(SondGraphNode *termin, SondGraphNode *akte, 
         *sb_aus = g_strv_builder_end(sbb);
         g_strv_builder_unref(sbb);
     }
+    {
+        gchar *video = sond_graph_node_get_property_string(termin, "video");
+
+        if (g_strcmp0(video, "ja") == 0)
+            g_string_append_printf(beschreibung, "%sTeilnahme per Video möglich", beschreibung->len ? "\n" : "");
+        g_free(video);
+    }
+    if (zugang != NULL && zugang[0] != '\0')
+        g_string_append_printf(beschreibung, "%sZugang: %s", beschreibung->len ? "\n" : "", zugang);
     if (notiz != NULL && notiz[0] != '\0')
         g_string_append_printf(beschreibung, "%s%s", beschreibung->len ? "\n" : "", notiz);
 
@@ -516,15 +539,25 @@ static gchar* termin_zu_ics_koerper(SondGraphNode *termin, SondGraphNode *akte, 
         ics_feld(aus, "SUMMARY", summary);
         ics_feld(aus, "LOCATION", ort_voll);
         ics_feld(aus, "DESCRIPTION", beschreibung->str);
+        /* ein Link als Zugang ist im Kalenderprogramm anklickbar */
+        if (zugang != NULL && (g_str_has_prefix(zugang, "https://") || g_str_has_prefix(zugang, "http://"))
+                && strpbrk(zugang, " \r\n") == NULL) {
+            gchar *z = g_strdup_printf("URL:%s", zugang);
+
+            ics_zeile(aus, z);
+            g_free(z);
+        }
         if (kategorie != NULL && kategorie[0] != '\0') {
             if (kategorien->len > 0)
                 g_string_append_c(kategorien, ',');
-            g_string_append(kategorien, kategorie);
+            g_string_append(kategorien, kategorie_name(kategorie));
         }
         if (art != NULL && art[0] != '\0') {
             if (kategorien->len > 0)
                 g_string_append_c(kategorien, ',');
-            g_string_append(kategorien, art);
+            const gchar *art_name = g_hash_table_lookup(arten, art);
+
+            g_string_append(kategorien, art_name != NULL ? art_name : art);
         }
         if (g_strcmp0(wichtig, "ja") == 0)
             ics_zeile(aus, "PRIORITY:1");
@@ -564,6 +597,7 @@ ende_funktion:
     g_free(ort);
     g_free(raum);
     g_free(status);
+    g_free(zugang);
     g_free(notiz);
     g_free(kategorie);
     g_free(art);
@@ -689,6 +723,32 @@ static Daten* daten_laden(const gchar *token, guint *status) {
     if (sb_knoten != NULL)
         g_ptr_array_unref(sb_knoten);
 
+    /* Terminarten: im Termin steht nur das Kürzel */
+    GHashTable *arten = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    SondGraphNodeSearchCriteria *ac = sond_graph_node_search_criteria_new();
+    guint st_arten = 0;
+
+    ac->label = g_strdup("Terminart");
+    ac->limit = 0;
+
+    GPtrArray *art_knoten = knoten_suchen(token, ac, &st_arten);
+
+    sond_graph_node_search_criteria_free(ac);
+    for (guint i = 0; art_knoten != NULL && i < art_knoten->len; i++) {
+        SondGraphNode *n = g_ptr_array_index(art_knoten, i);
+        gchar *kuerzel = sond_graph_node_get_property_string(n, "kuerzel");
+        gchar *name = sond_graph_node_get_property_string(n, "name");
+
+        if (kuerzel != NULL && name != NULL) {
+            g_hash_table_replace(arten, kuerzel, name);
+        } else {
+            g_free(kuerzel);
+            g_free(name);
+        }
+    }
+    if (art_knoten != NULL)
+        g_ptr_array_unref(art_knoten);
+
     /* Akten zu den Terminen */
     GHashTable *akte_zu_termin = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_object_unref);
 
@@ -770,7 +830,7 @@ static Daten* daten_laden(const gchar *token, guint *status) {
         }
         g_free(status_p);
 
-        gchar *koerper = termin_zu_ics_koerper(termin, g_hash_table_lookup(akte_zu_termin, &tid), &sb);
+        gchar *koerper = termin_zu_ics_koerper(termin, g_hash_table_lookup(akte_zu_termin, &tid), arten, &sb);
 
         if (koerper == NULL) {
             g_strfreev(sb);
@@ -817,6 +877,7 @@ static Daten* daten_laden(const gchar *token, guint *status) {
         kal->ctag = ctag_berechnen(kal->ereignisse);
     }
 
+    g_hash_table_unref(arten);
     g_hash_table_unref(akte_zu_termin);
     g_ptr_array_unref(termine);
 
