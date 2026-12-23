@@ -28,6 +28,7 @@
 #include "../sond_archiv_kandidaten.h"
 #include "../sond_import.h"
 #include "sond_import_dialog.h"
+#include "sond_akte_beteiligte.h"
 #include "../../sond_module.h"
 #include "../../sond_zond_prozess.h"
 #include "../../../sond_akte_name.h"
@@ -65,6 +66,7 @@ typedef struct {
     GtkWidget *btn_abbrechen;
     
     GtkWidget *akte_fields_box;    /* Container für Akte-Felder */
+    GtkWidget *beteiligte_liste;   /* Beteiligte der Akte (sond_akte_beteiligte) */
     GtkWidget *termine_liste;      /* GtkListBox: Termine der Akte; Doppelklick öffnet Wiedervorlage/Frist */
     GtkWidget *btn_neue_wv;        /* Neue Wiedervorlage zur Akte */
     GtkWidget *btn_neue_frist;     /* Neue Frist zur Akte */
@@ -315,6 +317,7 @@ static void clear_akte_fields(SondModuleAktePrivate *priv) {
     gtk_editable_set_text(GTK_EDITABLE(priv->entry_kurzbezeichnung), "");
     gtk_editable_set_text(GTK_EDITABLE(priv->textview_gegenstand), "");  /* Jetzt Entry */
     termine_leeren(priv);
+    sond_akte_beteiligte_laden(priv->beteiligte_liste, priv->client, 0);
 
     /* Status zurücksetzen */
 	gtk_label_set_text(GTK_LABEL(priv->status_label), "Status: -");
@@ -957,6 +960,12 @@ static void update_ui_from_node(SondModuleAktePrivate *priv) {
         priv->library_name = sond_akten_library_name(lfd_nr, year);
     }
 
+    {
+        guint alt_timeout = sond_client_set_io_timeout(priv->client, SERVER_KURZ_TIMEOUT);
+
+        sond_akte_beteiligte_laden(priv->beteiligte_liste, priv->client, sond_graph_node_get_id(priv->current_node));
+        sond_client_set_io_timeout(priv->client, alt_timeout);
+    }
     termine_laden(priv);
 }
 
@@ -3034,14 +3043,32 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_widget_set_hexpand(priv->textview_gegenstand, TRUE);
     gtk_grid_attach(GTK_GRID(grid), priv->textview_gegenstand, 1, 1, 1, 1);
 
-    /* Termine der Akte: bewusst nicht in akte_fields_box, die ausgegraut ist,
-     * solange nicht bearbeitet wird; die Liste soll immer scrollbar sein */
-    GtkWidget *termine_kopf = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *label_termine = gtk_label_new("Termine:");
+    /* Beteiligte und Termine der Akte, umschaltbar: bewusst nicht in akte_fields_box, die ausgegraut
+     * ist, solange nicht bearbeitet wird; die Listen sollen immer scrollbar sein */
+    GtkWidget *stack = gtk_stack_new();
+    GtkWidget *umschalter = gtk_stack_switcher_new();
 
-    gtk_widget_set_hexpand(label_termine, TRUE);
-    gtk_widget_set_halign(label_termine, GTK_ALIGN_START);
-    gtk_box_append(GTK_BOX(termine_kopf), label_termine);
+    gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(umschalter), GTK_STACK(stack));
+    gtk_widget_set_halign(umschalter, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(main_box), umschalter);
+    gtk_widget_set_vexpand(stack, TRUE);
+    gtk_box_append(GTK_BOX(main_box), stack);
+
+    priv->beteiligte_liste = sond_akte_beteiligte_new();
+
+    GtkWidget *beteiligte_scroll = gtk_scrolled_window_new();
+
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(beteiligte_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(beteiligte_scroll), 180);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(beteiligte_scroll), priv->beteiligte_liste);
+    gtk_stack_add_titled(GTK_STACK(stack), beteiligte_scroll, "beteiligte", "Beteiligte");
+
+    GtkWidget *termine_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *termine_kopf = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+
+    gtk_widget_set_halign(termine_kopf, GTK_ALIGN_END);
+    gtk_stack_add_titled(GTK_STACK(stack), termine_box, "termine", "Termine");
+
     priv->btn_neue_wv = gtk_button_new_with_label("Neue Wiedervorlage");
     priv->btn_neue_frist = gtk_button_new_with_label("Neue Frist");
     gtk_widget_set_sensitive(priv->btn_neue_wv, FALSE);
@@ -3050,7 +3077,7 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     g_signal_connect(priv->btn_neue_frist, "clicked", G_CALLBACK(on_neue_frist_clicked), priv);
     gtk_box_append(GTK_BOX(termine_kopf), priv->btn_neue_wv);
     gtk_box_append(GTK_BOX(termine_kopf), priv->btn_neue_frist);
-    gtk_box_append(GTK_BOX(main_box), termine_kopf);
+    gtk_box_append(GTK_BOX(termine_box), termine_kopf);
 
     priv->termine_liste = gtk_list_box_new();
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(priv->termine_liste), GTK_SELECTION_NONE);
@@ -3064,7 +3091,8 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(termine_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(termine_scroll), 140);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(termine_scroll), priv->termine_liste);
-    gtk_box_append(GTK_BOX(main_box), termine_scroll);
+    gtk_widget_set_vexpand(termine_scroll, TRUE);
+    gtk_box_append(GTK_BOX(termine_box), termine_scroll);
 
     /* Status-Anzeige und Ablage/Reaktivierungs-Buttons (NICHT in akte_fields_box!) */
     GtkWidget *status_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
