@@ -59,6 +59,15 @@ gchar* kontakt_nummer_text(const gchar *stamm, const gchar *durchwahl);
 GPtrArray* kontakt_nummern(const KontaktUmfeld *u, GArray *ids, const gchar *verwendung);
 gchar* kontakt_email(const KontaktUmfeld *u, GArray *ids);
 
+/* Kante ohne "bis" oder mit einem "bis" in der Zukunft */
+gboolean kontakt_kante_aktiv(SondGraphEdge *edge);
+/* Laufende Kanten "Tätig bei" (element-type SondClientEdgeNode, ohne Eigentum) */
+GPtrArray* kontakt_taetigkeiten(const KontaktUmfeld *u, gint64 id);
+/* Stammnummer der Kette für eine Verwendung, NULL ohne */
+gchar* kontakt_stamm(const KontaktUmfeld *u, GArray *ids, const gchar *verwendung);
+/* Die Durchwahlen an einer Kante "Tätig bei", mit dem Stamm des Arbeitgebers zusammengesetzt */
+GPtrArray* kontakt_durchwahlen(const KontaktUmfeld *u, const SondClientEdgeNode *taetig, const gchar *verwendung);
+
 G_END_DECLS
 
 #endif

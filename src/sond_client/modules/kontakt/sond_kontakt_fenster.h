@@ -24,7 +24,7 @@
 
 G_BEGIN_DECLS
 
-/* Fenster mit allem zu einem Kontakt, nur lesend; verbundene Kontakte öffnen ein eigenes */
+/* Fenster mit allem zu einem Kontakt, zum Ansehen (Bearbeiten über den Knopf); verbundene Kontakte öffnen ein eigenes */
 void sond_kontakt_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 kontakt_id);
 
 G_END_DECLS

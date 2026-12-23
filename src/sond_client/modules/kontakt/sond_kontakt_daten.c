@@ -77,7 +77,7 @@ GPtrArray* kontakt_kanten(const KontaktUmfeld *u, gint64 id) {
 gboolean kontakt_umfeld_laden(KontaktUmfeld *u, SondClient *client, GArray *ids, GError **error) {
     GHashTable *geladen = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
 
-    for (guint stufe = 0; stufe < KONTAKT_STUFEN && ids->len > 0; stufe++) {
+    for (guint stufe = 0; stufe <= KONTAKT_STUFEN && ids->len > 0; stufe++) {
         GArray *eltern = g_array_new(FALSE, FALSE, sizeof(gint64));
         GPtrArray *antwort = sond_client_load_edges_multi(client, (const gint64*)ids->data,
                 MIN(ids->len, 1000), NULL, FALSE, error);
@@ -109,7 +109,8 @@ gboolean kontakt_umfeld_laden(KontaktUmfeld *u, SondClient *client, GArray *ids,
             }
             g_ptr_array_add(liste, en);
 
-            if (g_strcmp0(sond_graph_edge_get_label(en->edge), "Teil von") == 0) {
+            if (g_strcmp0(sond_graph_edge_get_label(en->edge), "Teil von") == 0 ||
+                    g_strcmp0(sond_graph_edge_get_label(en->edge), "Tätig bei") == 0) {
                 gint64 ziel = sond_graph_node_get_id(en->node);
 
                 hash_merken(u->kontakte, en->node);
@@ -227,9 +228,79 @@ gchar* kontakt_anschrift_text(SondGraphNode *anschrift) {
     return g_string_free(s, FALSE);
 }
 
-/* Die an der Akte festgelegte Anschrift (@wunsch), sonst die erste gültige des Kontakts, sonst die
- * der übergeordneten */
-SondGraphNode* kontakt_anschrift_suchen(const KontaktUmfeld *u, GArray *ids, gint64 wunsch) {
+gboolean kontakt_kante_aktiv(SondGraphEdge *edge) {
+    gchar *bis = kontakt_kante_wert(edge, "bis");
+    gchar *heute = kal_heute_iso();
+    gboolean aktiv = bis[0] == '\0' || strcmp(bis, heute) > 0;
+
+    g_free(bis);
+    g_free(heute);
+
+    return aktiv;
+}
+
+GPtrArray* kontakt_taetigkeiten(const KontaktUmfeld *u, gint64 id) {
+    GPtrArray *liste = g_ptr_array_new();
+    GPtrArray *kanten = kontakt_kanten(u, id);
+
+    for (guint i = 0; kanten != NULL && i < kanten->len; i++) {
+        SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+
+        if (g_strcmp0(sond_graph_edge_get_label(en->edge), "Tätig bei") == 0 && kontakt_kante_aktiv(en->edge))
+            g_ptr_array_add(liste, en);
+    }
+
+    return liste;
+}
+
+gchar* kontakt_stamm(const KontaktUmfeld *u, GArray *ids, const gchar *verwendung) {
+    for (guint i = 0; i < ids->len; i++) {
+        GPtrArray *kanten = kontakt_kanten(u, g_array_index(ids, gint64, i));
+
+        for (guint k = 0; kanten != NULL && k < kanten->len; k++) {
+            SondClientEdgeNode *en = g_ptr_array_index(kanten, k);
+
+            if (g_strcmp0(sond_graph_edge_get_label(en->edge), "Rufnummer") != 0 ||
+                    !sond_graph_edge_has_property(en->edge, verwendung))
+                continue;
+
+            gchar *stamm = kontakt_wert(en->node, "nummer");
+
+            if (stamm[0] != '\0')
+                return stamm;
+            g_free(stamm);
+        }
+    }
+
+    return NULL;
+}
+
+GPtrArray* kontakt_durchwahlen(const KontaktUmfeld *u, const SondClientEdgeNode *taetig, const gchar *verwendung) {
+    GPtrArray *liste = g_ptr_array_new_with_free_func(g_free);
+    GPtrArray *durchwahlen = sond_graph_edge_get_property(taetig->edge, verwendung);
+
+    if (durchwahlen == NULL)
+        return liste;
+
+    GArray *ids = kontakt_kette(u, sond_graph_node_get_id(taetig->node));
+    gchar *stamm = kontakt_stamm(u, ids, verwendung);
+
+    for (guint i = 0; i < durchwahlen->len; i++) {
+        const gchar *dw = g_ptr_array_index(durchwahlen, i);
+
+        /* ohne Stamm beim Arbeitgeber bleibt nur die Durchwahl */
+        g_ptr_array_add(liste, stamm != NULL ? kontakt_nummer_text(stamm, dw)
+                : g_strdup_printf("Durchwahl %s", dw));
+    }
+    g_free(stamm);
+    g_array_unref(ids);
+    g_ptr_array_unref(durchwahlen);
+
+    return liste;
+}
+
+/* Erste gültige Anschrift in der Kette oder die ausdrücklich gewünschte */
+static SondGraphNode* anschrift_in_kette(const KontaktUmfeld *u, GArray *ids, gint64 wunsch) {
     gchar *heute = kal_heute_iso();
     SondGraphNode *erste = NULL;
     SondGraphNode *gewuenscht = NULL;
@@ -259,6 +330,27 @@ SondGraphNode* kontakt_anschrift_suchen(const KontaktUmfeld *u, GArray *ids, gin
     return gewuenscht != NULL ? gewuenscht : erste;
 }
 
+SondGraphNode* kontakt_anschrift_suchen(const KontaktUmfeld *u, GArray *ids, gint64 wunsch) {
+    SondGraphNode *anschrift = anschrift_in_kette(u, ids, wunsch);
+
+    if (anschrift != NULL || ids->len == 0)
+        return anschrift;
+
+    /* ohne eigene: die des Arbeitgebers */
+    GPtrArray *taetig = kontakt_taetigkeiten(u, g_array_index(ids, gint64, 0));
+
+    for (guint i = 0; i < taetig->len && anschrift == NULL; i++) {
+        const SondClientEdgeNode *en = g_ptr_array_index(taetig, i);
+        GArray *kette = kontakt_kette(u, sond_graph_node_get_id(en->node));
+
+        anschrift = anschrift_in_kette(u, kette, 0);
+        g_array_unref(kette);
+    }
+    g_ptr_array_unref(taetig);
+
+    return anschrift;
+}
+
 /* "+49228702" und Durchwahl "0" -> "0228702-0" */
 gchar* kontakt_nummer_text(const gchar *stamm, const gchar *durchwahl) {
     gboolean inland = g_str_has_prefix(stamm, "+49");
@@ -267,33 +359,58 @@ gchar* kontakt_nummer_text(const gchar *stamm, const gchar *durchwahl) {
             durchwahl[0] != '\0' ? "-" : "", durchwahl);
 }
 
-/* Alle Nummern einer Verwendung ("telefon", "fax", "mobil"): die des Kontakts, sonst die des ersten
- * übergeordneten, der welche hat */
+static void nummern_anhaengen(const KontaktUmfeld *u, gint64 id, const gchar *verwendung, GPtrArray *liste) {
+    GPtrArray *kanten = kontakt_kanten(u, id);
+
+    for (guint k = 0; kanten != NULL && k < kanten->len; k++) {
+        SondClientEdgeNode *en = g_ptr_array_index(kanten, k);
+
+        if (g_strcmp0(sond_graph_edge_get_label(en->edge), "Rufnummer") != 0)
+            continue;
+
+        GPtrArray *durchwahlen = sond_graph_edge_get_property(en->edge, verwendung);
+
+        if (durchwahlen == NULL)
+            continue;
+
+        gchar *stamm = kontakt_wert(en->node, "nummer");
+
+        for (guint d = 0; stamm[0] != '\0' && d < durchwahlen->len; d++)
+            g_ptr_array_add(liste, kontakt_nummer_text(stamm, g_ptr_array_index(durchwahlen, d)));
+        g_free(stamm);
+        g_ptr_array_unref(durchwahlen);
+    }
+}
+
+/* Alle Nummern einer Verwendung: die des Kontakts, sonst seine Durchwahlen beim Arbeitgeber, sonst die
+ * des ersten übergeordneten oder des Arbeitgebers, der welche hat */
 GPtrArray* kontakt_nummern(const KontaktUmfeld *u, GArray *ids, const gchar *verwendung) {
     GPtrArray *liste = g_ptr_array_new_with_free_func(g_free);
+    GPtrArray *taetig = NULL;
 
-    for (guint i = 0; i < ids->len && liste->len == 0; i++) {
-        GPtrArray *kanten = kontakt_kanten(u, g_array_index(ids, gint64, i));
+    if (ids->len == 0)
+        return liste;
 
-        for (guint k = 0; kanten != NULL && k < kanten->len; k++) {
-            SondClientEdgeNode *en = g_ptr_array_index(kanten, k);
+    nummern_anhaengen(u, g_array_index(ids, gint64, 0), verwendung, liste);
+    taetig = kontakt_taetigkeiten(u, g_array_index(ids, gint64, 0));
+    for (guint i = 0; liste->len == 0 && i < taetig->len; i++) {
+        GPtrArray *dw = kontakt_durchwahlen(u, g_ptr_array_index(taetig, i), verwendung);
 
-            if (g_strcmp0(sond_graph_edge_get_label(en->edge), "Rufnummer") != 0)
-                continue;
-
-            GPtrArray *durchwahlen = sond_graph_edge_get_property(en->edge, verwendung);
-
-            if (durchwahlen == NULL)
-                continue;
-
-            gchar *stamm = kontakt_wert(en->node, "nummer");
-
-            for (guint d = 0; stamm[0] != '\0' && d < durchwahlen->len; d++)
-                g_ptr_array_add(liste, kontakt_nummer_text(stamm, g_ptr_array_index(durchwahlen, d)));
-            g_free(stamm);
-            g_ptr_array_unref(durchwahlen);
-        }
+        for (guint k = 0; k < dw->len; k++)
+            g_ptr_array_add(liste, g_strdup(g_ptr_array_index(dw, k)));
+        g_ptr_array_unref(dw);
     }
+    for (guint i = 1; i < ids->len && liste->len == 0; i++)
+        nummern_anhaengen(u, g_array_index(ids, gint64, i), verwendung, liste);
+    for (guint i = 0; liste->len == 0 && i < taetig->len; i++) {
+        const SondClientEdgeNode *en = g_ptr_array_index(taetig, i);
+        GArray *kette = kontakt_kette(u, sond_graph_node_get_id(en->node));
+
+        for (guint k = 0; k < kette->len && liste->len == 0; k++)
+            nummern_anhaengen(u, g_array_index(kette, gint64, k), verwendung, liste);
+        g_array_unref(kette);
+    }
+    g_ptr_array_unref(taetig);
 
     return liste;
 }

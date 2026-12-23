@@ -18,6 +18,7 @@
 
 #include "sond_kontakt_fenster.h"
 #include "sond_kontakt_daten.h"
+#include "sond_kontakt_bearbeiten.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../../../sond_graph/sond_graph_property.h"
 
@@ -28,6 +29,7 @@ typedef struct {
     GtkWindow *fenster;
     GtkWidget *grid;
     gint reihe;
+    gint64 id;
 } Fenster;
 
 /* ========================================================================
@@ -178,6 +180,27 @@ static void abschnitt_erreichbarkeit(Fenster *f, const KontaktUmfeld *u, GArray 
             }
         }
     }
+    /* Durchwahlen beim Arbeitgeber */
+    GPtrArray *taetig = kontakt_taetigkeiten(u, g_array_index(ids, gint64, 0));
+
+    for (guint i = 0; i < taetig->len; i++) {
+        const SondClientEdgeNode *en = g_ptr_array_index(taetig, i);
+        gchar *bei = kontakt_wert(en->node, "name");
+
+        for (guint v = 0; v < G_N_ELEMENTS(verwendungen); v++) {
+            GPtrArray *nummern = kontakt_durchwahlen(u, en, verwendungen[v][0]);
+
+            for (guint k = 0; k < nummern->len; k++) {
+                gchar *text = g_strdup_printf("%s  (bei %s)", (const gchar*)g_ptr_array_index(nummern, k), bei);
+
+                zeile(f, verwendungen[v][1], text);
+                g_free(text);
+            }
+            g_ptr_array_unref(nummern);
+        }
+        g_free(bei);
+    }
+    g_ptr_array_unref(taetig);
     for (guint v = 0; v < G_N_ELEMENTS(felder); v++) {
         gboolean da = FALSE;
 
@@ -259,11 +282,37 @@ static void abschnitt_anschriften(Fenster *f, const KontaktUmfeld *u, GArray *id
             g_free(zimmer);
         }
     }
+    /* Dienstanschriften: die des Arbeitgebers mit dem Zimmer an "Tätig bei" */
+    GPtrArray *taetig = kontakt_taetigkeiten(u, g_array_index(ids, gint64, 0));
+
+    for (guint i = 0; i < taetig->len; i++) {
+        const SondClientEdgeNode *en = g_ptr_array_index(taetig, i);
+        GArray *kette = kontakt_kette(u, sond_graph_node_get_id(en->node));
+        SondGraphNode *anschrift = kontakt_anschrift_suchen(u, kette, 0);
+
+        if (anschrift != NULL) {
+            gchar *zimmer = kontakt_kante_wert(en->edge, "zimmer");
+            gchar *bei = kontakt_wert(en->node, "name");
+            gchar *a = kontakt_anschrift_text(anschrift);
+            gchar *text = g_strdup_printf("%s%s%s  (bei %s)", a, zimmer[0] != '\0' ? ", Zimmer " : "",
+                    zimmer, bei);
+
+            zeile(f, "Dienstlich", text);
+            da = TRUE;
+            g_free(text);
+            g_free(a);
+            g_free(bei);
+            g_free(zimmer);
+        }
+        g_array_unref(kette);
+    }
+    g_ptr_array_unref(taetig);
     if (!da)
         zeile(f, "Anschrift", "keine");
 }
 
-static void kontakt_verweis(Fenster *f, const gchar *beschriftung, const SondClientEdgeNode *en) {
+static void kontakt_verweis(Fenster *f, const gchar *beschriftung, const SondClientEdgeNode *en,
+        const gchar *stamm) {
     gchar *titel = kontakt_wert(en->node, "titel");
     gchar *vorname = kontakt_wert(en->node, "vorname");
     gchar *name = kontakt_wert(en->node, "name");
@@ -274,6 +323,21 @@ static void kontakt_verweis(Fenster *f, const gchar *beschriftung, const SondCli
     kontakt_teil_anhaengen(text, " ", vorname);
     kontakt_teil_anhaengen(text, " ", name);
     kontakt_teil_anhaengen(text, ", ", funktion);
+    /* bei Mitarbeitern die Durchwahlen am eigenen Stamm */
+    if (stamm != NULL) {
+        GPtrArray *durchwahlen = sond_graph_edge_get_property(en->edge, "telefon");
+
+        for (guint i = 0; durchwahlen != NULL && i < durchwahlen->len; i++) {
+            gchar *nummer = kontakt_nummer_text(stamm, g_ptr_array_index(durchwahlen, i));
+
+            kontakt_teil_anhaengen(text, ", ", nummer);
+            g_free(nummer);
+        }
+        if (durchwahlen != NULL)
+            g_ptr_array_unref(durchwahlen);
+    }
+    if (!kontakt_kante_aktiv(en->edge))
+        kontakt_teil_anhaengen(text, " ", "(beendet)");
     verweis(f, beschriftung, sond_graph_node_get_id(en->node), text->str);
 
     g_string_free(text, TRUE);
@@ -292,6 +356,8 @@ static void abschnitt_zusammenhang(Fenster *f, const KontaktUmfeld *u, gint64 id
     } arten[] = { { "Teil von", "gehört zu", FALSE }, { "Tätig bei", "tätig bei", FALSE },
             { "Teil von", "Einheit", TRUE }, { "Tätig bei", "Mitarbeiter", TRUE } };
     gboolean kopf = FALSE;
+    GArray *kette = kontakt_kette(u, id);
+    gchar *stamm = kontakt_stamm(u, kette, "telefon");
 
     for (guint a = 0; a < G_N_ELEMENTS(arten); a++) {
         GPtrArray *kanten = arten[a].in ? eingehend : kontakt_kanten(u, id);
@@ -305,9 +371,12 @@ static void abschnitt_zusammenhang(Fenster *f, const KontaktUmfeld *u, gint64 id
                 abschnitt(f, "Zusammenhang");
                 kopf = TRUE;
             }
-            kontakt_verweis(f, arten[a].beschriftung, en);
+            kontakt_verweis(f, arten[a].beschriftung, en,
+                    arten[a].in && strcmp(arten[a].label, "Tätig bei") == 0 ? stamm : NULL);
         }
     }
+    g_free(stamm);
+    g_array_unref(kette);
 }
 
 typedef struct {
@@ -393,6 +462,176 @@ static void fehler_zeigen(GtkWindow *parent, const gchar *text, GError *error) {
     g_object_unref(dialog);
 }
 
+/* Nach dem Speichern: Fenster mit frischen Daten neu öffnen */
+static void on_bearbeitet(gpointer user_data) {
+    Fenster *f = user_data;
+    GtkWindow *parent = gtk_window_get_transient_for(f->fenster);
+    SondClient *client = g_object_ref(f->client);
+    gint64 id = f->id;
+
+    gtk_window_destroy(f->fenster);     /* gibt f frei */
+    sond_kontakt_fenster_zeigen(parent, client, id);
+    g_object_unref(client);
+}
+
+static void on_bearbeiten_clicked(GtkButton *button, gpointer user_data) {
+    Fenster *f = user_data;
+
+    sond_kontakt_bearbeiten(f->fenster, f->client, f->id, on_bearbeitet, f);
+}
+
+/* Wie ein Fremdschlüssel: Was auf den Kontakt zeigt, als Text; NULL, wenn nichts. FALSE bei Fehler */
+static gboolean verweise(Fenster *f, gchar **text, GError **error) {
+    GPtrArray *kanten = sond_client_load_edges(f->client, f->id, NULL, TRUE, error);
+    GString *s = NULL;
+    guint mehr = 0;
+
+    *text = NULL;
+    if (kanten == NULL)
+        return FALSE;
+
+    for (guint i = 0; i < kanten->len; i++) {
+        SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+        const gchar *label = sond_graph_edge_get_label(en->edge);
+        gchar *zeile = NULL;
+
+        if (s == NULL)
+            s = g_string_new(NULL);
+        if (i >= 12) {
+            mehr++;
+            continue;
+        }
+        if (g_strcmp0(label, "Beteiligter") == 0) {
+            gchar *regnr = kal_akte_regnr(en->node);
+            gchar *kurzb = kontakt_wert(en->node, "kurzb");
+            gchar *rolle = kontakt_kante_wert(en->edge, "rolle");
+
+            zeile = g_strdup_printf("Akte %s %s%s%s", regnr, kurzb, rolle[0] != '\0' ? " – " : "", rolle);
+            g_free(regnr);
+            g_free(kurzb);
+            g_free(rolle);
+        } else {
+            gchar *vorname = kontakt_wert(en->node, "vorname");
+            gchar *name = kontakt_wert(en->node, "name");
+
+            zeile = g_strdup_printf("%s: %s%s%s",
+                    g_strcmp0(label, "Teil von") == 0 ? "Einheit" :
+                            (g_strcmp0(label, "Tätig bei") == 0 ? "Mitarbeiter" : label),
+                    vorname, vorname[0] != '\0' ? " " : "", name);
+            g_free(vorname);
+            g_free(name);
+        }
+        g_string_append_printf(s, "%s\n", zeile);
+        g_free(zeile);
+    }
+    if (mehr > 0)
+        g_string_append_printf(s, "… und %u weitere\n", mehr);
+    g_ptr_array_unref(kanten);
+    *text = s != NULL ? g_string_free(s, FALSE) : NULL;
+
+    return TRUE;
+}
+
+static void meldung_zeigen(Fenster *f, const gchar *kopf, const gchar *text) {
+    GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", kopf);
+
+    gtk_alert_dialog_set_detail(dialog, text);
+    gtk_alert_dialog_show(dialog, f->fenster);
+    g_object_unref(dialog);
+}
+
+static void fehler_melden(Fenster *f, GError *error) {
+    gchar *grund = kal_fehlertext(error);
+
+    meldung_zeigen(f, "Nicht gelöscht", grund);
+    g_free(grund);
+    g_clear_error(&error);
+}
+
+/* TRUE, wenn gelöscht werden darf; sonst ist gemeldet, was im Weg steht */
+static gboolean loeschbar(Fenster *f) {
+    GError *error = NULL;
+    gchar *text = NULL;
+
+    if (!verweise(f, &text, &error)) {
+        fehler_melden(f, error);
+
+        return FALSE;
+    }
+    if (text != NULL) {
+        meldung_zeigen(f, "Der Kontakt kann nicht gelöscht werden. Auf ihn verweisen:", text);
+        g_free(text);
+
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+/* Unter der Sperre noch einmal prüfen, dann löschen; eigene Anschrift- und Nummernkanten gehen mit */
+static void loeschen(Fenster *f) {
+    GError *error = NULL;
+    gchar *von = NULL;
+
+    if (!sond_client_lock_node_ex(f->client, f->id, "Kontakt löschen", &von, NULL, NULL, &error)) {
+        if (von != NULL && von[0] != '\0') {
+            gchar *text = g_strdup_printf("Wird gerade von %s bearbeitet.", von);
+
+            meldung_zeigen(f, "Nicht gelöscht", text);
+            g_free(text);
+            g_clear_error(&error);
+        } else
+            fehler_melden(f, error);
+        g_free(von);
+
+        return;
+    }
+    g_free(von);
+
+    if (loeschbar(f)) {
+        SondGraphNode *node = sond_client_load_node(f->client, f->id, &error);
+        gboolean ok = node != NULL && sond_client_delete_node(f->client, node, &error);
+
+        if (node != NULL)
+            g_object_unref(node);
+        if (ok) {
+            gtk_window_destroy(f->fenster);
+
+            return;
+        }
+        fehler_melden(f, error);
+    }
+    sond_client_unlock_node(f->client, f->id, NULL);
+}
+
+static void on_loeschen_antwort(GObject *quelle, GAsyncResult *res, gpointer user_data) {
+    GtkWindow *fenster = user_data;
+    Fenster *f = g_object_get_data(G_OBJECT(fenster), "kontaktfenster");
+    GError *error = NULL;
+    gint wahl = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(quelle), res, &error);
+
+    g_clear_error(&error);
+    if (wahl == 0 && f != NULL)
+        loeschen(f);
+    g_object_unref(fenster);
+}
+
+static void on_loeschen_clicked(GtkButton *button, gpointer user_data) {
+    Fenster *f = user_data;
+    const gchar *knoepfe[] = { "Löschen", "Abbrechen", NULL };
+
+    if (!loeschbar(f))
+        return;
+
+    GtkAlertDialog *dialog = gtk_alert_dialog_new("Diesen Kontakt löschen?");
+
+    gtk_alert_dialog_set_buttons(dialog, knoepfe);
+    gtk_alert_dialog_set_default_button(dialog, 1);
+    gtk_alert_dialog_set_cancel_button(dialog, 1);
+    gtk_alert_dialog_choose(dialog, f->fenster, NULL, on_loeschen_antwort, g_object_ref(f->fenster));
+    g_object_unref(dialog);
+}
+
 void sond_kontakt_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 kontakt_id) {
     GError *error = NULL;
     SondGraphNode *kontakt = sond_client_load_node(client, kontakt_id, &error);
@@ -432,6 +671,7 @@ void sond_kontakt_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 k
     GtkWidget *scroll = gtk_scrolled_window_new();
 
     f->client = g_object_ref(client);
+    f->id = kontakt_id;
     f->fenster = GTK_WINDOW(gtk_window_new());
     f->grid = gtk_grid_new();
     gtk_window_set_title(f->fenster, name);
@@ -445,7 +685,22 @@ void sond_kontakt_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 k
     gtk_widget_set_margin_bottom(box, 14);
     gtk_widget_set_margin_start(box, 14);
     gtk_widget_set_margin_end(box, 14);
-    gtk_box_append(GTK_BOX(box), kopf);
+    gtk_widget_set_hexpand(kopf, TRUE);
+
+    GtkWidget *kopfzeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *bearbeiten = gtk_button_new_with_label("Bearbeiten");
+
+    gtk_widget_set_valign(bearbeiten, GTK_ALIGN_START);
+    g_signal_connect(bearbeiten, "clicked", G_CALLBACK(on_bearbeiten_clicked), f);
+    gtk_box_append(GTK_BOX(kopfzeile), kopf);
+    gtk_box_append(GTK_BOX(kopfzeile), bearbeiten);
+
+    GtkWidget *entfernen = gtk_button_new_with_label("Löschen");
+
+    gtk_widget_set_valign(entfernen, GTK_ALIGN_START);
+    g_signal_connect(entfernen, "clicked", G_CALLBACK(on_loeschen_clicked), f);
+    gtk_box_append(GTK_BOX(kopfzeile), entfernen);
+    gtk_box_append(GTK_BOX(box), kopfzeile);
     gtk_grid_set_row_spacing(GTK_GRID(f->grid), 4);
     gtk_grid_set_column_spacing(GTK_GRID(f->grid), 12);
 

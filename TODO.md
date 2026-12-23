@@ -611,7 +611,12 @@ Offen: Farben
 je Kategorie, Filter nach Kategorie im Kalender.
 Aktenmodul: Umschalter Beteiligte/Termine; Beteiligtenliste nur lesend (sond_akte_beteiligte.c, getestet): Rolle, Name,
 Anschrift, Telefon (geerbt über Teil von), Rest im Tooltip. Doppelklick: Kontaktfenster (modules/kontakt,
-nur lesend, getestet; Durchwahl über "Tätig bei" wird noch nicht angezeigt). Nächste Stufen: Kontaktfenster, Kontaktmodul mit Suche,
+Ansehen getestet; Durchwahl über "Tätig bei" wird noch nicht angezeigt). Knopf "Bearbeiten" (getestet): Angaben,
+Rufnummern, Anschriften mit Berichtigung oder Umzug, Notiz. Suche nach Namen mit Neuanlegen ("Kontakt suchen /
+anlegen"), "Tätig bei" (Funktion, Durchwahl, Zimmer, ab/bis) und "gehört zu" (getestet). Art am Kontakt
+(art P/O, nach dem Festlegen nicht änderbar): Felder und Kanten danach, "Tätig bei" entfernbar. Kontakt löschen nur,
+wenn keine Kante auf ihn zeigt (ungetestet). Nächste Stufen:
+Kontaktmodul mit Suche auch nach Ort und Nummer,
 Beteiligte hinzufügen/entfernen, Adressblock und Briefanrede.
 Hilfen in sond_kalender_hilfen.c. Datumsfelder: gemeinsames Widget src/gtk4/sond_datum_feld.c
 (GtkEntry mit Kalender-Symbol und Popover, sond_datum_feld_parse); eingesetzt in Termin-, Wiedervorlage-/

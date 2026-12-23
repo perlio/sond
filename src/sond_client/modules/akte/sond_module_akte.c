@@ -29,6 +29,8 @@
 #include "../sond_import.h"
 #include "sond_import_dialog.h"
 #include "sond_akte_beteiligte.h"
+#include "../kontakt/sond_kontakt_suche.h"
+#include "../kontakt/sond_kontakt_fenster.h"
 #include "../../sond_module.h"
 #include "../../sond_zond_prozess.h"
 #include "../../../sond_akte_name.h"
@@ -711,6 +713,21 @@ static void wvfrist_oeffnen(SondModuleAktePrivate *priv, gint64 termin_id, gbool
         return;
     kalender_wvfrist_dialog(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, priv->client, termin_id, frist,
             akte_id, on_wvfrist_fertig, priv);
+}
+
+static void on_kontakt_gewaehlt(gint64 kontakt_id, const gchar *name, gpointer user_data) {
+    SondModuleAktePrivate *priv = user_data;
+    GtkRoot *root = gtk_widget_get_root(priv->beteiligte_liste);
+
+    sond_kontakt_fenster_zeigen(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, priv->client, kontakt_id);
+}
+
+static void on_kontakte_clicked(GtkButton *button, gpointer user_data) {
+    SondModuleAktePrivate *priv = user_data;
+    GtkRoot *root = gtk_widget_get_root(priv->beteiligte_liste);
+
+    sond_kontakt_suche(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, priv->client, "Kontakt suchen", NULL,
+            on_kontakt_gewaehlt, priv);
 }
 
 static void on_neue_wv_clicked(GtkButton *button, gpointer user_data) {
@@ -3061,7 +3078,16 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(beteiligte_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(beteiligte_scroll), 180);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(beteiligte_scroll), priv->beteiligte_liste);
-    gtk_stack_add_titled(GTK_STACK(stack), beteiligte_scroll, "beteiligte", "Beteiligte");
+    gtk_widget_set_vexpand(beteiligte_scroll, TRUE);
+
+    GtkWidget *beteiligte_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *btn_kontakte = gtk_button_new_with_label("Kontakt suchen / anlegen");
+
+    gtk_widget_set_halign(btn_kontakte, GTK_ALIGN_END);
+    g_signal_connect(btn_kontakte, "clicked", G_CALLBACK(on_kontakte_clicked), priv);
+    gtk_box_append(GTK_BOX(beteiligte_box), btn_kontakte);
+    gtk_box_append(GTK_BOX(beteiligte_box), beteiligte_scroll);
+    gtk_stack_add_titled(GTK_STACK(stack), beteiligte_box, "beteiligte", "Beteiligte");
 
     GtkWidget *termine_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     GtkWidget *termine_kopf = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
