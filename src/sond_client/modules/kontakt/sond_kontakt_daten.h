@@ -1,0 +1,64 @@
+/*
+ sond (sond_kontakt_daten.h) - Akten, Beweisstücke, Unterlagen
+ Copyright (C) 2026 pelo america
+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU Affero General Public License as
+ published by the Free Software Foundation, either version 3 of the
+ License, or (at your option) any later version.
+
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU Affero General Public License for more details.
+
+ You should have received a copy of the GNU Affero General Public License
+ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#ifndef SOND_KONTAKT_DATEN_H
+#define SOND_KONTAKT_DATEN_H
+
+#include <gtk/gtk.h>
+#include "../../sond_client.h"
+#include "../../../sond_graph/sond_graph_node.h"
+#include "../../../sond_graph/sond_graph_edge.h"
+
+G_BEGIN_DECLS
+
+/* So viele Stufen "Teil von" werden verfolgt (Einheit -> Behörde -> Träger) */
+#define KONTAKT_STUFEN 3
+
+/* Geladene Kontakte mit ihren ausgehenden Kanten */
+typedef struct _KontaktUmfeld KontaktUmfeld;
+
+KontaktUmfeld* kontakt_umfeld_new(void);
+void kontakt_umfeld_free(KontaktUmfeld *u);
+void kontakt_umfeld_merken(KontaktUmfeld *u, SondGraphNode *node);
+
+/* Ausgehende Kanten der Kontakte @ids laden, dann die der übergeordneten; @ids wird verbraucht */
+gboolean kontakt_umfeld_laden(KontaktUmfeld *u, SondClient *client, GArray *ids, GError **error);
+
+SondGraphNode* kontakt_knoten(const KontaktUmfeld *u, gint64 id);
+/* (element-type SondClientEdgeNode), NULL ohne Kanten */
+GPtrArray* kontakt_kanten(const KontaktUmfeld *u, gint64 id);
+/* Der Kontakt und seine übergeordneten Kontakte, er selbst zuerst (g_array_unref) */
+GArray* kontakt_kette(const KontaktUmfeld *u, gint64 id);
+
+/* Eigenschaft als Text, "" wenn nicht vorhanden (g_free) */
+gchar* kontakt_wert(SondGraphNode *node, const gchar *key);
+gchar* kontakt_kante_wert(SondGraphEdge *edge, const gchar *key);
+void kontakt_teil_anhaengen(GString *s, const gchar *trenner, const gchar *teil);
+
+gchar* kontakt_name(const KontaktUmfeld *u, GArray *ids);
+gchar* kontakt_anschrift_text(SondGraphNode *anschrift);
+/* Die Anschrift @wunsch, sonst die erste gültige des Kontakts, sonst die der übergeordneten */
+SondGraphNode* kontakt_anschrift_suchen(const KontaktUmfeld *u, GArray *ids, gint64 wunsch);
+gchar* kontakt_nummer_text(const gchar *stamm, const gchar *durchwahl);
+/* Nummern einer Verwendung ("telefon", "fax", "mobil"), geerbt, wenn der Kontakt keine hat */
+GPtrArray* kontakt_nummern(const KontaktUmfeld *u, GArray *ids, const gchar *verwendung);
+gchar* kontakt_email(const KontaktUmfeld *u, GArray *ids);
+
+G_END_DECLS
+
+#endif

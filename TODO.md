@@ -610,7 +610,8 @@ Kalenderzeile "Video möglich", CalDAV: Beschreibung und URL (ungetestet).
 Offen: Farben
 je Kategorie, Filter nach Kategorie im Kalender.
 Aktenmodul: Umschalter Beteiligte/Termine; Beteiligtenliste nur lesend (sond_akte_beteiligte.c, getestet): Rolle, Name,
-Anschrift, Telefon (geerbt über Teil von), Rest im Tooltip. Nächste Stufen: Kontaktfenster, Kontaktmodul mit Suche,
+Anschrift, Telefon (geerbt über Teil von), Rest im Tooltip. Doppelklick: Kontaktfenster (modules/kontakt,
+nur lesend, getestet; Durchwahl über "Tätig bei" wird noch nicht angezeigt). Nächste Stufen: Kontaktfenster, Kontaktmodul mit Suche,
 Beteiligte hinzufügen/entfernen, Adressblock und Briefanrede.
 Hilfen in sond_kalender_hilfen.c. Datumsfelder: gemeinsames Widget src/gtk4/sond_datum_feld.c
 (GtkEntry mit Kalender-Symbol und Popover, sond_datum_feld_parse); eingesetzt in Termin-, Wiedervorlage-/
