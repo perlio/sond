@@ -756,7 +756,8 @@ static void on_abrechnung_clicked(GtkButton *button, gpointer user_data) {
     if (von && sscanf(von, "%4u-%2u-%2u", &j, &m, &t) == 3 && g_date_valid_dmy(t, m, j))
         angelegt = j * 10000 + m * 100 + t;
 
-    sond_rvg_fenster_zeigen(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, akte, angelegt);
+    sond_rvg_fenster_zeigen(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, priv->client,
+            priv->current_node ? sond_graph_node_get_id(priv->current_node) : 0, akte, angelegt);
     g_free(von);
     g_free(akte);
 }

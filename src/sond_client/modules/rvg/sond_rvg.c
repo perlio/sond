@@ -783,6 +783,28 @@ static const SondRvgAngelegenheit* angelegenheit_von(const SondRvgAbrechnung *ab
 	return NULL;
 }
 
+gchar* sond_rvg_nummer_text(const gchar *format, guint jahr, guint nummer) {
+	GString *s = g_string_new(NULL);
+
+	for (const gchar *p = format; *p; ) {
+		if (g_str_has_prefix(p, "JJJJ")) {
+			g_string_append_printf(s, "%u", jahr);
+			p += 4;
+		} else if (g_str_has_prefix(p, "JJ")) {
+			g_string_append_printf(s, "%02u", jahr % 100);
+			p += 2;
+		} else if (*p == 'N') {
+			gsize n = strspn(p, "N");
+
+			g_string_append_printf(s, "%0*u", (int) n, nummer);
+			p += n;
+		} else
+			g_string_append_c(s, *p++);
+	}
+
+	return g_string_free(s, FALSE);
+}
+
 gchar* sond_rvg_position_nummer(const SondRvgAbrechnung *abr, const SondRvgPosition *pos) {
 	for (guint i = 0; i < abr->angelegenheiten->len; i++) {
 		SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i);

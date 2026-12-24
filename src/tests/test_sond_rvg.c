@@ -20,7 +20,13 @@
 
 #include <glib.h>
 
+#include <string.h>
+#include <zip.h>
+#include <libxml/parser.h>
+#include <glib/gstdio.h>
+
 #include "../sond_client/modules/rvg/sond_rvg.h"
+#include "../sond_client/modules/rvg/sond_rvg_odt.h"
 
 #define EURO(e) ((gint64) (e) * 100)
 
@@ -519,7 +525,122 @@ static void test_position(void) {
 	sond_rvg_abrechnung_free(abr);
 }
 
+static void test_nummer(void) {
+	gchar *a = sond_rvg_nummer_text("JJJJ-NNNN", 2027, 1);
+	gchar *b = sond_rvg_nummer_text("R JJ/NN", 2027, 123);
+
+	g_assert_cmpstr(a, ==, "2027-0001");
+	g_assert_cmpstr(b, ==, "R 27/123");
+	g_free(a);
+	g_free(b);
+}
+
+static gchar* odt_teil(const gchar *pfad, const gchar *name) {
+	zip_t *zip = zip_open(pfad, ZIP_RDONLY, NULL);
+	zip_stat_t st;
+	zip_file_t *datei = NULL;
+	gchar *text = NULL;
+
+	g_assert_nonnull(zip);
+	g_assert_cmpint(zip_stat(zip, name, 0, &st), ==, 0);
+	text = g_malloc0(st.size + 1);
+	datei = zip_fopen(zip, name, 0);
+	g_assert_cmpint(zip_fread(datei, text, st.size), ==, st.size);
+	zip_fclose(datei);
+	zip_discard(zip);
+
+	return text;
+}
+
+/* content.xml der Vorlage ersetzen */
+static void odt_aendern(const gchar *pfad, const gchar *content) {
+	zip_t *zip = zip_open(pfad, 0, NULL);
+	zip_source_t *quelle = zip_source_buffer(zip, content, strlen(content), 0);
+
+	g_assert_cmpint(zip_file_add(zip, "content.xml", quelle, ZIP_FL_OVERWRITE), >=, 0);
+	g_assert_cmpint(zip_close(zip), ==, 0);
+}
+
+static void test_odt(void) {
+	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "Klage <Müller & Co>");
+	SondRvgRechnung r = { "2027-0001", "02.01.2027", "Frau Muster\nWeg 1\n12345 Ort", "23/26 Test",
+			"01.12.2026 – 02.01.2027" };
+	SondRvgErgebnis *erg = NULL;
+	GError *error = NULL;
+	gchar *dir = g_dir_make_tmp("rvg-test-XXXXXX", NULL);
+	gchar *vorlage = g_build_filename(dir, "Vorlage.odt", NULL);
+	gchar *ziel = g_build_filename(dir, "a.odt", NULL);
+	gchar *ziel2 = g_build_filename(dir, "b.odt", NULL);
+	gchar *content = NULL, *mimetype = NULL;
+	xmlDocPtr doc = NULL;
+
+	pos(a, "3100")->wert = EURO(10000);
+	erg = rechnen(abr);
+
+	g_assert_true(sond_rvg_odt_vorlage_schreiben(vorlage, &error));
+	g_assert_no_error(error);
+	g_assert_true(sond_rvg_odt_erstellen(vorlage, ziel, &r, abr, erg, &error));
+	g_assert_no_error(error);
+	mimetype = odt_teil(ziel, "mimetype");
+	g_assert_cmpstr(mimetype, ==, "application/vnd.oasis.opendocument.text");
+	content = odt_teil(ziel, "content.xml");
+	doc = xmlReadMemory(content, strlen(content), "content.xml", NULL, 0);
+	g_assert_nonnull(doc);
+	xmlFreeDoc(doc);
+	g_assert_null(strstr(content, "{{"));
+	g_assert_nonnull(strstr(content, "Rechnung Nr. 2027-0001"));
+	g_assert_nonnull(strstr(content, "Frau Muster<text:line-break/>Weg 1<text:line-break/>"));
+	g_assert_nonnull(strstr(content, "Klage &lt;Müller &amp; Co&gt;"));
+	g_assert_nonnull(strstr(content, "<table:table "));
+	g_assert_nonnull(strstr(content, "847,60"));
+	g_free(content);
+
+	/* ein vorhandenes Ziel bleibt unberührt */
+	g_assert_false(sond_rvg_odt_erstellen(vorlage, ziel, &r, abr, erg, &error));
+	g_clear_error(&error);
+	g_assert_true(g_file_test(ziel, G_FILE_TEST_EXISTS));
+
+	/* Platzhalter, die LibreOffice auf mehrere Spans verteilt hat */
+	odt_aendern(vorlage, "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content "
+			"xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+			"xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"><office:body><office:text>"
+			"<text:p>Nr. {<text:span>{rechnungs</text:span>nummer}} vom {{datum}}</text:p>"
+			"<text:p><text:span>{{gebuehren</text:span>tabelle}}</text:p>"
+			"</office:text></office:body></office:document-content>");
+	g_assert_true(sond_rvg_odt_erstellen(vorlage, ziel2, &r, abr, erg, &error));
+	g_assert_no_error(error);
+	content = odt_teil(ziel2, "content.xml");
+	g_assert_null(strstr(content, "{"));
+	g_assert_nonnull(strstr(content, "2027-0001"));
+	g_assert_nonnull(strstr(content, " vom 02.01.2027"));
+	g_free(content);
+	g_remove(ziel2);
+
+	/* ohne Tabelle keine Rechnung */
+	odt_aendern(vorlage, "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content "
+			"xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+			"xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"><office:body><office:text>"
+			"<text:p>{{rechnungsnummer}}</text:p></office:text></office:body></office:document-content>");
+	g_assert_false(sond_rvg_odt_erstellen(vorlage, ziel2, &r, abr, erg, &error));
+	g_clear_error(&error);
+	g_assert_false(g_file_test(ziel2, G_FILE_TEST_EXISTS));
+
+	g_remove(ziel);
+	g_remove(vorlage);
+	g_rmdir(dir);
+	g_free(mimetype);
+	g_free(dir);
+	g_free(vorlage);
+	g_free(ziel);
+	g_free(ziel2);
+	sond_rvg_ergebnis_free(erg);
+	sond_rvg_abrechnung_free(abr);
+}
+
 void test_sond_rvg_register(void) {
+	g_test_add_func("/sond_rvg/nummer", test_nummer);
+	g_test_add_func("/sond_rvg/odt", test_odt);
 	g_test_add_func("/sond_rvg/tabelle", test_tabelle);
 	g_test_add_func("/sond_rvg/katalog", test_katalog);
 	g_test_add_func("/sond_rvg/klage", test_klage);

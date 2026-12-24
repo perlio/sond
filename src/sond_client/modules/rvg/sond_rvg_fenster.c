@@ -27,6 +27,7 @@
 #include <string.h>
 
 #include "sond_rvg.h"
+#include "sond_rvg_rechnung.h"
 #include "../../../gtk4/sond_datum_feld.h"
 
 typedef struct {
@@ -38,6 +39,9 @@ typedef struct {
 	GHashTable *abgewaehlt;     /* Positionen, deren Vorschlag der Nutzer entfernt hat */
 	gboolean verwerfen;         /* Schließen ist bestätigt */
 	guint32 angelegt;           /* Datum der Aktenanlage */
+	SondClient *client;
+	gint64 akte_id;
+	gchar *akte;
 	GPtrArray *wertfelder;      /* Felder Gegenstandswert, zeigen den Vorschlag */
 	GtkSizeGroup *spalte_werte; /* Spalten der Positionszeilen */
 	GtkSizeGroup *spalte_ag;
@@ -1032,7 +1036,22 @@ static void on_verwerfen_antwort(GObject *quelle, GAsyncResult *res, gpointer us
 	g_object_unref(fenster);
 }
 
-/* gespeichert wird noch nichts - vor dem Verlust nachfragen */
+static void on_rechnung_clicked(GtkButton *button, gpointer user_data) {
+	Fenster *f = user_data;
+
+	if (g_hash_table_size(f->ungueltig)) {
+		GtkAlertDialog *dialog = gtk_alert_dialog_new(
+				"Eine Eingabe ist nicht lesbar (rot markiert).");
+
+		gtk_alert_dialog_show(dialog, f->fenster);
+		g_object_unref(dialog);
+
+		return;
+	}
+	sond_rvg_rechnung_dialog(f->fenster, f->client, f->abr, f->akte_id, f->akte);
+}
+
+/* gespeichert werden die Eingaben noch nicht - vor dem Verlust nachfragen */
 static gboolean on_schliessen(GtkWindow *fenster, gpointer user_data) {
 	Fenster *f = user_data;
 	const gchar *knoepfe[] = { "Zurück", "Verwerfen", NULL };
@@ -1045,11 +1064,11 @@ static gboolean on_schliessen(GtkWindow *fenster, gpointer user_data) {
 		if (a->positionen->len)
 			leer = FALSE;
 	}
-	if (leer || f->verwerfen)
+	if (leer || f->verwerfen || sond_rvg_rechnung_erstellt(fenster))
 		return FALSE;
 
 	dialog = gtk_alert_dialog_new("Die erfasste Abrechnung verwerfen?");
-	gtk_alert_dialog_set_detail(dialog, "Sie wird noch nicht gespeichert.");
+	gtk_alert_dialog_set_detail(dialog, "Es wurde noch keine Rechnung erstellt.");
 	gtk_alert_dialog_set_buttons(dialog, knoepfe);
 	gtk_alert_dialog_set_cancel_button(dialog, 0);
 	gtk_alert_dialog_set_default_button(dialog, 0);
@@ -1069,6 +1088,8 @@ static void fenster_free(gpointer data) {
 	g_object_unref(f->spalte_werte);
 	g_object_unref(f->spalte_ag);
 	g_object_unref(f->spalte_anrechnung);
+	g_object_unref(f->client);
+	g_free(f->akte);
 	g_free(f);
 }
 
@@ -1081,7 +1102,8 @@ static GtkWidget* rollbereich(GtkWidget *kind) {
 	return scroll;
 }
 
-void sond_rvg_fenster_zeigen(GtkWindow *parent, const gchar *akte, guint32 angelegt) {
+void sond_rvg_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_id,
+		const gchar *akte, guint32 angelegt) {
 	Fenster *f = g_new0(Fenster, 1);
 	GtkWidget *teilung = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
 	GtkWidget *links = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -1094,6 +1116,9 @@ void sond_rvg_fenster_zeigen(GtkWindow *parent, const gchar *akte, guint32 angel
 	f->ungueltig = g_hash_table_new(NULL, NULL);
 	f->abgewaehlt = g_hash_table_new(NULL, NULL);
 	f->angelegt = angelegt;
+	f->client = g_object_ref(client);
+	f->akte_id = akte_id;
+	f->akte = g_strdup(akte ? akte : "");
 	f->wertfelder = g_ptr_array_new();
 	f->spalte_werte = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
 	f->spalte_ag = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
@@ -1109,6 +1134,14 @@ void sond_rvg_fenster_zeigen(GtkWindow *parent, const gchar *akte, guint32 angel
 	g_signal_connect(ust, "toggled", G_CALLBACK(on_ust_geaendert), f);
 	gtk_box_append(GTK_BOX(fuss), neu);
 	gtk_box_append(GTK_BOX(fuss), ust);
+
+	GtkWidget *rechnung = gtk_button_new_with_label("Rechnung …");
+
+	gtk_widget_set_hexpand(rechnung, TRUE);
+	gtk_widget_set_halign(rechnung, GTK_ALIGN_END);
+	gtk_widget_add_css_class(rechnung, "suggested-action");
+	g_signal_connect(rechnung, "clicked", G_CALLBACK(on_rechnung_clicked), f);
+	gtk_box_append(GTK_BOX(fuss), rechnung);
 
 	gtk_box_append(GTK_BOX(links), rollbereich(f->eingaben));
 	gtk_box_append(GTK_BOX(links), fuss);

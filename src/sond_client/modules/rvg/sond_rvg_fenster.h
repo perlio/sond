@@ -21,11 +21,15 @@
 
 #include <gtk/gtk.h>
 
+#include "../../sond_client.h"
+
 G_BEGIN_DECLS
 
-/* Fenster zum Erfassen einer RVG-Abrechnung; akte: Bezeichnung für den Titel, angelegt: Datum der
- * Aktenanlage (JJJJMMTT, 0 = unbekannt) als Vorschlag für das Auftragsdatum */
-void sond_rvg_fenster_zeigen(GtkWindow *parent, const gchar *akte, guint32 angelegt);
+/* Fenster zum Erfassen einer RVG-Abrechnung; akte: "23/26 Kurzbez.", akte_id: ihr Knoten (für die
+ * Beteiligten), angelegt: Datum der Aktenanlage (JJJJMMTT, 0 = unbekannt) als Vorschlag für das
+ * Auftragsdatum */
+void sond_rvg_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_id,
+		const gchar *akte, guint32 angelegt);
 
 G_END_DECLS
 

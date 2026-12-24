@@ -158,6 +158,10 @@ gint64 sond_rvg_wert_vorschlag(const SondRvgAbrechnung *abr, const SondRvgPositi
 gboolean sond_rvg_position_betrag(const SondRvgAbrechnung *abr, const SondRvgPosition *pos,
 		gint64 *wert, gint *satz, gint64 *betrag);
 
+/* Rechnungsnummer nach Format: JJJJ oder JJ = Jahr, N-Folge = laufende Nummer mit so vielen
+ * Stellen, alles andere bleibt */
+gchar* sond_rvg_nummer_text(const gchar *format, guint jahr, guint nummer);
+
 /* "2.1": Angelegenheit und Position, ab 1; NULL, wenn pos nicht in der Abrechnung steht */
 gchar* sond_rvg_position_nummer(const SondRvgAbrechnung *abr, const SondRvgPosition *pos);
 
