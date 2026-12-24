@@ -1,0 +1,185 @@
+/*
+ sond (sond_rvg.h) - Akten, Beweisstücke, Unterlagen
+ Copyright (C) 2026  pelo america
+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU Affero General Public License as
+ published by the Free Software Foundation, either version 3 of the
+ License, or (at your option) any later version.
+
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU Affero General Public License for more details.
+
+ You should have received a copy of the GNU Affero General Public License
+ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file sond_rvg.h
+ * @brief Rechenkern für Abrechnungen nach dem RVG (ohne GTK)
+ *
+ * Geldbeträge sind Cent (gint64), Gebührensätze Tausendstel (1300 = 1,3).
+ * Hinterlegt ist der Rechtsstand des KostBRÄG 2025 (Aufträge ab 01.06.2025),
+ * vom Vergütungsverzeichnis die Teile 1 bis 3 und 7.
+ */
+
+#ifndef SOND_RVG_H
+#define SOND_RVG_H
+
+#include <glib.h>
+
+G_BEGIN_DECLS
+
+#define SOND_RVG_ERROR (sond_rvg_error_quark())
+GQuark sond_rvg_error_quark(void);
+
+typedef enum {
+	SOND_RVG_ERROR_VV,       /* unbekannte oder hier nicht zulässige VV-Nummer */
+	SOND_RVG_ERROR_EINGABE,  /* Angabe fehlt oder liegt außerhalb des Rahmens */
+	SOND_RVG_ERROR_RECHTSSTAND
+} SondRvgError;
+
+/* wie sich die Gebühr bestimmt - davon hängt ab, was abzufragen ist */
+typedef enum {
+	SOND_RVG_TYP_SATZ,          /* Wertgebühr mit festem Satz (satz_min) */
+	SOND_RVG_TYP_SATZRAHMEN,    /* Wertgebühr, Satz wählbar (satz) */
+	SOND_RVG_TYP_BETRAGSRAHMEN, /* Betrag wählbar (betrag), sonst Mittelgebühr */
+	SOND_RVG_TYP_FESTBETRAG,    /* betrag_min */
+	SOND_RVG_TYP_FREIBETRAG,    /* Betrag wird eingegeben (betrag) */
+	SOND_RVG_TYP_HEBEGEBUEHR,   /* aus dem ausgezahlten Betrag (betrag) */
+	SOND_RVG_TYP_ERHOEHUNG,     /* 1008: nicht als Position, s. weitere_auftraggeber */
+	SOND_RVG_TYP_DOKUMENTE,     /* 7000 Kopien: menge = Seiten s/w, menge_farbe */
+	SOND_RVG_TYP_DATEIEN,       /* 7000 Nr. 2: menge = Dateien eines Arbeitsgangs */
+	SOND_RVG_TYP_PAUSCHALE,     /* 7002 */
+	SOND_RVG_TYP_KILOMETER,     /* 7003: menge = km */
+	SOND_RVG_TYP_ABWESENHEIT,   /* 7005: menge = Minuten, ausland */
+	SOND_RVG_TYP_AUSLAGE        /* in voller Höhe (betrag) */
+} SondRvgTyp;
+
+typedef enum {
+	SOND_RVG_ART_SONSTIGE,
+	SOND_RVG_ART_GESCHAEFT,
+	SOND_RVG_ART_BERATUNG,
+	SOND_RVG_ART_PRUEFUNG,   /* Erfolgsaussicht eines Rechtsmittels */
+	SOND_RVG_ART_VERFAHREN,
+	SOND_RVG_ART_TERMIN,
+	SOND_RVG_ART_EINIGUNG,
+	SOND_RVG_ART_AUSLAGE
+} SondRvgArt;
+
+typedef struct {
+	const gchar *nummer;     /* "3100"; Varianten mit Zusatz: "1000.2", "7000.2" */
+	const gchar *text;
+	SondRvgTyp typ;
+	SondRvgArt art;
+	gint satz_min, satz_max; /* Tausendstel */
+	gint64 betrag_min, betrag_max; /* Cent */
+	const gchar *gruppe;     /* Kappung nach § 15 Abs. 3 innerhalb der Gruppe, sonst NULL */
+} SondRvgVV;
+
+const SondRvgVV* sond_rvg_vv_suchen(const gchar *nummer);
+const SondRvgVV* sond_rvg_vv_katalog(guint *anzahl);
+
+/* Gebühr 1,0 nach § 13 bzw. (PKH, über 4.000 €) § 49; wert in Cent */
+gint64 sond_rvg_wertgebuehr(gint64 wert, gboolean pkh);
+
+/* wert * satz, kaufmännisch gerundet, mindestens 15 € (§ 13 Abs. 3) */
+gint64 sond_rvg_gebuehr(gint64 wert, gint satz, gboolean pkh);
+
+typedef struct _SondRvgPosition SondRvgPosition;
+
+/* Anrechnung auf die Position, an der sie hängt */
+typedef struct {
+	SondRvgPosition *quelle;    /* in derselben Abrechnung; NULL = von Hand */
+	/* nur ohne quelle: früher abgerechnete Gebühr */
+	gchar *quelle_vv;
+	gint64 quelle_wert;
+	gint quelle_satz;           /* einschließlich Erhöhung nach 1008 */
+	gint64 quelle_betrag;       /* bei Betragsrahmen- und Festgebühren */
+	gchar *quelle_hinweis;      /* z.B. Rechnungsnummer */
+	/* immer */
+	gint64 wert_uebergegangen;  /* 0 = ganzer Gegenstand */
+	gint64 betrag_fest;         /* > 0: genau dieser Betrag, ohne Regel */
+	gint quelle_erledigt_jahr;  /* § 15 Abs. 5 S. 2; 0 = unbekannt/läuft */
+} SondRvgAnrechnung;
+
+struct _SondRvgPosition {
+	const SondRvgVV *vv;        /* NULL = freie Position */
+	gint64 wert;                /* 0 = Wert der Angelegenheit */
+	gint satz;                  /* 0 = Vorschlag */
+	gint64 betrag;              /* 0 = Vorschlag (Mittelgebühr) */
+	guint menge;
+	guint menge_farbe;
+	gboolean ausland;
+	guint weitere_auftraggeber; /* 1008 */
+	gint64 erhoehung_wert;      /* 1008 Anm. Abs. 2; 0 = wert */
+	gchar *text;                /* freie Position bzw. Zusatz */
+	gboolean ohne_ust;          /* durchlaufender Posten */
+	GPtrArray *anrechnungen;    /* SondRvgAnrechnung* */
+};
+
+typedef struct {
+	gchar *bezeichnung;
+	guint32 auftrag;            /* JJJJMMTT; 0 = geltendes Recht */
+	gint64 wert;                /* Gegenstandswert in Cent */
+	gboolean pkh;               /* Wertgebühren nach § 49 */
+	GPtrArray *positionen;      /* SondRvgPosition* */
+} SondRvgAngelegenheit;
+
+typedef struct {
+	GPtrArray *angelegenheiten; /* SondRvgAngelegenheit* */
+	gint ust_prozent;           /* 19; 0 = § 19 UStG */
+	gint64 vorschuss;           /* brutto */
+} SondRvgAbrechnung;
+
+SondRvgAbrechnung* sond_rvg_abrechnung_new(void);
+void sond_rvg_abrechnung_free(SondRvgAbrechnung *abr);
+SondRvgAngelegenheit* sond_rvg_angelegenheit_new(SondRvgAbrechnung *abr,
+		const gchar *bezeichnung, gint64 wert);
+/* nummer NULL = freie Position; unbekannte Nummer: NULL */
+SondRvgPosition* sond_rvg_position_new(SondRvgAngelegenheit *ang, const gchar *nummer);
+SondRvgAnrechnung* sond_rvg_anrechnung_new(SondRvgPosition *ziel, SondRvgPosition *quelle);
+
+/* Schlägt die Anrechnungen der Geschäfts- und Mahnverfahrensgebühren auf die
+ * Verfahrensgebühr einer anderen Angelegenheit vor und hängt sie an.
+ * Returns: Zahl der neuen Anrechnungen */
+guint sond_rvg_anrechnungen_vorschlagen(SondRvgAbrechnung *abr);
+
+typedef enum {
+	SOND_RVG_ZEILE_GEBUEHR,
+	SOND_RVG_ZEILE_ANRECHNUNG,  /* betrag negativ */
+	SOND_RVG_ZEILE_KAPPUNG,     /* § 15 Abs. 3: negativ, § 15a Abs. 2: positiv */
+	SOND_RVG_ZEILE_AUSLAGE,
+	SOND_RVG_ZEILE_FREI
+} SondRvgZeilenArt;
+
+typedef struct {
+	SondRvgZeilenArt art;
+	guint angelegenheit;
+	const gchar *nummer;        /* kann NULL sein */
+	gchar *text;
+	gint64 wert;                /* 0 = keine Wertgebühr */
+	gint satz;                  /* 0 = keine Wertgebühr */
+	gint64 betrag;
+	gboolean ohne_ust;
+} SondRvgZeile;
+
+typedef struct {
+	GPtrArray *zeilen;          /* SondRvgZeile* */
+	GPtrArray *hinweise;        /* gchar* */
+	gint64 netto;               /* umsatzsteuerpflichtig */
+	gint64 ust;
+	gint64 durchlaufend;
+	gint64 brutto;              /* netto + ust + durchlaufend */
+	gint64 zahlbetrag;          /* brutto - vorschuss */
+} SondRvgErgebnis;
+
+/* Returns: (transfer full): NULL bei Fehler */
+SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error);
+void sond_rvg_ergebnis_free(SondRvgErgebnis *erg);
+
+G_END_DECLS
+
+#endif /* SOND_RVG_H */

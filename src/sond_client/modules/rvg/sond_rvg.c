@@ -1,0 +1,921 @@
+/*
+ sond (sond_rvg.c) - Akten, Beweisstücke, Unterlagen
+ Copyright (C) 2026  pelo america
+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU Affero General Public License as
+ published by the Free Software Foundation, either version 3 of the
+ License, or (at your option) any later version.
+
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU Affero General Public License for more details.
+
+ You should have received a copy of the GNU Affero General Public License
+ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#include "sond_rvg.h"
+
+#define RECHT_AB 20250601
+#define MINDESTGEBUEHR 1500
+#define WERT_MAX G_GINT64_CONSTANT(3000000000) /* 30 Mio. €, § 22 Abs. 2 */
+#define ERHOEHUNG_SATZ 300
+#define ERHOEHUNG_MAX 2000
+#define ANRECHNUNG_SATZ_MAX 750
+#define ANRECHNUNG_BETRAG_MAX 22500
+
+G_DEFINE_QUARK(sond-rvg-error-quark, sond_rvg_error)
+
+/* ---------------------------------------------------------------------------------------- */
+/* Vergütungsverzeichnis                                                                    */
+
+#define SATZ(nr, art, s, gr, text) \
+	{ nr, text, SOND_RVG_TYP_SATZ, SOND_RVG_ART_##art, s, s, 0, 0, gr }
+#define SRAHMEN(nr, art, von, bis, gr, text) \
+	{ nr, text, SOND_RVG_TYP_SATZRAHMEN, SOND_RVG_ART_##art, von, bis, 0, 0, gr }
+#define BRAHMEN(nr, art, von, bis, text) \
+	{ nr, text, SOND_RVG_TYP_BETRAGSRAHMEN, SOND_RVG_ART_##art, 0, 0, (von) * 100, (bis) * 100, NULL }
+#define FEST(nr, art, euro, text) \
+	{ nr, text, SOND_RVG_TYP_FESTBETRAG, SOND_RVG_ART_##art, 0, 0, (euro) * 100, (euro) * 100, NULL }
+#define SONDER(nr, typ, art, text) \
+	{ nr, text, SOND_RVG_TYP_##typ, SOND_RVG_ART_##art, 0, 0, 0, 0, NULL }
+
+static const SondRvgVV katalog[] = {
+	SATZ("1000", EINIGUNG, 1500, "E", "Einigungsgebühr"),
+	SATZ("1000.2", EINIGUNG, 700, "E", "Einigungsgebühr (Zahlungsvereinbarung)"),
+	SATZ("1001", EINIGUNG, 1500, "E", "Aussöhnungsgebühr"),
+	SATZ("1002", EINIGUNG, 1500, "E", "Erledigungsgebühr"),
+	SATZ("1003", EINIGUNG, 1000, "E", "Einigungsgebühr, Gegenstand gerichtlich anhängig"),
+	SATZ("1004", EINIGUNG, 1300, "E", "Einigungsgebühr, Rechtsmittelverfahren anhängig"),
+	SONDER("1005", FREIBETRAG, EINIGUNG, "Einigung/Erledigung sozialrechtlich (Höhe der Geschäftsgebühr)"),
+	SONDER("1006", FREIBETRAG, EINIGUNG, "Einigung/Erledigung sozialrechtlich (Höhe der Verfahrensgebühr)"),
+	SONDER("1008", ERHOEHUNG, SONSTIGE, "Erhöhung für weitere Auftraggeber"),
+	SONDER("1009", HEBEGEBUEHR, SONSTIGE, "Hebegebühr"),
+	SATZ("1010", SONSTIGE, 300, NULL, "Zusatzgebühr für besonders umfangreiche Beweisaufnahme"),
+
+	SRAHMEN("2100", PRUEFUNG, 500, 1000, NULL, "Prüfung der Erfolgsaussicht eines Rechtsmittels"),
+	SATZ("2101", PRUEFUNG, 1300, NULL, "Prüfung der Erfolgsaussicht mit Gutachten"),
+	BRAHMEN("2102", PRUEFUNG, 39, 419, "Prüfung der Erfolgsaussicht (Betragsrahmen)"),
+	BRAHMEN("2103", PRUEFUNG, 65, 719, "Prüfung der Erfolgsaussicht mit Gutachten (Betragsrahmen)"),
+	SRAHMEN("2200", GESCHAEFT, 100, 3000, NULL, "Geschäftsgebühr Einvernehmen nach § 28 EuRAG"),
+	SRAHMEN("2201", GESCHAEFT, 100, 500, NULL, "Einvernehmen wird nicht hergestellt"),
+	SRAHMEN("2300", GESCHAEFT, 500, 2500, NULL, "Geschäftsgebühr"),
+	SATZ("2301", GESCHAEFT, 300, NULL, "Geschäftsgebühr, Schreiben einfacher Art"),
+	BRAHMEN("2302", GESCHAEFT, 65, 837, "Geschäftsgebühr (Betragsrahmen)"),
+	SATZ("2303", GESCHAEFT, 1500, NULL, "Geschäftsgebühr Güte- und Schlichtungsverfahren"),
+	FEST("2500", SONSTIGE, 15, "Beratungshilfegebühr"),
+	FEST("2501", BERATUNG, 42, "Beratungshilfe: Beratungsgebühr"),
+	FEST("2502", BERATUNG, 84, "Beratungshilfe: Beratung zur Schuldenbereinigung"),
+	FEST("2503", GESCHAEFT, 102, "Beratungshilfe: Geschäftsgebühr"),
+	FEST("2504", GESCHAEFT, 324, "Beratungshilfe: Schuldenbereinigung bis 5 Gläubiger"),
+	FEST("2505", GESCHAEFT, 486, "Beratungshilfe: Schuldenbereinigung 6 bis 10 Gläubiger"),
+	FEST("2506", GESCHAEFT, 647, "Beratungshilfe: Schuldenbereinigung 11 bis 15 Gläubiger"),
+	FEST("2507", GESCHAEFT, 810, "Beratungshilfe: Schuldenbereinigung über 15 Gläubiger"),
+	FEST("2508", EINIGUNG, 180, "Beratungshilfe: Einigungs- und Erledigungsgebühr"),
+
+	SATZ("3100", VERFAHREN, 1300, "V1", "Verfahrensgebühr"),
+	SATZ("3101", VERFAHREN, 800, "V1", "Verfahrensgebühr, vorzeitige Beendigung"),
+	BRAHMEN("3102", VERFAHREN, 65, 719, "Verfahrensgebühr Sozialgericht"),
+	SATZ("3104", TERMIN, 1200, "T1", "Terminsgebühr"),
+	SATZ("3105", TERMIN, 500, "T1", "Terminsgebühr bei Säumnis"),
+	BRAHMEN("3106", TERMIN, 65, 665, "Terminsgebühr Sozialgericht"),
+	SATZ("3200", VERFAHREN, 1600, "V2", "Verfahrensgebühr Berufung"),
+	SATZ("3201", VERFAHREN, 1100, "V2", "Verfahrensgebühr Berufung, vorzeitige Beendigung"),
+	SATZ("3202", TERMIN, 1200, "T2", "Terminsgebühr Berufung"),
+	SATZ("3203", TERMIN, 500, "T2", "Terminsgebühr Berufung bei Säumnis"),
+	BRAHMEN("3204", VERFAHREN, 78, 889, "Verfahrensgebühr Landessozialgericht"),
+	BRAHMEN("3205", TERMIN, 65, 665, "Terminsgebühr Landessozialgericht"),
+	SATZ("3206", VERFAHREN, 1600, "V3", "Verfahrensgebühr Revision"),
+	SATZ("3207", VERFAHREN, 1100, "V3", "Verfahrensgebühr Revision, vorzeitige Beendigung"),
+	SATZ("3208", VERFAHREN, 2300, "V3", "Verfahrensgebühr Revision (BGH-Anwalt)"),
+	SATZ("3209", VERFAHREN, 1800, "V3", "Verfahrensgebühr Revision (BGH-Anwalt), vorzeitige Beendigung"),
+	SATZ("3210", TERMIN, 1500, "T3", "Terminsgebühr Revision"),
+	SATZ("3211", TERMIN, 800, "T3", "Terminsgebühr Revision bei Säumnis"),
+	BRAHMEN("3212", VERFAHREN, 105, 1151, "Verfahrensgebühr Bundessozialgericht"),
+	BRAHMEN("3213", TERMIN, 105, 1079, "Terminsgebühr Bundessozialgericht"),
+	SATZ("3300", VERFAHREN, 1600, "VB", "Verfahrensgebühr besondere erstinstanzliche Verfahren"),
+	SATZ("3301", VERFAHREN, 1000, "VB", "Besondere erstinstanzliche Verfahren, vorzeitige Beendigung"),
+	SATZ("3305", VERFAHREN, 1000, "VM", "Verfahrensgebühr Mahnverfahren (Antragsteller)"),
+	SATZ("3306", VERFAHREN, 500, "VM", "Mahnverfahren, vorzeitige Beendigung"),
+	SATZ("3307", VERFAHREN, 500, "VM", "Verfahrensgebühr Mahnverfahren (Antragsgegner)"),
+	SATZ("3308", VERFAHREN, 500, NULL, "Verfahrensgebühr Vollstreckungsbescheid"),
+	SATZ("3309", VERFAHREN, 300, NULL, "Verfahrensgebühr Zwangsvollstreckung"),
+	SATZ("3310", TERMIN, 300, NULL, "Terminsgebühr Zwangsvollstreckung"),
+	SATZ("3311", VERFAHREN, 400, NULL, "Verfahrensgebühr Zwangsversteigerung/-verwaltung"),
+	SATZ("3312", TERMIN, 400, NULL, "Terminsgebühr Versteigerungstermin"),
+	SATZ("3313", VERFAHREN, 1000, NULL, "Insolvenzeröffnungsverfahren (Schuldner)"),
+	SATZ("3314", VERFAHREN, 500, NULL, "Insolvenzeröffnungsverfahren (Gläubiger)"),
+	SATZ("3315", VERFAHREN, 1500, NULL, "Schuldner, auch Schuldenbereinigungsplan"),
+	SATZ("3316", VERFAHREN, 1000, NULL, "Gläubiger, auch Schuldenbereinigungsplan"),
+	SATZ("3317", VERFAHREN, 1000, NULL, "Verfahrensgebühr Insolvenzverfahren"),
+	SATZ("3318", VERFAHREN, 1000, NULL, "Verfahrensgebühr Insolvenzplan"),
+	SATZ("3319", VERFAHREN, 3000, NULL, "Insolvenzplan, vom Schuldner vorgelegt"),
+	SATZ("3320", VERFAHREN, 500, NULL, "Anmeldung einer Insolvenzforderung"),
+	SATZ("3321", VERFAHREN, 500, NULL, "Versagung/Widerruf der Restschuldbefreiung"),
+	SATZ("3322", VERFAHREN, 500, NULL, "Zulassung der Zwangsvollstreckung nach SVertO"),
+	SATZ("3323", VERFAHREN, 500, NULL, "Aufhebung von Vollstreckungsmaßregeln nach SVertO"),
+	SATZ("3324", VERFAHREN, 1000, NULL, "Verfahrensgebühr Aufgebotsverfahren"),
+	SATZ("3325", VERFAHREN, 750, NULL, "Freigabeverfahren (AktG, UmwG)"),
+	SATZ("3326", VERFAHREN, 750, NULL, "Einzelne Entscheidungen der Arbeitsgerichte"),
+	SATZ("3327", VERFAHREN, 750, NULL, "Gerichtliche Verfahren zum Schiedsverfahren"),
+	SATZ("3328", VERFAHREN, 500, NULL, "Einstellung/Aufhebung der Zwangsvollstreckung"),
+	SATZ("3329", VERFAHREN, 500, NULL, "Vollstreckbarerklärung nicht angefochtener Urteilsteile"),
+	SRAHMEN("3330", VERFAHREN, 100, 500, NULL, "Verfahrensgebühr Gehörsrüge"),
+	SRAHMEN("3331", TERMIN, 100, 500, NULL, "Terminsgebühr Gehörsrüge"),
+	SATZ("3332", TERMIN, 500, NULL, "Terminsgebühr in Verfahren nach 3324 bis 3329"),
+	SATZ("3333", VERFAHREN, 400, NULL, "Verteilungsverfahren"),
+	SATZ("3334", VERFAHREN, 1000, NULL, "Räumungsfrist"),
+	SRAHMEN("3335", VERFAHREN, 100, 1000, NULL, "Verfahren über die Prozesskostenhilfe"),
+	SRAHMEN("3337", VERFAHREN, 100, 500, NULL, "Vorzeitige Beendigung (3324 bis 3327, 3334, 3335)"),
+	SATZ("3338", VERFAHREN, 800, NULL, "Anmeldung zum Musterverfahren"),
+	SATZ("3339", VERFAHREN, 500, NULL, "Umsetzungsverfahren nach dem VDuG"),
+	SRAHMEN("3400", VERFAHREN, 100, 1000, NULL, "Verkehrsanwalt"),
+	SRAHMEN("3401", VERFAHREN, 100, 1500, NULL, "Terminsvertreter: Verfahrensgebühr"),
+	SRAHMEN("3402", TERMIN, 100, 1500, NULL, "Terminsvertreter: Terminsgebühr"),
+	SATZ("3403", VERFAHREN, 800, NULL, "Verfahrensgebühr Einzeltätigkeit"),
+	SATZ("3404", VERFAHREN, 300, NULL, "Schreiben einfacher Art"),
+	SRAHMEN("3405", VERFAHREN, 100, 500, NULL, "Vorzeitige Beendigung (3400, 3401, 3403)"),
+	BRAHMEN("3406", VERFAHREN, 39, 445, "Einzeltätigkeit Sozialgerichtsbarkeit"),
+	SATZ("3500", VERFAHREN, 500, NULL, "Verfahrensgebühr Beschwerde/Erinnerung"),
+	BRAHMEN("3501", VERFAHREN, 26, 275, "Beschwerde/Erinnerung Sozialgericht"),
+	SATZ("3502", VERFAHREN, 1000, NULL, "Verfahrensgebühr Rechtsbeschwerde"),
+	SATZ("3503", VERFAHREN, 500, NULL, "Rechtsbeschwerde, vorzeitige Beendigung"),
+	SATZ("3504", VERFAHREN, 1600, NULL, "Nichtzulassungsbeschwerde Berufung"),
+	SATZ("3505", VERFAHREN, 1000, NULL, "Nichtzulassungsbeschwerde Berufung, vorzeitige Beendigung"),
+	SATZ("3506", VERFAHREN, 1600, NULL, "Nichtzulassungsbeschwerde Revision"),
+	SATZ("3507", VERFAHREN, 1100, NULL, "Nichtzulassungsbeschwerde Revision, vorzeitige Beendigung"),
+	SATZ("3508", VERFAHREN, 2300, NULL, "Nichtzulassungsbeschwerde Revision (BGH-Anwalt)"),
+	SATZ("3509", VERFAHREN, 1800, NULL, "Nichtzulassungsbeschwerde (BGH-Anwalt), vorzeitige Beendigung"),
+	SATZ("3510", VERFAHREN, 1300, NULL, "Beschwerde vor dem Bundespatentgericht"),
+	BRAHMEN("3511", VERFAHREN, 78, 889, "Nichtzulassungsbeschwerde Berufung (LSG)"),
+	BRAHMEN("3512", VERFAHREN, 105, 1151, "Nichtzulassungsbeschwerde Revision (BSG)"),
+	SATZ("3513", TERMIN, 500, NULL, "Terminsgebühr Beschwerde/Erinnerung"),
+	SATZ("3514", TERMIN, 1200, NULL, "Terminsgebühr Beschwerde Arrest/einstweilige Verfügung"),
+	BRAHMEN("3515", TERMIN, 26, 275, "Terminsgebühr zu 3501"),
+	SATZ("3516", TERMIN, 1200, NULL, "Terminsgebühr zu 3502, 3504, 3506, 3510"),
+	BRAHMEN("3517", TERMIN, 65, 665, "Terminsgebühr zu 3511"),
+	BRAHMEN("3518", TERMIN, 78, 863, "Terminsgebühr zu 3512"),
+
+	SONDER("7000", DOKUMENTE, AUSLAGE, "Dokumentenpauschale"),
+	SONDER("7000.2", DATEIEN, AUSLAGE, "Dokumentenpauschale, elektronische Dateien"),
+	SONDER("7001", AUSLAGE, AUSLAGE, "Post- und Telekommunikationsentgelte"),
+	SONDER("7002", PAUSCHALE, AUSLAGE, "Post- und Telekommunikationspauschale"),
+	SONDER("7003", KILOMETER, AUSLAGE, "Fahrtkosten eigenes Kraftfahrzeug"),
+	SONDER("7004", AUSLAGE, AUSLAGE, "Fahrtkosten anderes Verkehrsmittel"),
+	SONDER("7005", ABWESENHEIT, AUSLAGE, "Tage- und Abwesenheitsgeld"),
+	SONDER("7006", AUSLAGE, AUSLAGE, "Sonstige Auslagen der Geschäftsreise"),
+	SONDER("7007", AUSLAGE, AUSLAGE, "Haftpflichtversicherungsprämie"),
+};
+
+const SondRvgVV* sond_rvg_vv_katalog(guint *anzahl) {
+	if (anzahl)
+		*anzahl = G_N_ELEMENTS(katalog);
+
+	return katalog;
+}
+
+const SondRvgVV* sond_rvg_vv_suchen(const gchar *nummer) {
+	for (guint i = 0; i < G_N_ELEMENTS(katalog); i++) {
+		if (g_strcmp0(katalog[i].nummer, nummer) == 0)
+			return &katalog[i];
+	}
+
+	return NULL;
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* Gebührentabellen                                                                         */
+
+/* § 13 Abs. 1: je angefangene Stufe kommt ein Zuschlag hinzu */
+static const struct {
+	gint64 bis, stufe, zuschlag;
+} stufen13[] = {
+	{ 200000, 50000, 4150 },
+	{ 1000000, 100000, 5950 },
+	{ 2500000, 300000, 5500 },
+	{ 5000000, 500000, 8600 },
+	{ 20000000, 1500000, 9950 },
+	{ 50000000, 3000000, 14000 },
+	{ G_MAXINT64, 5000000, 17500 },
+};
+
+/* § 49, über 4.000 € */
+static const struct {
+	gint64 bis, gebuehr;
+} stufen49[] = {
+	{ 500000, 31900 }, { 600000, 33000 }, { 700000, 34100 }, { 800000, 35200 },
+	{ 900000, 36300 }, { 1000000, 37400 }, { 1300000, 38900 }, { 1600000, 40400 },
+	{ 1900000, 41900 }, { 2200000, 43400 }, { 2500000, 44900 }, { 3000000, 48800 },
+	{ 3500000, 52700 }, { 4000000, 56600 }, { 4500000, 60500 }, { 5000000, 64400 },
+	{ 6500000, 69200 }, { 8000000, 73900 }, { G_MAXINT64, 78600 },
+};
+
+gint64 sond_rvg_wertgebuehr(gint64 wert, gboolean pkh) {
+	gint64 gebuehr = 5150; /* bis 500 € */
+	gint64 von = 50000;
+
+	wert = MIN(wert, WERT_MAX);
+
+	if (pkh && wert > 400000) {
+		guint i = 0;
+
+		while (wert > stufen49[i].bis)
+			i++;
+
+		return stufen49[i].gebuehr;
+	}
+
+	for (guint i = 0; i < G_N_ELEMENTS(stufen13) && wert > von; i++) {
+		gint64 teil = MIN(wert, stufen13[i].bis) - von;
+
+		gebuehr += (teil + stufen13[i].stufe - 1) / stufen13[i].stufe * stufen13[i].zuschlag;
+		von = stufen13[i].bis;
+	}
+
+	return gebuehr;
+}
+
+static gint64 anteil(gint64 betrag, gint64 zaehler, gint64 nenner) {
+	return (betrag * zaehler + nenner / 2) / nenner;
+}
+
+gint64 sond_rvg_gebuehr(gint64 wert, gint satz, gboolean pkh) {
+	gint64 gebuehr = anteil(sond_rvg_wertgebuehr(wert, pkh), satz, 1000);
+
+	return MAX(gebuehr, MINDESTGEBUEHR);
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* Aufbau                                                                                   */
+
+static void anrechnung_free(gpointer data) {
+	SondRvgAnrechnung *a = data;
+
+	g_free(a->quelle_vv);
+	g_free(a->quelle_hinweis);
+	g_free(a);
+}
+
+static void position_free(gpointer data) {
+	SondRvgPosition *p = data;
+
+	g_free(p->text);
+	g_ptr_array_unref(p->anrechnungen);
+	g_free(p);
+}
+
+static void angelegenheit_free(gpointer data) {
+	SondRvgAngelegenheit *a = data;
+
+	g_free(a->bezeichnung);
+	g_ptr_array_unref(a->positionen);
+	g_free(a);
+}
+
+SondRvgAbrechnung* sond_rvg_abrechnung_new(void) {
+	SondRvgAbrechnung *abr = g_new0(SondRvgAbrechnung, 1);
+
+	abr->angelegenheiten = g_ptr_array_new_with_free_func(angelegenheit_free);
+	abr->ust_prozent = 19;
+
+	return abr;
+}
+
+void sond_rvg_abrechnung_free(SondRvgAbrechnung *abr) {
+	if (!abr)
+		return;
+
+	g_ptr_array_unref(abr->angelegenheiten);
+	g_free(abr);
+}
+
+SondRvgAngelegenheit* sond_rvg_angelegenheit_new(SondRvgAbrechnung *abr,
+		const gchar *bezeichnung, gint64 wert) {
+	SondRvgAngelegenheit *ang = g_new0(SondRvgAngelegenheit, 1);
+
+	ang->bezeichnung = g_strdup(bezeichnung);
+	ang->wert = wert;
+	ang->positionen = g_ptr_array_new_with_free_func(position_free);
+	g_ptr_array_add(abr->angelegenheiten, ang);
+
+	return ang;
+}
+
+SondRvgPosition* sond_rvg_position_new(SondRvgAngelegenheit *ang, const gchar *nummer) {
+	const SondRvgVV *vv = NULL;
+	SondRvgPosition *pos = NULL;
+
+	if (nummer) {
+		vv = sond_rvg_vv_suchen(nummer);
+		if (!vv)
+			return NULL;
+	}
+
+	pos = g_new0(SondRvgPosition, 1);
+	pos->vv = vv;
+	pos->anrechnungen = g_ptr_array_new_with_free_func(anrechnung_free);
+	g_ptr_array_add(ang->positionen, pos);
+
+	return pos;
+}
+
+SondRvgAnrechnung* sond_rvg_anrechnung_new(SondRvgPosition *ziel, SondRvgPosition *quelle) {
+	SondRvgAnrechnung *a = g_new0(SondRvgAnrechnung, 1);
+
+	a->quelle = quelle;
+	g_ptr_array_add(ziel->anrechnungen, a);
+
+	return a;
+}
+
+guint sond_rvg_anrechnungen_vorschlagen(SondRvgAbrechnung *abr) {
+	SondRvgPosition *quelle = NULL; /* zuletzt entstandene (Vorbem. 3 Abs. 4 S. 3) */
+	guint quelle_ang = 0;
+	guint neu = 0;
+
+	for (guint i = 0; i < abr->angelegenheiten->len; i++) {
+		SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i);
+
+		for (guint k = 0; k < ang->positionen->len; k++) {
+			SondRvgPosition *pos = g_ptr_array_index(ang->positionen, k);
+			const gchar *nr = pos->vv ? pos->vv->nummer : "";
+			gboolean ziel = pos->vv && (g_strcmp0(pos->vv->gruppe, "V1") == 0
+					|| g_strcmp0(pos->vv->gruppe, "VM") == 0);
+			gboolean ist_quelle = g_str_has_prefix(nr, "230") || g_str_has_prefix(nr, "330");
+
+			/* ohne Anrechnungsvorschrift */
+			if (g_strcmp0(nr, "3300") == 0 || g_strcmp0(nr, "3301") == 0
+					|| g_strcmp0(nr, "3308") == 0)
+				ist_quelle = FALSE;
+
+			if (ziel && quelle && quelle_ang != i && pos->anrechnungen->len == 0) {
+				sond_rvg_anrechnung_new(pos, quelle);
+				neu++;
+			}
+
+			if (ist_quelle) {
+				quelle = pos;
+				quelle_ang = i;
+			}
+		}
+	}
+
+	return neu;
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* Berechnung                                                                               */
+
+/* Ergebnis der Gebühr einer Position vor Anrechnung */
+typedef struct {
+	gint64 wert;        /* nur Wertgebühren */
+	gint satz;          /* ohne Erhöhung */
+	gint satz_erh;      /* 1008 */
+	gint64 erh_wert;
+	gint64 grund;       /* Gebühr ohne Erhöhung */
+	gint64 erhoehung;
+} Basis;
+
+static gboolean ist_wertgebuehr(const SondRvgVV *vv) {
+	return vv && (vv->typ == SOND_RVG_TYP_SATZ || vv->typ == SOND_RVG_TYP_SATZRAHMEN);
+}
+
+static gboolean ist_gebuehr(const SondRvgVV *vv) {
+	return vv && vv->art != SOND_RVG_ART_AUSLAGE;
+}
+
+/* Mittelgebühr; bei 2300 und 2100 das Übliche */
+static gint satz_vorschlag(const SondRvgVV *vv) {
+	if (g_strcmp0(vv->nummer, "2300") == 0)
+		return 1300;
+	if (vv->satz_min == vv->satz_max)
+		return vv->satz_min;
+	if (g_strcmp0(vv->nummer, "2100") == 0)
+		return 750;
+	if (g_strcmp0(vv->nummer, "2200") == 0)
+		return 1300;
+	if (g_strcmp0(vv->nummer, "2201") == 0)
+		return 300;
+	if (g_strcmp0(vv->nummer, "3401") == 0) /* Hälfte von 1,3 */
+		return 650;
+	if (g_strcmp0(vv->nummer, "3402") == 0)
+		return 1200;
+
+	return vv->satz_max;
+}
+
+static gint64 hebegebuehr(gint64 betrag) {
+	gint64 g = MIN(betrag, 250000) * 4; /* in Vierhundertsteln: 1 % */
+
+	g += CLAMP(betrag - 250000, 0, 750000) * 2; /* 0,5 % */
+	g += MAX(betrag - 1000000, 0);              /* 0,25 % */
+
+	return MAX(anteil(g, 1, 400), 100);
+}
+
+static gboolean fehler(GError **error, SondRvgError code, const SondRvgVV *vv,
+		const gchar *text) {
+	g_set_error(error, SOND_RVG_ERROR, code, "VV %s: %s", vv ? vv->nummer : "-", text);
+
+	return FALSE;
+}
+
+/* Gebühren (nicht Auslagen) */
+static gboolean basis_ermitteln(const SondRvgAngelegenheit *ang, const SondRvgPosition *pos,
+		Basis *b, GError **error) {
+	const SondRvgVV *vv = pos->vv;
+
+	*b = (Basis) { 0 };
+
+	if (vv->typ == SOND_RVG_TYP_ERHOEHUNG)
+		return fehler(error, SOND_RVG_ERROR_VV, vv,
+				"wird bei der Geschäfts- oder Verfahrensgebühr angegeben");
+	if (pos->weitere_auftraggeber && vv->art != SOND_RVG_ART_GESCHAEFT
+			&& vv->art != SOND_RVG_ART_VERFAHREN)
+		return fehler(error, SOND_RVG_ERROR_EINGABE, vv,
+				"Nr. 1008 erhöht nur Geschäfts- und Verfahrensgebühren");
+
+	switch (vv->typ) {
+	case SOND_RVG_TYP_SATZ:
+	case SOND_RVG_TYP_SATZRAHMEN:
+		b->wert = pos->wert ? pos->wert : ang->wert;
+		if (b->wert <= 0)
+			return fehler(error, SOND_RVG_ERROR_EINGABE, vv, "Gegenstandswert fehlt");
+		b->satz = pos->satz ? pos->satz : satz_vorschlag(vv);
+		if (b->satz < vv->satz_min || b->satz > vv->satz_max)
+			return fehler(error, SOND_RVG_ERROR_EINGABE, vv,
+					"Satz liegt außerhalb des Rahmens");
+		b->grund = sond_rvg_gebuehr(b->wert, b->satz, ang->pkh);
+		if (pos->weitere_auftraggeber) {
+			b->satz_erh = MIN(pos->weitere_auftraggeber * ERHOEHUNG_SATZ, ERHOEHUNG_MAX);
+			b->erh_wert = pos->erhoehung_wert ? pos->erhoehung_wert : b->wert;
+			b->erhoehung = anteil(sond_rvg_wertgebuehr(b->erh_wert, ang->pkh),
+					b->satz_erh, 1000);
+		}
+		return TRUE;
+
+	case SOND_RVG_TYP_BETRAGSRAHMEN:
+	case SOND_RVG_TYP_FESTBETRAG: {
+		/* 30 % je weiterer Person, höchstens das Doppelte zusätzlich */
+		gint64 prozent = MIN((gint64) pos->weitere_auftraggeber * 30, 200);
+		gint64 min = vv->betrag_min + anteil(vv->betrag_min, prozent, 100);
+		gint64 max = vv->betrag_max + anteil(vv->betrag_max, prozent, 100);
+		gint64 gesamt = min;
+
+		if (vv->typ == SOND_RVG_TYP_BETRAGSRAHMEN) {
+			gesamt = pos->betrag ? pos->betrag : (min + max) / 2;
+			if (gesamt < min || gesamt > max)
+				return fehler(error, SOND_RVG_ERROR_EINGABE, vv,
+						"Betrag liegt außerhalb des Rahmens");
+		}
+		b->grund = gesamt;
+
+		return TRUE;
+	}
+
+	case SOND_RVG_TYP_FREIBETRAG:
+	case SOND_RVG_TYP_HEBEGEBUEHR:
+		if (pos->betrag <= 0)
+			return fehler(error, SOND_RVG_ERROR_EINGABE, vv, "Betrag fehlt");
+		b->grund = vv->typ == SOND_RVG_TYP_HEBEGEBUEHR ?
+				hebegebuehr(pos->betrag) : pos->betrag;
+		return TRUE;
+
+	default:
+		return fehler(error, SOND_RVG_ERROR_VV, vv, "keine Gebühr");
+	}
+}
+
+typedef enum {
+	REGEL_KEINE,
+	REGEL_VOLL,
+	REGEL_HAELFTE,          /* 2503 */
+	REGEL_HAELFTE_GEDECKELT /* höchstens 0,75 bzw. 225 € */
+} Regel;
+
+static Regel anrechnungsregel(const SondRvgVV *q, const SondRvgVV *z) {
+	if (!q || !z || !ist_gebuehr(z))
+		return REGEL_KEINE;
+	if (g_strcmp0(q->nummer, "2503") == 0)
+		return REGEL_HAELFTE;
+
+	switch (q->art) {
+	case SOND_RVG_ART_BERATUNG:
+		return REGEL_VOLL;
+	case SOND_RVG_ART_PRUEFUNG:
+		return z->art == SOND_RVG_ART_VERFAHREN ? REGEL_VOLL : REGEL_KEINE;
+	case SOND_RVG_ART_GESCHAEFT:
+		if (z->art == SOND_RVG_ART_VERFAHREN)
+			return REGEL_HAELFTE_GEDECKELT;
+		/* Vorbem. 2.3 Abs. 4 */
+		if ((g_strcmp0(q->nummer, "2300") == 0 || g_strcmp0(q->nummer, "2302") == 0)
+				&& (g_strcmp0(z->nummer, "2300") == 0 || g_strcmp0(z->nummer, "2302") == 0))
+			return REGEL_HAELFTE_GEDECKELT;
+		/* Vorbem. 2.3 Abs. 6 */
+		if (g_strcmp0(q->nummer, "2300") == 0 && g_strcmp0(z->nummer, "2303") == 0)
+			return REGEL_HAELFTE_GEDECKELT;
+		return REGEL_KEINE;
+	case SOND_RVG_ART_VERFAHREN:
+		return z->art == SOND_RVG_ART_VERFAHREN ? REGEL_VOLL : REGEL_KEINE;
+	case SOND_RVG_ART_TERMIN:
+		return z->art == SOND_RVG_ART_TERMIN ? REGEL_VOLL : REGEL_KEINE;
+	default:
+		return REGEL_KEINE;
+	}
+}
+
+static void zeile_free(gpointer data) {
+	SondRvgZeile *z = data;
+
+	g_free(z->text);
+	g_free(z);
+}
+
+static SondRvgZeile* zeile_new(SondRvgErgebnis *erg, SondRvgZeilenArt art, guint ang,
+		const gchar *nummer, const gchar *text, gint64 betrag) {
+	SondRvgZeile *z = g_new0(SondRvgZeile, 1);
+
+	z->art = art;
+	z->angelegenheit = ang;
+	z->nummer = nummer;
+	z->text = g_strdup(text);
+	z->betrag = betrag;
+	g_ptr_array_add(erg->zeilen, z);
+
+	return z;
+}
+
+static void hinweis(SondRvgErgebnis *erg, const gchar *format, ...) G_GNUC_PRINTF(2, 3);
+
+static void hinweis(SondRvgErgebnis *erg, const gchar *format, ...) {
+	va_list args;
+
+	va_start(args, format);
+	g_ptr_array_add(erg->hinweise, g_strdup_vprintf(format, args));
+	va_end(args);
+}
+
+static const SondRvgAngelegenheit* angelegenheit_von(const SondRvgAbrechnung *abr,
+		const SondRvgPosition *pos) {
+	for (guint i = 0; i < abr->angelegenheiten->len; i++) {
+		SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i);
+
+		if (g_ptr_array_find(ang->positionen, pos, NULL))
+			return ang;
+	}
+
+	return NULL;
+}
+
+/* Zeilen der Anrechnungen auf pos (Gebührenbetrag: gebuehr) */
+static gboolean anrechnen(const SondRvgAbrechnung *abr, guint i_ang, const SondRvgPosition *pos,
+		const Basis *ziel, gint64 gebuehr, SondRvgErgebnis *erg, GError **error) {
+	const SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i_ang);
+	gint64 rest = gebuehr;
+	gint64 summe = 0, summe_wert = 0, summe_rahmen = 0;
+	gint satz_max = 0;
+
+	for (guint i = 0; i < pos->anrechnungen->len; i++) {
+		const SondRvgAnrechnung *a = g_ptr_array_index(pos->anrechnungen, i);
+		const SondRvgVV *qvv = NULL;
+		gint64 qwert = 0, qbetrag = 0, betrag = 0, wert = 0;
+		gint qsatz = 0, satz = 0;
+		gchar *text = NULL;
+		Regel regel;
+
+		if (a->quelle) {
+			const SondRvgAngelegenheit *qang = angelegenheit_von(abr, a->quelle);
+			Basis q;
+
+			if (!qang || !a->quelle->vv)
+				return fehler(error, SOND_RVG_ERROR_EINGABE, pos->vv,
+						"Anrechnung verweist auf keine Gebühr der Abrechnung");
+			if (!basis_ermitteln(qang, a->quelle, &q, error))
+				return FALSE;
+			qvv = a->quelle->vv;
+			qwert = q.wert;
+			qsatz = q.satz + q.satz_erh;
+			qbetrag = q.grund + q.erhoehung;
+		} else if (a->quelle_vv) {
+			qvv = sond_rvg_vv_suchen(a->quelle_vv);
+			if (!qvv)
+				return fehler(error, SOND_RVG_ERROR_VV, pos->vv,
+						"Anrechnung nennt eine unbekannte Gebühr");
+			qwert = a->quelle_wert;
+			qsatz = a->quelle_satz;
+			qbetrag = a->quelle_betrag;
+			if (ist_wertgebuehr(qvv)) {
+				if (a->betrag_fest <= 0 && (qwert <= 0 || qsatz <= 0))
+					return fehler(error, SOND_RVG_ERROR_EINGABE, pos->vv,
+							"Anrechnung ohne Wert oder Satz");
+				qbetrag = sond_rvg_gebuehr(qwert, qsatz, ang->pkh);
+			}
+		} else if (a->betrag_fest <= 0)
+			return fehler(error, SOND_RVG_ERROR_EINGABE, pos->vv, "Anrechnung ohne Angaben");
+
+		if (a->quelle_erledigt_jahr && ang->auftrag
+				&& (gint) (ang->auftrag / 10000) - a->quelle_erledigt_jahr > 2) {
+			hinweis(erg, "VV %s: keine Anrechnung, früherer Auftrag seit mehr als zwei "
+					"Kalenderjahren erledigt (§ 15 Abs. 5 S. 2)", pos->vv->nummer);
+			continue;
+		}
+
+		if (a->betrag_fest > 0) {
+			betrag = MIN(a->betrag_fest, rest);
+			text = g_strdup("Anrechnung");
+		} else {
+			regel = anrechnungsregel(qvv, pos->vv);
+			if (regel == REGEL_KEINE) {
+				hinweis(erg, "VV %s: keine Vorschrift, VV %s anzurechnen - unberücksichtigt",
+						pos->vv->nummer, qvv->nummer);
+				continue;
+			}
+
+			if (ist_wertgebuehr(qvv)) {
+				satz = qsatz;
+				if (regel != REGEL_VOLL)
+					satz = qsatz / 2;
+				if (regel == REGEL_HAELFTE_GEDECKELT)
+					satz = MIN(satz, ANRECHNUNG_SATZ_MAX);
+
+				wert = qwert;
+				if (a->wert_uebergegangen)
+					wert = MIN(wert, a->wert_uebergegangen);
+				if (ziel->wert)
+					wert = MIN(wert, ziel->wert);
+
+				betrag = anteil(sond_rvg_wertgebuehr(wert, ang->pkh), satz, 1000);
+				betrag = MIN(betrag, qbetrag);
+
+				summe_wert += wert;
+				satz_max = MAX(satz_max, satz);
+			} else {
+				betrag = regel == REGEL_VOLL ? qbetrag : anteil(qbetrag, 1, 2);
+				if (regel == REGEL_HAELFTE_GEDECKELT) {
+					/* § 15a Abs. 2 S. 2: auch zusammen höchstens 225 € */
+					betrag = MIN(betrag, ANRECHNUNG_BETRAG_MAX - summe_rahmen);
+					summe_rahmen += MAX(betrag, 0);
+				}
+			}
+			betrag = CLAMP(betrag, 0, rest);
+			text = g_strdup_printf("Anrechnung VV %s%s%s", qvv->nummer,
+					a->quelle_hinweis ? ", " : "",
+					a->quelle_hinweis ? a->quelle_hinweis : "");
+		}
+
+		if (betrag > 0) {
+			SondRvgZeile *z = zeile_new(erg, SOND_RVG_ZEILE_ANRECHNUNG, i_ang,
+					pos->vv->nummer, text, -betrag);
+
+			z->wert = wert;
+			z->satz = satz;
+			rest -= betrag;
+			if (wert)
+				summe += betrag;
+		}
+		g_free(text);
+	}
+
+	/* § 15a Abs. 2 S. 1: mehrere Anrechnungen aus Wertgebühren */
+	if (summe_wert) {
+		gint64 wert = ziel->wert ? MIN(summe_wert, ziel->wert) : summe_wert;
+		gint64 grenze = anteil(sond_rvg_wertgebuehr(wert, ang->pkh), satz_max, 1000);
+
+		if (summe > grenze)
+			zeile_new(erg, SOND_RVG_ZEILE_KAPPUNG, i_ang, pos->vv->nummer,
+					"Begrenzung der Anrechnung (§ 15a Abs. 2)", summe - grenze);
+	}
+
+	if (ang->pkh && pos->anrechnungen->len)
+		hinweis(erg, "VV %s: Anrechnung bei Prozesskostenhilfe prüfen (§ 55 Abs. 5 RVG)",
+				pos->vv->nummer);
+
+	return TRUE;
+}
+
+/* § 15 Abs. 3: verschiedene Sätze auf Teile des Gegenstands */
+static void kappen(const SondRvgAngelegenheit *ang, guint i_ang, GArray *basen,
+		SondRvgErgebnis *erg) {
+	for (guint i = 0; i < ang->positionen->len; i++) {
+		SondRvgPosition *pos = g_ptr_array_index(ang->positionen, i);
+		gint64 summe = 0, wert = 0, grenze = 0;
+		gint satz_max = 0, satz_min = G_MAXINT;
+		gboolean erste = TRUE;
+
+		if (!pos->vv || !pos->vv->gruppe)
+			continue;
+
+		for (guint k = 0; k < ang->positionen->len; k++) {
+			SondRvgPosition *p = g_ptr_array_index(ang->positionen, k);
+			Basis *b = &g_array_index(basen, Basis, k);
+
+			if (!p->vv || g_strcmp0(p->vv->gruppe, pos->vv->gruppe) != 0)
+				continue;
+			if (k < i)
+				erste = FALSE;
+			summe += b->grund + b->erhoehung;
+			wert += b->wert;
+			satz_max = MAX(satz_max, b->satz + b->satz_erh);
+			satz_min = MIN(satz_min, b->satz + b->satz_erh);
+		}
+
+		if (!erste || satz_max == satz_min)
+			continue;
+
+		grenze = sond_rvg_gebuehr(wert, satz_max, ang->pkh);
+		if (summe > grenze) {
+			SondRvgZeile *z = zeile_new(erg, SOND_RVG_ZEILE_KAPPUNG, i_ang, pos->vv->nummer,
+					"Kürzung nach § 15 Abs. 3", grenze - summe);
+
+			z->wert = wert;
+			z->satz = satz_max;
+		}
+	}
+}
+
+/* Auslagen außer der Pauschale 7002 */
+static gboolean auslage(const SondRvgPosition *pos, guint i_ang, SondRvgErgebnis *erg,
+		GError **error) {
+	const SondRvgVV *vv = pos->vv;
+	const gchar *text = pos->text ? pos->text : vv->text;
+	gint64 betrag = 0;
+
+	switch (vv->typ) {
+	case SOND_RVG_TYP_DOKUMENTE:
+		/* die ersten 50 Seiten je Farbart zum höheren Satz */
+		betrag = MIN(pos->menge, 50) * 50 + (pos->menge > 50 ? (pos->menge - 50) * 15 : 0)
+				+ MIN(pos->menge_farbe, 50) * 100
+				+ (pos->menge_farbe > 50 ? (pos->menge_farbe - 50) * 30 : 0);
+		break;
+	case SOND_RVG_TYP_DATEIEN:
+		betrag = MIN((gint64) pos->menge * 150, 500);
+		break;
+	case SOND_RVG_TYP_KILOMETER:
+		betrag = (gint64) pos->menge * 42;
+		break;
+	case SOND_RVG_TYP_ABWESENHEIT:
+		betrag = pos->menge == 0 ? 0 : pos->menge <= 240 ? 3000 :
+				pos->menge <= 480 ? 5000 : 8000;
+		if (pos->ausland)
+			betrag += betrag / 2;
+		break;
+	case SOND_RVG_TYP_AUSLAGE:
+		betrag = pos->betrag;
+		break;
+	default:
+		return fehler(error, SOND_RVG_ERROR_VV, vv, "keine Auslage");
+	}
+
+	if (betrag <= 0)
+		return fehler(error, SOND_RVG_ERROR_EINGABE, vv, "Menge oder Betrag fehlt");
+
+	zeile_new(erg, SOND_RVG_ZEILE_AUSLAGE, i_ang, vv->nummer, text, betrag)->ohne_ust =
+			pos->ohne_ust;
+
+	return TRUE;
+}
+
+static gboolean angelegenheit_berechnen(const SondRvgAbrechnung *abr, guint i_ang,
+		SondRvgErgebnis *erg, GError **error) {
+	const SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i_ang);
+	GArray *basen = g_array_new(FALSE, TRUE, sizeof(Basis));
+	const SondRvgPosition *pauschale = NULL;
+	gint64 gebuehren = 0;
+	gboolean post = FALSE;
+	gboolean ret = FALSE;
+
+	if (ang->auftrag && ang->auftrag < RECHT_AB) {
+		g_set_error_literal(error, SOND_RVG_ERROR, SOND_RVG_ERROR_RECHTSSTAND,
+				"Für Aufträge vor dem 01.06.2025 ist keine Gebührentabelle hinterlegt");
+		goto ende;
+	}
+	if (ang->wert > WERT_MAX)
+		hinweis(erg, "Gegenstandswert auf 30 Mio. € begrenzt (§ 22 Abs. 2)");
+
+	g_array_set_size(basen, ang->positionen->len);
+
+	for (guint i = 0; i < ang->positionen->len; i++) {
+		const SondRvgPosition *pos = g_ptr_array_index(ang->positionen, i);
+		Basis *b = &g_array_index(basen, Basis, i);
+		SondRvgZeile *z = NULL;
+
+		if (!pos->vv) { /* freie Position */
+			if (!pos->text || pos->betrag == 0) {
+				fehler(error, SOND_RVG_ERROR_EINGABE, NULL, "Text oder Betrag fehlt");
+				goto ende;
+			}
+			z = zeile_new(erg, SOND_RVG_ZEILE_FREI, i_ang, NULL, pos->text, pos->betrag);
+			z->ohne_ust = pos->ohne_ust;
+			continue;
+		}
+		if (pos->vv->typ == SOND_RVG_TYP_PAUSCHALE) {
+			if (pauschale) {
+				fehler(error, SOND_RVG_ERROR_EINGABE, pos->vv,
+						"nur einmal je Angelegenheit");
+				goto ende;
+			}
+			pauschale = pos;
+			continue;
+		}
+		if (pos->vv->art == SOND_RVG_ART_AUSLAGE) {
+			if (g_strcmp0(pos->vv->nummer, "7001") == 0)
+				post = TRUE;
+			if (!auslage(pos, i_ang, erg, error))
+				goto ende;
+			continue;
+		}
+
+		if (!basis_ermitteln(ang, pos, b, error))
+			goto ende;
+
+		z = zeile_new(erg, SOND_RVG_ZEILE_GEBUEHR, i_ang, pos->vv->nummer,
+				pos->text ? pos->text : pos->vv->text, b->grund);
+		z->wert = b->wert;
+		z->satz = b->satz;
+
+		if (b->erhoehung) {
+			z = zeile_new(erg, SOND_RVG_ZEILE_GEBUEHR, i_ang, "1008",
+					"Erhöhung für weitere Auftraggeber", b->erhoehung);
+			z->wert = b->erh_wert;
+			z->satz = b->satz_erh;
+		}
+
+		if (g_strcmp0(pos->vv->nummer, "2300") == 0 && b->satz > 1300)
+			hinweis(erg, "VV 2300: mehr als 1,3 nur, wenn die Tätigkeit umfangreich oder "
+					"schwierig war");
+
+		if (!anrechnen(abr, i_ang, pos, b, b->grund + b->erhoehung, erg, error))
+			goto ende;
+	}
+
+	kappen(ang, i_ang, basen, erg);
+
+	if (pauschale) {
+		/* Bemessungsgrundlage: die Gebühren vor Anrechnung, denn entstanden sind sie ganz */
+		for (guint i = 0; i < erg->zeilen->len; i++) {
+			SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i);
+
+			if (z->angelegenheit != i_ang)
+				continue;
+			if (z->art == SOND_RVG_ZEILE_GEBUEHR
+					|| (z->art == SOND_RVG_ZEILE_KAPPUNG
+							&& g_str_has_prefix(z->text, "Kürzung")))
+				gebuehren += z->betrag;
+		}
+		if (gebuehren <= 0) {
+			fehler(error, SOND_RVG_ERROR_EINGABE, pauschale->vv, "ohne Gebühren");
+			goto ende;
+		}
+		zeile_new(erg, SOND_RVG_ZEILE_AUSLAGE, i_ang, pauschale->vv->nummer,
+				pauschale->vv->text, MIN(anteil(gebuehren, 20, 100), 2000));
+		if (post)
+			hinweis(erg, "VV 7002 steht anstelle von 7001, nicht daneben");
+	}
+
+	ret = TRUE;
+
+ende:
+	g_array_unref(basen);
+
+	return ret;
+}
+
+void sond_rvg_ergebnis_free(SondRvgErgebnis *erg) {
+	if (!erg)
+		return;
+
+	g_ptr_array_unref(erg->zeilen);
+	g_ptr_array_unref(erg->hinweise);
+	g_free(erg);
+}
+
+SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error) {
+	SondRvgErgebnis *erg = g_new0(SondRvgErgebnis, 1);
+
+	erg->zeilen = g_ptr_array_new_with_free_func(zeile_free);
+	erg->hinweise = g_ptr_array_new_with_free_func(g_free);
+
+	for (guint i = 0; i < abr->angelegenheiten->len; i++) {
+		if (!angelegenheit_berechnen(abr, i, erg, error)) {
+			sond_rvg_ergebnis_free(erg);
+
+			return NULL;
+		}
+	}
+
+	for (guint i = 0; i < erg->zeilen->len; i++) {
+		SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i);
+
+		if (z->ohne_ust)
+			erg->durchlaufend += z->betrag;
+		else
+			erg->netto += z->betrag;
+	}
+	erg->ust = anteil(erg->netto, abr->ust_prozent, 100);
+	erg->brutto = erg->netto + erg->ust + erg->durchlaufend;
+	erg->zahlbetrag = erg->brutto - abr->vorschuss;
+
+	return erg;
+}
