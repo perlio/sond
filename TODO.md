@@ -2,15 +2,51 @@
 
 Offene Punkte für zond. Erledigtes steht in [HISTORY.md](HISTORY.md), Hinweise zum Bauen in [BUILD.md](BUILD.md).
 
-Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #293.
+Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #299.
 
 ## Inhalt
 
-Offen: (keine)
+Offen: #298
 Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #245, #247, #251, #252, #253, #259, #260, #289, #283, #284, #285, #286, #276, #262
 Ideen: #167, #169, #205, #232, #233
 
 ## Offen
+
+### #298 Schriftverkehr, E-Akte und Posteingang (Client)
+
+Status: Konzept (24.12.2026, mit Nutzer besprochen), nichts gebaut.
+
+Ausgang: Aus dem Aktenmodul Schreiben anlegen: Adressat aus den Beteiligten, Vorlage wählen, Datei
+sofort in Schriftverkehr/ der Aktenbibliothek speichern, Dokument-Knoten mit Kanten zu Akte,
+Adressat und Anlagen, dann LibreOffice. Zustände: Entwurf, ausgefertigt (Knopf in sond:
+Platzhalter, ggf. Rechnungsnummer, PDF, unveränderlich, im Ausgang), versandt (je Empfänger Datum
+und Weg). Versand durch Anwalt und Sekretariat; einfache Signatur, deshalb Gerichtssachen per beA
+nur durch den unterzeichnenden Anwalt selbst. Papier je nach Fall (dann Zahl der Ausfertigungen und
+Abschriften). Ausgangsbuch kanzleiweit. Nachträgliches Zuordnen fremder Entwürfe nicht nötig.
+
+Eingang: Grundlage ist der vorhandene Import (kopiert in die Aktenbibliothek, schreibt je Datei
+Eingangsdatum und Art als Zettel). Es fehlen: Dokument-Knoten, Absender (aus den Beteiligten) und
+Betreff, Zusammenfassen mehrerer Dateien zu einem Schreiben mit Anlagen, Stand offen/bearbeitet und
+eine kanzleiweite Liste der nicht bearbeiteten Eingänge (Posteingang, nach Sachbearbeiter), damit
+der Anwalt sieht, was das Sekretariat importiert hat. Die Zettel liegen je Aktenbibliothek und
+taugen dafür nicht.
+
+Aktennotiz (z.B. Anruf, Sachbearbeiter nicht da): zur Akte, mit Zeitpunkt, Verfasser, Anrufer
+(Beteiligter oder freier Name), Text und "für" (Vorgabe: Sachbearbeiter der Akte). Sie kommt wie ein
+Eingang in den Eingangskorb (Posteingang) und steht in der E-Akte. Kleines Fenster ohne
+LibreOffice, Text in der Datenbank, Haken "Rückruf erbeten" mit Nummer. Auch ohne Akte möglich
+(Neuanfragen): bleibt im Eingangskorb, bis eine Akte angelegt oder die Notiz verworfen wird.
+
+Erledigt ist ein Eintrag im Eingangskorb erst durch einen ausdrücklichen Haken (wer, wann).
+
+E-Akte: Ansicht im Aktenmodul mit allen Ein- und Ausgängen in zeitlicher Folge (Datum, Art,
+Betreff, Von/An, Stand, Versand).
+
+Rechnungen sind Dokumente mit Rechnungsnummer (RVG-Modul); der Rechnungsordner kann dann aus der
+Datenbank kommen. Keine Nummernvergabe aus LibreOffice heraus.
+
+Offen: Ein gemeinsamer Eingangskorb mit Ansichten (vorgeschlagen) oder je einer. Was gilt für Eingänge, die
+ohne Serververbindung importiert oder nur in zond gestempelt werden.
 
 ## Zurückgestellt
 
