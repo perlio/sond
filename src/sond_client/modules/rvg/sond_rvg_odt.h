@@ -32,7 +32,7 @@ typedef struct {
 	const gchar *zeitraum;      /* {{leistungszeitraum}} */
 } SondRvgRechnung;
 
-/* einfache Vorlage anlegen; eine vorhandene Datei wird nicht überschrieben */
+/* einfache Textvorlage (.ott) anlegen; eine vorhandene Datei wird nicht überschrieben */
 gboolean sond_rvg_odt_vorlage_schreiben(const gchar *pfad, GError **error);
 
 /* ziel aus der Vorlage erzeugen; {{gebuehrentabelle}} (eigener Absatz) und {{rechnungsnummer}}

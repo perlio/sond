@@ -27,6 +27,8 @@
 #include <string.h>
 
 #include "sond_rvg.h"
+#include "sond_rvg_datei.h"
+#include "sond_rvg_nummer.h"
 #include "sond_rvg_rechnung.h"
 #include "../../../gtk4/sond_datum_feld.h"
 
@@ -46,6 +48,9 @@ typedef struct {
 	GtkSizeGroup *spalte_werte; /* Spalten der Positionszeilen */
 	GtkSizeGroup *spalte_ag;
 	GtkSizeGroup *spalte_anrechnung;
+	GtkWidget *ust;
+	GtkWidget *vorschuss;
+	gchar *empfaenger, *zeitraum; /* aus einer geladenen Eingabedatei */
 } Fenster;
 
 typedef enum {
@@ -1048,23 +1053,166 @@ static void on_rechnung_clicked(GtkButton *button, gpointer user_data) {
 
 		return;
 	}
-	sond_rvg_rechnung_dialog(f->fenster, f->client, f->abr, f->akte_id, f->akte);
+	sond_rvg_rechnung_dialog(f->fenster, f->client, f->abr, f->abgewaehlt, f->akte_id, f->akte,
+			f->empfaenger, f->zeitraum);
 }
 
-/* gespeichert werden die Eingaben noch nicht - vor dem Verlust nachfragen */
-static gboolean on_schliessen(GtkWindow *fenster, gpointer user_data) {
-	Fenster *f = user_data;
-	const gchar *knoepfe[] = { "Zurück", "Verwerfen", NULL };
-	GtkAlertDialog *dialog = NULL;
-	gboolean leer = TRUE;
+/* ---------------------------------------------------------------------------------------- */
+/* Eingabedatei laden                                                                       */
 
+static void melden(Fenster *f, const gchar *text) {
+	GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", text);
+
+	gtk_alert_dialog_show(dialog, f->fenster);
+	g_object_unref(dialog);
+}
+
+static gboolean erfasst(Fenster *f) {
 	for (guint i = 0; i < f->abr->angelegenheiten->len; i++) {
 		SondRvgAngelegenheit *a = g_ptr_array_index(f->abr->angelegenheiten, i);
 
 		if (a->positionen->len)
-			leer = FALSE;
+			return TRUE;
 	}
-	if (leer || f->verwerfen || sond_rvg_rechnung_erstellt(fenster))
+
+	return FALSE;
+}
+
+/* den Inhalt in die vorhandene Abrechnung tauschen - an ihr hängen Felder */
+static void uebernehmen(Fenster *f, SondRvgDatei *d) {
+	SondRvgAbrechnung tmp = *f->abr;
+	gboolean fremd = g_strcmp0(d->akte, f->akte) != 0;
+	gint64 vorschuss = 0;
+	gint ust = 0;
+	gchar *text = NULL;
+	GHashTableIter iter;
+	gpointer pos = NULL;
+
+	*f->abr = *d->abr;
+	*d->abr = tmp;          /* der alte Inhalt geht mit d */
+
+	g_hash_table_remove_all(f->abgewaehlt);
+	g_hash_table_iter_init(&iter, d->abgewaehlt);
+	while (g_hash_table_iter_next(&iter, &pos, NULL))
+		g_hash_table_add(f->abgewaehlt, pos);
+
+	/* Empfänger und Zeitraum nur innerhalb derselben Akte übernehmen */
+	g_free(f->empfaenger);
+	g_free(f->zeitraum);
+	f->empfaenger = fremd ? NULL : g_strdup(d->empfaenger);
+	f->zeitraum = fremd ? NULL : g_strdup(d->zeitraum);
+	g_object_set_data(G_OBJECT(f->fenster), "rvg-rechnung", NULL);
+
+	vorschuss = f->abr->vorschuss;
+	ust = f->abr->ust_prozent;
+	eingaben_aufbauen(f);
+	text = vorschuss ? sond_rvg_betrag_text(vorschuss) : g_strdup("");
+	gtk_editable_set_text(GTK_EDITABLE(f->vorschuss), text);
+	g_free(text);
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(f->ust), ust != 0);
+
+	if (fremd) {
+		gchar *hinweis = g_strdup_printf("Die Eingaben stammen aus der Akte %s.",
+				d->akte ? d->akte : "(unbekannt)");
+
+		melden(f, hinweis);
+		g_free(hinweis);
+	}
+}
+
+static void on_datei_gewaehlt(GObject *quelle, GAsyncResult *res, gpointer user_data) {
+	GtkWindow *fenster = user_data;
+	Fenster *f = g_object_get_data(G_OBJECT(fenster), "rvg");
+	GFile *file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(quelle), res, NULL);
+
+	if (f && file) {
+		GError *error = NULL;
+		gchar *pfad = g_file_get_path(file);
+		SondRvgDatei *d = sond_rvg_datei_lesen(pfad, &error);
+
+		if (d) {
+			uebernehmen(f, d);
+			sond_rvg_datei_free(d);
+		} else
+			melden(f, error->message);
+		g_clear_error(&error);
+		g_free(pfad);
+	}
+	if (file)
+		g_object_unref(file);
+	g_object_unref(fenster);
+}
+
+/* im Rechnungsordner beginnen; ist er nicht zu finden, wählt der Nutzer selbst */
+static void datei_waehlen(Fenster *f) {
+	GtkFileDialog *dialog = gtk_file_dialog_new();
+	GtkFileFilter *filter = gtk_file_filter_new();
+	GListStore *filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+	SondRvgEinstellungen e = { 0 };
+	GDateTime *jetzt = g_date_time_new_now_local();
+
+	gtk_file_dialog_set_title(dialog, "Eingabedatei laden");
+	gtk_file_filter_set_name(filter, "Eingabedateien (*.json)");
+	gtk_file_filter_add_suffix(filter, "json");
+	g_list_store_append(filters, filter);
+	gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
+
+	if (sond_rvg_einstellungen_laden(f->client, g_date_time_get_year(jetzt), &e, NULL)) {
+		gchar *ordner = sond_rvg_rechnungsordner(f->client, e.bibliothek, NULL);
+
+		if (ordner) {
+			GFile *file = g_file_new_for_path(ordner);
+
+			gtk_file_dialog_set_initial_folder(dialog, file);
+			g_object_unref(file);
+			g_free(ordner);
+		}
+		sond_rvg_einstellungen_leeren(&e);
+	}
+
+	gtk_file_dialog_open(dialog, f->fenster, NULL, on_datei_gewaehlt, g_object_ref(f->fenster));
+
+	g_date_time_unref(jetzt);
+	g_object_unref(filters);
+	g_object_unref(filter);
+	g_object_unref(dialog);
+}
+
+static void on_ersetzen_antwort(GObject *quelle, GAsyncResult *res, gpointer user_data) {
+	GtkWindow *fenster = user_data;
+	Fenster *f = g_object_get_data(G_OBJECT(fenster), "rvg");
+
+	if (f && gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(quelle), res, NULL) == 1)
+		datei_waehlen(f);
+	g_object_unref(fenster);
+}
+
+static void on_laden_clicked(GtkButton *button, gpointer user_data) {
+	Fenster *f = user_data;
+	const gchar *knoepfe[] = { "Zurück", "Ersetzen", NULL };
+	GtkAlertDialog *dialog = NULL;
+
+	if (!erfasst(f) || sond_rvg_rechnung_erstellt(f->fenster)) {
+		datei_waehlen(f);
+
+		return;
+	}
+
+	dialog = gtk_alert_dialog_new("Die erfasste Abrechnung ersetzen?");
+	gtk_alert_dialog_set_buttons(dialog, knoepfe);
+	gtk_alert_dialog_set_cancel_button(dialog, 0);
+	gtk_alert_dialog_set_default_button(dialog, 0);
+	gtk_alert_dialog_choose(dialog, f->fenster, NULL, on_ersetzen_antwort, g_object_ref(f->fenster));
+	g_object_unref(dialog);
+}
+
+/* gespeichert werden die Eingaben erst mit der Rechnung - vor dem Verlust nachfragen */
+static gboolean on_schliessen(GtkWindow *fenster, gpointer user_data) {
+	Fenster *f = user_data;
+	const gchar *knoepfe[] = { "Zurück", "Verwerfen", NULL };
+	GtkAlertDialog *dialog = NULL;
+
+	if (!erfasst(f) || f->verwerfen || sond_rvg_rechnung_erstellt(fenster))
 		return FALSE;
 
 	dialog = gtk_alert_dialog_new("Die erfasste Abrechnung verwerfen?");
@@ -1090,6 +1238,8 @@ static void fenster_free(gpointer data) {
 	g_object_unref(f->spalte_anrechnung);
 	g_object_unref(f->client);
 	g_free(f->akte);
+	g_free(f->empfaenger);
+	g_free(f->zeitraum);
 	g_free(f);
 }
 
@@ -1134,6 +1284,12 @@ void sond_rvg_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_
 	g_signal_connect(ust, "toggled", G_CALLBACK(on_ust_geaendert), f);
 	gtk_box_append(GTK_BOX(fuss), neu);
 	gtk_box_append(GTK_BOX(fuss), ust);
+	f->ust = ust;
+
+	GtkWidget *laden = gtk_button_new_with_label("Laden …");
+
+	g_signal_connect(laden, "clicked", G_CALLBACK(on_laden_clicked), f);
+	gtk_box_append(GTK_BOX(fuss), laden);
 
 	GtkWidget *rechnung = gtk_button_new_with_label("Rechnung …");
 
@@ -1145,7 +1301,7 @@ void sond_rvg_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_
 
 	gtk_box_append(GTK_BOX(links), rollbereich(f->eingaben));
 	gtk_box_append(GTK_BOX(links), fuss);
-	feld(f, links, "Vorschüsse (brutto)", FELD_BETRAG, &f->abr->vorschuss, 12, NULL);
+	f->vorschuss = feld(f, links, "Vorschüsse (brutto)", FELD_BETRAG, &f->abr->vorschuss, 12, NULL);
 	rand_setzen(links, 10);
 
 	gtk_paned_set_start_child(GTK_PANED(teilung), links);

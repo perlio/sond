@@ -442,6 +442,80 @@ static void durchlaufen(Fuellen *f, xmlNodePtr n, gboolean tabelle_erlaubt) {
 	}
 }
 
+#define MIMETYPE "application/vnd.oasis.opendocument.text"
+#define MIMETYPE_VORLAGE MIMETYPE "-template"
+
+static gboolean teil_ersetzen(zip_t *zip, const gchar *name, const gchar *daten, gsize laenge) {
+	/* libzip gibt den Puffer mit free() frei */
+	void *kopie = malloc(laenge);
+	zip_source_t *quelle = NULL;
+	zip_int64_t index = -1;
+
+	if (kopie)
+		memcpy(kopie, daten, laenge);
+	quelle = kopie ? zip_source_buffer(zip, kopie, laenge, 1) : NULL;
+	if (quelle)
+		index = zip_file_add(zip, name, quelle, ZIP_FL_OVERWRITE);
+	if (index < 0) {
+		if (quelle)
+			zip_source_free(quelle);
+		else
+			free(kopie);
+
+		return FALSE;
+	}
+	if (strcmp(name, "mimetype") == 0)
+		zip_set_file_compression(zip, index, ZIP_CM_STORE, 0);
+
+	return TRUE;
+}
+
+static gchar* teil_lesen(zip_t *zip, const gchar *name) {
+	zip_stat_t st;
+	zip_file_t *datei = NULL;
+	gchar *daten = NULL;
+
+	if (zip_stat(zip, name, 0, &st) != 0)
+		return NULL;
+	datei = zip_fopen(zip, name, 0);
+	if (!datei)
+		return NULL;
+	daten = g_malloc0(st.size + 1);
+	if (zip_fread(datei, daten, st.size) != (zip_int64_t) st.size)
+		g_clear_pointer(&daten, g_free);
+	zip_fclose(datei);
+
+	return daten;
+}
+
+/* aus einer Textvorlage (.ott) ein Textdokument machen */
+static gboolean zum_dokument(zip_t *zip, GError **error) {
+	static const gchar *teile[] = { "mimetype", "META-INF/manifest.xml" };
+
+	for (guint i = 0; i < G_N_ELEMENTS(teile); i++) {
+		gchar *alt = teil_lesen(zip, teile[i]);
+		gchar **stuecke = NULL;
+		gchar *neu = NULL;
+		gboolean ok = TRUE;
+
+		if (alt && strstr(alt, MIMETYPE_VORLAGE)) {
+			stuecke = g_strsplit(alt, MIMETYPE_VORLAGE, -1);
+			neu = g_strjoinv(MIMETYPE, stuecke);
+			ok = teil_ersetzen(zip, teile[i], neu, strlen(neu));
+		}
+		g_strfreev(stuecke);
+		g_free(neu);
+		g_free(alt);
+		if (!ok) {
+			fehler(error, "%s konnte nicht geschrieben werden", teile[i]);
+
+			return FALSE;
+		}
+	}
+
+	return TRUE;
+}
+
 static gboolean teil_fuellen(Fuellen *f, zip_t *zip, const gchar *name, gboolean inhalt,
 		GError **error) {
 	zip_stat_t st;
@@ -536,6 +610,8 @@ gboolean sond_rvg_odt_erstellen(const gchar *vorlage, const gchar *ziel, const S
 		fehler(error, "In der Vorlage fehlt %s", "{{rechnungsnummer}}");
 		goto ende;
 	}
+	if (!zum_dokument(zip, error))
+		goto ende;
 	if (zip_close(zip) != 0) {
 		fehler(error, "'%s' konnte nicht geschrieben werden", ziel);
 		goto ende;
@@ -555,7 +631,6 @@ ende:
 /* ---------------------------------------------------------------------------------------- */
 /* Standardvorlage                                                                          */
 
-#define MIMETYPE "application/vnd.oasis.opendocument.text"
 #define NAMENSRAEUME \
 	"xmlns:office=\"" NS_OFFICE "\" xmlns:text=\"" NS_TEXT "\" xmlns:style=\"" NS_STYLE "\" " \
 	"xmlns:fo=\"" NS_FO "\" xmlns:table=\"" NS_TABLE "\" office:version=\"1.2\""
@@ -564,7 +639,7 @@ static const gchar *manifest =
 		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
 		"<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" "
 		"manifest:version=\"1.2\">"
-		"<manifest:file-entry manifest:full-path=\"/\" manifest:media-type=\"" MIMETYPE "\"/>"
+		"<manifest:file-entry manifest:full-path=\"/\" manifest:media-type=\"" MIMETYPE_VORLAGE "\"/>"
 		"<manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/>"
 		"<manifest:file-entry manifest:full-path=\"styles.xml\" manifest:media-type=\"text/xml\"/>"
 		"</manifest:manifest>";
@@ -600,7 +675,7 @@ gboolean sond_rvg_odt_vorlage_schreiben(const gchar *pfad, GError **error) {
 			"Steuernummer: …   IBAN: …", "", "", "Rechtsanwalt" };
 	GString *inhalt = g_string_new("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
 			"<office:document-content " NAMENSRAEUME "><office:body><office:text>");
-	const gchar *teile[][2] = { { "mimetype", MIMETYPE }, { "META-INF/manifest.xml", NULL },
+	const gchar *teile[][2] = { { "mimetype", MIMETYPE_VORLAGE }, { "META-INF/manifest.xml", NULL },
 			{ "styles.xml", NULL }, { "content.xml", NULL } };
 	zip_t *zip = NULL;
 	gint code = 0;

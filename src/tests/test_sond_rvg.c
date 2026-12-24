@@ -27,6 +27,7 @@
 
 #include "../sond_client/modules/rvg/sond_rvg.h"
 #include "../sond_client/modules/rvg/sond_rvg_odt.h"
+#include "../sond_client/modules/rvg/sond_rvg_datei.h"
 
 #define EURO(e) ((gint64) (e) * 100)
 
@@ -569,7 +570,7 @@ static void test_odt(void) {
 	SondRvgErgebnis *erg = NULL;
 	GError *error = NULL;
 	gchar *dir = g_dir_make_tmp("rvg-test-XXXXXX", NULL);
-	gchar *vorlage = g_build_filename(dir, "Vorlage.odt", NULL);
+	gchar *vorlage = g_build_filename(dir, "Vorlage.ott", NULL);
 	gchar *ziel = g_build_filename(dir, "a.odt", NULL);
 	gchar *ziel2 = g_build_filename(dir, "b.odt", NULL);
 	gchar *content = NULL, *mimetype = NULL;
@@ -584,6 +585,12 @@ static void test_odt(void) {
 	g_assert_no_error(error);
 	mimetype = odt_teil(ziel, "mimetype");
 	g_assert_cmpstr(mimetype, ==, "application/vnd.oasis.opendocument.text");
+	content = odt_teil(ziel, "META-INF/manifest.xml");
+	g_assert_null(strstr(content, "text-template"));
+	g_free(content);
+	content = odt_teil(vorlage, "mimetype");
+	g_assert_cmpstr(content, ==, "application/vnd.oasis.opendocument.text-template");
+	g_free(content);
 	content = odt_teil(ziel, "content.xml");
 	doc = xmlReadMemory(content, strlen(content), "content.xml", NULL, 0);
 	g_assert_nonnull(doc);
@@ -638,9 +645,69 @@ static void test_odt(void) {
 	sond_rvg_abrechnung_free(abr);
 }
 
+static void test_datei(void) {
+	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "außergerichtlich");
+	SondRvgAngelegenheit *b = sond_rvg_angelegenheit_new(abr, NULL);
+	SondRvgRechnung r = { "2027-0001", "02.01.2027", "Frau Muster\nWeg 1", "23/26 Test", "2026" };
+	SondRvgPosition *quelle = NULL, *ziel = NULL, *frei = NULL;
+	GHashTable *abgewaehlt = g_hash_table_new(NULL, NULL);
+	SondRvgDatei *d = NULL;
+	SondRvgErgebnis *vorher = NULL, *nachher = NULL;
+	GError *error = NULL;
+	gchar *dir = g_dir_make_tmp("rvg-test-XXXXXX", NULL);
+	gchar *pfad = g_build_filename(dir, "a.json", NULL);
+
+	quelle = pos(a, "2300");
+	quelle->wert = EURO(10000);
+	ziel = pos(b, "3100");
+	sond_rvg_anrechnung_new(ziel, quelle);
+	frei = sond_rvg_position_new(b, NULL);
+	frei->text = g_strdup("Gerichtskosten");
+	frei->betrag = EURO(100);
+	frei->ohne_ust = TRUE;
+	b->pauschale = FALSE;
+	abr->vorschuss = EURO(50);
+	g_hash_table_add(abgewaehlt, ziel);
+	vorher = rechnen(abr);
+
+	g_assert_true(sond_rvg_datei_schreiben(pfad, abr, abgewaehlt, &r, &error));
+	g_assert_no_error(error);
+	/* nichts überschreiben */
+	g_assert_false(sond_rvg_datei_schreiben(pfad, abr, NULL, NULL, &error));
+	g_clear_error(&error);
+
+	d = sond_rvg_datei_lesen(pfad, &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(d->nummer, ==, "2027-0001");
+	g_assert_cmpstr(d->empfaenger, ==, "Frau Muster\nWeg 1");
+	g_assert_cmpstr(d->akte, ==, "23/26 Test");
+	g_assert_cmpuint(g_hash_table_size(d->abgewaehlt), ==, 1);
+	nachher = rechnen(d->abr);
+	g_assert_cmpuint(nachher->zeilen->len, ==, vorher->zeilen->len);
+	g_assert_cmpint(nachher->brutto, ==, vorher->brutto);
+	g_assert_cmpint(nachher->zahlbetrag, ==, vorher->zahlbetrag);
+	sond_rvg_datei_free(d);
+
+	g_assert_true(g_file_set_contents(pfad, "{\"version\": 1}", -1, NULL));
+	g_assert_null(sond_rvg_datei_lesen(pfad, &error));
+	g_assert_nonnull(error);
+	g_clear_error(&error);
+
+	g_remove(pfad);
+	g_rmdir(dir);
+	g_free(pfad);
+	g_free(dir);
+	g_hash_table_unref(abgewaehlt);
+	sond_rvg_ergebnis_free(vorher);
+	sond_rvg_ergebnis_free(nachher);
+	sond_rvg_abrechnung_free(abr);
+}
+
 void test_sond_rvg_register(void) {
 	g_test_add_func("/sond_rvg/nummer", test_nummer);
 	g_test_add_func("/sond_rvg/odt", test_odt);
+	g_test_add_func("/sond_rvg/datei", test_datei);
 	g_test_add_func("/sond_rvg/tabelle", test_tabelle);
 	g_test_add_func("/sond_rvg/katalog", test_katalog);
 	g_test_add_func("/sond_rvg/klage", test_klage);

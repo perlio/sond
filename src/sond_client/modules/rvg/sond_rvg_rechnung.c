@@ -26,19 +26,22 @@
 #include <string.h>
 #include <glib/gstdio.h>
 
+#include "sond_rvg_datei.h"
 #include "sond_rvg_nummer.h"
 #include "sond_rvg_odt.h"
 #include "../sond_import.h"
 #include "../kontakt/sond_kontakt_daten.h"
 #include "../../../gtk4/sond_datum_feld.h"
 
-#define VORLAGE "Vorlage.odt"
+#define VORLAGE "Vorlage.ott"
+#define VORLAGE_ALT "Vorlage.odt"   /* falls schon angepasst */
 
 typedef struct {
 	GtkWindow *parent;          /* Erfassungsfenster */
 	GtkWindow *fenster;
 	SondClient *client;
 	const SondRvgAbrechnung *abr;
+	GHashTable *abgewaehlt;
 	gchar *akte;
 	GPtrArray *anschriften;     /* Empfängerblöcke zur Auswahl */
 	GtkWidget *empfaenger;      /* GtkTextView */
@@ -73,8 +76,17 @@ static void oeffnen(Dialog *d, const gchar *pfad) {
 	g_object_unref(file);
 }
 
-static gchar* rechnungsordner(Dialog *d, const gchar *bibliothek, GError **error) {
-	gchar *root = sond_client_find_seadrive_root(d->client, error);
+static void ordner_zeigen(Dialog *d, const gchar *pfad) {
+	GFile *file = g_file_new_for_path(pfad);
+	GtkFileLauncher *launcher = gtk_file_launcher_new(file);
+
+	gtk_file_launcher_open_containing_folder(launcher, d->fenster, NULL, NULL, NULL);
+	g_object_unref(launcher);
+	g_object_unref(file);
+}
+
+gchar* sond_rvg_rechnungsordner(SondClient *client, const gchar *bibliothek, GError **error) {
+	gchar *root = sond_client_find_seadrive_root(client, error);
 	gchar *ordner = NULL;
 
 	if (!root)
@@ -120,19 +132,28 @@ static void erstellen(Dialog *d, gboolean entwurf) {
 	}
 	if (!sond_rvg_einstellungen_laden(d->client, jahr, &e, &error))
 		goto fehler;
-	ordner = rechnungsordner(d, e.bibliothek, &error);
+	ordner = sond_rvg_rechnungsordner(d->client, e.bibliothek, &error);
 	if (!ordner)
 		goto fehler;
 
 	vorlage = g_build_filename(ordner, VORLAGE, NULL);
 	if (!g_file_test(vorlage, G_FILE_TEST_EXISTS)) {
-		if (!sond_rvg_odt_vorlage_schreiben(vorlage, &error))
-			goto fehler;
-		oeffnen(d, vorlage);
-		melden(d, "Im Rechnungsordner gab es noch keine Vorlage. Sie wurde angelegt und geöffnet: "
-				"bitte Briefkopf, Bankverbindung und Steuernummer anpassen, speichern und erneut "
-				"erstellen.");
-		goto ende;
+		gchar *alt = g_build_filename(ordner, VORLAGE_ALT, NULL);
+
+		if (g_file_test(alt, G_FILE_TEST_EXISTS)) {
+			g_free(vorlage);
+			vorlage = alt;
+		} else {
+			g_free(alt);
+			if (!sond_rvg_odt_vorlage_schreiben(vorlage, &error))
+				goto fehler;
+			ordner_zeigen(d, vorlage);
+			melden(d, "Im Rechnungsordner gab es noch keine Vorlage. " VORLAGE " wurde angelegt: "
+					"bitte mit Rechtsklick → Bearbeiten öffnen (ein Doppelklick erzeugt nur eine "
+					"Kopie), Briefkopf, Bankverbindung und Steuernummer anpassen, speichern und "
+					"erneut erstellen.");
+			goto ende;
+		}
 	}
 
 	r = (SondRvgRechnung) { "ENTWURF", datum, empfaenger, d->akte,
@@ -182,6 +203,27 @@ static void erstellen(Dialog *d, gboolean entwurf) {
 		melden(d, text);
 		g_free(text);
 		goto ende;
+	}
+
+	/* die Eingaben daneben, zum Wiederladen */
+	{
+		gchar *stamm = g_strndup(ziel, strlen(ziel) - strlen(".odt"));
+		gchar *json = g_strconcat(stamm, ".json", NULL);
+
+		if (!sond_rvg_datei_schreiben(json, d->abr, d->abgewaehlt, &r, &error)) {
+			gchar *text = g_strdup_printf("Rechnung %s erstellt, die Eingabedatei aber nicht "
+					"geschrieben:\n%s", nummer, error->message);
+
+			oeffnen(d, ziel);
+			g_object_set_data_full(G_OBJECT(d->parent), "rvg-rechnung", g_strdup(nummer), g_free);
+			melden(d, text);
+			g_free(text);
+			g_free(json);
+			g_free(stamm);
+			goto ende;
+		}
+		g_free(json);
+		g_free(stamm);
 	}
 
 	/* Übergabe an die (noch fehlende) Textverwaltung: bisher nur öffnen */
@@ -374,7 +416,8 @@ static GtkWidget* knopf(GtkWidget *box, const gchar *name, GCallback cb, Dialog 
 }
 
 void sond_rvg_rechnung_dialog(GtkWindow *parent, SondClient *client, const SondRvgAbrechnung *abr,
-		gint64 akte_id, const gchar *akte) {
+		GHashTable *abgewaehlt, gint64 akte_id, const gchar *akte, const gchar *empfaenger,
+		const gchar *leistungszeitraum) {
 	Dialog *d = g_new0(Dialog, 1);
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	GtkWidget *fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -388,6 +431,7 @@ void sond_rvg_rechnung_dialog(GtkWindow *parent, SondClient *client, const SondR
 	d->parent = parent;
 	d->client = g_object_ref(client);
 	d->abr = abr;
+	d->abgewaehlt = abgewaehlt;
 	d->akte = g_strdup(akte);
 	d->anschriften = g_ptr_array_new_with_free_func(g_free);
 	beteiligte_laden(d, akte_id, namen);
@@ -428,6 +472,12 @@ void sond_rvg_rechnung_dialog(GtkWindow *parent, SondClient *client, const SondR
 
 	g_signal_connect(auswahl, "notify::selected", G_CALLBACK(on_empfaenger_gewaehlt), d);
 	on_empfaenger_gewaehlt(G_OBJECT(auswahl), NULL, d);
+	/* aus einer geladenen Eingabedatei */
+	if (empfaenger && empfaenger[0])
+		gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(d->empfaenger)),
+				empfaenger, -1);
+	if (leistungszeitraum && leistungszeitraum[0])
+		gtk_editable_set_text(GTK_EDITABLE(d->zeitraum), leistungszeitraum);
 
 	d->fenster = GTK_WINDOW(gtk_window_new());
 	gtk_window_set_title(d->fenster, "Rechnung erstellen");
