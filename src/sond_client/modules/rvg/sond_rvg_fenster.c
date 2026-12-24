@@ -208,6 +208,26 @@ static void haken(Fenster *f, GtkWidget *box, const gchar *name, gboolean *ziel)
 	anhaengen(box, check);
 }
 
+/* „Bestellung“ ändert, welche Felder die Positionen haben */
+static void on_bestellung_geaendert(GtkCheckButton *haken, gpointer user_data) {
+	Bindung *b = user_data;
+	Fenster *f = b->f; /* b verschwindet mit dem Knopf */
+
+	*(gboolean*) b->ziel = gtk_check_button_get_active(haken);
+	eingaben_aufbauen(f);
+}
+
+static void haken_bestellung(Fenster *f, GtkWidget *box, gboolean *ziel) {
+	GtkWidget *check = gtk_check_button_new_with_label("Bestellung");
+	Bindung *b = g_new(Bindung, 1);
+
+	*b = (Bindung) { f, FELD_ZAHL, ziel };
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(check), *ziel);
+	g_signal_connect_data(check, "toggled", G_CALLBACK(on_bestellung_geaendert), b,
+			(GClosureNotify) (void (*)(void)) g_free, 0);
+	anhaengen(box, check);
+}
+
 static GtkWidget* label(const gchar *text, gfloat xalign) {
 	GtkWidget *l = gtk_label_new(text);
 
@@ -794,14 +814,36 @@ static void satz_fest(GtkWidget *felder, const SondRvgVV *vv) {
 	g_free(text);
 }
 
+/* Festgebühr des bestellten Anwalts: nur zur Ansicht */
+static void betrag_fest(GtkWidget *felder, gint64 cent) {
+	GtkWidget *paar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+	GtkWidget *entry = gtk_entry_new();
+	gchar *text = sond_rvg_betrag_text(cent);
+
+	gtk_editable_set_width_chars(GTK_EDITABLE(entry), 10);
+	gtk_editable_set_text(GTK_EDITABLE(entry), text);
+	gtk_widget_set_sensitive(entry, FALSE);
+	gtk_box_append(GTK_BOX(paar), gtk_label_new("Betrag"));
+	gtk_box_append(GTK_BOX(paar), entry);
+	gtk_box_append(GTK_BOX(felder), paar);
+	g_free(text);
+}
+
 /* die zur Art der Gebühr passenden Felder */
-static void positionsfelder(Fenster *f, GtkWidget *felder, SondRvgPosition *pos) {
+static void positionsfelder(Fenster *f, GtkWidget *felder, SondRvgPosition *pos,
+		gboolean bestellt) {
 	const SondRvgVV *vv = pos->vv;
 	gchar *platz = NULL;
 
 	if (!vv) {
 		feld(f, felder, "Betrag", FELD_BETRAG, &pos->betrag, 10, NULL);
 		haken(f, felder, "ohne USt", &pos->ohne_ust);
+
+		return;
+	}
+
+	if (bestellt && vv->betrag_best) {
+		betrag_fest(felder, vv->betrag_best);
 
 		return;
 	}
@@ -913,7 +955,7 @@ static GtkWidget* position_zeile(Fenster *f, SondRvgAngelegenheit *ang, SondRvgP
 		gtk_widget_set_hexpand(gtk_widget_get_parent(text), TRUE);
 	}
 
-	positionsfelder(f, spalte(zeile, f->spalte_werte), pos);
+	positionsfelder(f, spalte(zeile, f->spalte_werte), pos, ang->pkh);
 
 	ag = spalte(zeile, f->spalte_ag);
 	if (pos->vv && (pos->vv->art == SOND_RVG_ART_GESCHAEFT
@@ -986,7 +1028,7 @@ static void eingaben_aufbauen(Fenster *f) {
 		gtk_box_append(GTK_BOX(box), kopf);
 
 		feld(f, angaben, "Auftrag vom", FELD_DATUM, &ang->auftrag, 11, "TT.MM.JJJJ");
-		haken(f, angaben, "Bestellung", &ang->pkh);
+		haken_bestellung(f, angaben, &ang->pkh);
 		haken(f, angaben, "Pauschale Nr. 7002 VV RVG", &ang->pauschale);
 		gtk_box_append(GTK_BOX(box), angaben);
 

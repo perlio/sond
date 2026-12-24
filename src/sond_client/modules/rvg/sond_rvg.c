@@ -41,6 +41,9 @@ G_DEFINE_QUARK(sond-rvg-error-quark, sond_rvg_error)
 	{ nr, text, SOND_RVG_TYP_BETRAGSRAHMEN, SOND_RVG_ART_##art, 0, 0, (von) * 100, (bis) * 100, NULL }
 #define FEST(nr, art, euro, text) \
 	{ nr, text, SOND_RVG_TYP_FESTBETRAG, SOND_RVG_ART_##art, 0, 0, (euro) * 100, (euro) * 100, NULL }
+/* Teile 4 und 5: Rahmen für den Wahlanwalt und Festgebühr des bestellten, in Cent */
+#define STRAF(nr, typ, art, von, bis, best, text) \
+	{ nr, text, SOND_RVG_TYP_##typ, SOND_RVG_ART_##art, 0, 0, von, bis, NULL, best }
 #define SONDER(nr, typ, art, text) \
 	{ nr, text, SOND_RVG_TYP_##typ, SOND_RVG_ART_##art, 0, 0, 0, 0, NULL }
 
@@ -159,6 +162,200 @@ static const SondRvgVV katalog[] = {
 	SATZ("3516", TERMIN, 1200, NULL, "Terminsgebühr zu 3502, 3504, 3506, 3510"),
 	BRAHMEN("3517", TERMIN, 65, 665, "Terminsgebühr zu 3511"),
 	BRAHMEN("3518", TERMIN, 78, 863, "Terminsgebühr zu 3512"),
+
+	STRAF("4100", BETRAGSRAHMEN, SONSTIGE, 4800, 43200, 19200,
+			"Grundgebühr"),
+	STRAF("4101", BETRAGSRAHMEN, SONSTIGE, 4800, 54000, 23500,
+			"Grundgebühr mit Zuschlag"),
+	STRAF("4102", BETRAGSRAHMEN, TERMIN, 4800, 36000, 16300,
+			"Terminsgebühr außerhalb der Hauptverhandlung"),
+	STRAF("4103", BETRAGSRAHMEN, TERMIN, 4800, 45000, 19900,
+			"Terminsgebühr außerhalb der Hauptverhandlung mit Zuschlag"),
+	STRAF("4104", BETRAGSRAHMEN, VERFAHREN, 4800, 34800, 15800,
+			"Verfahrensgebühr vorbereitendes Verfahren"),
+	STRAF("4105", BETRAGSRAHMEN, VERFAHREN, 4800, 43500, 19300,
+			"Verfahrensgebühr vorbereitendes Verfahren mit Zuschlag"),
+	STRAF("4106", BETRAGSRAHMEN, VERFAHREN, 4800, 34800, 15800,
+			"Verfahrensgebühr Amtsgericht"),
+	STRAF("4107", BETRAGSRAHMEN, VERFAHREN, 4800, 43500, 19300,
+			"Verfahrensgebühr Amtsgericht mit Zuschlag"),
+	STRAF("4108", BETRAGSRAHMEN, TERMIN, 8400, 57600, 26400,
+			"Terminsgebühr Amtsgericht"),
+	STRAF("4109", BETRAGSRAHMEN, TERMIN, 8400, 71900, 32100,
+			"Terminsgebühr Amtsgericht mit Zuschlag"),
+	STRAF("4110", FESTBETRAG, SONSTIGE, 0, 0, 13200,
+			"Zusätzliche Gebühr, mehr als 5 bis 8 Stunden (zu 4108, 4109)"),
+	STRAF("4111", FESTBETRAG, SONSTIGE, 0, 0, 26400,
+			"Zusätzliche Gebühr, mehr als 8 Stunden (zu 4108, 4109)"),
+	STRAF("4112", BETRAGSRAHMEN, VERFAHREN, 6000, 38400, 17800,
+			"Verfahrensgebühr Strafkammer"),
+	STRAF("4113", BETRAGSRAHMEN, VERFAHREN, 6000, 48000, 21600,
+			"Verfahrensgebühr Strafkammer mit Zuschlag"),
+	STRAF("4114", BETRAGSRAHMEN, TERMIN, 9600, 67100, 30700,
+			"Terminsgebühr Strafkammer"),
+	STRAF("4115", BETRAGSRAHMEN, TERMIN, 9600, 83900, 37400,
+			"Terminsgebühr Strafkammer mit Zuschlag"),
+	STRAF("4116", FESTBETRAG, SONSTIGE, 0, 0, 15400,
+			"Zusätzliche Gebühr, mehr als 5 bis 8 Stunden (zu 4114, 4115)"),
+	STRAF("4117", FESTBETRAG, SONSTIGE, 0, 0, 30700,
+			"Zusätzliche Gebühr, mehr als 8 Stunden (zu 4114, 4115)"),
+	STRAF("4118", BETRAGSRAHMEN, VERFAHREN, 12000, 82700, 37900,
+			"Verfahrensgebühr OLG/Schwurgericht"),
+	STRAF("4119", BETRAGSRAHMEN, VERFAHREN, 12000, 103400, 46200,
+			"Verfahrensgebühr OLG/Schwurgericht mit Zuschlag"),
+	STRAF("4120", BETRAGSRAHMEN, TERMIN, 15600, 111500, 50800,
+			"Terminsgebühr OLG/Schwurgericht"),
+	STRAF("4121", BETRAGSRAHMEN, TERMIN, 15600, 139400, 62000,
+			"Terminsgebühr OLG/Schwurgericht mit Zuschlag"),
+	STRAF("4122", FESTBETRAG, SONSTIGE, 0, 0, 25400,
+			"Zusätzliche Gebühr, mehr als 5 bis 8 Stunden (zu 4120, 4121)"),
+	STRAF("4123", FESTBETRAG, SONSTIGE, 0, 0, 50800,
+			"Zusätzliche Gebühr, mehr als 8 Stunden (zu 4120, 4121)"),
+	STRAF("4124", BETRAGSRAHMEN, VERFAHREN, 9600, 67100, 30700,
+			"Verfahrensgebühr Berufung (Straf)"),
+	STRAF("4125", BETRAGSRAHMEN, VERFAHREN, 9600, 83900, 37400,
+			"Verfahrensgebühr Berufung (Straf) mit Zuschlag"),
+	STRAF("4126", BETRAGSRAHMEN, TERMIN, 9600, 67100, 30700,
+			"Terminsgebühr Berufung (Straf)"),
+	STRAF("4127", BETRAGSRAHMEN, TERMIN, 9600, 83900, 37400,
+			"Terminsgebühr Berufung (Straf) mit Zuschlag"),
+	STRAF("4128", FESTBETRAG, SONSTIGE, 0, 0, 15400,
+			"Zusätzliche Gebühr, mehr als 5 bis 8 Stunden (zu 4126, 4127)"),
+	STRAF("4129", FESTBETRAG, SONSTIGE, 0, 0, 30700,
+			"Zusätzliche Gebühr, mehr als 8 Stunden (zu 4126, 4127)"),
+	STRAF("4130", BETRAGSRAHMEN, VERFAHREN, 14400, 133100, 59000,
+			"Verfahrensgebühr Revision (Straf)"),
+	STRAF("4131", BETRAGSRAHMEN, VERFAHREN, 14400, 166400, 72300,
+			"Verfahrensgebühr Revision (Straf) mit Zuschlag"),
+	STRAF("4132", BETRAGSRAHMEN, TERMIN, 14400, 67100, 32600,
+			"Terminsgebühr Revision (Straf)"),
+	STRAF("4133", BETRAGSRAHMEN, TERMIN, 14400, 83900, 39300,
+			"Terminsgebühr Revision (Straf) mit Zuschlag"),
+	STRAF("4134", FESTBETRAG, SONSTIGE, 0, 0, 16300,
+			"Zusätzliche Gebühr, mehr als 5 bis 8 Stunden (zu 4132, 4133)"),
+	STRAF("4135", FESTBETRAG, SONSTIGE, 0, 0, 32600,
+			"Zusätzliche Gebühr, mehr als 8 Stunden (zu 4132, 4133)"),
+	STRAF("4136.1", BETRAGSRAHMEN, GESCHAEFT, 4800, 34800, 15800,
+			"Wiederaufnahme: Vorbereitung des Antrags (AG)"),
+	STRAF("4136.2", BETRAGSRAHMEN, GESCHAEFT, 6000, 38400, 17800,
+			"Wiederaufnahme: Vorbereitung des Antrags (Strafkammer)"),
+	STRAF("4136.3", BETRAGSRAHMEN, GESCHAEFT, 12000, 82700, 37900,
+			"Wiederaufnahme: Vorbereitung des Antrags (OLG/Schwurgericht)"),
+	STRAF("4137.1", BETRAGSRAHMEN, VERFAHREN, 4800, 34800, 15800,
+			"Wiederaufnahme: Zulässigkeit (AG)"),
+	STRAF("4137.2", BETRAGSRAHMEN, VERFAHREN, 6000, 38400, 17800,
+			"Wiederaufnahme: Zulässigkeit (Strafkammer)"),
+	STRAF("4137.3", BETRAGSRAHMEN, VERFAHREN, 12000, 82700, 37900,
+			"Wiederaufnahme: Zulässigkeit (OLG/Schwurgericht)"),
+	STRAF("4138.1", BETRAGSRAHMEN, VERFAHREN, 4800, 34800, 15800,
+			"Wiederaufnahme: weiteres Verfahren (AG)"),
+	STRAF("4138.2", BETRAGSRAHMEN, VERFAHREN, 6000, 38400, 17800,
+			"Wiederaufnahme: weiteres Verfahren (Strafkammer)"),
+	STRAF("4138.3", BETRAGSRAHMEN, VERFAHREN, 12000, 82700, 37900,
+			"Wiederaufnahme: weiteres Verfahren (OLG/Schwurgericht)"),
+	STRAF("4139.1", BETRAGSRAHMEN, VERFAHREN, 4800, 34800, 15800,
+			"Wiederaufnahme: Beschwerdeverfahren (AG)"),
+	STRAF("4139.2", BETRAGSRAHMEN, VERFAHREN, 6000, 38400, 17800,
+			"Wiederaufnahme: Beschwerdeverfahren (Strafkammer)"),
+	STRAF("4139.3", BETRAGSRAHMEN, VERFAHREN, 12000, 82700, 37900,
+			"Wiederaufnahme: Beschwerdeverfahren (OLG/Schwurgericht)"),
+	STRAF("4140.1", BETRAGSRAHMEN, TERMIN, 8400, 57600, 26400,
+			"Wiederaufnahme: Terminsgebühr (AG)"),
+	STRAF("4140.2", BETRAGSRAHMEN, TERMIN, 9600, 67100, 30700,
+			"Wiederaufnahme: Terminsgebühr (Strafkammer)"),
+	STRAF("4140.3", BETRAGSRAHMEN, TERMIN, 15600, 111500, 50800,
+			"Wiederaufnahme: Terminsgebühr (OLG/Schwurgericht)"),
+	STRAF("4141.1", FESTBETRAG, SONSTIGE, 19800, 19800, 15800,
+			"Zusätzliche Gebühr, Hauptverhandlung entbehrlich (vorbereitendes Verfahren)"),
+	STRAF("4141.2", FESTBETRAG, SONSTIGE, 19800, 19800, 15800,
+			"Zusätzliche Gebühr, Hauptverhandlung entbehrlich (Amtsgericht)"),
+	STRAF("4141.3", FESTBETRAG, SONSTIGE, 22200, 22200, 17800,
+			"Zusätzliche Gebühr, Hauptverhandlung entbehrlich (Strafkammer)"),
+	STRAF("4141.4", FESTBETRAG, SONSTIGE, 47350, 47350, 37900,
+			"Zusätzliche Gebühr, Hauptverhandlung entbehrlich (OLG/Schwurgericht)"),
+	STRAF("4141.5", FESTBETRAG, SONSTIGE, 38350, 38350, 30700,
+			"Zusätzliche Gebühr, Hauptverhandlung entbehrlich (Berufung)"),
+	STRAF("4141.6", FESTBETRAG, SONSTIGE, 73750, 73750, 59000,
+			"Zusätzliche Gebühr, Hauptverhandlung entbehrlich (Revision)"),
+	SATZ("4142", VERFAHREN, 1000, NULL, "Verfahrensgebühr Einziehung (Straf)"),
+	SATZ("4143", VERFAHREN, 2000, NULL, "Vermögensrechtliche Ansprüche (Adhäsion), erster Rechtszug"),
+	SATZ("4144", VERFAHREN, 2500, NULL, "Vermögensrechtliche Ansprüche, Berufung und Revision"),
+	SATZ("4145", VERFAHREN, 500, NULL, "Beschwerde nach § 406 Abs. 5 StPO"),
+	SATZ("4146", VERFAHREN, 1500, NULL, "Antrag auf gerichtliche Entscheidung (StrRehaG)"),
+	SONDER("4147", FREIBETRAG, EINIGUNG, "Einigungsgebühr Privatklage (Höhe der Verfahrensgebühr)"),
+	STRAF("4200", BETRAGSRAHMEN, VERFAHREN, 7200, 80300, 35000,
+			"Strafvollstreckung: Verfahrensgebühr Maßregel/Aussetzung/Widerruf"),
+	STRAF("4201", BETRAGSRAHMEN, VERFAHREN, 7200, 100400, 43000,
+			"Strafvollstreckung: Verfahrensgebühr Maßregel/Aussetzung/Widerruf mit Zuschlag"),
+	STRAF("4202", BETRAGSRAHMEN, TERMIN, 7200, 36000, 17300,
+			"Strafvollstreckung: Terminsgebühr Maßregel/Aussetzung/Widerruf"),
+	STRAF("4203", BETRAGSRAHMEN, TERMIN, 7200, 45000, 20900,
+			"Strafvollstreckung: Terminsgebühr Maßregel/Aussetzung/Widerruf mit Zuschlag"),
+	STRAF("4204", BETRAGSRAHMEN, VERFAHREN, 3600, 36000, 15800,
+			"Strafvollstreckung: sonstige Verfahrensgebühr"),
+	STRAF("4205", BETRAGSRAHMEN, VERFAHREN, 3600, 45000, 19400,
+			"Strafvollstreckung: sonstige Verfahrensgebühr mit Zuschlag"),
+	STRAF("4206", BETRAGSRAHMEN, TERMIN, 3600, 36000, 15800,
+			"Strafvollstreckung: sonstige Terminsgebühr"),
+	STRAF("4207", BETRAGSRAHMEN, TERMIN, 3600, 45000, 19400,
+			"Strafvollstreckung: sonstige Terminsgebühr mit Zuschlag"),
+	STRAF("4300", BETRAGSRAHMEN, VERFAHREN, 7200, 80300, 35000,
+			"Einzeltätigkeit: Revisionsbegründung u.a."),
+	STRAF("4301", BETRAGSRAHMEN, VERFAHREN, 4800, 55200, 24000,
+			"Einzeltätigkeit: Berufungsbegründung, Beistand u.a."),
+	STRAF("4302", BETRAGSRAHMEN, VERFAHREN, 3600, 34800, 15400,
+			"Einzeltätigkeit: Rechtsmitteleinlegung, Anträge u.a."),
+	STRAF("4303", BETRAGSRAHMEN, VERFAHREN, 3600, 36000, 0,
+			"Gnadensache"),
+	STRAF("4304", FESTBETRAG, SONSTIGE, 0, 0, 419700,
+			"Kontaktperson (§ 34a EGGVG)"),
+	STRAF("5100", BETRAGSRAHMEN, SONSTIGE, 3600, 20400, 9600,
+			"Grundgebühr Bußgeldsache"),
+	STRAF("5101", BETRAGSRAHMEN, VERFAHREN, 2400, 13200, 6200,
+			"Verwaltungsbehörde, Geldbuße unter 80 €: Verfahrensgebühr"),
+	STRAF("5102", BETRAGSRAHMEN, TERMIN, 2400, 13200, 6200,
+			"Verwaltungsbehörde, Geldbuße unter 80 €: Terminsgebühr"),
+	STRAF("5103", BETRAGSRAHMEN, VERFAHREN, 3600, 34800, 15400,
+			"Verwaltungsbehörde, 80 bis 5.000 €: Verfahrensgebühr"),
+	STRAF("5104", BETRAGSRAHMEN, TERMIN, 3600, 34800, 15400,
+			"Verwaltungsbehörde, 80 bis 5.000 €: Terminsgebühr"),
+	STRAF("5105", BETRAGSRAHMEN, VERFAHREN, 4800, 36000, 16300,
+			"Verwaltungsbehörde, über 5.000 €: Verfahrensgebühr"),
+	STRAF("5106", BETRAGSRAHMEN, TERMIN, 4800, 36000, 16300,
+			"Verwaltungsbehörde, über 5.000 €: Terminsgebühr"),
+	STRAF("5107", BETRAGSRAHMEN, VERFAHREN, 2400, 13200, 6200,
+			"Gericht, Geldbuße unter 80 €: Verfahrensgebühr"),
+	STRAF("5108", BETRAGSRAHMEN, TERMIN, 2400, 28800, 12500,
+			"Gericht, Geldbuße unter 80 €: Terminsgebühr"),
+	STRAF("5109", BETRAGSRAHMEN, VERFAHREN, 3600, 34800, 15400,
+			"Gericht, 80 bis 5.000 €: Verfahrensgebühr"),
+	STRAF("5110", BETRAGSRAHMEN, TERMIN, 4800, 56400, 24500,
+			"Gericht, 80 bis 5.000 €: Terminsgebühr"),
+	STRAF("5111", BETRAGSRAHMEN, VERFAHREN, 6000, 42000, 19200,
+			"Gericht, über 5.000 €: Verfahrensgebühr"),
+	STRAF("5112", BETRAGSRAHMEN, TERMIN, 9600, 67100, 30700,
+			"Gericht, über 5.000 €: Terminsgebühr"),
+	STRAF("5113", BETRAGSRAHMEN, VERFAHREN, 9600, 67100, 30700,
+			"Rechtsbeschwerde: Verfahrensgebühr"),
+	STRAF("5114", BETRAGSRAHMEN, TERMIN, 9600, 67100, 30700,
+			"Rechtsbeschwerde: Terminsgebühr"),
+	STRAF("5115.1", FESTBETRAG, SONSTIGE, 7800, 7800, 6200,
+			"Zusätzliche Gebühr, Erledigung (Behörde, unter 80 €)"),
+	STRAF("5115.2", FESTBETRAG, SONSTIGE, 19200, 19200, 15400,
+			"Zusätzliche Gebühr, Erledigung (Behörde, 80 bis 5.000 €)"),
+	STRAF("5115.3", FESTBETRAG, SONSTIGE, 20400, 20400, 16300,
+			"Zusätzliche Gebühr, Erledigung (Behörde, über 5.000 €)"),
+	STRAF("5115.4", FESTBETRAG, SONSTIGE, 7800, 7800, 6200,
+			"Zusätzliche Gebühr, Erledigung (Gericht, unter 80 €)"),
+	STRAF("5115.5", FESTBETRAG, SONSTIGE, 19200, 19200, 15400,
+			"Zusätzliche Gebühr, Erledigung (Gericht, 80 bis 5.000 €)"),
+	STRAF("5115.6", FESTBETRAG, SONSTIGE, 24000, 24000, 19200,
+			"Zusätzliche Gebühr, Erledigung (Gericht, über 5.000 €)"),
+	STRAF("5115.7", FESTBETRAG, SONSTIGE, 38350, 38350, 30700,
+			"Zusätzliche Gebühr, Erledigung (Rechtsbeschwerde)"),
+	SATZ("5116", VERFAHREN, 1000, NULL, "Verfahrensgebühr Einziehung (Bußgeld)"),
+	STRAF("5200", BETRAGSRAHMEN, VERFAHREN, 2400, 13200, 6200,
+			"Bußgeldsache: Einzeltätigkeit"),
 
 	SONDER("7000", DOKUMENTE, AUSLAGE, "Dokumentenpauschale"),
 	SONDER("7000.2", DATEIEN, AUSLAGE, "Dokumentenpauschale, elektronische Dateien"),
@@ -600,6 +797,10 @@ static gboolean ist_gebuehr(const SondRvgVV *vv) {
 	return vv && vv->art != SOND_RVG_ART_AUSLAGE;
 }
 
+static gboolean ist_strafsache(const SondRvgVV *vv) {
+	return vv && (vv->nummer[0] == '4' || vv->nummer[0] == '5');
+}
+
 /* das Übliche, sonst die Obergrenze des Rahmens */
 gint sond_rvg_satz_vorschlag(const SondRvgVV *vv) {
 	if (g_strcmp0(vv->nummer, "2300") == 0)
@@ -657,6 +858,10 @@ static gboolean basis_ermitteln(const SondRvgAbrechnung *abr, const SondRvgAngel
 		b->wert = pos->wert ? pos->wert : sond_rvg_wert_vorschlag(abr, pos);
 		if (b->wert <= 0)
 			return fehler(error, SOND_RVG_ERROR_EINGABE, vv, "Gegenstandswert fehlt");
+		if ((g_strcmp0(vv->nummer, "4142") == 0 || g_strcmp0(vv->nummer, "5116") == 0)
+				&& b->wert < 3000)
+			return fehler(error, SOND_RVG_ERROR_EINGABE, vv,
+					"entsteht erst ab einem Gegenstandswert von 30 €");
 		b->satz = pos->satz ? pos->satz : sond_rvg_satz_vorschlag(vv);
 		if (b->satz < vv->satz_min || b->satz > vv->satz_max)
 			return fehler(error, SOND_RVG_ERROR_EINGABE, vv,
@@ -674,11 +879,26 @@ static gboolean basis_ermitteln(const SondRvgAbrechnung *abr, const SondRvgAngel
 	case SOND_RVG_TYP_FESTBETRAG: {
 		/* 30 % je weiterer Person, höchstens das Doppelte zusätzlich */
 		gint64 prozent = MIN((gint64) pos->weitere_auftraggeber * 30, 200);
-		gint64 min = vv->betrag_min + anteil(vv->betrag_min, prozent, 100);
-		gint64 max = vv->betrag_max + anteil(vv->betrag_max, prozent, 100);
-		gint64 gesamt = min;
+		gint64 von = vv->betrag_min, bis = vv->betrag_max;
+		gint64 min = 0, max = 0, gesamt = 0;
+		gboolean rahmen = vv->typ == SOND_RVG_TYP_BETRAGSRAHMEN;
 
-		if (vv->typ == SOND_RVG_TYP_BETRAGSRAHMEN) {
+		if (ist_strafsache(vv)) {
+			if (ang->pkh) {
+				if (!vv->betrag_best)
+					return fehler(error, SOND_RVG_ERROR_EINGABE, vv,
+							"gibt es nur für den Wahlanwalt");
+				von = bis = vv->betrag_best;
+				rahmen = FALSE;
+			} else if (!vv->betrag_max)
+				return fehler(error, SOND_RVG_ERROR_EINGABE, vv,
+						"gibt es nur für den bestellten Anwalt (Haken „Bestellung“)");
+		}
+		min = von + anteil(von, prozent, 100);
+		max = bis + anteil(bis, prozent, 100);
+		gesamt = min;
+
+		if (rahmen) {
 			gesamt = pos->betrag ? pos->betrag : (min + max) / 2;
 			if (gesamt < min || gesamt > max)
 				return fehler(error, SOND_RVG_ERROR_EINGABE, vv,
@@ -706,12 +926,32 @@ typedef enum {
 	REGEL_KEINE,
 	REGEL_VOLL,
 	REGEL_HAELFTE,          /* 2503 */
+	REGEL_DRITTEL,          /* 4143 */
 	REGEL_HAELFTE_GEDECKELT /* höchstens 0,75 bzw. 225 € */
 } Regel;
 
 static Regel anrechnungsregel(const SondRvgVV *q, const SondRvgVV *z) {
 	if (!q || !z || !ist_gebuehr(z))
 		return REGEL_KEINE;
+	/* Teile 4 und 5 haben nur eigene Vorschriften */
+	if (ist_strafsache(q) || ist_strafsache(z)) {
+		/* Anm. Abs. 2 zu 4143: auf den Zivilprozess */
+		if (g_strcmp0(q->nummer, "4143") == 0)
+			return z->nummer[0] == '3' && z->art == SOND_RVG_ART_VERFAHREN ?
+					REGEL_DRITTEL : REGEL_KEINE;
+		/* Anm. zu 4100 und 5100 */
+		if ((g_strcmp0(q->nummer, "4100") == 0 && g_strcmp0(z->nummer, "5100") == 0)
+				|| (g_strcmp0(q->nummer, "5100") == 0 && g_strcmp0(z->nummer, "4100") == 0))
+			return REGEL_VOLL;
+		/* Einzeltätigkeit vor Übertragung der Verteidigung: Vorbem. 4.3 Abs. 4, 5200 */
+		if (g_str_has_prefix(q->nummer, "43") && z->nummer[0] == '4'
+				&& !g_str_has_prefix(z->nummer, "43"))
+			return REGEL_VOLL;
+		if (g_strcmp0(q->nummer, "5200") == 0 && z->nummer[0] == '5'
+				&& g_strcmp0(z->nummer, "5200") != 0)
+			return REGEL_VOLL;
+		return REGEL_KEINE;
+	}
 	if (g_strcmp0(q->nummer, "2503") == 0)
 		return REGEL_HAELFTE;
 
@@ -753,7 +993,13 @@ static SondRvgZeile* zeile_new(SondRvgErgebnis *erg, SondRvgZeilenArt art, guint
 
 	z->art = art;
 	z->angelegenheit = ang;
-	z->nummer = nummer;
+	if (nummer && strchr(nummer, '.')) { /* "4141.2": die Variante gehört nicht zur VV-Nummer */
+		gchar *ohne = g_strndup(nummer, strcspn(nummer, "."));
+
+		z->nummer = g_intern_string(ohne);
+		g_free(ohne);
+	} else
+		z->nummer = nummer;
 	z->text = g_strdup(text);
 	z->betrag = betrag;
 	g_ptr_array_add(erg->zeilen, z);
@@ -819,20 +1065,76 @@ gchar* sond_rvg_position_nummer(const SondRvgAbrechnung *abr, const SondRvgPosit
 
 gboolean sond_rvg_anrechnung_moeglich(const SondRvgAbrechnung *abr, const SondRvgPosition *quelle,
 		const SondRvgPosition *ziel) {
-	return ist_gebuehr(quelle->vv)
-			&& angelegenheit_von(abr, quelle) != angelegenheit_von(abr, ziel)
+	return ist_gebuehr(quelle->vv) && quelle != ziel
+			/* in Straf- und Bußgeldsachen auch innerhalb einer Angelegenheit */
+			&& (angelegenheit_von(abr, quelle) != angelegenheit_von(abr, ziel)
+					|| (ist_strafsache(quelle->vv) && ist_strafsache(ziel->vv)))
 			&& anrechnungsregel(quelle->vv, ziel->vv) != REGEL_KEINE;
 }
 
 gboolean sond_rvg_anrechnung_frueher(const SondRvgVV *ziel) {
 	static const gchar *auch[] = { "2300", "2302", "2303", "3104", NULL };
 
-	return ziel && (ziel->art == SOND_RVG_ART_VERFAHREN || g_strv_contains(auch, ziel->nummer));
+	if (!ziel)
+		return FALSE;
+	/* Straf- und Bußgeldsachen: Grundgebühr und die Verfahrensgebühren der Verteidigung */
+	if (ist_strafsache(ziel)) {
+		if (g_strcmp0(ziel->nummer, "4100") == 0 || g_strcmp0(ziel->nummer, "5100") == 0)
+			return TRUE;
+
+		return ziel->art == SOND_RVG_ART_VERFAHREN
+				&& ((strcmp(ziel->nummer, "4104") >= 0 && strcmp(ziel->nummer, "4131") <= 0)
+				|| (strcmp(ziel->nummer, "5101") >= 0 && strcmp(ziel->nummer, "5113") <= 0));
+	}
+
+	return ziel->art == SOND_RVG_ART_VERFAHREN || g_strv_contains(auch, ziel->nummer);
+}
+
+/* Einzeltätigkeit vor Übertragung der Verteidigung: was auf die Zielgebühr nicht passt, geht
+ * auf die übrigen Verteidigergebühren */
+static gboolean ist_einzeltaetigkeit(const SondRvgVV *vv) {
+	return g_str_has_prefix(vv->nummer, "43") || g_strcmp0(vv->nummer, "5200") == 0;
+}
+
+static gboolean ist_verteidigergebuehr(const SondRvgVV *vv, gchar teil) {
+	return ist_gebuehr(vv) && vv->nummer[0] == teil && !ist_einzeltaetigkeit(vv);
+}
+
+typedef struct {
+	gconstpointer quelle;       /* Position bzw. Anrechnung von Hand */
+	gchar *text;
+	gint64 rest;                /* noch nicht angerechnet */
+	guint angelegenheit;        /* der Zielgebühr */
+	gchar teil;                 /* '4' oder '5' */
+} Uebertrag;
+
+static void uebertrag_free(gpointer data) {
+	Uebertrag *u = data;
+
+	g_free(u->text);
+	g_free(u);
+}
+
+static Uebertrag* uebertrag_holen(GPtrArray *liste, gconstpointer quelle, gint64 betrag) {
+	Uebertrag *u = NULL;
+
+	for (guint i = 0; i < liste->len; i++) {
+		u = g_ptr_array_index(liste, i);
+		if (u->quelle == quelle)
+			return u;
+	}
+	u = g_new0(Uebertrag, 1);
+	u->quelle = quelle;
+	u->rest = betrag;
+	g_ptr_array_add(liste, u);
+
+	return u;
 }
 
 /* Zeilen der Anrechnungen auf pos (Gebührenbetrag: gebuehr) */
 static gboolean anrechnen(const SondRvgAbrechnung *abr, guint i_ang, const SondRvgPosition *pos,
-		const Basis *ziel, gint64 gebuehr, SondRvgErgebnis *erg, GError **error) {
+		const Basis *ziel, gint64 gebuehr, SondRvgErgebnis *erg, GPtrArray *uebertraege,
+		GError **error) {
 	const SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i_ang);
 	gint64 rest = gebuehr;
 	gint64 summe = 0, summe_wert = 0, summe_rahmen = 0;
@@ -845,6 +1147,7 @@ static gboolean anrechnen(const SondRvgAbrechnung *abr, guint i_ang, const SondR
 		gint qsatz = 0, satz = 0;
 		gchar *text = NULL;
 		Regel regel;
+		Uebertrag *u = NULL;
 
 		if (a->quelle) {
 			const SondRvgAngelegenheit *qang = angelegenheit_von(abr, a->quelle);
@@ -908,6 +1211,10 @@ static gboolean anrechnen(const SondRvgAbrechnung *abr, guint i_ang, const SondR
 					wert = MIN(wert, ziel->wert);
 
 				betrag = anteil(sond_rvg_wertgebuehr(wert, ang->pkh), satz, 1000);
+				if (regel == REGEL_DRITTEL) { /* ein Drittel, ohne Rundung des Satzes */
+					satz = (qsatz + 2) / 3; /* aufgerundet, sonst kappt § 15a Abs. 2 */
+					betrag = anteil(sond_rvg_wertgebuehr(wert, ang->pkh), qsatz, 3000);
+				}
 				betrag = MIN(betrag, qbetrag);
 
 				summe_wert += wert;
@@ -920,7 +1227,17 @@ static gboolean anrechnen(const SondRvgAbrechnung *abr, guint i_ang, const SondR
 					summe_rahmen += MAX(betrag, 0);
 				}
 			}
+			if (ist_einzeltaetigkeit(qvv) && ist_strafsache(pos->vv)) {
+				u = uebertrag_holen(uebertraege, a->quelle ? (gconstpointer) a->quelle : a,
+						betrag);
+				betrag = u->rest;
+			}
 			betrag = CLAMP(betrag, 0, rest);
+			if (u) {
+				u->rest -= betrag;
+				u->angelegenheit = i_ang;
+				u->teil = pos->vv->nummer[0];
+			}
 			if (a->quelle) {
 				gchar *nr = sond_rvg_position_nummer(abr, a->quelle);
 
@@ -930,6 +1247,8 @@ static gboolean anrechnen(const SondRvgAbrechnung *abr, guint i_ang, const SondR
 				text = g_strdup_printf("Anrechnung VV %s%s%s", qvv->nummer,
 						a->quelle_hinweis ? ", " : "",
 						a->quelle_hinweis ? a->quelle_hinweis : "");
+			if (u && !u->text)
+				u->text = g_strdup(text);
 		}
 
 		if (betrag > 0) {
@@ -1050,7 +1369,7 @@ static void positionieren(SondRvgErgebnis *erg, guint *ab, guint position) {
 }
 
 static gboolean angelegenheit_berechnen(const SondRvgAbrechnung *abr, guint i_ang,
-		SondRvgErgebnis *erg, GError **error) {
+		SondRvgErgebnis *erg, GPtrArray *uebertraege, GError **error) {
 	const SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i_ang);
 	GArray *basen = g_array_new(FALSE, TRUE, sizeof(Basis));
 	const SondRvgVV *pauschale = sond_rvg_vv_suchen("7002");
@@ -1114,7 +1433,8 @@ static gboolean angelegenheit_berechnen(const SondRvgAbrechnung *abr, guint i_an
 			hinweis(erg, "VV 2300: mehr als 1,3 nur, wenn die Tätigkeit umfangreich oder "
 					"schwierig war");
 
-		if (!anrechnen(abr, i_ang, pos, b, b->grund + b->erhoehung, erg, error))
+		if (!anrechnen(abr, i_ang, pos, b, b->grund + b->erhoehung, erg, uebertraege,
+				error))
 			goto ende;
 	}
 
@@ -1151,6 +1471,46 @@ ende:
 	g_array_unref(basen);
 
 	return ret;
+}
+
+/* die Reste auf die Verteidigergebühren ab der Angelegenheit der Zielgebühr verteilen */
+static void uebertraege_verteilen(const SondRvgAbrechnung *abr, GPtrArray *uebertraege,
+		SondRvgErgebnis *erg) {
+	for (guint n = 0; n < uebertraege->len; n++) {
+		Uebertrag *u = g_ptr_array_index(uebertraege, n);
+
+		for (guint i = u->angelegenheit; u->rest > 0 && i < abr->angelegenheiten->len; i++) {
+			const SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i);
+
+			for (guint k = 0; u->rest > 0 && k < ang->positionen->len; k++) {
+				const SondRvgPosition *pos = g_ptr_array_index(ang->positionen, k);
+				gint64 offen = 0, betrag = 0;
+				guint hinter = 0;
+				SondRvgZeile *z = NULL;
+
+				if (!pos->vv || !ist_verteidigergebuehr(pos->vv, u->teil))
+					continue;
+				for (guint m = 0; m < erg->zeilen->len; m++) {
+					SondRvgZeile *alt = g_ptr_array_index(erg->zeilen, m);
+
+					if (alt->angelegenheit == i && alt->position == k + 1) {
+						offen += alt->betrag;
+						hinter = m + 1;
+					}
+				}
+				betrag = MIN(u->rest, offen);
+				if (betrag <= 0)
+					continue;
+				z = zeile_new(erg, SOND_RVG_ZEILE_ANRECHNUNG, i, pos->vv->nummer, u->text,
+						-betrag);
+				z->position = k + 1;
+				/* hinter die übrigen Zeilen der Position */
+				g_ptr_array_steal_index(erg->zeilen, erg->zeilen->len - 1);
+				g_ptr_array_insert(erg->zeilen, hinter, z);
+				u->rest -= betrag;
+			}
+		}
+	}
 }
 
 /* VV 7001 statt 7002, wenn die tatsächlichen Entgelte höher sind als alle Pauschalen */
@@ -1221,13 +1581,18 @@ SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error
 	erg->zeilen = g_ptr_array_new_with_free_func(zeile_free);
 	erg->hinweise = g_ptr_array_new_with_free_func(g_free);
 
+	GPtrArray *uebertraege = g_ptr_array_new_with_free_func(uebertrag_free);
+
 	for (guint i = 0; i < abr->angelegenheiten->len; i++) {
-		if (!angelegenheit_berechnen(abr, i, erg, error)) {
+		if (!angelegenheit_berechnen(abr, i, erg, uebertraege, error)) {
 			sond_rvg_ergebnis_free(erg);
+			g_ptr_array_unref(uebertraege);
 
 			return NULL;
 		}
 	}
+	uebertraege_verteilen(abr, uebertraege, erg);
+	g_ptr_array_unref(uebertraege);
 
 	entgelte_vergleichen(abr, erg);
 

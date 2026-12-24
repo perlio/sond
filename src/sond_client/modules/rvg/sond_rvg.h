@@ -22,7 +22,7 @@
  *
  * Geldbeträge sind Cent (gint64), Gebührensätze Tausendstel (1300 = 1,3).
  * Hinterlegt ist der Rechtsstand des KostBRÄG 2025 (Aufträge ab 01.06.2025),
- * vom Vergütungsverzeichnis die Teile 1 bis 3 und 7.
+ * vom Vergütungsverzeichnis die Teile 1 bis 5 und 7.
  */
 
 #ifndef SOND_RVG_H
@@ -77,6 +77,7 @@ typedef struct {
 	gint satz_min, satz_max; /* Tausendstel */
 	gint64 betrag_min, betrag_max; /* Cent */
 	const gchar *gruppe;     /* Kappung nach § 15 Abs. 3 innerhalb der Gruppe, sonst NULL */
+	gint64 betrag_best;      /* Teile 4 und 5: Festgebühr des bestellten Anwalts, Cent */
 } SondRvgVV;
 
 const SondRvgVV* sond_rvg_vv_suchen(const gchar *nummer);
@@ -124,7 +125,7 @@ typedef struct {
 	gchar *bezeichnung;
 	guint32 auftrag;            /* JJJJMMTT; 0 = geltendes Recht */
 	gboolean pauschale;         /* VV 7002, Standard: ja */
-	gboolean pkh;               /* Wertgebühren nach § 49 */
+	gboolean pkh;               /* bestellt/beigeordnet: § 49 bzw. Festgebühren in Teil 4, 5 */
 	GPtrArray *positionen;      /* SondRvgPosition* */
 } SondRvgAngelegenheit;
 

@@ -704,6 +704,100 @@ static void test_datei(void) {
 	sond_rvg_abrechnung_free(abr);
 }
 
+static void test_straf(void) {
+	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "Verteidigung");
+	SondRvgPosition *einzel = NULL, *grund = NULL, *verf = NULL, *adhaesion = NULL,
+			*zivil = NULL;
+	SondRvgErgebnis *erg = NULL;
+	GError *error = NULL;
+
+	/* Wahlanwalt: Mittelgebühren 240 + 198 + 330, Pauschale 20 */
+	grund = pos(a, "4100");
+	verf = pos(a, "4106");
+	pos(a, "4108");
+	erg = rechnen(abr);
+	g_assert_cmpint(erg->netto, ==, EURO(240) + EURO(198) + EURO(330) + EURO(20));
+	sond_rvg_ergebnis_free(erg);
+
+	/* bestellt: 192 + 158 + 264, dazu der Längenzuschlag */
+	a->pkh = TRUE;
+	pos(a, "4110");
+	erg = rechnen(abr);
+	g_assert_cmpint(erg->netto, ==, EURO(192) + EURO(158) + EURO(264) + EURO(132) + EURO(20));
+	sond_rvg_ergebnis_free(erg);
+
+	/* den Längenzuschlag gibt es nur für den bestellten Anwalt */
+	a->pkh = FALSE;
+	g_assert_null(sond_rvg_berechnen(abr, &error));
+	g_assert_error(error, SOND_RVG_ERROR, SOND_RVG_ERROR_EINGABE);
+	g_clear_error(&error);
+	sond_rvg_abrechnung_free(abr);
+
+	/* die Einzeltätigkeit wird angerechnet, auch in derselben Angelegenheit */
+	abr = sond_rvg_abrechnung_new();
+	a = sond_rvg_angelegenheit_new(abr, NULL);
+	a->pauschale = FALSE;
+	einzel = pos(a, "4302");
+	verf = pos(a, "4106");
+	grund = pos(a, "4100");
+	g_assert_true(sond_rvg_anrechnung_moeglich(abr, einzel, verf));
+	g_assert_false(sond_rvg_anrechnung_moeglich(abr, verf, grund));
+	sond_rvg_anrechnung_new(verf, einzel);
+	erg = rechnen(abr);
+	g_assert_cmpint(erg->netto, ==, EURO(192) + EURO(198) - EURO(192) + EURO(240));
+	sond_rvg_ergebnis_free(erg);
+	sond_rvg_abrechnung_free(abr);
+
+	/* was auf die Zielgebühr nicht passt, geht auf die nächste - auch bei doppelter Wahl nur
+	 * einmal: 4300 (437,50) auf 4100 (240) und 4106 (198) */
+	abr = sond_rvg_abrechnung_new();
+	a = sond_rvg_angelegenheit_new(abr, NULL);
+	a->pauschale = FALSE;
+	einzel = pos(a, "4300");
+	grund = pos(a, "4100");
+	verf = pos(a, "4106");
+	sond_rvg_anrechnung_new(grund, einzel);
+	erg = rechnen(abr);
+	g_assert_cmpint(summe(erg, SOND_RVG_ZEILE_ANRECHNUNG), ==, -43750);
+	g_assert_cmpint(erg->netto, ==, EURO(240) + EURO(198));
+	sond_rvg_ergebnis_free(erg);
+	sond_rvg_anrechnung_new(verf, einzel);
+	erg = rechnen(abr);
+	g_assert_cmpint(summe(erg, SOND_RVG_ZEILE_ANRECHNUNG), ==, -43750);
+	sond_rvg_ergebnis_free(erg);
+	sond_rvg_abrechnung_free(abr);
+
+	/* wo der Anrechnungsknopf ohne passende Position erscheint */
+	g_assert_true(sond_rvg_anrechnung_frueher(sond_rvg_vv_suchen("4100")));
+	g_assert_true(sond_rvg_anrechnung_frueher(sond_rvg_vv_suchen("4105")));
+	g_assert_true(sond_rvg_anrechnung_frueher(sond_rvg_vv_suchen("5103")));
+	g_assert_false(sond_rvg_anrechnung_frueher(sond_rvg_vv_suchen("4108")));
+	g_assert_false(sond_rvg_anrechnung_frueher(sond_rvg_vv_suchen("4143")));
+	g_assert_false(sond_rvg_anrechnung_frueher(sond_rvg_vv_suchen("4302")));
+	g_assert_false(sond_rvg_anrechnung_frueher(sond_rvg_vv_suchen("5104")));
+
+	/* Variante ohne Zusatz auf der Rechnung; ein Drittel von 4143 auf 3100 */
+	abr = sond_rvg_abrechnung_new();
+	a = sond_rvg_angelegenheit_new(abr, NULL);
+	a->pauschale = FALSE;
+	pos(a, "4141.2");
+	adhaesion = pos(a, "4143");
+	adhaesion->wert = EURO(10000);
+	a = sond_rvg_angelegenheit_new(abr, NULL);
+	a->pauschale = FALSE;
+	zivil = pos(a, "3100");
+	zivil->wert = EURO(10000);
+	g_assert_false(sond_rvg_anrechnung_moeglich(abr, zivil, adhaesion));
+	sond_rvg_anrechnung_new(zivil, adhaesion);
+	erg = rechnen(abr);
+	g_assert_cmpstr(((SondRvgZeile*) g_ptr_array_index(erg->zeilen, 0))->nummer, ==, "4141");
+	/* 198 + 2 x 652 + 847,60 - 1.304,00 / 3 */
+	g_assert_cmpint(erg->netto, ==, 19800 + 130400 + 84760 - 43467);
+	sond_rvg_ergebnis_free(erg);
+	sond_rvg_abrechnung_free(abr);
+}
+
 void test_sond_rvg_register(void) {
 	g_test_add_func("/sond_rvg/nummer", test_nummer);
 	g_test_add_func("/sond_rvg/odt", test_odt);
@@ -723,4 +817,5 @@ void test_sond_rvg_register(void) {
 	g_test_add_func("/sond_rvg/wert_vorschlag", test_wert_vorschlag);
 	g_test_add_func("/sond_rvg/entgelte", test_entgelte);
 	g_test_add_func("/sond_rvg/position", test_position);
+	g_test_add_func("/sond_rvg/straf", test_straf);
 }
