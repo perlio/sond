@@ -29,6 +29,7 @@
 #include "../sond_import.h"
 #include "sond_import_dialog.h"
 #include "sond_akte_beteiligte.h"
+#include "../rvg/sond_rvg_fenster.h"
 #include "../kontakt/sond_kontakt_suche.h"
 #include "../kontakt/sond_kontakt_fenster.h"
 #include "../../sond_module.h"
@@ -63,6 +64,7 @@ typedef struct {
     
     GtkWidget *btn_neue_akte;
     GtkWidget *btn_import;         /* Import-Dialog für die gewählte Akte */
+    GtkWidget *btn_abrechnung;     /* RVG-Abrechnung zur gewählten Akte */
     GtkWidget *btn_ok;
     GtkWidget *btn_speichern;
     GtkWidget *btn_abbrechen;
@@ -302,6 +304,10 @@ static void update_action_widgets(SondModuleAktePrivate *priv) {
 
     gtk_widget_set_sensitive(priv->btn_import,
             arbeit && st != AKTE_STATE_CREATING);
+
+    //abgerechnet werden kann auch eine abgelegte Akte
+    gtk_widget_set_sensitive(priv->btn_abrechnung,
+            gewaehlt && st != AKTE_STATE_CREATING);
 
     //"Bearbeiten": solange die Akte gewählt oder nur gesperrt angezeigt wird
     gtk_widget_set_sensitive(priv->btn_break_lock,
@@ -728,6 +734,31 @@ static void on_kontakte_clicked(GtkButton *button, gpointer user_data) {
 
     sond_kontakt_suche(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, priv->client, "Kontakt suchen", NULL,
             on_kontakt_gewaehlt, priv);
+}
+
+static void on_abrechnung_clicked(GtkButton *button, gpointer user_data) {
+    SondModuleAktePrivate *priv = user_data;
+    GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(button));
+    guint lfd_nr = 0, year = 0;
+
+    if (!sond_client_get_current_akte(priv->client, &lfd_nr, &year))
+        return;
+
+    gchar *akte = g_strdup_printf("%u/%02u %s", lfd_nr, year % 100,
+            gtk_editable_get_text(GTK_EDITABLE(priv->entry_kurzbezeichnung)));
+
+    //das erste "von" ist die Aktenanlage ("JJJJ-MM-TT")
+    gchar *von = priv->current_node ?
+            sond_graph_node_get_property_string(priv->current_node, "von") : NULL;
+    guint32 angelegt = 0;
+    guint j = 0, m = 0, t = 0;
+
+    if (von && sscanf(von, "%4u-%2u-%2u", &j, &m, &t) == 3 && g_date_valid_dmy(t, m, j))
+        angelegt = j * 10000 + m * 100 + t;
+
+    sond_rvg_fenster_zeigen(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, akte, angelegt);
+    g_free(von);
+    g_free(akte);
 }
 
 static void on_neue_wv_clicked(GtkButton *button, gpointer user_data) {
@@ -3133,6 +3164,11 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_widget_set_hexpand(spacer, TRUE);
     gtk_box_append(GTK_BOX(status_box), spacer);
     
+    priv->btn_abrechnung = gtk_button_new_with_label("RVG-Abrechnung");
+    gtk_widget_set_sensitive(priv->btn_abrechnung, FALSE);
+    g_signal_connect(priv->btn_abrechnung, "clicked", G_CALLBACK(on_abrechnung_clicked), priv);
+    gtk_box_append(GTK_BOX(status_box), priv->btn_abrechnung);
+
     priv->btn_ablegen = gtk_button_new_with_label("Akte ablegen");
     g_signal_connect(priv->btn_ablegen, "clicked", G_CALLBACK(on_ablegen_clicked), priv);
     gtk_widget_set_visible(priv->btn_ablegen, FALSE);  /* Initial unsichtbar */

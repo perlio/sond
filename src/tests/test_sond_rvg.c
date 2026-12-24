@@ -125,15 +125,13 @@ static void test_katalog(void) {
 /* außergerichtlich und Klage über 10.000 € */
 static void test_klage(void) {
 	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
-	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "außergerichtlich", EURO(10000));
-	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "Klage", EURO(10000));
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "außergerichtlich");
+	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "Klage");
 	SondRvgErgebnis *erg = NULL;
 
-	pos(a, "2300");
-	pos(a, "7002");
+	pos(a, "2300")->wert = EURO(10000);
 	pos(g, "3100");
 	pos(g, "3104");
-	pos(g, "7002");
 	g_assert_cmpuint(sond_rvg_anrechnungen_vorschlagen(abr), ==, 1);
 	g_assert_cmpuint(sond_rvg_anrechnungen_vorschlagen(abr), ==, 0);
 
@@ -161,12 +159,13 @@ static void test_klage(void) {
 
 static void test_mehrere_auftraggeber(void) {
 	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
-	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a", EURO(10000));
-	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g", EURO(10000));
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a");
+	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g");
 	SondRvgPosition *q = pos(a, "2300");
 	SondRvgPosition *z = pos(g, "3100");
 	SondRvgErgebnis *erg = NULL;
 
+	q->wert = EURO(10000);
 	q->weitere_auftraggeber = 2;
 	z->weitere_auftraggeber = 2;
 	sond_rvg_anrechnung_new(z, q);
@@ -191,11 +190,12 @@ static void test_mehrere_auftraggeber(void) {
 
 static void test_anrechnung(void) {
 	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
-	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g", EURO(5000));
+	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g");
 	SondRvgPosition *z = pos(g, "3100");
 	SondRvgAnrechnung *a = sond_rvg_anrechnung_new(z, NULL);
 	SondRvgErgebnis *erg = NULL;
 
+	z->wert = EURO(5000);
 	/* früher abgerechnet, nur ein Teil ist ins Verfahren übergegangen */
 	a->quelle_vv = g_strdup("2300");
 	a->quelle_wert = EURO(10000);
@@ -230,7 +230,7 @@ static void test_anrechnung(void) {
 	a->quelle_vv = g_strdup("2300");
 	a->quelle_wert = EURO(5000);
 	a->quelle_satz = 1300;
-	g->wert = EURO(10000);
+	z->wert = EURO(10000);
 	erg = rechnen(abr);
 	g_assert_cmpint(summe(erg, SOND_RVG_ZEILE_ANRECHNUNG), ==, -46086);
 	g_assert_cmpint(summe(erg, SOND_RVG_ZEILE_KAPPUNG), ==, 46086 - 42380);
@@ -241,12 +241,12 @@ static void test_anrechnung(void) {
 
 static void test_mahnverfahren(void) {
 	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
-	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a", EURO(10000));
-	SondRvgAngelegenheit *m = sond_rvg_angelegenheit_new(abr, "m", EURO(10000));
-	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g", EURO(10000));
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a");
+	SondRvgAngelegenheit *m = sond_rvg_angelegenheit_new(abr, "m");
+	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g");
 	SondRvgErgebnis *erg = NULL;
 
-	pos(a, "2300");
+	pos(a, "2300")->wert = EURO(10000);
 	pos(m, "3305");
 	pos(g, "3100");
 	g_assert_cmpuint(sond_rvg_anrechnungen_vorschlagen(abr), ==, 2);
@@ -261,10 +261,10 @@ static void test_mahnverfahren(void) {
 
 static void test_teilwerte(void) {
 	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
-	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g", EURO(10000));
+	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g");
 	SondRvgErgebnis *erg = NULL;
 
-	pos(g, "3100");
+	pos(g, "3100")->wert = EURO(10000);
 	pos(g, "3101")->wert = EURO(5000);
 	erg = rechnen(abr);
 	/* höchstens 1,3 aus 15.000 € */
@@ -277,8 +277,8 @@ static void test_teilwerte(void) {
 
 static void test_betragsrahmen(void) {
 	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
-	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a", 0);
-	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g", 0);
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a");
+	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g");
 	SondRvgPosition *q = pos(a, "2302");
 	SondRvgPosition *z = pos(g, "3102");
 	SondRvgErgebnis *erg = NULL;
@@ -297,13 +297,12 @@ static void test_betragsrahmen(void) {
 
 static void test_auslagen(void) {
 	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
-	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a", EURO(500));
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a");
 	SondRvgPosition *p = NULL;
 	SondRvgErgebnis *erg = NULL;
 
 	/* Pauschale: 20 % von 15,45 € */
-	pos(a, "2301");
-	pos(a, "7002");
+	pos(a, "2301")->wert = EURO(500);
 	erg = rechnen(abr);
 	g_assert_cmpint(summe(erg, SOND_RVG_ZEILE_AUSLAGE), ==, 309);
 	sond_rvg_ergebnis_free(erg);
@@ -337,13 +336,13 @@ static void test_auslagen(void) {
 
 static void test_fehler(void) {
 	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
-	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a", 0);
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a");
 	SondRvgPosition *p = pos(a, "2300");
 
 	g_assert_null(sond_rvg_position_new(a, "9999"));
 	fehler_erwartet(abr, SOND_RVG_ERROR_EINGABE); /* kein Wert */
 
-	a->wert = EURO(1000);
+	p->wert = EURO(1000);
 	p->satz = 2600;
 	fehler_erwartet(abr, SOND_RVG_ERROR_EINGABE);
 
@@ -354,6 +353,168 @@ static void test_fehler(void) {
 	a->auftrag = 20250601;
 	pos(a, "1008");
 	fehler_erwartet(abr, SOND_RVG_ERROR_VV);
+
+	sond_rvg_abrechnung_free(abr);
+}
+
+static void test_eingabe(void) {
+	static const struct {
+		const gchar *text;
+		gint64 cent;
+	} betraege[] = {
+		{ "", 0 }, { "500", 50000 }, { "10.000", 1000000 }, { "10.000,5", 1000050 },
+		{ "1.234.567,89 €", 123456789 }, { "1234.5", 123450 }, { "0,01", 1 },
+	};
+	gint64 cent = 0;
+	gint satz = 0;
+	gchar *s = NULL;
+
+	for (guint i = 0; i < G_N_ELEMENTS(betraege); i++) {
+		g_assert_true(sond_rvg_betrag_lesen(betraege[i].text, &cent));
+		g_assert_cmpint(cent, ==, betraege[i].cent);
+	}
+	g_assert_false(sond_rvg_betrag_lesen("1,234", &cent));
+	g_assert_false(sond_rvg_betrag_lesen("12a", &cent));
+	g_assert_false(sond_rvg_betrag_lesen("-5", &cent));
+
+	g_assert_true(sond_rvg_satz_lesen("1,3", &satz));
+	g_assert_cmpint(satz, ==, 1300);
+	g_assert_true(sond_rvg_satz_lesen("0.65", &satz));
+	g_assert_cmpint(satz, ==, 650);
+	g_assert_false(sond_rvg_satz_lesen("x", &satz));
+
+	s = sond_rvg_betrag_text(-123456789);
+	g_assert_cmpstr(s, ==, "-1.234.567,89");
+	g_free(s);
+	s = sond_rvg_betrag_text(5);
+	g_assert_cmpstr(s, ==, "0,05");
+	g_free(s);
+	s = sond_rvg_satz_text(1000);
+	g_assert_cmpstr(s, ==, "1,0");
+	g_free(s);
+	s = sond_rvg_satz_text(650);
+	g_assert_cmpstr(s, ==, "0,65");
+	g_free(s);
+}
+
+static void test_entfernen(void) {
+	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a");
+	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g");
+	SondRvgPosition *q = pos(a, "2300");
+	SondRvgPosition *z = pos(g, "3100");
+
+	q->wert = EURO(10000);
+	sond_rvg_anrechnung_new(z, q);
+	sond_rvg_position_entfernen(abr, a, q);
+	/* der vorgeschlagene Wert bleibt, wenn seine Herkunft wegfällt */
+	g_assert_cmpint(z->wert, ==, EURO(10000));
+	g_assert_cmpuint(z->anrechnungen->len, ==, 0);
+
+	sond_rvg_anrechnung_new(z, pos(a, "2300"));
+	sond_rvg_angelegenheit_entfernen(abr, a);
+	g_assert_cmpuint(z->anrechnungen->len, ==, 0);
+	g_assert_cmpuint(abr->angelegenheiten->len, ==, 1);
+
+	sond_rvg_abrechnung_free(abr);
+}
+
+static void test_wert_vorschlag(void) {
+	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a");
+	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g");
+	SondRvgPosition *p1 = pos(a, "2300");
+	SondRvgPosition *p2 = pos(a, "1000");
+	SondRvgPosition *p3 = pos(a, "1003");
+	SondRvgPosition *p4 = pos(g, "3100");
+
+	g_assert_cmpint(sond_rvg_wert_vorschlag(abr, p1), ==, 0);
+	fehler_erwartet(abr, SOND_RVG_ERROR_EINGABE);
+
+	p1->wert = EURO(10000);
+	p2->wert = EURO(5000);
+	/* in der Angelegenheit der erste Wert, in der nächsten der zuletzt verwendete */
+	g_assert_cmpint(sond_rvg_wert_vorschlag(abr, p2), ==, EURO(10000));
+	g_assert_cmpint(sond_rvg_wert_vorschlag(abr, p3), ==, EURO(10000));
+	g_assert_cmpint(sond_rvg_wert_vorschlag(abr, p4), ==, EURO(5000));
+
+	sond_rvg_angelegenheit_entfernen(abr, a);
+	g_assert_cmpint(p4->wert, ==, EURO(5000));
+
+	sond_rvg_abrechnung_free(abr);
+}
+
+static void test_entgelte(void) {
+	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a");
+	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g");
+	SondRvgErgebnis *erg = NULL;
+	SondRvgZeile *z = NULL;
+
+	pos(a, "2300")->wert = EURO(10000);
+	pos(g, "3100");
+
+	/* bis zur Summe der Pauschalen bleibt es bei diesen */
+	abr->entgelte = 4000;
+	erg = rechnen(abr);
+	g_assert_cmpint(summe(erg, SOND_RVG_ZEILE_AUSLAGE), ==, 4000);
+	sond_rvg_ergebnis_free(erg);
+
+	abr->entgelte = 4001;
+	erg = rechnen(abr);
+	g_assert_cmpint(summe(erg, SOND_RVG_ZEILE_AUSLAGE), ==, 4001);
+	z = g_ptr_array_index(erg->zeilen, erg->zeilen->len - 1);
+	g_assert_cmpstr(z->nummer, ==, "7001");
+	g_assert_cmpuint(z->angelegenheit, ==, SOND_RVG_GESAMTMANDAT);
+	sond_rvg_ergebnis_free(erg);
+
+	a->pauschale = FALSE;
+	g->pauschale = FALSE;
+	erg = rechnen(abr);
+	g_assert_cmpint(summe(erg, SOND_RVG_ZEILE_AUSLAGE), ==, 0);
+	sond_rvg_ergebnis_free(erg);
+
+	pos(a, "7002");
+	fehler_erwartet(abr, SOND_RVG_ERROR_VV);
+
+	sond_rvg_abrechnung_free(abr);
+}
+
+static void test_position(void) {
+	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "a");
+	SondRvgAngelegenheit *g = sond_rvg_angelegenheit_new(abr, "g");
+	SondRvgPosition *q = pos(a, "2300");
+	SondRvgPosition *e = pos(a, "1000");
+	SondRvgPosition *z = pos(g, "3100");
+	SondRvgPosition *km = pos(g, "7003");
+	gint64 wert = 0, betrag = 0;
+	gint satz = 0;
+
+	g_assert_false(sond_rvg_position_betrag(abr, q, &wert, &satz, &betrag));
+	q->wert = EURO(10000);
+	q->weitere_auftraggeber = 1;
+	g_assert_true(sond_rvg_position_betrag(abr, q, &wert, &satz, &betrag));
+	g_assert_cmpint(wert, ==, EURO(10000));
+	g_assert_cmpint(satz, ==, 1600);
+	g_assert_cmpint(betrag, ==, 84760 + 19560);
+
+	km->menge = 10;
+	g_assert_true(sond_rvg_position_betrag(abr, km, &wert, &satz, &betrag));
+	g_assert_cmpint(betrag, ==, 420);
+
+	gchar *nr = sond_rvg_position_nummer(abr, e);
+
+	g_assert_cmpstr(nr, ==, "1.2");
+	g_free(nr);
+
+	g_assert_true(sond_rvg_anrechnung_moeglich(abr, q, z));
+	g_assert_false(sond_rvg_anrechnung_moeglich(abr, q, e)); /* dieselbe Angelegenheit */
+	g_assert_false(sond_rvg_anrechnung_moeglich(abr, z, q));
+	g_assert_false(sond_rvg_anrechnung_moeglich(abr, km, z));
+	g_assert_true(sond_rvg_anrechnung_frueher(z->vv));
+	g_assert_true(sond_rvg_anrechnung_frueher(q->vv));
+	g_assert_false(sond_rvg_anrechnung_frueher(e->vv));
 
 	sond_rvg_abrechnung_free(abr);
 }
@@ -369,4 +530,9 @@ void test_sond_rvg_register(void) {
 	g_test_add_func("/sond_rvg/betragsrahmen", test_betragsrahmen);
 	g_test_add_func("/sond_rvg/auslagen", test_auslagen);
 	g_test_add_func("/sond_rvg/fehler", test_fehler);
+	g_test_add_func("/sond_rvg/eingabe", test_eingabe);
+	g_test_add_func("/sond_rvg/entfernen", test_entfernen);
+	g_test_add_func("/sond_rvg/wert_vorschlag", test_wert_vorschlag);
+	g_test_add_func("/sond_rvg/entgelte", test_entgelte);
+	g_test_add_func("/sond_rvg/position", test_position);
 }

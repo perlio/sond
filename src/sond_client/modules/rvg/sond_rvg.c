@@ -18,6 +18,8 @@
 
 #include "sond_rvg.h"
 
+#include <string.h>
+
 #define RECHT_AB 20250601
 #define MINDESTGEBUEHR 1500
 #define WERT_MAX G_GINT64_CONSTANT(3000000000) /* 30 Mio. €, § 22 Abs. 2 */
@@ -292,20 +294,29 @@ void sond_rvg_abrechnung_free(SondRvgAbrechnung *abr) {
 }
 
 SondRvgAngelegenheit* sond_rvg_angelegenheit_new(SondRvgAbrechnung *abr,
-		const gchar *bezeichnung, gint64 wert) {
+		const gchar *bezeichnung) {
 	SondRvgAngelegenheit *ang = g_new0(SondRvgAngelegenheit, 1);
 
 	ang->bezeichnung = g_strdup(bezeichnung);
-	ang->wert = wert;
+	ang->pauschale = TRUE;
 	ang->positionen = g_ptr_array_new_with_free_func(position_free);
 	g_ptr_array_add(abr->angelegenheiten, ang);
 
 	return ang;
 }
 
+static SondRvgPosition* position_anlegen(GPtrArray *liste, const SondRvgVV *vv) {
+	SondRvgPosition *pos = g_new0(SondRvgPosition, 1);
+
+	pos->vv = vv;
+	pos->anrechnungen = g_ptr_array_new_with_free_func(anrechnung_free);
+	g_ptr_array_add(liste, pos);
+
+	return pos;
+}
+
 SondRvgPosition* sond_rvg_position_new(SondRvgAngelegenheit *ang, const gchar *nummer) {
 	const SondRvgVV *vv = NULL;
-	SondRvgPosition *pos = NULL;
 
 	if (nummer) {
 		vv = sond_rvg_vv_suchen(nummer);
@@ -313,12 +324,7 @@ SondRvgPosition* sond_rvg_position_new(SondRvgAngelegenheit *ang, const gchar *n
 			return NULL;
 	}
 
-	pos = g_new0(SondRvgPosition, 1);
-	pos->vv = vv;
-	pos->anrechnungen = g_ptr_array_new_with_free_func(anrechnung_free);
-	g_ptr_array_add(ang->positionen, pos);
-
-	return pos;
+	return position_anlegen(ang->positionen, vv);
 }
 
 SondRvgAnrechnung* sond_rvg_anrechnung_new(SondRvgPosition *ziel, SondRvgPosition *quelle) {
@@ -328,6 +334,218 @@ SondRvgAnrechnung* sond_rvg_anrechnung_new(SondRvgPosition *ziel, SondRvgPositio
 	g_ptr_array_add(ziel->anrechnungen, a);
 
 	return a;
+}
+
+static gboolean ist_wertgebuehr(const SondRvgVV *vv) {
+	return vv && (vv->typ == SOND_RVG_TYP_SATZ || vv->typ == SOND_RVG_TYP_SATZRAHMEN);
+}
+
+gint64 sond_rvg_wert_vorschlag(const SondRvgAbrechnung *abr, const SondRvgPosition *pos) {
+	gint64 frueher = 0;
+
+	for (guint i = 0; i < abr->angelegenheiten->len; i++) {
+		SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i);
+		gint64 erster = 0, letzter = 0;
+
+		for (guint k = 0; k < ang->positionen->len; k++) {
+			SondRvgPosition *p = g_ptr_array_index(ang->positionen, k);
+
+			if (p == pos)
+				return erster ? erster : frueher;
+			if (ist_wertgebuehr(p->vv) && p->wert) {
+				if (!erster)
+					erster = p->wert;
+				letzter = p->wert;
+			}
+		}
+		if (letzter)
+			frueher = letzter;
+	}
+
+	return 0;
+}
+
+/* Werte, die bisher aus einer anderen Position kamen */
+static GHashTable* werte_merken(const SondRvgAbrechnung *abr) {
+	GHashTable *werte = g_hash_table_new_full(NULL, NULL, NULL, g_free);
+
+	for (guint i = 0; i < abr->angelegenheiten->len; i++) {
+		SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i);
+
+		for (guint k = 0; k < ang->positionen->len; k++) {
+			SondRvgPosition *p = g_ptr_array_index(ang->positionen, k);
+			gint64 wert = 0;
+
+			if (!ist_wertgebuehr(p->vv) || p->wert)
+				continue;
+			wert = sond_rvg_wert_vorschlag(abr, p);
+			g_hash_table_insert(werte, p, g_memdup2(&wert, sizeof(wert)));
+		}
+	}
+
+	return werte;
+}
+
+/* nach dem Entfernen: wer dadurch einen anderen Wert bekäme, behält den bisherigen */
+static void werte_festhalten(const SondRvgAbrechnung *abr, GHashTable *werte) {
+	for (guint i = 0; i < abr->angelegenheiten->len; i++) {
+		SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i);
+
+		for (guint k = 0; k < ang->positionen->len; k++) {
+			SondRvgPosition *p = g_ptr_array_index(ang->positionen, k);
+			gint64 *wert = g_hash_table_lookup(werte, p);
+
+			if (wert && sond_rvg_wert_vorschlag(abr, p) != *wert)
+				p->wert = *wert;
+		}
+	}
+	g_hash_table_unref(werte);
+}
+
+static void anrechnungen_loesen(SondRvgAbrechnung *abr, const SondRvgPosition *quelle) {
+	for (guint i = 0; i < abr->angelegenheiten->len; i++) {
+		SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i);
+
+		for (guint k = 0; k < ang->positionen->len; k++) {
+			SondRvgPosition *pos = g_ptr_array_index(ang->positionen, k);
+
+			for (guint n = pos->anrechnungen->len; n > 0; n--) {
+				SondRvgAnrechnung *a = g_ptr_array_index(pos->anrechnungen, n - 1);
+
+				if (a->quelle == quelle)
+					g_ptr_array_remove_index(pos->anrechnungen, n - 1);
+			}
+		}
+	}
+}
+
+void sond_rvg_position_entfernen(SondRvgAbrechnung *abr, SondRvgAngelegenheit *ang,
+		SondRvgPosition *pos) {
+	GHashTable *werte = werte_merken(abr);
+
+	anrechnungen_loesen(abr, pos);
+	g_hash_table_remove(werte, pos);
+	g_ptr_array_remove(ang->positionen, pos);
+	werte_festhalten(abr, werte);
+}
+
+void sond_rvg_angelegenheit_entfernen(SondRvgAbrechnung *abr, SondRvgAngelegenheit *ang) {
+	GHashTable *werte = werte_merken(abr);
+
+	for (guint i = 0; i < ang->positionen->len; i++) {
+		anrechnungen_loesen(abr, g_ptr_array_index(ang->positionen, i));
+		g_hash_table_remove(werte, g_ptr_array_index(ang->positionen, i));
+	}
+	g_ptr_array_remove(abr->angelegenheiten, ang);
+	werte_festhalten(abr, werte);
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* Ein- und Ausgabe von Beträgen und Sätzen                                                 */
+
+/* Ziffern mit höchstens "stellen" Nachkommastellen; punkt_tausender: "." gliedert */
+static gboolean zahl_lesen(const gchar *text, gint stellen, gboolean punkt_tausender,
+		gint64 *wert) {
+	GString *s = g_string_new(NULL);
+	const gchar *komma = NULL;
+	gint64 ganz = 0, bruch = 0;
+	gboolean ok = TRUE;
+	gint n = 0;
+
+	*wert = 0;
+	for (const gchar *p = text ? text : ""; *p; p = g_utf8_next_char(p)) {
+		gunichar c = g_utf8_get_char(p);
+
+		if (g_unichar_isspace(c) || c == 0x20AC) /* € */
+			continue;
+		g_string_append_unichar(s, c);
+	}
+	if (s->len == 0) {
+		g_string_free(s, TRUE);
+
+		return TRUE;
+	}
+
+	komma = strchr(s->str, ',');
+	if (!komma) {
+		const gchar *punkt = strrchr(s->str, '.');
+
+		/* ein einzelner Punkt, der nicht gliedern kann, ist das Dezimalzeichen */
+		if (punkt && (!punkt_tausender
+				|| (punkt == strchr(s->str, '.') && strlen(punkt + 1) != 3)))
+			komma = punkt;
+	}
+
+	for (const gchar *p = s->str; ok && *p; p++) {
+		if (p == komma)
+			continue;
+		if (*p == '.' && punkt_tausender && (!komma || p < komma))
+			continue;
+		if (!g_ascii_isdigit(*p))
+			ok = FALSE;
+		else if (komma && p > komma) {
+			bruch = bruch * 10 + (*p - '0');
+			ok = ++n <= stellen;
+		} else {
+			ganz = ganz * 10 + (*p - '0');
+			ok = ganz < G_GINT64_CONSTANT(1000000000000);
+		}
+	}
+
+	if (ok) {
+		for (gint i = 0; i < stellen; i++) {
+			ganz *= 10;
+			if (i >= n)
+				bruch *= 10;
+		}
+		*wert = ganz + bruch;
+	}
+	g_string_free(s, TRUE);
+
+	return ok;
+}
+
+gboolean sond_rvg_betrag_lesen(const gchar *text, gint64 *cent) {
+	return zahl_lesen(text, 2, TRUE, cent);
+}
+
+gboolean sond_rvg_satz_lesen(const gchar *text, gint *satz) {
+	gint64 wert = 0;
+	gboolean ok = zahl_lesen(text, 3, FALSE, &wert) && wert <= 100000;
+
+	*satz = ok ? (gint) wert : 0;
+
+	return ok;
+}
+
+gchar* sond_rvg_betrag_text(gint64 cent) {
+	GString *s = g_string_new(NULL);
+	guint64 abs = cent < 0 ? -cent : cent;
+	gchar *euro = g_strdup_printf("%" G_GUINT64_FORMAT, abs / 100);
+	gsize len = strlen(euro);
+
+	if (cent < 0)
+		g_string_append_c(s, '-');
+	for (gsize i = 0; i < len; i++) {
+		if (i && (len - i) % 3 == 0)
+			g_string_append_c(s, '.');
+		g_string_append_c(s, euro[i]);
+	}
+	g_string_append_printf(s, ",%02u", (guint) (abs % 100));
+	g_free(euro);
+
+	return g_string_free(s, FALSE);
+}
+
+gchar* sond_rvg_satz_text(gint satz) {
+	gchar *s = g_strdup_printf("%d,%03d", satz / 1000, satz % 1000);
+	gsize len = strlen(s);
+
+	/* mindestens eine Nachkommastelle */
+	while (s[len - 1] == '0' && s[len - 2] != ',')
+		s[--len] = '\0';
+
+	return s;
 }
 
 guint sond_rvg_anrechnungen_vorschlagen(SondRvgAbrechnung *abr) {
@@ -378,16 +596,12 @@ typedef struct {
 	gint64 erhoehung;
 } Basis;
 
-static gboolean ist_wertgebuehr(const SondRvgVV *vv) {
-	return vv && (vv->typ == SOND_RVG_TYP_SATZ || vv->typ == SOND_RVG_TYP_SATZRAHMEN);
-}
-
 static gboolean ist_gebuehr(const SondRvgVV *vv) {
 	return vv && vv->art != SOND_RVG_ART_AUSLAGE;
 }
 
-/* Mittelgebühr; bei 2300 und 2100 das Übliche */
-static gint satz_vorschlag(const SondRvgVV *vv) {
+/* das Übliche, sonst die Obergrenze des Rahmens */
+gint sond_rvg_satz_vorschlag(const SondRvgVV *vv) {
 	if (g_strcmp0(vv->nummer, "2300") == 0)
 		return 1300;
 	if (vv->satz_min == vv->satz_max)
@@ -423,8 +637,8 @@ static gboolean fehler(GError **error, SondRvgError code, const SondRvgVV *vv,
 }
 
 /* Gebühren (nicht Auslagen) */
-static gboolean basis_ermitteln(const SondRvgAngelegenheit *ang, const SondRvgPosition *pos,
-		Basis *b, GError **error) {
+static gboolean basis_ermitteln(const SondRvgAbrechnung *abr, const SondRvgAngelegenheit *ang,
+		const SondRvgPosition *pos, Basis *b, GError **error) {
 	const SondRvgVV *vv = pos->vv;
 
 	*b = (Basis) { 0 };
@@ -440,10 +654,10 @@ static gboolean basis_ermitteln(const SondRvgAngelegenheit *ang, const SondRvgPo
 	switch (vv->typ) {
 	case SOND_RVG_TYP_SATZ:
 	case SOND_RVG_TYP_SATZRAHMEN:
-		b->wert = pos->wert ? pos->wert : ang->wert;
+		b->wert = pos->wert ? pos->wert : sond_rvg_wert_vorschlag(abr, pos);
 		if (b->wert <= 0)
 			return fehler(error, SOND_RVG_ERROR_EINGABE, vv, "Gegenstandswert fehlt");
-		b->satz = pos->satz ? pos->satz : satz_vorschlag(vv);
+		b->satz = pos->satz ? pos->satz : sond_rvg_satz_vorschlag(vv);
 		if (b->satz < vv->satz_min || b->satz > vv->satz_max)
 			return fehler(error, SOND_RVG_ERROR_EINGABE, vv,
 					"Satz liegt außerhalb des Rahmens");
@@ -569,6 +783,31 @@ static const SondRvgAngelegenheit* angelegenheit_von(const SondRvgAbrechnung *ab
 	return NULL;
 }
 
+gchar* sond_rvg_position_nummer(const SondRvgAbrechnung *abr, const SondRvgPosition *pos) {
+	for (guint i = 0; i < abr->angelegenheiten->len; i++) {
+		SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i);
+		guint k = 0;
+
+		if (g_ptr_array_find(ang->positionen, pos, &k))
+			return g_strdup_printf("%u.%u", i + 1, k + 1);
+	}
+
+	return NULL;
+}
+
+gboolean sond_rvg_anrechnung_moeglich(const SondRvgAbrechnung *abr, const SondRvgPosition *quelle,
+		const SondRvgPosition *ziel) {
+	return ist_gebuehr(quelle->vv)
+			&& angelegenheit_von(abr, quelle) != angelegenheit_von(abr, ziel)
+			&& anrechnungsregel(quelle->vv, ziel->vv) != REGEL_KEINE;
+}
+
+gboolean sond_rvg_anrechnung_frueher(const SondRvgVV *ziel) {
+	static const gchar *auch[] = { "2300", "2302", "2303", "3104", NULL };
+
+	return ziel && (ziel->art == SOND_RVG_ART_VERFAHREN || g_strv_contains(auch, ziel->nummer));
+}
+
 /* Zeilen der Anrechnungen auf pos (Gebührenbetrag: gebuehr) */
 static gboolean anrechnen(const SondRvgAbrechnung *abr, guint i_ang, const SondRvgPosition *pos,
 		const Basis *ziel, gint64 gebuehr, SondRvgErgebnis *erg, GError **error) {
@@ -592,7 +831,7 @@ static gboolean anrechnen(const SondRvgAbrechnung *abr, guint i_ang, const SondR
 			if (!qang || !a->quelle->vv)
 				return fehler(error, SOND_RVG_ERROR_EINGABE, pos->vv,
 						"Anrechnung verweist auf keine Gebühr der Abrechnung");
-			if (!basis_ermitteln(qang, a->quelle, &q, error))
+			if (!basis_ermitteln(abr, qang, a->quelle, &q, error))
 				return FALSE;
 			qvv = a->quelle->vv;
 			qwert = q.wert;
@@ -660,9 +899,15 @@ static gboolean anrechnen(const SondRvgAbrechnung *abr, guint i_ang, const SondR
 				}
 			}
 			betrag = CLAMP(betrag, 0, rest);
-			text = g_strdup_printf("Anrechnung VV %s%s%s", qvv->nummer,
-					a->quelle_hinweis ? ", " : "",
-					a->quelle_hinweis ? a->quelle_hinweis : "");
+			if (a->quelle) {
+				gchar *nr = sond_rvg_position_nummer(abr, a->quelle);
+
+				text = g_strdup_printf("Anrechnung VV %s (Pos. %s)", qvv->nummer, nr);
+				g_free(nr);
+			} else
+				text = g_strdup_printf("Anrechnung VV %s%s%s", qvv->nummer,
+						a->quelle_hinweis ? ", " : "",
+						a->quelle_hinweis ? a->quelle_hinweis : "");
 		}
 
 		if (betrag > 0) {
@@ -777,29 +1022,36 @@ static gboolean auslage(const SondRvgPosition *pos, guint i_ang, SondRvgErgebnis
 	return TRUE;
 }
 
+static void positionieren(SondRvgErgebnis *erg, guint *ab, guint position) {
+	for (; *ab < erg->zeilen->len; (*ab)++)
+		((SondRvgZeile*) g_ptr_array_index(erg->zeilen, *ab))->position = position;
+}
+
 static gboolean angelegenheit_berechnen(const SondRvgAbrechnung *abr, guint i_ang,
 		SondRvgErgebnis *erg, GError **error) {
 	const SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i_ang);
 	GArray *basen = g_array_new(FALSE, TRUE, sizeof(Basis));
-	const SondRvgPosition *pauschale = NULL;
+	const SondRvgVV *pauschale = sond_rvg_vv_suchen("7002");
+	gboolean begrenzt = FALSE;
 	gint64 gebuehren = 0;
-	gboolean post = FALSE;
 	gboolean ret = FALSE;
+	guint nummeriert = 0;
 
 	if (ang->auftrag && ang->auftrag < RECHT_AB) {
 		g_set_error_literal(error, SOND_RVG_ERROR, SOND_RVG_ERROR_RECHTSSTAND,
 				"Für Aufträge vor dem 01.06.2025 ist keine Gebührentabelle hinterlegt");
 		goto ende;
 	}
-	if (ang->wert > WERT_MAX)
-		hinweis(erg, "Gegenstandswert auf 30 Mio. € begrenzt (§ 22 Abs. 2)");
-
 	g_array_set_size(basen, ang->positionen->len);
+	nummeriert = erg->zeilen->len;
 
 	for (guint i = 0; i < ang->positionen->len; i++) {
 		const SondRvgPosition *pos = g_ptr_array_index(ang->positionen, i);
 		Basis *b = &g_array_index(basen, Basis, i);
 		SondRvgZeile *z = NULL;
+
+		/* die Zeilen seit dem letzten Durchlauf gehören zur vorigen Position */
+		positionieren(erg, &nummeriert, i);
 
 		if (!pos->vv) { /* freie Position */
 			if (!pos->text || pos->betrag == 0) {
@@ -810,24 +1062,18 @@ static gboolean angelegenheit_berechnen(const SondRvgAbrechnung *abr, guint i_an
 			z->ohne_ust = pos->ohne_ust;
 			continue;
 		}
-		if (pos->vv->typ == SOND_RVG_TYP_PAUSCHALE) {
-			if (pauschale) {
-				fehler(error, SOND_RVG_ERROR_EINGABE, pos->vv,
-						"nur einmal je Angelegenheit");
-				goto ende;
-			}
-			pauschale = pos;
-			continue;
+		if (pos->vv->typ == SOND_RVG_TYP_PAUSCHALE
+				|| g_strcmp0(pos->vv->nummer, "7001") == 0) {
+			fehler(error, SOND_RVG_ERROR_VV, pos->vv, "wird nicht als Position erfasst");
+			goto ende;
 		}
 		if (pos->vv->art == SOND_RVG_ART_AUSLAGE) {
-			if (g_strcmp0(pos->vv->nummer, "7001") == 0)
-				post = TRUE;
 			if (!auslage(pos, i_ang, erg, error))
 				goto ende;
 			continue;
 		}
 
-		if (!basis_ermitteln(ang, pos, b, error))
+		if (!basis_ermitteln(abr, ang, pos, b, error))
 			goto ende;
 
 		z = zeile_new(erg, SOND_RVG_ZEILE_GEBUEHR, i_ang, pos->vv->nummer,
@@ -850,29 +1096,32 @@ static gboolean angelegenheit_berechnen(const SondRvgAbrechnung *abr, guint i_an
 			goto ende;
 	}
 
+	positionieren(erg, &nummeriert, ang->positionen->len);
+
 	kappen(ang, i_ang, basen, erg);
 
-	if (pauschale) {
+	if (ang->pauschale) {
 		/* Bemessungsgrundlage: die Gebühren vor Anrechnung, denn entstanden sind sie ganz */
 		for (guint i = 0; i < erg->zeilen->len; i++) {
 			SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i);
 
 			if (z->angelegenheit != i_ang)
 				continue;
-			if (z->art == SOND_RVG_ZEILE_GEBUEHR
+			/* neben der Beratungshilfegebühr keine Auslagen */
+			if ((z->art == SOND_RVG_ZEILE_GEBUEHR && g_strcmp0(z->nummer, "2500") != 0)
 					|| (z->art == SOND_RVG_ZEILE_KAPPUNG
 							&& g_str_has_prefix(z->text, "Kürzung")))
 				gebuehren += z->betrag;
 		}
-		if (gebuehren <= 0) {
-			fehler(error, SOND_RVG_ERROR_EINGABE, pauschale->vv, "ohne Gebühren");
-			goto ende;
-		}
-		zeile_new(erg, SOND_RVG_ZEILE_AUSLAGE, i_ang, pauschale->vv->nummer,
-				pauschale->vv->text, MIN(anteil(gebuehren, 20, 100), 2000));
-		if (post)
-			hinweis(erg, "VV 7002 steht anstelle von 7001, nicht daneben");
+		if (gebuehren > 0)
+			zeile_new(erg, SOND_RVG_ZEILE_AUSLAGE, i_ang, pauschale->nummer, pauschale->text,
+					MIN(anteil(gebuehren, 20, 100), 2000));
 	}
+
+	for (guint i = 0; i < basen->len; i++)
+		begrenzt |= g_array_index(basen, Basis, i).wert > WERT_MAX;
+	if (begrenzt)
+		hinweis(erg, "Gegenstandswert auf 30 Mio. € begrenzt (§ 22 Abs. 2)");
 
 	ret = TRUE;
 
@@ -880,6 +1129,59 @@ ende:
 	g_array_unref(basen);
 
 	return ret;
+}
+
+/* VV 7001 statt 7002, wenn die tatsächlichen Entgelte höher sind als alle Pauschalen */
+static void entgelte_vergleichen(const SondRvgAbrechnung *abr, SondRvgErgebnis *erg) {
+	gint64 pauschalen = 0;
+
+	for (guint i = 0; i < erg->zeilen->len; i++) {
+		SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i);
+
+		if (g_strcmp0(z->nummer, "7002") == 0)
+			pauschalen += z->betrag;
+	}
+	/* ohne angesetzte Pauschale werden auch keine Entgelte berechnet */
+	if (!pauschalen || abr->entgelte <= pauschalen)
+		return;
+
+	for (guint i = erg->zeilen->len; i > 0; i--) {
+		SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i - 1);
+
+		if (g_strcmp0(z->nummer, "7002") == 0)
+			g_ptr_array_remove_index(erg->zeilen, i - 1);
+	}
+	zeile_new(erg, SOND_RVG_ZEILE_AUSLAGE, SOND_RVG_GESAMTMANDAT, "7001",
+			sond_rvg_vv_suchen("7001")->text, abr->entgelte);
+}
+
+gboolean sond_rvg_position_betrag(const SondRvgAbrechnung *abr, const SondRvgPosition *pos,
+		gint64 *wert, gint *satz, gint64 *betrag) {
+	const SondRvgAngelegenheit *ang = angelegenheit_von(abr, pos);
+	Basis b = { 0 };
+
+	*wert = 0;
+	*satz = 0;
+	*betrag = 0;
+	if (!ang)
+		return FALSE;
+
+	if (!pos->vv)
+		*betrag = pos->betrag;
+	else if (pos->vv->art == SOND_RVG_ART_AUSLAGE) {
+		SondRvgErgebnis erg = { .zeilen = g_ptr_array_new_with_free_func(zeile_free) };
+		gboolean ok = auslage(pos, 0, &erg, NULL);
+
+		if (ok)
+			*betrag = ((SondRvgZeile*) g_ptr_array_index(erg.zeilen, 0))->betrag;
+		g_ptr_array_unref(erg.zeilen);
+	} else if (basis_ermitteln(abr, ang, pos, &b, NULL)) {
+		*wert = b.wert;
+		*satz = b.satz + b.satz_erh;
+		*betrag = b.grund + b.erhoehung;
+	}
+
+	return *betrag != 0;
 }
 
 void sond_rvg_ergebnis_free(SondRvgErgebnis *erg) {
@@ -904,6 +1206,8 @@ SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error
 			return NULL;
 		}
 	}
+
+	entgelte_vergleichen(abr, erg);
 
 	for (guint i = 0; i < erg->zeilen->len; i++) {
 		SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i);

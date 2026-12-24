@@ -107,7 +107,7 @@ typedef struct {
 
 struct _SondRvgPosition {
 	const SondRvgVV *vv;        /* NULL = freie Position */
-	gint64 wert;                /* 0 = Wert der Angelegenheit */
+	gint64 wert;                /* 0 = vorgeschlagener Wert, s. sond_rvg_wert_vorschlag() */
 	gint satz;                  /* 0 = Vorschlag */
 	gint64 betrag;              /* 0 = Vorschlag (Mittelgebühr) */
 	guint menge;
@@ -123,7 +123,7 @@ struct _SondRvgPosition {
 typedef struct {
 	gchar *bezeichnung;
 	guint32 auftrag;            /* JJJJMMTT; 0 = geltendes Recht */
-	gint64 wert;                /* Gegenstandswert in Cent */
+	gboolean pauschale;         /* VV 7002, Standard: ja */
 	gboolean pkh;               /* Wertgebühren nach § 49 */
 	GPtrArray *positionen;      /* SondRvgPosition* */
 } SondRvgAngelegenheit;
@@ -132,15 +132,52 @@ typedef struct {
 	GPtrArray *angelegenheiten; /* SondRvgAngelegenheit* */
 	gint ust_prozent;           /* 19; 0 = § 19 UStG */
 	gint64 vorschuss;           /* brutto */
+	/* tatsächliche Post- und Telekommunikationsentgelte des Mandats; sind sie höher als die
+	 * Pauschalen, tritt VV 7001 an deren Stelle */
+	gint64 entgelte;
 } SondRvgAbrechnung;
 
 SondRvgAbrechnung* sond_rvg_abrechnung_new(void);
 void sond_rvg_abrechnung_free(SondRvgAbrechnung *abr);
 SondRvgAngelegenheit* sond_rvg_angelegenheit_new(SondRvgAbrechnung *abr,
-		const gchar *bezeichnung, gint64 wert);
+		const gchar *bezeichnung);
 /* nummer NULL = freie Position; unbekannte Nummer: NULL */
 SondRvgPosition* sond_rvg_position_new(SondRvgAngelegenheit *ang, const gchar *nummer);
 SondRvgAnrechnung* sond_rvg_anrechnung_new(SondRvgPosition *ziel, SondRvgPosition *quelle);
+/* entfernen auch die Anrechnungen, die auf Entferntes verweisen */
+void sond_rvg_position_entfernen(SondRvgAbrechnung *abr, SondRvgAngelegenheit *ang,
+		SondRvgPosition *pos);
+void sond_rvg_angelegenheit_entfernen(SondRvgAbrechnung *abr, SondRvgAngelegenheit *ang);
+
+/* Gegenstandswert, der gilt, wenn die Position keinen eigenen hat: der erste davor in derselben
+ * Angelegenheit, sonst der letzte aus einer früheren; 0 = keiner */
+gint64 sond_rvg_wert_vorschlag(const SondRvgAbrechnung *abr, const SondRvgPosition *pos);
+
+/* Gebühr bzw. Auslage einer Position vor Anrechnung (mit Erhöhung nach 1008); FALSE, solange
+ * Angaben fehlen. wert und satz: nur bei Wertgebühren, sonst 0 */
+gboolean sond_rvg_position_betrag(const SondRvgAbrechnung *abr, const SondRvgPosition *pos,
+		gint64 *wert, gint *satz, gint64 *betrag);
+
+/* "2.1": Angelegenheit und Position, ab 1; NULL, wenn pos nicht in der Abrechnung steht */
+gchar* sond_rvg_position_nummer(const SondRvgAbrechnung *abr, const SondRvgPosition *pos);
+
+/* Gibt es eine Vorschrift, quelle aus einer anderen Angelegenheit auf ziel anzurechnen? */
+gboolean sond_rvg_anrechnung_moeglich(const SondRvgAbrechnung *abr, const SondRvgPosition *quelle,
+		const SondRvgPosition *ziel);
+/* Kommt auf ziel eine früher abgerechnete Gebühr in Betracht? */
+gboolean sond_rvg_anrechnung_frueher(const SondRvgVV *ziel);
+
+/* Satz, mit dem gerechnet wird, wenn keiner angegeben ist */
+gint sond_rvg_satz_vorschlag(const SondRvgVV *vv);
+
+/* "1.234,56" (auch "1234.5") -> Cent; leer = 0; FALSE bei unlesbarer Eingabe */
+gboolean sond_rvg_betrag_lesen(const gchar *text, gint64 *cent);
+/* "1.234,56" */
+gchar* sond_rvg_betrag_text(gint64 cent);
+/* "1,3" (auch "1.3") -> Tausendstel; leer = 0 */
+gboolean sond_rvg_satz_lesen(const gchar *text, gint *satz);
+/* "1,3", "0,65" */
+gchar* sond_rvg_satz_text(gint satz);
 
 /* Schlägt die Anrechnungen der Geschäfts- und Mahnverfahrensgebühren auf die
  * Verfahrensgebühr einer anderen Angelegenheit vor und hängt sie an.
@@ -155,9 +192,12 @@ typedef enum {
 	SOND_RVG_ZEILE_FREI
 } SondRvgZeilenArt;
 
+#define SOND_RVG_GESAMTMANDAT G_MAXUINT
+
 typedef struct {
 	SondRvgZeilenArt art;
-	guint angelegenheit;
+	guint angelegenheit;        /* Index bzw. SOND_RVG_GESAMTMANDAT */
+	guint position;             /* Nummer in der Angelegenheit ab 1, 0 = keine Position */
 	const gchar *nummer;        /* kann NULL sein */
 	gchar *text;
 	gint64 wert;                /* 0 = keine Wertgebühr */
