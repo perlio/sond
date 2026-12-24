@@ -2,11 +2,11 @@
 
 Offene Punkte für zond. Erledigtes steht in [HISTORY.md](HISTORY.md), Hinweise zum Bauen in [BUILD.md](BUILD.md).
 
-Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #299.
+Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #300.
 
 ## Inhalt
 
-Offen: #298
+Offen: #298, #299
 Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #245, #247, #251, #252, #253, #259, #260, #289, #283, #284, #285, #286, #276, #262
 Ideen: #167, #169, #205, #232, #233
 
@@ -38,6 +38,9 @@ LibreOffice, Text in der Datenbank, Haken "Rückruf erbeten" mit Nummer. Auch oh
 (Neuanfragen): bleibt im Eingangskorb, bis eine Akte angelegt oder die Notiz verworfen wird.
 
 Erledigt ist ein Eintrag im Eingangskorb erst durch einen ausdrücklichen Haken (wer, wann).
+Ein gemeinsamer Eingangskorb (keine Kopien je Person) mit Ansichten: Meine (Vorgabe: eigene Akten
+als Sachbearbeiter, an mich Adressiertes, bei Anwälten auch Unadressiertes ohne Akte), Ohne Akte,
+Alle.
 
 E-Akte: Ansicht im Aktenmodul mit allen Ein- und Ausgängen in zeitlicher Folge (Datum, Art,
 Betreff, Von/An, Stand, Versand).
@@ -45,8 +48,22 @@ Betreff, Von/An, Stand, Versand).
 Rechnungen sind Dokumente mit Rechnungsnummer (RVG-Modul); der Rechnungsordner kann dann aus der
 Datenbank kommen. Keine Nummernvergabe aus LibreOffice heraus.
 
-Offen: Ein gemeinsamer Eingangskorb mit Ansichten (vorgeschlagen) oder je einer. Was gilt für Eingänge, die
+Offen: Was gilt für Eingänge, die
 ohne Serververbindung importiert oder nur in zond gestempelt werden.
+
+### #299 Benachrichtigung per WebSocket und Messenger (Client)
+
+Status: Konzept (24.12.2026, mit Nutzer besprochen), nichts gebaut.
+
+Eine WebSocket-Verbindung je angemeldetem Client. Gespeichert wird über die vorhandenen Aufrufe, der
+WebSocket meldet nur, welcher Knoten welcher Art sich geändert hat; der Client entscheidet, ob es
+ihn angeht. Nach einem Abbruch holt er nach, was seit dem letzten Stand hinzukam. Zuerst die
+Benachrichtigung (Eingangskorb, #298: Zähler, Meldung bei "Rückruf erbeten"; später Ausgang,
+Kalender, Aktensperren), darauf der Messenger.
+
+Messenger: an Personen oder Gruppen, auf Wunsch mit Verweis auf eine Akte; eine Nachricht lässt sich
+in die E-Akte übernehmen. Jeder sieht nur, was an ihn oder seine Gruppen geht; Vertraulichkeit
+zwischen den Benutzern ist nicht verlangt (es genügt, im Client zu filtern). Nur im Client, keine App.
 
 ## Zurückgestellt
 
