@@ -21,6 +21,8 @@
 #include "../sond_import.h"
 #include "../sond_akten.h"
 #include "../sond_akten_suche.h"
+#include "../kontakt/sond_kontakt_daten.h"
+#include "../schriftverkehr/sond_schriftverkehr_server.h"
 #include "../../../sond_log_and_error.h"
 #include "../../../sond_eingang_zettel.h"
 #include "../../../sond_graph/sond_graph_node.h"
@@ -42,9 +44,18 @@ typedef struct {
     GtkWidget *calendar;
     GtkWidget *popover;
     GtkWidget *drop_art;
+    GtkWidget *von_box;      /* Absender, nur für den Eingangskorb */
+    GtkWidget *entry_von;
+    gint64 von_id;           /* gewählter Beteiligter, 0 = freier Text */
     gint cal_year;           /* zuletzt gezeigter Monat im Kalender */
     gint cal_month;
 } SourceRow;
+
+/* Beteiligter der Akte zur Auswahl als Absender */
+typedef struct {
+    gint64 id;
+    gchar *name;
+} Absender;
 
 /* Auswahl für "Art" (Eintrag 0 = keine Angabe), gemeinsam mit zond */
 #define ART_CHOICES (sond_eingang_arten())
@@ -59,6 +70,9 @@ struct _ImportPriv {
     GtkWidget *btn_files;
     GtkWidget *btn_clear;
     GtkWidget *list;            /* Quellenzeilen */
+    GtkWidget *check_korb;      /* in den Eingangskorb */
+    gint64 akte_id;             /* Knoten der Akte, 0 = unbekannt (offline) */
+    GPtrArray *absender;        /* (element-type Absender) */
     GtkWidget *btn_import;
     GtkWidget *btn_cancel;
     GtkWidget *lbl_why;         /* warum "Importieren" gesperrt ist */
@@ -78,6 +92,8 @@ typedef struct {
     gchar *folder_name;      /* (nullable) Zielname eines Ordners */
     gchar *eingang;          /* "JJJJ-MM-TT" */
     gchar *art;              /* (nullable) */
+    gchar *von_name;         /* (nullable) */
+    gint64 von_id;
 } JobSource;
 
 /* Ein Importlauf. Gehört dem Worker-Thread, bis done_idle() ihn freigibt;
@@ -87,6 +103,7 @@ struct _ImportJob {
     GPtrArray *sources;      /* (element-type JobSource) */
     gchar *target;
     gint cancel;
+    gboolean korb;           /* Einträge in den Eingangskorb */
     gchar *user;
     SondImportResult *result;
     GError *error;
@@ -117,7 +134,15 @@ static void job_source_free(gpointer data) {
     g_free(js->folder_name);
     g_free(js->eingang);
     g_free(js->art);
+    g_free(js->von_name);
     g_free(js);
+}
+
+static void absender_free(gpointer data) {
+    Absender *a = data;
+
+    g_free(a->name);
+    g_free(a);
 }
 
 static void import_priv_free(gpointer data) {
@@ -128,6 +153,7 @@ static void import_priv_free(gpointer data) {
 
     g_object_unref(priv->client);
     g_ptr_array_unref(priv->sources);
+    g_ptr_array_unref(priv->absender);
     g_free(priv->library_name);
     g_free(priv);
 }
@@ -163,6 +189,7 @@ static void update_sensitivity(ImportPriv *priv) {
     const gchar *why = "";
 
     gtk_widget_set_sensitive(priv->list, !running);
+    gtk_widget_set_sensitive(priv->check_korb, !running && priv->akte_id > 0);
 
     gtk_widget_set_sensitive(priv->btn_folder, !running);
     gtk_widget_set_sensitive(priv->btn_files, !running);
@@ -231,6 +258,90 @@ static void on_popover_map(GtkWidget *popover, gpointer user_data) {
     g_signal_handlers_unblock_by_func(row->calendar, on_calendar_day_selected, row);
 
     g_date_time_unref(dt);
+}
+
+/* ---- Absender ---------------------------------------------------------- */
+
+static void on_von_changed(GtkEditable *editable, gpointer user_data) {
+    ((SourceRow*) user_data)->von_id = 0;
+}
+
+static void on_absender_clicked(GtkButton *button, gpointer user_data) {
+    SourceRow *row = user_data;
+    Absender *a = g_object_get_data(G_OBJECT(button), "absender");
+
+    gtk_editable_set_text(GTK_EDITABLE(row->entry_von), a->name);
+    row->von_id = a->id;    //nach dem Setzen: "changed" löscht sie
+    gtk_popover_popdown(GTK_POPOVER(gtk_widget_get_ancestor(GTK_WIDGET(button),
+            GTK_TYPE_POPOVER)));
+}
+
+/* Eingabefeld, daneben die Beteiligten der Akte zur Auswahl */
+static GtkWidget* von_feld(SourceRow *row) {
+    ImportPriv *priv = row->priv;
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+
+    row->entry_von = gtk_entry_new();
+    gtk_editable_set_width_chars(GTK_EDITABLE(row->entry_von), 18);
+    g_signal_connect(row->entry_von, "changed", G_CALLBACK(on_von_changed), row);
+    gtk_box_append(GTK_BOX(box), row->entry_von);
+
+    if (priv->absender->len > 0) {
+        GtkWidget *liste = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        GtkWidget *popover = gtk_popover_new();
+        GtkWidget *btn = gtk_menu_button_new();
+
+        for (guint i = 0; i < priv->absender->len; i++) {
+            Absender *a = g_ptr_array_index(priv->absender, i);
+            GtkWidget *wahl = gtk_button_new_with_label(a->name);
+
+            gtk_widget_add_css_class(wahl, "flat");
+            gtk_widget_set_halign(gtk_button_get_child(GTK_BUTTON(wahl)), GTK_ALIGN_START);
+            g_object_set_data(G_OBJECT(wahl), "absender", a);
+            g_signal_connect(wahl, "clicked", G_CALLBACK(on_absender_clicked), row);
+            gtk_box_append(GTK_BOX(liste), wahl);
+        }
+        gtk_popover_set_child(GTK_POPOVER(popover), liste);
+        gtk_menu_button_set_popover(GTK_MENU_BUTTON(btn), popover);
+        gtk_widget_set_tooltip_text(btn, "Aus den Beteiligten der Akte wählen");
+        gtk_box_append(GTK_BOX(box), btn);
+    }
+
+    return box;
+}
+
+/* Beteiligte der Akte laden; ein Fehler lässt nur die Auswahl leer */
+static void absender_laden(ImportPriv *priv) {
+    GPtrArray *kanten = sond_client_load_edges(priv->client, priv->akte_id,
+            "Beteiligter", FALSE, NULL);
+    KontaktUmfeld *u = NULL;
+
+    if (!kanten)
+        return;
+
+    u = kontakt_umfeld_new();
+    for (guint i = 0; i < kanten->len; i++) {
+        SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+        gint64 id = sond_graph_node_get_id(en->node);
+        GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+        gboolean schon = FALSE;
+        Absender *a = NULL;
+
+        for (guint k = 0; k < priv->absender->len; k++)
+            if (((Absender*) g_ptr_array_index(priv->absender, k))->id == id)
+                schon = TRUE;
+        if (!schon) {
+            kontakt_umfeld_merken(u, en->node);
+            g_array_append_val(ids, id);
+            a = g_new0(Absender, 1);
+            a->id = id;
+            a->name = kontakt_name(u, ids);
+            g_ptr_array_add(priv->absender, a);
+        }
+        g_array_unref(ids);
+    }
+    kontakt_umfeld_free(u);
+    g_ptr_array_unref(kanten);
 }
 
 /* ---- Quellenzeilen ----------------------------------------------------- */
@@ -351,6 +462,16 @@ static void add_source(ImportPriv *priv, const gchar *path) {
                 gtk_drop_down_get_selected(GTK_DROP_DOWN(prev->drop_art)));
     gtk_box_append(GTK_BOX(row->stamp_box), labeled("Art:", row->drop_art));
 
+    row->von_box = labeled("Von:", von_feld(row));
+    if (prev) {
+        gtk_editable_set_text(GTK_EDITABLE(row->entry_von),
+                gtk_editable_get_text(GTK_EDITABLE(prev->entry_von)));
+        row->von_id = prev->von_id;
+    }
+    gtk_widget_set_sensitive(row->von_box,
+            gtk_check_button_get_active(GTK_CHECK_BUTTON(priv->check_korb)));
+    gtk_box_append(GTK_BOX(row->stamp_box), row->von_box);
+
     btn_remove = gtk_button_new_from_icon_name("window-close-symbolic");
     gtk_widget_add_css_class(btn_remove, "flat");
     gtk_widget_set_tooltip_text(btn_remove, "Diese Quelle entfernen");
@@ -399,8 +520,10 @@ static void init_akte(ImportPriv *priv, guint lfd_nr, guint year,
         if (node) {
             SondAkteStatus status = sond_module_akte_get_status(node);
 
-            if (status == SOND_AKTE_STATUS_AKTIV)
+            if (status == SOND_AKTE_STATUS_AKTIV) {
+                priv->akte_id = sond_graph_node_get_id(node);
                 msg = g_strdup(titel);
+            }
             else {
                 msg = g_strdup_printf("%s\n\nDie Akte ist %s.", titel,
                         status == SOND_AKTE_STATUS_ABGELEGT ? "abgelegt" :
@@ -581,6 +704,47 @@ static void append_list(GString *s, const gchar *title, GPtrArray *list) {
         g_string_append_printf(s, "  %s\n", (const gchar*) g_ptr_array_index(list, i));
 }
 
+/* Je Eintrag der obersten Ebene eine Sendung im Eingangskorb. Läuft im GTK-Thread. */
+static void korb_eintragen(ImportPriv *priv, ImportJob *job, GString *s) {
+    guint ok = 0;
+
+    for (guint i = 0; i < job->result->entries->len; i++) {
+        SondImportEntry *entry = g_ptr_array_index(job->result->entries, i);
+        JobSource *js = NULL;
+        SondDokument *d = NULL;
+        GError *error = NULL;
+
+        if (entry->source >= job->sources->len)
+            continue;
+        js = g_ptr_array_index(job->sources, entry->source);
+
+        d = sond_dokument_eingang_new();
+        d->datum = g_strdup(js->eingang);
+        d->weg = g_strdup(js->art);
+        d->betreff = g_strdup(entry->rel);
+        d->von_id = js->von_id;
+        d->von_name = g_strdup(js->von_name);
+        sond_dokument_datei_anhaengen(d, entry->rel);
+
+        if (sond_schriftverkehr_eintragen(priv->client, priv->akte_id, d, &error)) {
+            g_autofree gchar *zettel = sond_dokument_zettel_schreiben(d,
+                    job->target, "eingegangen", job->user, NULL, &error);
+
+            ok++;
+            if (!zettel)
+                g_string_append_printf(s, "Zettel zu \"%s\" nicht "
+                        "geschrieben: %s\n", entry->rel,
+                        error ? error->message : "unbekannt");
+        } else
+            g_string_append_printf(s, "ACHTUNG: \"%s\" steht nicht im "
+                    "Eingangskorb: %s\n", entry->rel,
+                    error ? error->message : "unbekannt");
+        g_clear_error(&error);
+        sond_dokument_free(d);
+    }
+    g_string_append_printf(s, "%u Eingang/Eingänge im Eingangskorb.\n", ok);
+}
+
 static gboolean done_idle(gpointer data) {
     ImportJob *job = data;
     GtkWidget *box = g_weak_ref_get(&job->box);
@@ -620,6 +784,9 @@ static gboolean done_idle(gpointer data) {
                             "sind kopiert.\n", job->zettel_error ?
                                     job->zettel_error->message : "unbekannt");
             }
+
+            if (job->korb && r->entries->len > 0)
+                korb_eintragen(priv, job, s);
 
             append_list(s, "Übersprungen", r->skipped);
             append_list(s, "Fehlgeschlagen", r->failed);
@@ -741,6 +908,17 @@ static void on_import_clicked(GtkButton *button, gpointer user_data) {
             if (art > 0 && art < g_strv_length((gchar**) ART_CHOICES))
                 js->art = g_strdup(ART_CHOICES[art]);
         }
+
+        {
+            gchar *von = g_strstrip(g_strdup(
+                    gtk_editable_get_text(GTK_EDITABLE(row->entry_von))));
+
+            if (*von) {
+                js->von_name = von;
+                js->von_id = row->von_id;
+            } else
+                g_free(von);
+        }
     }
 
     root = sond_client_find_seadrive_root(priv->client, &error);
@@ -773,6 +951,7 @@ static void on_import_clicked(GtkButton *button, gpointer user_data) {
     g_weak_ref_init(&job->box, priv->main_box);
     job->sources = job_sources;
     job->target = target;
+    job->korb = gtk_check_button_get_active(GTK_CHECK_BUTTON(priv->check_korb));
     //ohne Anmeldung (offline) gilt der Systembenutzer
     job->user = g_strdup(sond_client_get_user_id(priv->client) ?
             sond_client_get_user_id(priv->client) : g_get_user_name());
@@ -784,6 +963,15 @@ static void on_import_clicked(GtkButton *button, gpointer user_data) {
     update_sensitivity(priv);
 
     g_thread_unref(g_thread_new("sond-import", import_thread, job));
+}
+
+static void on_korb_toggled(GtkCheckButton *check, gpointer user_data) {
+    ImportPriv *priv = user_data;
+    gboolean an = gtk_check_button_get_active(check);
+
+    for (guint i = 0; i < priv->sources->len; i++)
+        gtk_widget_set_sensitive(((SourceRow*) g_ptr_array_index(
+                priv->sources, i))->von_box, an);
 }
 
 static void on_cancel_clicked(GtkButton *button, gpointer user_data) {
@@ -805,7 +993,7 @@ static gboolean on_close_request(GtkWindow *window, gpointer user_data) {
     return priv->job != NULL;
 }
 
-void sond_import_dialog_show(SondClient *client, GtkWindow *parent,
+GtkWindow* sond_import_dialog_show(SondClient *client, GtkWindow *parent,
         guint lfd_nr, guint year, const gchar *bezeichnung) {
     ImportPriv *priv = g_new0(ImportPriv, 1);
     GtkWidget *row = NULL;
@@ -814,10 +1002,11 @@ void sond_import_dialog_show(SondClient *client, GtkWindow *parent,
 
     priv->client = g_object_ref(client);
     priv->sources = g_ptr_array_new_with_free_func(source_row_free);
+    priv->absender = g_ptr_array_new_with_free_func(absender_free);
 
     priv->window = gtk_window_new();
     gtk_window_set_title(GTK_WINDOW(priv->window), "Dokumente importieren");
-    gtk_window_set_default_size(GTK_WINDOW(priv->window), 900, 700);
+    gtk_window_set_default_size(GTK_WINDOW(priv->window), 1100, 700);
     if (parent) {
         gtk_window_set_transient_for(GTK_WINDOW(priv->window), parent);
         gtk_window_set_modal(GTK_WINDOW(priv->window), TRUE);
@@ -879,6 +1068,12 @@ void sond_import_dialog_show(SondClient *client, GtkWindow *parent,
     gtk_widget_add_css_class(label, "dim-label");
     gtk_box_append(GTK_BOX(priv->main_box), label);
 
+    priv->check_korb = gtk_check_button_new_with_label(
+            "In den Eingangskorb (zu verfügen): je Ordner oder loser Datei "
+            "ein Eingang");
+    g_signal_connect(priv->check_korb, "toggled", G_CALLBACK(on_korb_toggled), priv);
+    gtk_box_append(GTK_BOX(priv->main_box), priv->check_korb);
+
     /* Aktion */
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     gtk_box_append(GTK_BOX(priv->main_box), row);
@@ -914,7 +1109,15 @@ void sond_import_dialog_show(SondClient *client, GtkWindow *parent,
     gtk_box_append(GTK_BOX(priv->main_box), scrolled);
 
     init_akte(priv, lfd_nr, year, bezeichnung);
+    if (priv->akte_id > 0) {
+        absender_laden(priv);
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(priv->check_korb), TRUE);
+    } else
+        gtk_widget_set_tooltip_text(priv->check_korb,
+                "Ohne Verbindung zum Server nicht möglich");
     update_sensitivity(priv);
 
     gtk_window_present(GTK_WINDOW(priv->window));
+
+    return GTK_WINDOW(priv->window);
 }

@@ -106,7 +106,9 @@ Eingang und Verfügung (25.12.2026, mit Nutzer besprochen; ersetzt oben "Stand o
   Verfügung bleibt am Dokument (wer, wann, was, ausgeführt von wem) und steht in der E-Akte.
 - "Sekretariat" ist ein gemeinsamer Empfänger für Aufgaben; abgehakt wird mit dem Namen dessen,
   der es erledigt hat.
-- Bau: (1) Datenschicht (gebaut 25.12.2026, gegen den Server noch nicht geprüft), (2) Import,
+- Bau: (1) Datenschicht (gebaut 25.12.2026, gegen den Server noch nicht geprüft), (2) Import (gebaut 25.12.2026, noch nicht ausprobiert; Haken "in den
+  Eingangskorb" und Feld "Von" mit Auswahl aus den Beteiligten; die Art des Eingangsstempels ist
+  der Weg; offline kein Korb-Eintrag),
   (3) Bereich "Eingang" mit "Zu verfügen", (4) "Auszuführen" und Anzeige in der E-Akte.
 - Vorschlag, noch nicht entschieden: beim Import Haken "in den Eingangskorb" (vorab gesetzt) und
   Feld "Von" (darf leer bleiben).

@@ -37,9 +37,12 @@ G_BEGIN_DECLS
  * Import selbst braucht keine Verbindung zum Server. Ist der Client angemeldet,
  * wird zusätzlich der Aktenstatus geprüft (abgelegte Akten sind gesperrt);
  * sonst steht ein Hinweis, dass der Status nicht geprüft wurde.
- * Die Logik steckt in sond_import.c.
+ * Die Logik steckt in sond_import.c. Mit Server kommt jeder Eintrag der obersten
+ * Ebene auf Wunsch in den Eingangskorb.
+ *
+ * Returns: (transfer none): das Dialogfenster
  */
-void sond_import_dialog_show(SondClient *client, GtkWindow *parent,
+GtkWindow* sond_import_dialog_show(SondClient *client, GtkWindow *parent,
         guint lfd_nr, guint year, const gchar *bezeichnung);
 
 G_END_DECLS

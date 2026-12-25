@@ -153,7 +153,10 @@ static void zeile_anhaengen(Stand *s, const SondDokument *d) {
 	if (d->datum && sscanf(d->datum, "%4u-%2u-%2u", &j, &m, &t) == 3)
 		datum = g_strdup_printf("%02u.%02u.%04u", t, m, j);
 	gtk_box_append(GTK_BOX(box), spalte(datum ? datum : "", 10, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(d->art ? d->art : "", 12, FALSE));
+	/* bei Eingängen der Weg */
+	const gchar *art = d->art ? d->art : d->weg;
+
+	gtk_box_append(GTK_BOX(box), spalte(art ? art : "", 12, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(d->betreff ? d->betreff : "", 30, TRUE));
 	/* bei Eingängen der Absender */
 	gboolean eingang = g_strcmp0(d->richtung, "eingang") == 0;
@@ -161,7 +164,9 @@ static void zeile_anhaengen(Stand *s, const SondDokument *d) {
 	g_autofree gchar *mit = wer ? g_strconcat(eingang ? "von " : "an ", wer, NULL) : NULL;
 
 	gtk_box_append(GTK_BOX(box), spalte(mit ? mit : "", 30, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(d->stand ? d->stand : "", 12, FALSE));
+	const gchar *stand = d->korb ? "zu verfügen" : d->stand;
+
+	gtk_box_append(GTK_BOX(box), spalte(stand ? stand : "", 12, FALSE));
 	gtk_widget_set_margin_start(box, 6);
 	gtk_widget_set_margin_end(box, 6);
 	gtk_widget_set_margin_top(box, 3);

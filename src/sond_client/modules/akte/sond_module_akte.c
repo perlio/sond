@@ -2977,6 +2977,15 @@ static void on_main_box_destroy(GtkWidget *widget, gpointer user_data) {
  * ======================================================================= */
 
 /* Import-Dialog für die gewählte Akte (geht auch offline) */
+/* der Import kann neue Eingänge angelegt haben */
+static void on_import_geschlossen(GtkWidget *fenster, gpointer user_data) {
+    SondModuleAktePrivate *priv = user_data;
+
+    if (priv->current_node)
+        sond_schriftverkehr_laden(priv->schriftverkehr, priv->client,
+                sond_graph_node_get_id(priv->current_node));
+}
+
 static void on_import_clicked(GtkButton *button, SondModuleAktePrivate *priv) {
     guint lfd_nr = 0;
     guint year = 0;
@@ -2984,9 +2993,11 @@ static void on_import_clicked(GtkButton *button, SondModuleAktePrivate *priv) {
     if (!sond_client_get_current_akte(priv->client, &lfd_nr, &year))
         return;
 
-    sond_import_dialog_show(priv->client,
+    GtkWindow *dialog = sond_import_dialog_show(priv->client,
             GTK_WINDOW(gtk_widget_get_root(priv->main_widget)), lfd_nr, year,
             gtk_editable_get_text(GTK_EDITABLE(priv->entry_kurzbezeichnung)));
+
+    g_signal_connect(dialog, "destroy", G_CALLBACK(on_import_geschlossen), priv);
 }
 
 /* ========================================================================
