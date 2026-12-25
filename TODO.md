@@ -14,7 +14,12 @@ Ideen: #167, #169, #205, #232, #233
 
 ### #298 Schriftverkehr, E-Akte und Posteingang (Client)
 
-Status: Konzept (24.12.2026, mit Nutzer besprochen), nichts gebaut.
+Status: Konzept (24.12.2026, mit Nutzer besprochen). Stufe 1 gebaut (25.12.2026), noch nicht
+ausprobiert: Seite "Schriftverkehr" in der Akte, "Neues Schreiben" aus Vorlage (Platzhalter
+{{anschrift}}, {{anrede}}, {{betreff}}, {{datum}}, {{unser_zeichen}}, {{ihr_zeichen}}, {{akte}}),
+Zettel unter .sond/schriftverkehr, Knoten "Dokument"; Vorlagen im Ordner "Vorlagen" der in der
+Verwaltung eingestellten Bibliothek (Vorgabe "Kanzlei"). Code: sond_client/modules/schriftverkehr/,
+sond_client/modules/sond_odt.c (Vorlagenfüllung, auch für die Rechnung).
 
 Ausgang: Aus dem Aktenmodul Schreiben anlegen: Adressat aus den Beteiligten, Vorlage wählen, Datei
 sofort in Schriftverkehr/ der Aktenbibliothek speichern, Dokument-Knoten mit Kanten zu Akte,

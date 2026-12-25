@@ -1,0 +1,44 @@
+/*
+ sond (sond_schriftverkehr.h) - Akten, Beweisstücke, Unterlagen
+ Copyright (C) 2026  pelo america
+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU Affero General Public License as
+ published by the Free Software Foundation, either version 3 of the
+ License, or (at your option) any later version.
+
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU Affero General Public License for more details.
+
+ You should have received a copy of the GNU Affero General Public License
+ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/* Schriftverkehr einer Akte: Liste, neues Schreiben, Einstellung der Vorlagen */
+
+#ifndef SOND_SCHRIFTVERKEHR_H
+#define SOND_SCHRIFTVERKEHR_H
+
+#include <gtk/gtk.h>
+
+#include "../../sond_client.h"
+
+G_BEGIN_DECLS
+
+/* Seite der Akte: Liste mit den Knöpfen "Neues Schreiben" und "Öffnen" */
+GtkWidget* sond_schriftverkehr_new(void);
+
+/* Schreiben der Akte laden und anzeigen; @akte_id <= 0 leert die Liste */
+void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte_id);
+
+/* FALSE sperrt "Neues Schreiben" (abgelegte Akte) */
+void sond_schriftverkehr_set_aenderbar(GtkWidget *seite, gboolean aenderbar);
+
+/* Seite der Verwaltung: Bibliothek mit dem Ordner "Vorlagen" */
+GtkWidget* sond_schriftverkehr_einstellungen_seite_new(SondClient *client);
+
+G_END_DECLS
+
+#endif

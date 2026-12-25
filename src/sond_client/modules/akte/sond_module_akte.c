@@ -31,6 +31,7 @@
 #include "../sond_import.h"
 #include "sond_import_dialog.h"
 #include "sond_akte_beteiligte.h"
+#include "../schriftverkehr/sond_schriftverkehr.h"
 #include "../rvg/sond_rvg_fenster.h"
 #include "../kontakt/sond_kontakt_fenster.h"
 #include "../../sond_module.h"
@@ -72,6 +73,7 @@ typedef struct {
     
     GtkWidget *akte_fields_box;    /* Container für Akte-Felder */
     GtkWidget *beteiligte_liste;   /* Beteiligte der Akte (sond_akte_beteiligte) */
+    GtkWidget *schriftverkehr;     /* Schreiben der Akte (sond_schriftverkehr) */
     GtkWidget *termine_liste;      /* GtkListBox: Termine der Akte; Doppelklick öffnet den Eintrag */
     GtkWidget *btn_neue_wv;        /* Neue Wiedervorlage zur Akte */
     GtkWidget *btn_neue_frist;     /* Neue Frist zur Akte */
@@ -311,6 +313,7 @@ static void update_action_widgets(SondModuleAktePrivate *priv) {
             gewaehlt && st != AKTE_STATE_CREATING);
 
     sond_akte_beteiligte_set_aenderbar(priv->beteiligte_liste, arbeit);
+    sond_schriftverkehr_set_aenderbar(priv->schriftverkehr, arbeit);
 
     //"Bearbeiten": solange die Akte gewählt oder nur gesperrt angezeigt wird
     gtk_widget_set_sensitive(priv->btn_break_lock,
@@ -329,6 +332,7 @@ static void clear_akte_fields(SondModuleAktePrivate *priv) {
     gtk_editable_set_text(GTK_EDITABLE(priv->textview_gegenstand), "");  /* Jetzt Entry */
     termine_leeren(priv);
     sond_akte_beteiligte_laden(priv->beteiligte_liste, priv->client, 0);
+    sond_schriftverkehr_laden(priv->schriftverkehr, priv->client, 0);
 
     /* Status zurücksetzen */
 	gtk_label_set_text(GTK_LABEL(priv->status_label), "Status: -");
@@ -1016,6 +1020,7 @@ static void update_ui_from_node(SondModuleAktePrivate *priv) {
         guint alt_timeout = sond_client_set_io_timeout(priv->client, SERVER_KURZ_TIMEOUT);
 
         sond_akte_beteiligte_laden(priv->beteiligte_liste, priv->client, sond_graph_node_get_id(priv->current_node));
+        sond_schriftverkehr_laden(priv->schriftverkehr, priv->client, sond_graph_node_get_id(priv->current_node));
         sond_client_set_io_timeout(priv->client, alt_timeout);
     }
     termine_laden(priv);
@@ -3120,11 +3125,14 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_box_append(GTK_BOX(beteiligte_box), sond_akte_beteiligte_leiste(priv->beteiligte_liste));
     gtk_stack_add_titled(GTK_STACK(stack), beteiligte_box, "beteiligte", "Beteiligte");
 
+    priv->schriftverkehr = sond_schriftverkehr_new();
+
     GtkWidget *termine_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     GtkWidget *termine_kopf = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 
     gtk_widget_set_halign(termine_kopf, GTK_ALIGN_END);
     gtk_stack_add_titled(GTK_STACK(stack), termine_box, "termine", "Termine");
+    gtk_stack_add_titled(GTK_STACK(stack), priv->schriftverkehr, "schriftverkehr", "Schriftverkehr");
 
     priv->btn_neue_wv = gtk_button_new_with_label("Neue Wiedervorlage");
     priv->btn_neue_frist = gtk_button_new_with_label("Neue Frist");

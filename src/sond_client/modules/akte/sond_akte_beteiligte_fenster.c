@@ -236,32 +236,27 @@ static void view_setzen(GtkWidget *view, const gchar *text) {
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(view)), text, -1);
 }
 
-/* Anschriftenblock und vorgeschlagene Briefanrede nach den Eingaben */
-static void vorschau_fuellen(Bearbeiten *b) {
+/* Angaben der Kante, aus denen Anschriftfeld und Anrede entstehen */
+typedef struct {
+    const gchar *vermerk, *adressat, *zusatz;
+    const gchar *ap_geschlecht, *ap_name;   /* NULL ohne Ansprechpartner */
+    gboolean postfach;                      /* Postfach vor Straße */
+} Angaben;
+
+/* @weg NULL: ohne Anschrift. @fach: es gibt Postfach und Straße. @block, @anrede: g_free */
+static void anschreiben(const KontaktUmfeld *u, gint64 kontakt_id, const KontaktErreichbarkeit *weg,
+        const Angaben *an, gchar **block, gchar **anrede, gboolean *fach) {
     g_autoptr(GPtrArray) texte = g_ptr_array_new_with_free_func(g_free);
-    KontaktEmpfaenger wer = empfaenger(b->u, b->kontakt_id, texte);
+    KontaktEmpfaenger wer = empfaenger(u, kontakt_id, texte);
     KontaktEmpfaenger vertreter = { 0 };
-    const KontaktErreichbarkeit *weg = NULL;
     KontaktPost post = { 0 };
-    gboolean fach = FALSE;
+    gboolean mit_partner = an->ap_name != NULL && an->ap_name[0] != '\0';
 
-    if (b->e_partner != NULL) {
-        guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(b->dd_partner));
-        gchar *name = g_strstrip(g_strdup(text_von(b->e_partner)));
-
-        g_ptr_array_add(texte, name);
-        vertreter.person = TRUE;
-        vertreter.geschlecht = i < G_N_ELEMENTS(AP_GESCHLECHT) ? AP_GESCHLECHT[i] : "";
-        vertreter.name = name;
-    }
-
-    gboolean mit_partner = vertreter.name != NULL && vertreter.name[0] != '\0';
-    if (b->wege->len > 0) {
-        guint i = b->dd_anschrift != NULL ? gtk_drop_down_get_selected(GTK_DROP_DOWN(b->dd_anschrift)) : 0;
-
-        /* "nicht festgelegt": die erste */
-        weg = g_ptr_array_index(b->wege, i > 0 && i <= b->wege->len ? i - 1 : 0);
-    }
+    vertreter.person = TRUE;
+    vertreter.geschlecht = an->ap_geschlecht;
+    vertreter.name = an->ap_name;
+    if (fach != NULL)
+        *fach = FALSE;
     if (weg != NULL) {
         GPtrArray *postfach = sond_graph_node_get_property(weg->anschrift, "postfach");
         const gchar **ziele[] = { &post.pf_nr, &post.pf_plz, &post.pf_ort };
@@ -278,31 +273,102 @@ static void vorschau_fuellen(Bearbeiten *b) {
         }
         if (postfach != NULL)
             g_ptr_array_unref(postfach);
-        fach = post.pf_nr != NULL && post.pf_nr[0] != '\0' && post.strasse[0] != '\0';
+        if (fach != NULL)
+            *fach = post.pf_nr != NULL && post.pf_nr[0] != '\0' && post.strasse[0] != '\0';
     }
-    gtk_widget_set_visible(b->cb_postfach, fach);
 
+    *block = kontakt_adressblock(&wer, 1, an->vermerk, an->adressat, an->zusatz,
+            weg != NULL ? weg->bei : NULL, weg != NULL ? &post : NULL, an->postfach,
+            mit_partner ? &vertreter : NULL);
+    *anrede = kontakt_briefanrede(&wer, 1);
+    if (mit_partner) {
+        g_autofree gchar *zweite = kontakt_anrede_ansprechpartner(an->ap_geschlecht, an->ap_name);
+
+        if (zweite != NULL) {
+            gchar *beide = g_strconcat(*anrede, "\n", zweite, NULL);
+
+            g_free(*anrede);
+            *anrede = beide;
+        }
+    }
+}
+
+gboolean sond_akte_beteiligte_anschreiben(SondClient *client, gint64 kontakt_id, SondGraphEdge *edge,
+        gchar **name, gchar **block, gchar **anrede, GError **error) {
+    KontaktUmfeld *u = umfeld_laden(client, &kontakt_id, 1, error);
+
+    if (u == NULL)
+        return FALSE;
+
+    GArray *kette = kontakt_kette(u, kontakt_id);
+    GPtrArray *wege = kontakt_erreichbarkeiten(u, kette, 0);
+    g_autofree gchar *vermerk = kontakt_kante_wert(edge, "vermerk");
+    g_autofree gchar *adressat = kontakt_kante_wert(edge, "adressat");
+    g_autofree gchar *zusatz = kontakt_kante_wert(edge, "zusatzzeile");
+    g_autofree gchar *ap_name = kontakt_kante_wert(edge, "ansprechpartner");
+    g_autofree gchar *ap_anrede = kontakt_kante_wert(edge, "ansprechpartner_anrede");
+    g_autofree gchar *postfach = kontakt_kante_wert(edge, "postfach");
+    g_autofree gchar *wunsch = kontakt_kante_wert(edge, "anschrift");
+    g_autofree gchar *eigene = kontakt_kante_wert(edge, "briefanrede");
+    g_autofree gchar *art = kontakt_wert(kontakt_knoten(u, kontakt_id), "art");
+    gboolean orga = strcmp(art, "O") == 0;
+    Angaben an = { vermerk, adressat, zusatz, NULL, NULL, strcmp(postfach, "nein") != 0 };
+    const KontaktErreichbarkeit *weg = wege->len > 0 ? g_ptr_array_index(wege, 0) : NULL;
+
+    for (guint i = 1; AP_ANREDEN[i] != NULL; i++)
+        if (strcmp(ap_anrede, AP_ANREDEN[i]) == 0)
+            an.ap_geschlecht = AP_GESCHLECHT[i];
+    if (orga)
+        an.ap_name = ap_name;
+    for (guint i = 0; i < wege->len; i++) {
+        const KontaktErreichbarkeit *e = g_ptr_array_index(wege, i);
+
+        if (sond_graph_node_get_id(e->anschrift) == g_ascii_strtoll(wunsch, NULL, 10))
+            weg = e;
+    }
+
+    anschreiben(u, kontakt_id, weg, &an, block, anrede, NULL);
+    if (eigene[0] != '\0') {
+        g_free(*anrede);
+        *anrede = g_strdup(eigene);
+    }
+    *name = kontakt_name(u, kette);
+
+    g_ptr_array_unref(wege);
+    g_array_unref(kette);
+    kontakt_umfeld_free(u);
+
+    return TRUE;
+}
+
+/* Anschriftenblock und vorgeschlagene Briefanrede nach den Eingaben */
+static void vorschau_fuellen(Bearbeiten *b) {
+    const KontaktErreichbarkeit *weg = NULL;
+    g_autofree gchar *name = b->e_partner != NULL ? g_strstrip(g_strdup(text_von(b->e_partner))) : NULL;
     g_autofree gchar *adressat = view_text(b->tv_adressat);
-    g_autofree gchar *block = kontakt_adressblock(&wer, 1, text_von(b->e_vermerk), adressat,
-            text_von(b->e_zusatz), weg != NULL ? weg->bei : NULL, weg != NULL ? &post : NULL,
-            gtk_check_button_get_active(GTK_CHECK_BUTTON(b->cb_postfach)), mit_partner ? &vertreter : NULL);
+    g_autofree gchar *block = NULL;
+    gchar *standard = NULL;
+    gboolean fach = FALSE;
+    Angaben an = { text_von(b->e_vermerk), adressat, text_von(b->e_zusatz), NULL, name,
+            gtk_check_button_get_active(GTK_CHECK_BUTTON(b->cb_postfach)) };
 
+    if (b->e_partner != NULL) {
+        guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(b->dd_partner));
+
+        an.ap_geschlecht = i < G_N_ELEMENTS(AP_GESCHLECHT) ? AP_GESCHLECHT[i] : "";
+    }
+    if (b->wege->len > 0) {
+        guint i = b->dd_anschrift != NULL ? gtk_drop_down_get_selected(GTK_DROP_DOWN(b->dd_anschrift)) : 0;
+
+        /* "nicht festgelegt": die erste */
+        weg = g_ptr_array_index(b->wege, i > 0 && i <= b->wege->len ? i - 1 : 0);
+    }
+
+    anschreiben(b->u, b->kontakt_id, weg, &an, &block, &standard, &fach);
+    gtk_widget_set_visible(b->cb_postfach, fach);
     gtk_label_set_text(GTK_LABEL(b->l_block), block);
 
     /* eine selbst geschriebene Anrede bleibt */
-    gchar *standard = kontakt_briefanrede(&wer, 1);
-
-    if (mit_partner) {
-        g_autofree gchar *zweite = kontakt_anrede_ansprechpartner(vertreter.geschlecht, vertreter.name);
-
-        if (zweite != NULL) {
-            gchar *beide = g_strconcat(standard, "\n", zweite, NULL);
-
-            g_free(standard);
-            standard = beide;
-        }
-    }
-
     g_autofree gchar *anrede = view_text(b->tv_anrede);
 
     if (b->anrede_standard != NULL && strcmp(anrede, b->anrede_standard) == 0)

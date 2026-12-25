@@ -33,6 +33,10 @@ void sond_akte_beteiligte_bearbeiten(GtkWindow *parent, SondClient *client, gint
         SondGraphEdge *edge, const gchar *rolle, const gchar *betreff, BeteiligterFertig fertig,
         gpointer user_data, GDestroyNotify frei);
 
+/* Anschriftfeld und Briefanrede eines Beteiligten nach den Angaben an seiner Kante (g_free) */
+gboolean sond_akte_beteiligte_anschreiben(SondClient *client, gint64 kontakt_id, SondGraphEdge *edge,
+        gchar **name, gchar **block, gchar **anrede, GError **error);
+
 G_END_DECLS
 
 #endif

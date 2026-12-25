@@ -28,6 +28,7 @@
 #include "../../../sond_log_and_error.h"
 #include "../../../sond_graph/sond_graph_node.h"
 #include "../../../sond_graph/sond_graph_db.h"
+#include "../schriftverkehr/sond_schriftverkehr.h"
 
 #include <string.h>
 
@@ -930,6 +931,8 @@ GtkWidget* sond_module_verwaltung_new(SondClient *client) {
             gtk_label_new("Termine"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), sond_rvg_einstellungen_seite_new(client),
             gtk_label_new("Rechnungen"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), sond_schriftverkehr_einstellungen_seite_new(client),
+            gtk_label_new("Schriftverkehr"));
     sond_module_set_abort(notebook, verwaltung_modul_abort_cb, archiv);
 
     return notebook;
