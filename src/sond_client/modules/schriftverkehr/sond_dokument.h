@@ -17,7 +17,7 @@
  */
 
 /*
- * Ein Schreiben: Zettel in der Aktenbibliothek (führt) und Knoten "Dokument" (Verzeichnis dazu).
+ * Ein Schreiben oder eine Sendung: Zettel in der Aktenbibliothek (führt) und Knoten "Dokument" (Verzeichnis dazu).
  * Ohne GTK.
  */
 
@@ -33,37 +33,88 @@ G_BEGIN_DECLS
 #define SOND_DOKUMENT_LABEL "Dokument"
 #define SOND_DOKUMENT_KANTE_AKTE "Dokument"    /* Akte -> Dokument */
 #define SOND_DOKUMENT_KANTE_AN "An"            /* Dokument -> Kontakt, Property "anschrift" */
+#define SOND_DOKUMENT_KANTE_VON "Von"          /* Eingang -> Absender */
+#define SOND_DOKUMENT_ZU_VERFUEGEN "verfuegen" /* korb eines neuen Eingangs */
+
+#define SOND_VERFUEGUNG_LABEL "Verfuegung"
+#define SOND_VERFUEGUNG_KANTE "Verfuegung"     /* Dokument -> Verfuegung */
+#define SOND_VERFUEGUNG_SEKRETARIAT "Sekretariat"  /* gemeinsamer Empfänger */
+#define SOND_VERFUEGUNG_OFFEN "offen"
+#define SOND_VERFUEGUNG_AUSGEFUEHRT "ausgefuehrt"
+
+/* übliche Arten; andere Texte sind erlaubt */
+#define SOND_VERFUEGUNG_ZU_DEN_AKTEN "zu den Akten"
+#define SOND_VERFUEGUNG_WIEDERVORLAGE "Wiedervorlage"
+#define SOND_VERFUEGUNG_FRIST "Frist"
+#define SOND_VERFUEGUNG_VORLAGE "Vorlage mit Akte"
+#define SOND_VERFUEGUNG_DURCHSCHRIFT "Durchschrift an Mandant"
+#define SOND_VERFUEGUNG_ANTWORT "Antwort"
+#define SOND_VERFUEGUNG_FREITEXT "Aufgabe"
 #define SOND_DOKUMENT_ORDNER "Schriftverkehr"  /* unterhalb der Aktenbibliothek */
 #define SOND_DOKUMENT_ZETTEL_ORDNER ".sond/schriftverkehr"
 
 typedef struct {
 	gint64 id;              /* Knoten, 0 = noch nicht gespeichert */
 	gchar *kennung;         /* UUID, verbindet Zettel und Knoten */
-	gchar *richtung;        /* "ausgang" */
+	gchar *richtung;        /* "ausgang", "eingang" */
 	gchar *art;             /* "Schreiben" */
 	gchar *datum;           /* "JJJJ-MM-TT" */
 	gchar *betreff;
-	gchar *stand;           /* "entwurf" */
-	gchar *datei;           /* relativ zur Aktenbibliothek, '/' als Trenner */
+	gchar *stand;           /* nur Ausgang: "entwurf" */
+	/* relativ zur Aktenbibliothek, '/' als Trenner; nur die oberste Ebene (Ordner oder Datei),
+	 * NULL-terminiert */
+	gchar **dateien;
+	/* nur Eingang; datum ist der Eingangstag */
+	gchar *weg;             /* "Post", "beA", ... */
+	gchar *korb;            /* SOND_DOKUMENT_ZU_VERFUEGEN oder NULL */
+	gchar *verfuegt_am;     /* "JJJJ-MM-TT" */
+	gchar *verfuegt_von;
+	gint64 von_id;          /* Absender, 0 = kein Kontakt */
+	gchar *von_name;
 	gint64 an_id;           /* Empfänger */
 	gchar *an_name;
 	gchar *anschrift;       /* Anschriftfeld, mehrzeilig */
 } SondDokument;
 
-SondDokument* sond_dokument_new(void);      /* neue Kennung, ausgehender Entwurf */
-void sond_dokument_free(SondDokument *d);
+/* ein Punkt einer Verfügung */
+typedef struct {
+	gint64 id;              /* Knoten, 0 = noch nicht gespeichert */
+	gchar *kennung;
+	gchar *art;             /* SOND_VERFUEGUNG_... */
+	gchar *text;
+	gchar *fuer;            /* Kürzel oder "Sekretariat"; NULL: nichts auszuführen */
+	gchar *faellig;         /* "JJJJ-MM-TT" */
+	gchar *stand;
+	gchar *ausgefuehrt_am;
+	gchar *ausgefuehrt_von;
+} SondVerfuegung;
 
-/* Felder des Knotens; Empfänger steht an der Kante */
+SondDokument* sond_dokument_new(void);      /* neue Kennung, ausgehender Entwurf */
+SondDokument* sond_dokument_eingang_new(void);  /* neue Kennung, noch zu verfügen */
+void sond_dokument_free(SondDokument *d);
+void sond_dokument_datei_anhaengen(SondDokument *d, const gchar *pfad);
+
+/* ohne Empfänger gilt der Punkt sofort als ausgeführt */
+SondVerfuegung* sond_verfuegung_new(const gchar *art, const gchar *fuer);
+void sond_verfuegung_free(SondVerfuegung *v);
+void sond_verfuegung_in_knoten(const SondVerfuegung *v, SondGraphNode *node);
+SondVerfuegung* sond_verfuegung_aus_knoten(SondGraphNode *node);
+
+/* Felder des Knotens; Empfänger und Absender stehen (auch) an Kanten */
 void sond_dokument_in_knoten(const SondDokument *d, SondGraphNode *node);
 SondDokument* sond_dokument_aus_knoten(SondGraphNode *node);
 
 /* "2026-12-25 Name - Betreff.odt", als Dateiname zulässig und gekürzt */
 gchar* sond_dokument_dateiname(const gchar *datum, const gchar *name, const gchar *betreff);
 
-/* neuen Zettel schreiben (nie ändern); Rückgabe: sein Pfad, NULL bei Fehler */
+/* neuen Zettel schreiben (nie ändern); @verfuegungen (SondVerfuegung) darf NULL sein.
+ * Rückgabe: sein Pfad, NULL bei Fehler */
 gchar* sond_dokument_zettel_schreiben(const SondDokument *d, const gchar *bibliothek_dir,
-		const gchar *vorgang, const gchar *benutzer, GError **error);
-SondDokument* sond_dokument_zettel_lesen(const gchar *pfad, gchar **vorgang, GError **error);
+		const gchar *vorgang, const gchar *benutzer, const GPtrArray *verfuegungen,
+		GError **error);
+/* @verfuegungen (optional): (element-type SondVerfuegung), leer ohne */
+SondDokument* sond_dokument_zettel_lesen(const gchar *pfad, gchar **vorgang,
+		GPtrArray **verfuegungen, GError **error);
 
 G_END_DECLS
 

@@ -88,6 +88,32 @@ Sachbearbeiter.konto); Rechnungen = art "Rechnung".
 Eingangsstempel bleiben, datum ist eine Kopie. Gestempelte Dateien ohne Knoten zeigt die E-Akte als
 "noch nicht erfasst" mit Nachtragen.
 
+Eingang und Verfügung (25.12.2026, mit Nutzer besprochen; ersetzt oben "Stand offen/bearbeitet" und
+"Erledigt ... durch einen ausdrücklichen Haken"):
+- Alles Eingehende wird einer ersten Prüfung unterzogen (Durchsicht: was ist das, Frist, wer tut
+  was). Die inhaltliche Auswertung ist etwas anderes und geschieht in zond; ihr Stand wird in sond
+  nicht verfolgt.
+- Sendung (wann, von wem, Weg) und Material (Dateien) trennen: ein Eintrag je Sendung, nicht je
+  Datei. Fälle: Brief des Gegners; Übersendungsschreiben des Gerichts mit Ermittlungsakte (ZIP mit
+  Strukturdatensatz); XLS der Staatsanwaltschaft mit der Auswertung eines Computers; Unterlagen des
+  Mandanten ohne Schreiben.
+- Wer prüft, verfügt; damit ist der Eingang bearbeitet. Verfügungen (mehrere zugleich möglich, Arten
+  nicht fest verdrahten): zu den Akten; Wiedervorlage oder Frist (Kalender); Vorlage mit Akte an
+  Person, heute oder zum Datum (auch für "auswerten"); Durchschrift an Mandant (Anschreiben aus
+  Vorlage, Eingang als Anlage); Antwort (neues Schreiben); Freitext an Person.
+- Korb mit zwei Listen: "Zu verfügen" (neue Eingänge) und "Auszuführen" (offene Aufgaben aus
+  Verfügungen, je Person). Die Ausführung bleibt offen, auch wenn der Eingang verfügt ist. Die
+  Verfügung bleibt am Dokument (wer, wann, was, ausgeführt von wem) und steht in der E-Akte.
+- "Sekretariat" ist ein gemeinsamer Empfänger für Aufgaben; abgehakt wird mit dem Namen dessen,
+  der es erledigt hat.
+- Bau: (1) Datenschicht (gebaut 25.12.2026, gegen den Server noch nicht geprüft), (2) Import,
+  (3) Bereich "Eingang" mit "Zu verfügen", (4) "Auszuführen" und Anzeige in der E-Akte.
+- Vorschlag, noch nicht entschieden: beim Import Haken "in den Eingangskorb" (vorab gesetzt) und
+  Feld "Von" (darf leer bleiben).
+- Später mitdenken: Zustelldatum (kann vom Importtag abweichen); bei wiederholter Akteneinsicht,
+  welche Seiten neu sind; Absender und Betreff aus Strukturdaten (XJustiz) lesen; Originale des
+  Mandanten zurückgeben.
+
 Stufen: (1) Knoten anlegen, lesen, speichern mit Tests; E-Akte; neues Schreiben mit Adressat und
 Vorlage. Danach Eingangskorb, Ausfertigen/Ausgang, Benachrichtigung und Messenger (#299).
 

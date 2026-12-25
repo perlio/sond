@@ -28,7 +28,7 @@ static SondDokument* beispiel(void) {
     d->art = g_strdup("Schreiben");
     d->datum = g_strdup("2026-12-25");
     d->betreff = g_strdup("Klage wegen Miete");
-    d->datei = g_strdup("Schriftverkehr/2026-12-25 Amtsgericht.odt");
+    sond_dokument_datei_anhaengen(d, "Schriftverkehr/2026-12-25 Amtsgericht.odt");
     d->an_id = 42;
     d->an_name = g_strdup("Amtsgericht Musterstadt");
     d->anschrift = g_strdup("Amtsgericht Musterstadt\nMusterweg 1\n53111 Bonn");
@@ -58,7 +58,9 @@ static void test_knoten(void) {
     g_assert_cmpstr(e->richtung, ==, "ausgang");
     g_assert_cmpstr(e->stand, ==, "entwurf");
     g_assert_cmpstr(e->betreff, ==, d->betreff);
-    g_assert_cmpstr(e->datei, ==, d->datei);
+    g_assert_cmpstr(e->dateien[0], ==, d->dateien[0]);
+    g_assert_null(e->dateien[1]);
+    g_assert_null(e->korb);
 
     sond_dokument_free(e);
     sond_dokument_free(d);
@@ -73,10 +75,10 @@ static void test_zettel(void) {
     SondDokument *e = NULL;
 
     g_assert_no_error(error);
-    pfad = sond_dokument_zettel_schreiben(d, dir, "angelegt", "kr", &error);
+    pfad = sond_dokument_zettel_schreiben(d, dir, "angelegt", "kr", NULL, &error);
     g_assert_no_error(error);
     g_assert_nonnull(pfad);
-    e = sond_dokument_zettel_lesen(pfad, &vorgang, &error);
+    e = sond_dokument_zettel_lesen(pfad, &vorgang, NULL, &error);
     g_assert_no_error(error);
     g_assert_cmpstr(vorgang, ==, "angelegt");
     g_assert_cmpstr(e->kennung, ==, d->kennung);
@@ -93,7 +95,65 @@ static void test_zettel(void) {
     sond_dokument_free(d);
 }
 
+static void test_eingang(void) {
+    GError *error = NULL;
+    g_autofree gchar *dir = g_dir_make_tmp("sond-dok-XXXXXX", &error);
+    g_autofree gchar *pfad = NULL, *unter = NULL, *sond = NULL;
+    SondDokument *d = sond_dokument_eingang_new();
+    SondDokument *e = NULL;
+    SondGraphNode *node = sond_graph_node_new();
+    GPtrArray *punkte = g_ptr_array_new_with_free_func((GDestroyNotify) sond_verfuegung_free);
+    GPtrArray *gelesen = NULL;
+    SondVerfuegung *v = NULL;
+
+    g_assert_no_error(error);
+    d->datum = g_strdup("2026-12-24");
+    d->weg = g_strdup("beA");
+    d->von_name = g_strdup("Amtsgericht Musterstadt");
+    sond_dokument_datei_anhaengen(d, "Anschreiben.pdf");
+    sond_dokument_datei_anhaengen(d, "Ermittlungsakte.zip");
+
+    sond_dokument_in_knoten(d, node);
+    e = sond_dokument_aus_knoten(node);
+    g_assert_cmpstr(e->richtung, ==, "eingang");
+    g_assert_cmpstr(e->korb, ==, SOND_DOKUMENT_ZU_VERFUEGEN);
+    g_assert_cmpstr(e->von_name, ==, d->von_name);
+    g_assert_cmpuint(g_strv_length(e->dateien), ==, 2);
+    g_assert_cmpstr(e->dateien[1], ==, "Ermittlungsakte.zip");
+    sond_dokument_free(e);
+
+    g_ptr_array_add(punkte, sond_verfuegung_new(SOND_VERFUEGUNG_ZU_DEN_AKTEN, NULL));
+    v = sond_verfuegung_new(SOND_VERFUEGUNG_DURCHSCHRIFT, SOND_VERFUEGUNG_SEKRETARIAT);
+    v->text = g_strdup("mit Bitte um Stellungnahme");
+    g_ptr_array_add(punkte, v);
+    g_assert_cmpstr(((SondVerfuegung*) punkte->pdata[0])->stand, ==, SOND_VERFUEGUNG_AUSGEFUEHRT);
+    g_assert_cmpstr(v->stand, ==, SOND_VERFUEGUNG_OFFEN);
+
+    pfad = sond_dokument_zettel_schreiben(d, dir, "verfuegt", "kr", punkte, &error);
+    g_assert_no_error(error);
+    e = sond_dokument_zettel_lesen(pfad, NULL, &gelesen, &error);
+    g_assert_no_error(error);
+    g_assert_cmpuint(g_strv_length(e->dateien), ==, 2);
+    g_assert_cmpuint(gelesen->len, ==, 2);
+    v = g_ptr_array_index(gelesen, 1);
+    g_assert_cmpstr(v->fuer, ==, "Sekretariat");
+    g_assert_cmpstr(v->text, ==, "mit Bitte um Stellungnahme");
+
+    g_remove(pfad);
+    unter = g_path_get_dirname(pfad);
+    g_rmdir(unter);
+    sond = g_path_get_dirname(unter);
+    g_rmdir(sond);
+    g_rmdir(dir);
+    g_ptr_array_unref(gelesen);
+    g_ptr_array_unref(punkte);
+    g_object_unref(node);
+    sond_dokument_free(e);
+    sond_dokument_free(d);
+}
+
 void test_sond_dokument_register(void) {
+    g_test_add_func("/sond_dokument/eingang", test_eingang);
     g_test_add_func("/sond_dokument/dateiname", test_dateiname);
     g_test_add_func("/sond_dokument/knoten", test_knoten);
     g_test_add_func("/sond_dokument/zettel", test_zettel);

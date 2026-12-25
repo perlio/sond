@@ -155,14 +155,22 @@ static void zeile_anhaengen(Stand *s, const SondDokument *d) {
 	gtk_box_append(GTK_BOX(box), spalte(datum ? datum : "", 10, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(d->art ? d->art : "", 12, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(d->betreff ? d->betreff : "", 30, TRUE));
-	gtk_box_append(GTK_BOX(box), spalte(d->an_name ? d->an_name : "", 30, FALSE));
+	/* bei Eingängen der Absender */
+	gboolean eingang = g_strcmp0(d->richtung, "eingang") == 0;
+	const gchar *wer = eingang ? d->von_name : d->an_name;
+	g_autofree gchar *mit = wer ? g_strconcat(eingang ? "von " : "an ", wer, NULL) : NULL;
+
+	gtk_box_append(GTK_BOX(box), spalte(mit ? mit : "", 30, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(d->stand ? d->stand : "", 12, FALSE));
 	gtk_widget_set_margin_start(box, 6);
 	gtk_widget_set_margin_end(box, 6);
 	gtk_widget_set_margin_top(box, 3);
 	gtk_widget_set_margin_bottom(box, 3);
-	gtk_widget_set_tooltip_text(box, d->datei);
-	g_object_set_data_full(G_OBJECT(box), "datei", g_strdup(d->datei), g_free);
+	g_autofree gchar *alle = d->dateien ? g_strjoinv("\n", d->dateien) : NULL;
+
+	gtk_widget_set_tooltip_text(box, alle);
+	g_object_set_data_full(G_OBJECT(box), "datei",
+			g_strdup(d->dateien ? d->dateien[0] : NULL), g_free);
 	gtk_list_box_append(GTK_LIST_BOX(s->liste), box);
 }
 

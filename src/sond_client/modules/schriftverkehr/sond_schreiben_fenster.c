@@ -196,7 +196,7 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 	g_autofree gchar *anschrift = view_text(f->tv_anschrift);
 	g_autofree gchar *anrede = view_text(f->tv_anrede);
 	g_autofree gchar *iso = NULL, *datum = NULL, *zeilen = NULL, *vorlage = NULL, *ordner = NULL,
-			*dateiname = NULL, *ziel = NULL, *zettel = NULL;
+			*dateiname = NULL, *ziel = NULL, *zettel = NULL, *relativ = NULL;
 	SondDokument *d = NULL;
 	GError *error = NULL;
 	GDate tag;
@@ -240,7 +240,8 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 	d->an_name = g_strdup(f->an_name);
 	d->anschrift = g_strdup(anschrift);
 	dateiname = sond_dokument_dateiname(iso, f->an_name, NULL);
-	ziel = ziel_bilden(f, dateiname, &d->datei);
+	ziel = ziel_bilden(f, dateiname, &relativ);
+	sond_dokument_datei_anhaengen(d, relativ);
 
 	Werte werte = { anschrift, anrede, zeilen, datum, f->zeichen, f->akte };
 	SondOdtFuellung fuellung = { wert_fuer, NULL, NULL, NULL, &werte };
@@ -252,7 +253,7 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 		return;
 	}
 	zettel = sond_dokument_zettel_schreiben(d, f->akte_dir, "angelegt",
-			sond_client_get_user_id(f->client), &error);
+			sond_client_get_user_id(f->client), NULL, &error);
 	if (!zettel || !sond_schriftverkehr_eintragen(f->client, f->akte_id, d, &error)) {
 		if (zettel)
 			sond_remove(zettel, NULL);
