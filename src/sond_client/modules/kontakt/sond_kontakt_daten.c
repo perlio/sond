@@ -371,9 +371,16 @@ SondGraphNode* kontakt_anschrift_suchen(const KontaktUmfeld *u, GArray *ids, gin
     return anschrift;
 }
 
-/* Die gültigen Anschriften des ersten Kontakts der Kette, der welche hat, an @zeilen anhängen */
-static void anschriften_anhaengen(const KontaktUmfeld *u, GArray *ids, const gchar *davor, gint64 wunsch,
-        GPtrArray *zeilen) {
+static void erreichbarkeit_free(gpointer data) {
+    KontaktErreichbarkeit *e = data;
+
+    g_free(e->bei);
+    g_free(e);
+}
+
+/* Die gültigen Anschriften des ersten Kontakts der Kette, der welche hat, an @liste anhängen */
+static void anschriften_anhaengen(const KontaktUmfeld *u, GArray *ids, const gchar *bei, gint64 wunsch,
+        GPtrArray *liste) {
     g_autofree gchar *heute = kal_heute_iso();
     gboolean gefunden = FALSE;
 
@@ -392,20 +399,22 @@ static void anschriften_anhaengen(const KontaktUmfeld *u, GArray *ids, const gch
             if (!gewuenscht && bis[0] != '\0' && strcmp(bis, heute) <= 0)
                 continue;
 
-            g_autofree gchar *text = kontakt_anschrift_text(en->node);
+            KontaktErreichbarkeit *e = g_new0(KontaktErreichbarkeit, 1);
 
+            e->bei = g_strdup(bei);
+            e->anschrift = en->node;
             gefunden = TRUE;
-            g_ptr_array_insert(zeilen, gewuenscht ? 0 : -1, g_strconcat(davor, text, NULL));
+            g_ptr_array_insert(liste, gewuenscht ? 0 : -1, e);
         }
     }
 }
 
-GPtrArray* kontakt_anschriften(const KontaktUmfeld *u, GArray *ids, gint64 wunsch) {
-    GPtrArray *zeilen = g_ptr_array_new_with_free_func(g_free);
+GPtrArray* kontakt_erreichbarkeiten(const KontaktUmfeld *u, GArray *ids, gint64 wunsch) {
+    GPtrArray *liste = g_ptr_array_new_with_free_func(erreichbarkeit_free);
 
     if (ids->len == 0)
-        return zeilen;
-    anschriften_anhaengen(u, ids, "", wunsch, zeilen);
+        return liste;
+    anschriften_anhaengen(u, ids, "", wunsch, liste);
 
     GPtrArray *wege = kontakt_taetigkeiten(u, g_array_index(ids, gint64, 0));
 
@@ -414,12 +423,26 @@ GPtrArray* kontakt_anschriften(const KontaktUmfeld *u, GArray *ids, gint64 wunsc
         GArray *kette = kontakt_kette(u, sond_graph_node_get_id(en->node));
         g_autofree gchar *art = kontakt_wert(en->node, "art");
         g_autofree gchar *name = kontakt_name(u, kette);
-        g_autofree gchar *davor = g_strdup_printf("%s%s, ", strcmp(art, "P") == 0 ? "c/o " : "", name);
+        g_autofree gchar *bei = g_strconcat(strcmp(art, "P") == 0 ? "c/o " : "", name, NULL);
 
-        anschriften_anhaengen(u, kette, davor, wunsch, zeilen);
+        anschriften_anhaengen(u, kette, bei, wunsch, liste);
         g_array_unref(kette);
     }
     g_ptr_array_unref(wege);
+
+    return liste;
+}
+
+GPtrArray* kontakt_anschriften(const KontaktUmfeld *u, GArray *ids, gint64 wunsch) {
+    g_autoptr(GPtrArray) liste = kontakt_erreichbarkeiten(u, ids, wunsch);
+    GPtrArray *zeilen = g_ptr_array_new_with_free_func(g_free);
+
+    for (guint i = 0; i < liste->len; i++) {
+        const KontaktErreichbarkeit *e = g_ptr_array_index(liste, i);
+        g_autofree gchar *text = kontakt_anschrift_text(e->anschrift);
+
+        g_ptr_array_add(zeilen, g_strconcat(e->bei, e->bei[0] != '\0' ? ", " : "", text, NULL));
+    }
 
     return zeilen;
 }

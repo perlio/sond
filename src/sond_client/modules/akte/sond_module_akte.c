@@ -310,6 +310,8 @@ static void update_action_widgets(SondModuleAktePrivate *priv) {
     gtk_widget_set_sensitive(priv->btn_abrechnung,
             gewaehlt && st != AKTE_STATE_CREATING);
 
+    sond_akte_beteiligte_set_aenderbar(priv->beteiligte_liste, arbeit);
+
     //"Bearbeiten": solange die Akte gewählt oder nur gesperrt angezeigt wird
     gtk_widget_set_sensitive(priv->btn_break_lock,
             gewaehlt && (st == AKTE_STATE_READONLY ||
@@ -3115,6 +3117,7 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
 
     GtkWidget *beteiligte_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_box_append(GTK_BOX(beteiligte_box), beteiligte_scroll);
+    gtk_box_append(GTK_BOX(beteiligte_box), sond_akte_beteiligte_leiste(priv->beteiligte_liste));
     gtk_stack_add_titled(GTK_STACK(stack), beteiligte_box, "beteiligte", "Beteiligte");
 
     GtkWidget *termine_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);

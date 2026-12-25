@@ -50,6 +50,7 @@ void test_process_teile_register(void);
 void test_akten_merkliste_register(void);
 void test_fileparts_root_register(void);
 void test_sond_rvg_register(void);
+void test_sond_kontakt_adresse_register(void);
 
 int
 main(int argc, char *argv[])
@@ -81,6 +82,7 @@ main(int argc, char *argv[])
     test_akten_merkliste_register();
     test_fileparts_root_register();
     test_sond_rvg_register();
+    test_sond_kontakt_adresse_register();
 
     return g_test_run();
 }

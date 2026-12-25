@@ -24,11 +24,17 @@
 
 G_BEGIN_DECLS
 
-/* Liste der Beteiligten einer Akte (GtkListBox), nur lesend */
+/* Liste der Beteiligten einer Akte (GtkListBox) */
 GtkWidget* sond_akte_beteiligte_new(void);
 
 /* Beteiligte der Akte laden und anzeigen; @akte_id <= 0 leert die Liste */
 void sond_akte_beteiligte_laden(GtkWidget *liste, SondClient *client, gint64 akte_id);
+
+/* Knöpfe zur Liste: Hinzufügen, Bearbeiten, Entfernen */
+GtkWidget* sond_akte_beteiligte_leiste(GtkWidget *liste);
+
+/* FALSE sperrt Hinzufügen, Bearbeiten und Entfernen (abgelegte Akte) */
+void sond_akte_beteiligte_set_aenderbar(GtkWidget *liste, gboolean aenderbar);
 
 G_END_DECLS
 

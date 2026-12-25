@@ -86,8 +86,11 @@ Vorlage. Danach Eingangskorb, Ausfertigen/Ausgang, Benachrichtigung und Messenge
 Kontakte (25.12.2026): Die Kante "Tätig bei" heißt "erreichbar über" (Kontakt -> Kontakt; von, bis,
 Zimmer, Funktion, Durchwahlen). Ohne eigene Anschrift gilt die des Ziels: bei einer Person "c/o
 Name", bei einer Organisation deren Name. Angezeigt werden alle Erreichbarkeiten ohne Vorrang.
-Offen: Adressblock (Zeilen, Anrede) und in der Akte den Weg wählen. Umgesetzt im Client,
-ungetestet.
+Beteiligte lassen sich in der Akte hinzufügen, ändern und entfernen (samt Wahl der Anschrift).
+Das Bearbeiten-Fenster zeigt das Anschriftfeld (sond_kontakt_adresse.c, mit Unit-Tests) und
+schlägt die Briefanrede vor; Postfach vor Straße (abwählbar), "Herrn" in eigener Zeile. Bei
+Organisationen Ansprechpartner je Akte als Text ("z. Hd.", zweite Anredezeile). Gemeinsames Anschreiben mehrerer Personen erst
+beim Erstellen eines Schreibens.
 
 ### #299 Benachrichtigung per WebSocket und Messenger (Client)
 

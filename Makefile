@@ -174,6 +174,8 @@ SRCS += $(SRC_DIRS)/tests/test_main.c \
 	$(SRC_DIRS)/tests/test_process_teile.c \
 	$(SRC_DIRS)/tests/test_akten_merkliste.c \
 	$(SRC_DIRS)/tests/test_sond_rvg.c \
+	$(SRC_DIRS)/tests/test_sond_kontakt_adresse.c \
+	$(SRC_DIRS)/sond_client/modules/kontakt/sond_kontakt_adresse.c \
 	$(SRC_DIRS)/sond_client/modules/rvg/sond_rvg.c \
 	$(SRC_DIRS)/sond_client/modules/rvg/sond_rvg_odt.c \
 	$(SRC_DIRS)/sond_client/modules/rvg/sond_rvg_datei.c \

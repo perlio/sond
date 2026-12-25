@@ -58,6 +58,14 @@ gchar* kontakt_name(const KontaktUmfeld *u, GArray *ids);
 gchar* kontakt_anschrift_text(SondGraphNode *anschrift);
 /* Die Anschrift @wunsch, sonst die erste gültige des Kontakts, sonst die der übergeordneten */
 SondGraphNode* kontakt_anschrift_suchen(const KontaktUmfeld *u, GArray *ids, gint64 wunsch);
+typedef struct {
+    gchar *bei;                 /* "", "c/o Name" oder die Organisation */
+    SondGraphNode *anschrift;   /* gehört dem Umfeld */
+} KontaktErreichbarkeit;
+
+/* Alle Erreichbarkeiten des ersten Kontakts in der Reihenfolge von kontakt_anschriften() */
+GPtrArray* kontakt_erreichbarkeiten(const KontaktUmfeld *u, GArray *ids, gint64 wunsch);
+
 /* Alle Erreichbarkeiten des ersten Kontakts, je eine Zeile "Teil, Teil": seine gültigen Anschriften
  * (ohne eigene die geerbten) und die aller Kontakte, über die er erreichbar ist, mit deren Namen davor
  * (bei einer Person "c/o"). Die Anschrift @wunsch steht vorn. (element-type utf8), ggf. leer. */
