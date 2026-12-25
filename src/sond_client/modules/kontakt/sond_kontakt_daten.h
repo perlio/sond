@@ -58,6 +58,12 @@ gchar* kontakt_name(const KontaktUmfeld *u, GArray *ids);
 gchar* kontakt_anschrift_text(SondGraphNode *anschrift);
 /* Die Anschrift @wunsch, sonst die erste gültige des Kontakts, sonst die der übergeordneten */
 SondGraphNode* kontakt_anschrift_suchen(const KontaktUmfeld *u, GArray *ids, gint64 wunsch);
+/* Alle Erreichbarkeiten des ersten Kontakts, je eine Zeile "Teil, Teil": seine gültigen Anschriften
+ * (ohne eigene die geerbten) und die aller Kontakte, über die er erreichbar ist, mit deren Namen davor
+ * (bei einer Person "c/o"). Die Anschrift @wunsch steht vorn. (element-type utf8), ggf. leer. */
+GPtrArray* kontakt_anschriften(const KontaktUmfeld *u, GArray *ids, gint64 wunsch);
+/* Dieselben, durch @trenner verbunden (g_free) */
+gchar* kontakt_anschriften_text(const KontaktUmfeld *u, GArray *ids, gint64 wunsch, const gchar *trenner);
 gchar* kontakt_nummer_text(const gchar *stamm, const gchar *durchwahl);
 /* Nummern einer Verwendung ("telefon", "fax", "mobil"), geerbt, wenn der Kontakt keine hat */
 GPtrArray* kontakt_nummern(const KontaktUmfeld *u, GArray *ids, const gchar *verwendung);
@@ -65,11 +71,11 @@ gchar* kontakt_email(const KontaktUmfeld *u, GArray *ids);
 
 /* Kante ohne "bis" oder mit einem "bis" in der Zukunft */
 gboolean kontakt_kante_aktiv(SondGraphEdge *edge);
-/* Laufende Kanten "Tätig bei" (element-type SondClientEdgeNode, ohne Eigentum) */
+/* Laufende Kanten "erreichbar über" (element-type SondClientEdgeNode, ohne Eigentum) */
 GPtrArray* kontakt_taetigkeiten(const KontaktUmfeld *u, gint64 id);
 /* Stammnummer der Kette für eine Verwendung, NULL ohne */
 gchar* kontakt_stamm(const KontaktUmfeld *u, GArray *ids, const gchar *verwendung);
-/* Die Durchwahlen an einer Kante "Tätig bei", mit dem Stamm des Arbeitgebers zusammengesetzt */
+/* Die Durchwahlen an einer Kante "erreichbar über", mit dem Stamm des Arbeitgebers zusammengesetzt */
 GPtrArray* kontakt_durchwahlen(const KontaktUmfeld *u, const SondClientEdgeNode *taetig, const gchar *verwendung);
 
 G_END_DECLS

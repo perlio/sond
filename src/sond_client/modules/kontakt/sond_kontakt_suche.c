@@ -124,7 +124,7 @@ static void treffer_zeigen(Suche *s, GPtrArray *nodes) {
         gint64 id = sond_graph_node_get_id(g_ptr_array_index(nodes, i));
         GArray *kette = kontakt_kette(u, id);
         gchar *name = kontakt_name(u, kette);
-        gchar *anschrift = kontakt_anschrift_text(kontakt_anschrift_suchen(u, kette, 0));
+        gchar *anschrift = kontakt_anschriften_text(u, kette, 0, "\n");
         GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         GtkWidget *oben = gtk_label_new(name);
         GtkWidget *unten = gtk_label_new(anschrift);

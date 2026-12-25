@@ -282,7 +282,7 @@ static void abschnitt_anschriften(Fenster *f, const KontaktUmfeld *u, GArray *id
             g_free(zimmer);
         }
     }
-    /* Dienstanschriften: die des Arbeitgebers mit dem Zimmer an "Tätig bei" */
+    /* die Anschriften der Kontakte, über die er erreichbar ist, mit dem Zimmer an der Kante */
     GPtrArray *taetig = kontakt_taetigkeiten(u, g_array_index(ids, gint64, 0));
 
     for (guint i = 0; i < taetig->len; i++) {
@@ -292,12 +292,13 @@ static void abschnitt_anschriften(Fenster *f, const KontaktUmfeld *u, GArray *id
 
         if (anschrift != NULL) {
             gchar *zimmer = kontakt_kante_wert(en->edge, "zimmer");
-            gchar *bei = kontakt_wert(en->node, "name");
+            gchar *bei = kontakt_name(u, kette);
+            g_autofree gchar *art = kontakt_wert(en->node, "art");
             gchar *a = kontakt_anschrift_text(anschrift);
-            gchar *text = g_strdup_printf("%s%s%s  (bei %s)", a, zimmer[0] != '\0' ? ", Zimmer " : "",
-                    zimmer, bei);
+            gchar *text = g_strdup_printf("%s%s, %s%s%s", strcmp(art, "P") == 0 ? "c/o " : "", bei, a,
+                    zimmer[0] != '\0' ? ", Zimmer " : "", zimmer);
 
-            zeile(f, "Dienstlich", text);
+            zeile(f, "Erreichbar über", text);
             da = TRUE;
             g_free(text);
             g_free(a);
@@ -323,7 +324,7 @@ static void kontakt_verweis(Fenster *f, const gchar *beschriftung, const SondCli
     kontakt_teil_anhaengen(text, " ", vorname);
     kontakt_teil_anhaengen(text, " ", name);
     kontakt_teil_anhaengen(text, ", ", funktion);
-    /* bei Mitarbeitern die Durchwahlen am eigenen Stamm */
+    /* bei darüber Erreichbaren die Durchwahlen am eigenen Stamm */
     if (stamm != NULL) {
         GPtrArray *durchwahlen = sond_graph_edge_get_property(en->edge, "telefon");
 
@@ -347,14 +348,14 @@ static void kontakt_verweis(Fenster *f, const gchar *beschriftung, const SondCli
     g_free(funktion);
 }
 
-/* Übergeordnet und tätig bei (ausgehend), Einheiten und Mitarbeiter (eingehend) */
+/* Übergeordnet und erreichbar über (ausgehend), Einheiten und darüber Erreichbare (eingehend) */
 static void abschnitt_zusammenhang(Fenster *f, const KontaktUmfeld *u, gint64 id, GPtrArray *eingehend) {
     static const struct {
         const gchar *label;
         const gchar *beschriftung;
         gboolean in;
-    } arten[] = { { "Teil von", "gehört zu", FALSE }, { "Tätig bei", "tätig bei", FALSE },
-            { "Teil von", "Einheit", TRUE }, { "Tätig bei", "Mitarbeiter", TRUE } };
+    } arten[] = { { "Teil von", "gehört zu", FALSE }, { "erreichbar über", "erreichbar über", FALSE },
+            { "Teil von", "Einheit", TRUE }, { "erreichbar über", "darüber erreichbar", TRUE } };
     gboolean kopf = FALSE;
     GArray *kette = kontakt_kette(u, id);
     gchar *stamm = kontakt_stamm(u, kette, "telefon");
@@ -372,7 +373,7 @@ static void abschnitt_zusammenhang(Fenster *f, const KontaktUmfeld *u, gint64 id
                 kopf = TRUE;
             }
             kontakt_verweis(f, arten[a].beschriftung, en,
-                    arten[a].in && strcmp(arten[a].label, "Tätig bei") == 0 ? stamm : NULL);
+                    arten[a].in && strcmp(arten[a].label, "erreichbar über") == 0 ? stamm : NULL);
         }
     }
     g_free(stamm);
@@ -516,7 +517,7 @@ static gboolean verweise(Fenster *f, gchar **text, GError **error) {
 
             zeile = g_strdup_printf("%s: %s%s%s",
                     g_strcmp0(label, "Teil von") == 0 ? "Einheit" :
-                            (g_strcmp0(label, "Tätig bei") == 0 ? "Mitarbeiter" : label),
+                            (g_strcmp0(label, "erreichbar über") == 0 ? "Darüber erreichbar" : label),
                     vorname, vorname[0] != '\0' ? " " : "", name);
             g_free(vorname);
             g_free(name);

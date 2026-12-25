@@ -269,7 +269,7 @@ static gboolean anschluesse_aufnehmen(Kontakte *k, GPtrArray *nummern, const gch
     return TRUE;
 }
 
-/* Personen, deren Durchwahl beim Arbeitgeber (Kante "Tätig bei") zur Nummer passt */
+/* Personen, deren Durchwahl beim Arbeitgeber (Kante "erreichbar über") zur Nummer passt */
 static gboolean durchwahlen_aufnehmen(Kontakte *k, GPtrArray *nummern, const gchar *voll, const gchar *dw_anfang,
         GPtrArray *treffer, GError **error) {
     static const gchar *verwendungen[] = { "telefon", "fax" };
@@ -300,7 +300,7 @@ static gboolean durchwahlen_aufnehmen(Kontakte *k, GPtrArray *nummern, const gch
             continue;
 
         g_autoptr(GPtrArray) taetig = sond_client_load_edges_multi(k->client, (const gint64*)ids->data,
-                ids->len, "Tätig bei", TRUE, error);
+                ids->len, "erreichbar über", TRUE, error);
 
         if (taetig == NULL)
             return FALSE;
@@ -433,18 +433,25 @@ static gboolean treffer_zeigen(Kontakte *k, GPtrArray *treffer, GError **error) 
         const Treffer *t = g_ptr_array_index(treffer, i);
         g_autoptr(GArray) kette = kontakt_kette(u, t->id);
         g_autofree gchar *name = kontakt_name(u, kette);
-        g_autofree gchar *anschrift = kontakt_anschrift_text(kontakt_anschrift_suchen(u, kette, 0));
-        g_autoptr(GString) unten = g_string_new(anschrift);
+        g_autoptr(GPtrArray) anschriften = kontakt_anschriften(u, kette, 0);
+        g_autofree gchar *nummer = g_strdup(t->nummer);
+        g_autoptr(GString) unten = g_string_new(NULL);
         GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
-        if (t->nummer != NULL)
-            kontakt_teil_anhaengen(unten, " · ", t->nummer);
-        else {
+        if (nummer == NULL) {
             g_autoptr(GPtrArray) telefon = kontakt_nummern(u, kette, "telefon");
 
             if (telefon->len > 0)
-                kontakt_teil_anhaengen(unten, " · ", g_ptr_array_index(telefon, 0));
+                nummer = g_strdup(g_ptr_array_index(telefon, 0));
         }
+        /* je Erreichbarkeit eine Zeile, die Rufnummer hinter der ersten */
+        for (guint z = 0; z < anschriften->len; z++) {
+            kontakt_teil_anhaengen(unten, "\n", g_ptr_array_index(anschriften, z));
+            if (z == 0 && nummer != NULL)
+                kontakt_teil_anhaengen(unten, " · ", nummer);
+        }
+        if (anschriften->len == 0 && nummer != NULL)
+            g_string_append(unten, nummer);
         gtk_box_append(GTK_BOX(box), zeile_label(name, FALSE));
         gtk_box_append(GTK_BOX(box), zeile_label(unten->str, TRUE));
         gtk_widget_set_margin_start(box, 6);

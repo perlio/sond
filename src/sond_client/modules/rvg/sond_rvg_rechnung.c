@@ -341,29 +341,37 @@ static void beteiligte_laden(Dialog *d, gint64 akte_id, GtkStringList *namen) {
 		gchar *rolle = kontakt_kante_wert(en->edge, "rolle");
 		gchar *wunsch = kontakt_kante_wert(en->edge, "anschrift");
 		gchar *wer = kontakt_name(u, kette);
-		gchar *anschrift = kontakt_anschrift_text(kontakt_anschrift_suchen(u, kette,
-				g_ascii_strtoll(wunsch, NULL, 10)));
-		gchar **teile = g_strsplit(anschrift, ", ", -1);
-		gchar *zeilen = g_strjoinv("\n", teile);
-		gchar *block = zeilen[0] ? g_strdup_printf("%s\n%s", wer, zeilen) : g_strdup(wer);
-		gchar *eintrag = g_strdup_printf("%s: %s", rolle, wer);
+		GPtrArray *anschriften = kontakt_anschriften(u, kette,
+				g_ascii_strtoll(wunsch, NULL, 10));
 		gboolean zuerst = strcmp(rolle, "Mandant") == 0
 				|| strcmp(rolle, "Rechtsschutzversicherung") == 0;
 
-		if (zuerst) {
-			const gchar *neu[] = { eintrag, NULL };
+		/* je Erreichbarkeit ein Eintrag zur Auswahl, ohne Anschrift einer mit dem Namen */
+		for (guint k = 0; k < MAX(anschriften->len, 1); k++) {
+			const gchar *anschrift = k < anschriften->len ? g_ptr_array_index(anschriften, k) : "";
+			gchar **teile = g_strsplit(anschrift, ", ", -1);
+			gchar *zeilen = g_strjoinv("\n", teile);
+			gchar *block = zeilen[0] ? g_strdup_printf("%s\n%s", wer, zeilen) : g_strdup(wer);
+			gchar *eintrag = anschriften->len > 1 ?
+					g_strdup_printf("%s: %s – %s", rolle, wer, anschrift) :
+					g_strdup_printf("%s: %s", rolle, wer);
 
-			gtk_string_list_splice(namen, vorn, 0, neu);
-			g_ptr_array_insert(d->anschriften, vorn++, block);
-		} else {
-			gtk_string_list_append(namen, eintrag);
-			g_ptr_array_add(d->anschriften, block);
+			if (zuerst) {
+				const gchar *neu[] = { eintrag, NULL };
+
+				gtk_string_list_splice(namen, vorn, 0, neu);
+				g_ptr_array_insert(d->anschriften, vorn++, block);
+			} else {
+				gtk_string_list_append(namen, eintrag);
+				g_ptr_array_add(d->anschriften, block);
+			}
+
+			g_free(eintrag);
+			g_free(zeilen);
+			g_strfreev(teile);
 		}
 
-		g_free(eintrag);
-		g_free(zeilen);
-		g_strfreev(teile);
-		g_free(anschrift);
+		g_ptr_array_unref(anschriften);
 		g_free(wer);
 		g_free(wunsch);
 		g_free(rolle);

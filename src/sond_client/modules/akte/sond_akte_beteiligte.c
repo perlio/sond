@@ -100,7 +100,7 @@ static Zeile* zeile_neu(const KontaktUmfeld *u, const SondClientEdgeNode *beteil
     z->rang = rang(rolle);
     z->rolle = instanz[0] != '\0' ? g_strdup_printf("%s, %s. Instanz", rolle, instanz) : g_strdup(rolle);
     z->name = kontakt_name(u, ids);
-    z->anschrift = kontakt_anschrift_text(kontakt_anschrift_suchen(u, ids, g_ascii_strtoll(wunsch, NULL, 10)));
+    z->anschrift = kontakt_anschriften_text(u, ids, g_ascii_strtoll(wunsch, NULL, 10), "\n");
 
     tooltip_zeile(tip, NULL, z->name);
     for (guint i = 0; i < G_N_ELEMENTS(kanten_felder); i++) {

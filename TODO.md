@@ -83,6 +83,12 @@ Eingangsstempel bleiben, datum ist eine Kopie. Gestempelte Dateien ohne Knoten z
 Stufen: (1) Knoten anlegen, lesen, speichern mit Tests; E-Akte; neues Schreiben mit Adressat und
 Vorlage. Danach Eingangskorb, Ausfertigen/Ausgang, Benachrichtigung und Messenger (#299).
 
+Kontakte (25.12.2026): Die Kante "Tätig bei" heißt "erreichbar über" (Kontakt -> Kontakt; von, bis,
+Zimmer, Funktion, Durchwahlen). Ohne eigene Anschrift gilt die des Ziels: bei einer Person "c/o
+Name", bei einer Organisation deren Name. Angezeigt werden alle Erreichbarkeiten ohne Vorrang.
+Offen: Adressblock (Zeilen, Anrede) und in der Akte den Weg wählen. Umgesetzt im Client,
+ungetestet.
+
 ### #299 Benachrichtigung per WebSocket und Messenger (Client)
 
 Status: Konzept (24.12.2026, mit Nutzer besprochen), nichts gebaut.

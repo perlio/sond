@@ -89,9 +89,10 @@ typedef struct {
     GtkWidget *aenderung_box;   /* Berichtigung oder Umzug, sobald sich die Anschrift ändert */
     GtkWidget *dd_aenderung;
     GtkWidget *e_umzug;
+    GtkWidget *entfernen;       /* nur bei gespeicherter Anschrift */
 } AnschriftZeile;
 
-/* Felder an der Kante "Tätig bei" */
+/* Felder an der Kante "erreichbar über" */
 enum { T_FUNKTION, T_TELEFON, T_FAX, T_ZIMMER, T_VON, T_BIS, T_ANZAHL };
 
 static const gchar *T_KEYS[] = { "funktion", "telefon", "fax", "zimmer", "von", "bis" };
@@ -407,6 +408,10 @@ static gboolean kante_geaendert(const AnschriftZeile *z) {
     return anders;
 }
 
+static gboolean wird_entfernt(const AnschriftZeile *z) {
+    return z->entfernen != NULL && gtk_check_button_get_active(GTK_CHECK_BUTTON(z->entfernen));
+}
+
 static void on_anschrift_changed(GtkEditable *editable, gpointer user_data) {
     AnschriftZeile *z = user_data;
 
@@ -441,7 +446,7 @@ static guint anschrift_nutzer(Bearbeiten *b, gint64 anschrift_id) {
 
 /* Feste Auswahl der Art einer Anschrift; ein anderer vorhandener Wert bleibt wählbar */
 static GtkWidget* art_wahl_neu(const gchar *kontaktart, const gchar *wert) {
-    static const gchar *person[] = { "Wohnsitz", "Zweitwohnsitz", "Haftanschrift" };
+    static const gchar *person[] = { "Wohnsitz", "Zweitwohnsitz" };
     static const gchar *organisation[] = { "Sitz", "Zweigstelle", "Postanschrift" };
     GtkStringList *liste = gtk_string_list_new(NULL);
     guint gewaehlt = 0;
@@ -535,6 +540,8 @@ static void anschrift_anhaengen(Bearbeiten *b, SondClientEdgeNode *en) {
         gtk_widget_set_visible(z->aenderung_box, FALSE);
         gtk_box_append(GTK_BOX(z->box), z->aenderung_box);
         g_signal_connect(z->dd_aenderung, "notify::selected", G_CALLBACK(on_aenderung_gewaehlt), z);
+        z->entfernen = gtk_check_button_new_with_label("Entfernen (falsch erfasst; ein Ende bitte mit \"bis\")");
+        gtk_box_append(GTK_BOX(z->box), z->entfernen);
         g_free(heute);
         g_free(text);
     } else {
@@ -558,7 +565,7 @@ static void on_anschrift_neu(GtkButton *button, gpointer user_data) {
 static gchar* datum_iso(GtkWidget *entry, const gchar *alt_iso);
 
 /* ========================================================================
- * Tätig bei, gehört zu
+ * Erreichbar über, gehört zu
  * ======================================================================== */
 
 static void taetig_zeile_free(gpointer data) {
@@ -658,7 +665,7 @@ static void taetig_anhaengen(Bearbeiten *b, SondClientEdgeNode *en, gint64 arbei
         const gchar *stamm = i == 0 ? stamm_tel : stamm_fax;
         gchar *nummer = stamm != NULL ? kontakt_nummer_text(stamm, "") : NULL;
         gchar *text = nummer != NULL ? g_strdup_printf("an %s", nummer)
-                : g_strdup("Arbeitgeber hat keine Nummer");
+                : g_strdup("dort keine Nummer");
         GtkWidget *label = beschriftung(text);
 
         gtk_grid_attach(GTK_GRID(grid), label, 2, lage[T_TELEFON + i][1], 2, 1);
@@ -752,7 +759,7 @@ static void on_arbeitgeber_gewaehlt(gint64 id, const gchar *name, gpointer user_
 static void on_taetig_neu(GtkButton *button, gpointer user_data) {
     Bearbeiten *b = user_data;
 
-    sond_kontakt_suche(b->fenster, b->client, "Tätig bei", NULL, on_arbeitgeber_gewaehlt, b);
+    sond_kontakt_suche(b->fenster, b->client, "Erreichbar über", NULL, on_arbeitgeber_gewaehlt, b);
 }
 
 static void oben_zeigen(Bearbeiten *b) {
@@ -880,7 +887,7 @@ static gboolean taetig_speichern(Bearbeiten *b, const TaetigZeile *z, GError **e
 
     SondGraphEdge *edge = sond_graph_edge_new();
 
-    sond_graph_edge_set_label(edge, "Tätig bei");
+    sond_graph_edge_set_label(edge, "erreichbar über");
     sond_graph_edge_set_source_id(edge, b->id);
     sond_graph_edge_set_target_id(edge, z->arbeitgeber);
     taetig_kante_fuellen(z, edge);
@@ -989,12 +996,15 @@ static const gchar* pruefen(Bearbeiten *b) {
             gchar *iso = datum_iso(z->e[k], z->alt[k]);
 
             if (iso == NULL)
-                return "Ein Datum bei \"Tätig bei\" ist kein Datum.";
+                return "Ein Datum bei \"Erreichbar über\" ist kein Datum.";
             g_free(iso);
         }
     }
     for (guint i = 0; i < b->anschriften->len; i++) {
         const AnschriftZeile *z = g_ptr_array_index(b->anschriften, i);
+
+        if (wird_entfernt(z))
+            continue;
 
         for (guint k = K_VON; k <= K_BIS; k++) {
             gchar *iso = datum_iso(z->k[k], z->alt_k[k]);
@@ -1433,8 +1443,65 @@ static gboolean akten_umstellen(Bearbeiten *b, gint64 alt, gint64 neu, GError **
 }
 
 static gboolean ist_berichtigung(const AnschriftZeile *z) {
-    return z->en != NULL && knoten_geaendert(z) &&
+    return z->en != NULL && !wird_entfernt(z) && knoten_geaendert(z) &&
             gtk_drop_down_get_selected(GTK_DROP_DOWN(z->dd_aenderung)) == 1;
+}
+
+/* Verbindung zur Anschrift löschen, die Wahl in Akten aufheben und eine sonst unbenutzte Anschrift löschen */
+static gboolean anschrift_entfernen(Bearbeiten *b, const AnschriftZeile *z, GError **error) {
+    gint64 alt = sond_graph_node_get_id(z->en->node);
+    gboolean noch_da = FALSE;       /* derselbe Kontakt hat die Anschrift ein zweites Mal */
+
+    if (!sond_client_delete_edge(b->client, sond_graph_edge_get_id(z->en->edge), error))
+        return FALSE;
+
+    for (guint i = 0; i < b->anschriften->len; i++) {
+        const AnschriftZeile *andere = g_ptr_array_index(b->anschriften, i);
+
+        noch_da = noch_da || (andere != z && andere->en != NULL && !wird_entfernt(andere)
+                && sond_graph_node_get_id(andere->en->node) == alt);
+    }
+
+    if (!noch_da) {
+        GPtrArray *akten = sond_client_load_edges(b->client, b->id, "Beteiligter", TRUE, error);
+        g_autofree gchar *alt_text = g_strdup_printf("%" G_GINT64_FORMAT, alt);
+        gboolean ok = akten != NULL;
+
+        for (guint i = 0; ok && i < akten->len; i++) {
+            SondClientEdgeNode *en = g_ptr_array_index(akten, i);
+            g_autofree gchar *gewaehlt = kontakt_kante_wert(en->edge, "anschrift");
+
+            if (strcmp(gewaehlt, alt_text) != 0)
+                continue;
+            sond_graph_edge_remove_property(en->edge, "anschrift");
+            ok = sond_client_save_edge(b->client, en->edge, error);
+        }
+        if (akten != NULL)
+            g_ptr_array_unref(akten);
+        if (!ok)
+            return FALSE;
+    }
+
+    GPtrArray *nutzer = sond_client_load_edges(b->client, alt, "Anschrift", TRUE, error);
+
+    if (nutzer == NULL)
+        return FALSE;
+
+    gboolean frei = nutzer->len == 0;
+
+    g_ptr_array_unref(nutzer);
+    if (!frei)
+        return TRUE;
+
+    /* bearbeitet sie gerade jemand, bleibt sie stehen */
+    if (!sond_client_lock_node(b->client, alt, LOCK_GRUND, NULL))
+        return TRUE;
+
+    gboolean ok = sond_client_delete_node(b->client, z->en->node, error);
+
+    sond_client_unlock_node(b->client, alt, NULL);
+
+    return ok;
 }
 
 static gboolean anschrift_speichern(Bearbeiten *b, const AnschriftZeile *z, GError **error) {
@@ -1443,6 +1510,9 @@ static gboolean anschrift_speichern(Bearbeiten *b, const AnschriftZeile *z, GErr
 
         return id > 0 && neue_anschrift_kante(b, z, id, NULL, error);
     }
+
+    if (wird_entfernt(z))
+        return anschrift_entfernen(b, z, error);
 
     gint64 alt = sond_graph_node_get_id(z->en->node);
 
@@ -1725,20 +1795,20 @@ void sond_kontakt_bearbeiten(GtkWindow *parent, SondClient *client, gint64 konta
     gtk_widget_set_halign(neu_anschrift, GTK_ALIGN_START);
     gtk_box_append(GTK_BOX(box), neu_anschrift);
 
-    GtkWidget *neu_taetig = gtk_button_new_with_label("Tätigkeit hinzufügen");
+    GtkWidget *neu_taetig = gtk_button_new_with_label("Weg hinzufügen");
     GtkWidget *oben_zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *oben_waehlen = gtk_button_new_with_label("Wählen");
     GtkWidget *oben_loesen = gtk_button_new_with_label("Lösen");
 
     b->taetig_abschnitt = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_box_append(GTK_BOX(box), b->taetig_abschnitt);
-    gtk_box_append(GTK_BOX(b->taetig_abschnitt), ueberschrift("Tätig bei"));
+    gtk_box_append(GTK_BOX(b->taetig_abschnitt), ueberschrift("Erreichbar über"));
     b->taetig_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_box_append(GTK_BOX(b->taetig_abschnitt), b->taetig_box);
     for (guint i = 0; i < kanten->len; i++) {
         SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
 
-        if (g_strcmp0(sond_graph_edge_get_label(en->edge), "Tätig bei") == 0)
+        if (g_strcmp0(sond_graph_edge_get_label(en->edge), "erreichbar über") == 0)
             taetig_anhaengen(b, en, sond_graph_node_get_id(en->node));
         else if (g_strcmp0(sond_graph_edge_get_label(en->edge), "Teil von") == 0)
             b->oben = b->oben_alt = sond_graph_node_get_id(en->node);
