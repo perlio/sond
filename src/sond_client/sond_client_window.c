@@ -22,6 +22,7 @@
 #include "modules/verwaltung/sond_module_verwaltung.h"
 #include "modules/projekt/sond_module_projekt.h"
 #include "modules/kalender/sond_module_kalender.h"
+#include "modules/kontakt/sond_module_kontakte.h"
 #include "../sond_log_and_error.h"
 
 struct _SondClientWindow {
@@ -38,6 +39,7 @@ struct _SondClientWindow {
     GtkWidget *module_verwaltung;
     GtkWidget *module_projekt;
     GtkWidget *module_kalender;
+    GtkWidget *module_kontakte;
 };
 
 G_DEFINE_TYPE(SondClientWindow, sond_client_window, GTK_TYPE_APPLICATION_WINDOW)
@@ -51,6 +53,8 @@ static void on_module_button_clicked(GtkButton *button, SondClientWindow *window
             sond_module_akte_focus_entry(window->module_akte);
         else if (!g_strcmp0(module_name, "projekt"))
             sond_module_projekt_focus_entry(window->module_projekt);
+        else if (!g_strcmp0(module_name, "kontakte"))
+            sond_module_kontakte_focus_entry(window->module_kontakte);
     }
 }
 
@@ -103,6 +107,12 @@ static void sond_client_window_init(SondClientWindow *self) {
     g_signal_connect(btn_kalender, "clicked", G_CALLBACK(on_module_button_clicked), self);
     gtk_box_append(GTK_BOX(module_box), btn_kalender);
 
+    /* Button für "Kontakte"-Modul */
+    GtkWidget *btn_kontakte = gtk_button_new_with_label("Kontakte");
+    g_object_set_data(G_OBJECT(btn_kontakte), "module-name", (gpointer)"kontakte");
+    g_signal_connect(btn_kontakte, "clicked", G_CALLBACK(on_module_button_clicked), self);
+    gtk_box_append(GTK_BOX(module_box), btn_kontakte);
+
     /* Button für "Projekt"-Modul */
     GtkWidget *btn_projekt = gtk_button_new_with_label("Projekt");
     g_object_set_data(G_OBJECT(btn_projekt), "module-name", (gpointer)"projekt");
@@ -148,6 +158,10 @@ SondClientWindow* sond_client_window_new(GtkApplication *app, SondClient *client
     /* Kalender-Modul erstellen */
     window->module_kalender = sond_module_kalender_new(client);
     gtk_stack_add_named(GTK_STACK(window->main_stack), window->module_kalender, "kalender");
+
+    /* Kontakte-Modul erstellen */
+    window->module_kontakte = sond_module_kontakte_new(client);
+    gtk_stack_add_named(GTK_STACK(window->main_stack), window->module_kontakte, "kontakte");
 
     /* Projekt-Modul erstellen (verwaltet auch die Schreibberechtigung der Akten) */
     window->module_projekt = sond_module_projekt_new(client);

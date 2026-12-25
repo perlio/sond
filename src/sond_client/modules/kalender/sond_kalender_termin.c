@@ -45,6 +45,7 @@ typedef struct {
     gchar *status_alt;
     gchar *ende_alt;
     GPtrArray *sb_check;        /* GtkCheckButton* */
+    GtkWidget *sb_box;
     GArray *andere;             /* IDs weiterer vorläufiger Termine der Akte */
     gchar *bestimmt_am;         /* Datum des bestimmten Termins, für die Bemerkung */
 
@@ -324,6 +325,16 @@ static void freischalten(Dlg *d) {
     gtk_widget_set_sensitive(d->dd_art, frei);
     gtk_widget_set_sensitive(d->chk_wichtig, frei);
     gtk_widget_set_sensitive(d->btn_ok, frei);
+}
+
+static void on_sb_toggled(GtkCheckButton *button, gpointer user_data);
+
+static void sb_anhaengen(Dlg *d, const gchar *kuerzel) {
+    GtkWidget *b = gtk_check_button_new_with_label(kuerzel);
+
+    g_signal_connect(b, "toggled", G_CALLBACK(on_sb_toggled), d);
+    gtk_box_append(GTK_BOX(d->sb_box), b);
+    g_ptr_array_add(d->sb_check, b);
 }
 
 /* Genau die Haken der Sachbearbeiter in @kuerzel setzen; FALSE, wenn keiner davon wählbar ist */
@@ -1127,6 +1138,16 @@ static void maske_fuellen(Dlg *d, const gchar *beginn_vorgabe) {
         g_ptr_array_unref(eigene);
         g_ptr_array_unref(alle);
     } else {
+        /* gespeichert werden nur die Haken: Kürzel des Termins ohne Schalter (Ehemalige) bekommen einen */
+        for (guint i = 0; sb != NULL && i < sb->len; i++) {
+            gboolean da = FALSE;
+
+            for (guint k = 0; k < d->sb_check->len; k++)
+                da = da || g_strcmp0(gtk_check_button_get_label(g_ptr_array_index(d->sb_check, k)),
+                        g_ptr_array_index(sb, i)) == 0;
+            if (!da)
+                sb_anhaengen(d, g_ptr_array_index(sb, i));
+        }
         sb_haken(d, sb);
     }
 
@@ -1355,13 +1376,9 @@ static void maske_oeffnen(GtkWindow *parent, SondClient *client, gint64 termin_i
 
     GtkWidget *sb_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
 
-    for (guint i = 0; sb_alle != NULL && i < sb_alle->len; i++) {
-        GtkWidget *b = gtk_check_button_new_with_label(g_ptr_array_index(sb_alle, i));
-
-        g_signal_connect(b, "toggled", G_CALLBACK(on_sb_toggled), d);
-        gtk_box_append(GTK_BOX(sb_box), b);
-        g_ptr_array_add(d->sb_check, b);
-    }
+    d->sb_box = sb_box;
+    for (guint i = 0; sb_alle != NULL && i < sb_alle->len; i++)
+        sb_anhaengen(d, g_ptr_array_index(sb_alle, i));
     zeile(grid, r++, "Sachbearbeiter", sb_box);
 
     d->dd_status = dropdown_neu(STATUS);

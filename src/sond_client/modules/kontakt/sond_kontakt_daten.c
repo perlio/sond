@@ -42,6 +42,26 @@ static void hash_merken(GHashTable *kontakte, SondGraphNode *node) {
     }
 }
 
+gboolean kontakt_wortanfang(const gchar *wert, const gchar *eingabe) {
+    g_autofree gchar *text = g_utf8_casefold(wert != NULL ? wert : "", -1);
+    g_autofree gchar *such = g_utf8_casefold(eingabe, -1);
+
+    if (strchr(such, '*') != NULL) {
+        g_autofree gchar *muster = g_strconcat(such, "*", NULL);
+
+        return g_pattern_match_simple(muster, text);
+    }
+
+    for (const gchar *p = strstr(text, such); p != NULL; p = strstr(g_utf8_next_char(p), such)) {
+        if (p == text || !g_unichar_isalnum(g_utf8_get_char(g_utf8_prev_char(p))))
+            return TRUE;
+        if (*p == '\0')
+            break;
+    }
+
+    return FALSE;
+}
+
 KontaktUmfeld* kontakt_umfeld_new(void) {
     KontaktUmfeld *u = g_new0(KontaktUmfeld, 1);
 

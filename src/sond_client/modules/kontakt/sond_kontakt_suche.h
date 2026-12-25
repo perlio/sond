@@ -27,7 +27,7 @@ G_BEGIN_DECLS
 /* Gewählter oder neu angelegter Kontakt */
 typedef void (*KontaktGewaehlt)(gint64 kontakt_id, const gchar *name, gpointer user_data);
 
-/* Fenster: Kontakt nach Namen suchen oder neu anlegen; @nur_art "P", "O" oder NULL für beide */
+/* Fenster: Name eingeben, vorhandene Kontakte wählen oder neu anlegen; @nur_art "P", "O" oder NULL für beide */
 void sond_kontakt_suche(GtkWindow *parent, SondClient *client, const gchar *titel, const gchar *nur_art,
         KontaktGewaehlt gewaehlt, gpointer user_data);
 

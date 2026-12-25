@@ -24,13 +24,14 @@
 #include "../../../sond_graph/sond_graph_db.h"
 #include "../sond_akten.h"
 #include "../kalender/sond_kalender_frist.h"
+#include "../kalender/sond_kalender_hilfen.h"
+#include "../kalender/sond_kalender_termin.h"
 #include "../sond_akten_suche.h"
 #include "../sond_archiv_kandidaten.h"
 #include "../sond_import.h"
 #include "sond_import_dialog.h"
 #include "sond_akte_beteiligte.h"
 #include "../rvg/sond_rvg_fenster.h"
-#include "../kontakt/sond_kontakt_suche.h"
 #include "../kontakt/sond_kontakt_fenster.h"
 #include "../../sond_module.h"
 #include "../../sond_zond_prozess.h"
@@ -71,7 +72,7 @@ typedef struct {
     
     GtkWidget *akte_fields_box;    /* Container für Akte-Felder */
     GtkWidget *beteiligte_liste;   /* Beteiligte der Akte (sond_akte_beteiligte) */
-    GtkWidget *termine_liste;      /* GtkListBox: Termine der Akte; Doppelklick öffnet Wiedervorlage/Frist */
+    GtkWidget *termine_liste;      /* GtkListBox: Termine der Akte; Doppelklick öffnet den Eintrag */
     GtkWidget *btn_neue_wv;        /* Neue Wiedervorlage zur Akte */
     GtkWidget *btn_neue_frist;     /* Neue Frist zur Akte */
     
@@ -721,21 +722,6 @@ static void wvfrist_oeffnen(SondModuleAktePrivate *priv, gint64 termin_id, gbool
             akte_id, on_wvfrist_fertig, priv);
 }
 
-static void on_kontakt_gewaehlt(gint64 kontakt_id, const gchar *name, gpointer user_data) {
-    SondModuleAktePrivate *priv = user_data;
-    GtkRoot *root = gtk_widget_get_root(priv->beteiligte_liste);
-
-    sond_kontakt_fenster_zeigen(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, priv->client, kontakt_id);
-}
-
-static void on_kontakte_clicked(GtkButton *button, gpointer user_data) {
-    SondModuleAktePrivate *priv = user_data;
-    GtkRoot *root = gtk_widget_get_root(priv->beteiligte_liste);
-
-    sond_kontakt_suche(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, priv->client, "Kontakt suchen", NULL,
-            on_kontakt_gewaehlt, priv);
-}
-
 static void on_abrechnung_clicked(GtkButton *button, gpointer user_data) {
     SondModuleAktePrivate *priv = user_data;
     GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(button));
@@ -770,7 +756,18 @@ static void on_neue_frist_clicked(GtkButton *button, gpointer user_data) {
     wvfrist_oeffnen(user_data, 0, TRUE);
 }
 
-/* Doppelklick auf eine Wiedervorlage oder Frist der Liste: Fenster dazu öffnen */
+static void termin_oeffnen(SondModuleAktePrivate *priv, gint64 termin_id) {
+    GtkRoot *root = gtk_widget_get_root(priv->termine_liste);
+    gchar *eigenes = NULL;
+    GPtrArray *sb_alle = kal_sb_kuerzel_laden(priv->client, &eigenes);
+
+    kalender_termin_dialog(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, priv->client, termin_id, NULL,
+            sb_alle, on_wvfrist_fertig, priv);
+    g_ptr_array_unref(sb_alle);
+    g_free(eigenes);
+}
+
+/* Doppelklick auf einen Eintrag der Liste: Fenster dazu öffnen */
 static void on_termine_pressed(GtkGestureClick *gesture, gint n_press, gdouble x, gdouble y, gpointer user_data) {
     SondModuleAktePrivate *priv = user_data;
     GtkListBoxRow *row = NULL;
@@ -786,8 +783,12 @@ static void on_termine_pressed(GtkGestureClick *gesture, gint n_press, gdouble x
     gint64 id = (gint64)GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(label), "termin-id"));
     gint art = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(label), "termin-art"));
 
-    if (id > 0 && art > 0)
+    if (id <= 0)
+        return;
+    if (art > 0)        /* Wiedervorlage (1) und Frist (2) haben ein eigenes Fenster */
         wvfrist_oeffnen(priv, id, art == 2);
+    else
+        termin_oeffnen(priv, id);
 }
 
 static void termine_leeren(SondModuleAktePrivate *priv) {
@@ -3113,11 +3114,6 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_widget_set_vexpand(beteiligte_scroll, TRUE);
 
     GtkWidget *beteiligte_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    GtkWidget *btn_kontakte = gtk_button_new_with_label("Kontakt suchen / anlegen");
-
-    gtk_widget_set_halign(btn_kontakte, GTK_ALIGN_END);
-    g_signal_connect(btn_kontakte, "clicked", G_CALLBACK(on_kontakte_clicked), priv);
-    gtk_box_append(GTK_BOX(beteiligte_box), btn_kontakte);
     gtk_box_append(GTK_BOX(beteiligte_box), beteiligte_scroll);
     gtk_stack_add_titled(GTK_STACK(stack), beteiligte_box, "beteiligte", "Beteiligte");
 

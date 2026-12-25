@@ -167,6 +167,13 @@ static void meldung(GtkWindow *parent, const gchar *text) {
 
 /* Eingabe ohne Leerraum am Rand (g_free) */
 static gchar* eingabe(GtkWidget *entry) {
+    if (GTK_IS_DROP_DOWN(entry)) {      /* erster Eintrag: nichts gewählt */
+        GtkStringObject *wahl = gtk_drop_down_get_selected_item(GTK_DROP_DOWN(entry));
+
+        return g_strdup(wahl == NULL || gtk_drop_down_get_selected(GTK_DROP_DOWN(entry)) == 0 ?
+                "" : gtk_string_object_get_string(wahl));
+    }
+
     return g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(entry))));
 }
 
@@ -432,6 +439,35 @@ static guint anschrift_nutzer(Bearbeiten *b, gint64 anschrift_id) {
     return n;
 }
 
+/* Feste Auswahl der Art einer Anschrift; ein anderer vorhandener Wert bleibt wählbar */
+static GtkWidget* art_wahl_neu(const gchar *kontaktart, const gchar *wert) {
+    static const gchar *person[] = { "Wohnsitz", "Zweitwohnsitz", "Haftanschrift" };
+    static const gchar *organisation[] = { "Sitz", "Zweigstelle", "Postanschrift" };
+    GtkStringList *liste = gtk_string_list_new(NULL);
+    guint gewaehlt = 0;
+
+    gtk_string_list_append(liste, "–");
+    if (strcmp(kontaktart, "O") != 0)
+        for (guint i = 0; i < G_N_ELEMENTS(person); i++)
+            gtk_string_list_append(liste, person[i]);
+    if (strcmp(kontaktart, "P") != 0)
+        for (guint i = 0; i < G_N_ELEMENTS(organisation); i++)
+            gtk_string_list_append(liste, organisation[i]);
+    for (guint i = 1; i < g_list_model_get_n_items(G_LIST_MODEL(liste)); i++)
+        if (strcmp(gtk_string_list_get_string(liste, i), wert) == 0)
+            gewaehlt = i;
+    if (gewaehlt == 0 && wert[0] != '\0') {
+        gtk_string_list_append(liste, wert);
+        gewaehlt = g_list_model_get_n_items(G_LIST_MODEL(liste)) - 1;
+    }
+
+    GtkWidget *dd = gtk_drop_down_new(G_LIST_MODEL(liste), NULL);
+
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), gewaehlt);
+
+    return dd;
+}
+
 static void anschrift_anhaengen(Bearbeiten *b, SondClientEdgeNode *en) {
     AnschriftZeile *z = g_new0(AnschriftZeile, 1);
     GtkWidget *grid = gtk_grid_new();
@@ -464,7 +500,12 @@ static void anschrift_anhaengen(Bearbeiten *b, SondClientEdgeNode *en) {
     for (guint i = 0; i < K_ANZAHL; i++) {
         gchar *wert = en != NULL ? kontakt_kante_wert(en->edge, K_KEYS[i]) : g_strdup("");
 
-        z->k[i] = i >= K_VON ? datum_neu(wert) : entry_neu(wert, i == K_ZIMMER ? 8 : 24);
+        if (i == K_ART) {
+            g_autofree gchar *kontaktart = kontakt_wert(b->node, "art");
+
+            z->k[i] = art_wahl_neu(kontaktart, wert);
+        } else
+            z->k[i] = i >= K_VON ? datum_neu(wert) : entry_neu(wert, 8);
         z->alt_k[i] = eingabe(z->k[i]);
         g_free(wert);
         gtk_grid_attach(GTK_GRID(grid), beschriftung(K_NAMEN[i]), lage_k[i][0], lage_k[i][1], 1, 1);
@@ -1237,6 +1278,21 @@ static void anschrift_uebernehmen(const AnschriftZeile *z, SondGraphNode *node) 
         g_free(t[i]);
 }
 
+/* Zum Vergleichen: Groß/klein egal, bei der Straße auch "Str.", Leerzeichen und Bindestriche */
+static gchar* vergleichsform(const gchar *text, gboolean strasse) {
+    g_autofree gchar *klein = g_utf8_casefold(text, -1);
+    GString *s = g_string_new(klein);
+
+    if (strasse) {
+        g_string_replace(s, "strasse", "str", 0);
+        g_string_replace(s, ".", "", 0);
+        g_string_replace(s, " ", "", 0);
+        g_string_replace(s, "-", "", 0);
+    }
+
+    return g_string_free(s, FALSE);
+}
+
 static gboolean gleiche_anschrift(SondGraphNode *a, SondGraphNode *b) {
     static const gchar *keys[] = { "strasse", "plz", "ort", "land", "postfach" };
     gboolean gleich = TRUE;
@@ -1249,8 +1305,8 @@ static gboolean gleiche_anschrift(SondGraphNode *a, SondGraphNode *b) {
 
         gleich = nx == ny;
         for (guint k = 0; gleich && k < nx; k++) {
-            gchar *u = g_utf8_casefold(g_ptr_array_index(x, k), -1);
-            gchar *v = g_utf8_casefold(g_ptr_array_index(y, k), -1);
+            gchar *u = vergleichsform(g_ptr_array_index(x, k), i == 0);
+            gchar *v = vergleichsform(g_ptr_array_index(y, k), i == 0);
 
             gleich = strcmp(u, v) == 0;
             g_free(u);
@@ -1269,20 +1325,29 @@ static gboolean gleiche_anschrift(SondGraphNode *a, SondGraphNode *b) {
 static gint64 anschrift_knoten(Bearbeiten *b, const AnschriftZeile *z, GError **error) {
     SondGraphNode *neu = sond_graph_node_new();
     SondGraphNodeSearchCriteria *c = sond_graph_node_search_criteria_new();
-    static const gchar *keys[] = { "plz", "ort", "strasse" };
     gint64 id = 0;
 
     sond_graph_node_set_label(neu, "Anschrift");
     anschrift_uebernehmen(z, neu);
 
-    c->label = g_strdup("Anschrift");
-    c->limit = 200;
-    for (guint i = 0; i < G_N_ELEMENTS(keys); i++) {
-        gchar *wert = sond_graph_node_get_property_string(neu, keys[i]);
+    g_autofree gchar *plz = sond_graph_node_get_property_string(neu, "plz");
+    g_autofree gchar *ort = sond_graph_node_get_property_string(neu, "ort");
+    g_autofree gchar *strasse = sond_graph_node_get_property_string(neu, "strasse");
 
-        if (wert != NULL && strchr(wert, '*') == NULL)
-            sond_graph_node_search_criteria_add_property_filter(c, keys[i], wert);
-        g_free(wert);
+    c->label = g_strdup("Anschrift");
+    c->limit = 0;
+    if (plz != NULL && strchr(plz, '*') == NULL)
+        sond_graph_node_search_criteria_add_property_filter(c, "plz", plz);
+    /* mit '*' sucht der Server ohne Rücksicht auf Groß/klein */
+    if (ort != NULL) {
+        g_autofree gchar *muster = g_strconcat(ort, "*", NULL);
+
+        sond_graph_node_search_criteria_add_property_filter(c, "ort", muster);
+    } else if (plz == NULL && strasse != NULL) {
+        g_autofree gchar *muster = g_strdup_printf("%.*s*", (int)(g_utf8_offset_to_pointer(strasse,
+                MIN(g_utf8_strlen(strasse, -1), 3)) - strasse), strasse);
+
+        sond_graph_node_search_criteria_add_property_filter(c, "strasse", muster);
     }
 
     GPtrArray *nodes = sond_client_search_nodes(b->client, c, error);

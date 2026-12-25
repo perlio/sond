@@ -32,7 +32,6 @@ static const gchar *ART_KUERZEL[] = { "", "P", "O" };
 typedef struct {
     SondClient *client;
     GtkWindow *fenster;
-    GtkWidget *e_suche;
     GtkWidget *liste;
     GtkWidget *hinweis;
     const gchar *nur_art;       /* NULL: Personen und Organisationen */
@@ -40,7 +39,7 @@ typedef struct {
     GtkWidget *e_titel;
     GtkWidget *e_vorname;
     GtkWidget *e_name;
-    gchar *gewarnt;             /* Name, zu dem schon vor einer Dublette gewarnt wurde */
+    guint warten;               /* Zeitschaltung bis zur Suche nach der letzten Eingabe */
     KontaktGewaehlt gewaehlt;
     gpointer user_data;
 } Suche;
@@ -48,8 +47,8 @@ typedef struct {
 static void suche_free(gpointer data) {
     Suche *s = data;
 
+    g_clear_handle_id(&s->warten, g_source_remove);
     g_object_unref(s->client);
-    g_free(s->gewarnt);
     g_free(s);
 }
 
@@ -68,23 +67,41 @@ static void waehlen(Suche *s, gint64 id, const gchar *name) {
     g_free(kopie);
 }
 
-/* Kontakte mit Name @name (Muster mit '*') und gegebenenfalls Vorname; NULL bei Fehler */
+/* Kontakte, bei denen Name und Vorname (soweit angegeben) am Anfang eines Worts passen; NULL bei Fehler */
 static GPtrArray* suchen(Suche *s, const gchar *name, const gchar *vorname, GError **error) {
     SondGraphNodeSearchCriteria *c = sond_graph_node_search_criteria_new();
+    g_autofree gchar *name_muster = g_strconcat("*", name, "*", NULL);
+    g_autofree gchar *vor_muster = g_strconcat("*", vorname, "*", NULL);
 
     c->label = g_strdup("Kontakt");
-    c->limit = MAX_TREFFER;
-    sond_graph_node_search_criteria_add_property_filter(c, "name", name);
+    c->limit = 0;       /* ausgesiebt wird erst hier */
+    if (name[0] != '\0')
+        sond_graph_node_search_criteria_add_property_filter(c, "name", name_muster);
+    if (vorname[0] != '\0')
+        sond_graph_node_search_criteria_add_property_filter(c, "vorname", vor_muster);
     if (s->nur_art != NULL)
         sond_graph_node_search_criteria_add_property_filter(c, "art", s->nur_art);
-    if (vorname != NULL && vorname[0] != '\0')
-        sond_graph_node_search_criteria_add_property_filter(c, "vorname", vorname);
 
     GPtrArray *nodes = sond_client_search_nodes(s->client, c, error);
 
     sond_graph_node_search_criteria_free(c);
+    if (nodes == NULL)
+        return NULL;
 
-    return nodes;
+    GPtrArray *passend = g_ptr_array_new_with_free_func(g_object_unref);
+
+    for (guint i = 0; i < nodes->len && passend->len < MAX_TREFFER; i++) {
+        SondGraphNode *n = g_ptr_array_index(nodes, i);
+        g_autofree gchar *n_name = kontakt_wert(n, "name");
+        g_autofree gchar *n_vor = kontakt_wert(n, "vorname");
+
+        if ((name[0] == '\0' || kontakt_wortanfang(n_name, name)) &&
+                (vorname[0] == '\0' || kontakt_wortanfang(n_vor, vorname)))
+            g_ptr_array_add(passend, g_object_ref(n));
+    }
+    g_ptr_array_unref(nodes);
+
+    return passend;
 }
 
 /* Trefferliste: Name mit Behörde, darunter die Anschrift */
@@ -133,47 +150,59 @@ static void treffer_zeigen(Suche *s, GPtrArray *nodes) {
     kontakt_umfeld_free(u);
 }
 
-static void on_suchen(GtkWidget *widget, gpointer user_data) {
-    Suche *s = user_data;
-    gchar *text = eingabe(s->e_suche);
+static const gchar* art_gewaehlt(const Suche *s) {
+    return ART_KUERZEL[MIN(gtk_drop_down_get_selected(GTK_DROP_DOWN(s->dd_art)), G_N_ELEMENTS(ART_KUERZEL) - 1)];
+}
+
+/* Vorhandene Kontakte zum eingetippten Namen zeigen */
+static void vorhandene_zeigen(Suche *s) {
+    g_autofree gchar *name = eingabe(s->e_name);
+    g_autofree gchar *vorname = gtk_widget_get_sensitive(s->e_vorname) ? eingabe(s->e_vorname) : g_strdup("");
     GError *error = NULL;
 
-    if (text[0] == '\0') {
-        g_free(text);
+    g_clear_handle_id(&s->warten, g_source_remove);
+    if (g_utf8_strlen(name, -1) < 2 && g_utf8_strlen(vorname, -1) < 2) {
+        gtk_list_box_remove_all(GTK_LIST_BOX(s->liste));
+        gtk_label_set_text(GTK_LABEL(s->hinweis), "");
 
         return;
     }
 
-    gchar *muster = g_strdup_printf("*%s*", text);
-    GPtrArray *nodes = suchen(s, muster, NULL, &error);
-    gchar *leer = strrchr(text, ' ');
-
-    /* nichts als Name gefunden: "Vorname Name" versuchen */
-    if (nodes != NULL && nodes->len == 0 && leer != NULL) {
-        gchar *vor = g_strdup_printf("*%.*s*", (int)(leer - text), text);
-        gchar *nach = g_strdup_printf("*%s*", leer + 1);
-
-        g_ptr_array_unref(nodes);
-        nodes = suchen(s, nach, vor, &error);
-        g_free(vor);
-        g_free(nach);
-    }
+    GPtrArray *nodes = suchen(s, name, vorname, &error);
 
     if (nodes == NULL) {
-        gchar *grund = kal_fehlertext(error);
+        g_autofree gchar *grund = kal_fehlertext(error);
 
         gtk_list_box_remove_all(GTK_LIST_BOX(s->liste));
         gtk_label_set_text(GTK_LABEL(s->hinweis), grund);
-        g_free(grund);
         g_clear_error(&error);
-    } else {
-        gtk_label_set_text(GTK_LABEL(s->hinweis), nodes->len == 0 ? "Kein Treffer"
-                : (nodes->len >= MAX_TREFFER ? "Nur die ersten Treffer – bitte genauer suchen" : ""));
-        treffer_zeigen(s, nodes);
-        g_ptr_array_unref(nodes);
+
+        return;
     }
-    g_free(muster);
-    g_free(text);
+    gtk_label_set_text(GTK_LABEL(s->hinweis), nodes->len == 0 ? "Noch nicht vorhanden"
+            : (nodes->len >= MAX_TREFFER ? "Nur die ersten Treffer" : "Vorhanden (Doppelklick wählt):"));
+    treffer_zeigen(s, nodes);
+    g_ptr_array_unref(nodes);
+}
+
+static gboolean on_gewartet(gpointer user_data) {
+    Suche *s = user_data;
+
+    s->warten = 0;
+    vorhandene_zeigen(s);
+
+    return G_SOURCE_REMOVE;
+}
+
+static void on_eingabe(GtkEditable *editable, gpointer user_data) {
+    Suche *s = user_data;
+
+    g_clear_handle_id(&s->warten, g_source_remove);
+    s->warten = g_timeout_add(300, on_gewartet, s);
+}
+
+static void on_enter(GtkWidget *widget, gpointer user_data) {
+    vorhandene_zeigen(user_data);
 }
 
 static void on_treffer(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) {
@@ -183,10 +212,6 @@ static void on_treffer(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data
     waehlen(user_data, id, g_object_get_data(G_OBJECT(box), "name"));
 }
 
-static const gchar* art_gewaehlt(const Suche *s) {
-    return ART_KUERZEL[MIN(gtk_drop_down_get_selected(GTK_DROP_DOWN(s->dd_art)), G_N_ELEMENTS(ART_KUERZEL) - 1)];
-}
-
 /* Titel und Vorname nur bei Personen */
 static void on_art_gewaehlt(GObject *dd, GParamSpec *pspec, gpointer user_data) {
     Suche *s = user_data;
@@ -194,6 +219,7 @@ static void on_art_gewaehlt(GObject *dd, GParamSpec *pspec, gpointer user_data) 
 
     gtk_widget_set_sensitive(s->e_titel, person);
     gtk_widget_set_sensitive(s->e_vorname, person);
+    on_eingabe(NULL, s);
 }
 
 static void on_anlegen_clicked(GtkButton *button, gpointer user_data) {
@@ -203,7 +229,6 @@ static void on_anlegen_clicked(GtkButton *button, gpointer user_data) {
     gchar *titel = person ? eingabe(s->e_titel) : g_strdup("");
     gchar *vorname = person ? eingabe(s->e_vorname) : g_strdup("");
     gchar *name = eingabe(s->e_name);
-    gchar *schluessel = g_strdup_printf("%s|%s", vorname, name);
     GError *error = NULL;
     gboolean anlegen = name[0] != '\0' && art[0] != '\0';
 
@@ -211,28 +236,6 @@ static void on_anlegen_clicked(GtkButton *button, gpointer user_data) {
         gtk_label_set_text(GTK_LABEL(s->hinweis), "Zum Anlegen fehlt der Name.");
     else if (art[0] == '\0')
         gtk_label_set_text(GTK_LABEL(s->hinweis), "Bitte wählen: Person oder Organisation.");
-    else if (g_strcmp0(schluessel, s->gewarnt) != 0) {
-        GPtrArray *nodes = suchen(s, name, vorname, &error);
-
-        if (nodes == NULL) {
-            gchar *grund = kal_fehlertext(error);
-
-            gtk_label_set_text(GTK_LABEL(s->hinweis), grund);
-            g_free(grund);
-            g_clear_error(&error);
-            anlegen = FALSE;
-        } else {
-            if (nodes->len > 0) {
-                treffer_zeigen(s, nodes);
-                gtk_label_set_text(GTK_LABEL(s->hinweis), "Den Namen gibt es schon (Liste oben). "
-                        "Noch einmal \"Anlegen\", um trotzdem anzulegen.");
-                g_free(s->gewarnt);
-                s->gewarnt = g_strdup(schluessel);
-                anlegen = FALSE;
-            }
-            g_ptr_array_unref(nodes);
-        }
-    }
 
     if (anlegen) {
         SondGraphNode *neu = sond_graph_node_new();
@@ -261,7 +264,6 @@ static void on_anlegen_clicked(GtkButton *button, gpointer user_data) {
         g_object_unref(neu);
     }
 
-    g_free(schluessel);
     g_free(titel);
     g_free(vorname);
     g_free(name);
@@ -281,11 +283,8 @@ void sond_kontakt_suche(GtkWindow *parent, SondClient *client, const gchar *tite
     Suche *s = g_new0(Suche, 1);
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    GtkWidget *knopf = gtk_button_new_with_label("Suchen");
-    GtkWidget *scroll = gtk_scrolled_window_new();
-    GtkWidget *neu = gtk_expander_new("Neuen Kontakt anlegen");
-    GtkWidget *neu_zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     GtkWidget *anlegen = gtk_button_new_with_label("Anlegen");
+    GtkWidget *scroll = gtk_scrolled_window_new();
 
     s->client = g_object_ref(client);
     s->nur_art = nur_art;     /* Zeichenkettenkonstante des Aufrufers */
@@ -299,10 +298,16 @@ void sond_kontakt_suche(GtkWindow *parent, SondClient *client, const gchar *tite
     gtk_window_set_destroy_with_parent(s->fenster, TRUE);
     g_object_set_data_full(G_OBJECT(s->fenster), "kontaktsuche", s, suche_free);
 
-    s->e_suche = entry_neu("Name, auch ein Teil davon", 30);
-    gtk_widget_set_hexpand(s->e_suche, TRUE);
-    gtk_box_append(GTK_BOX(zeile), s->e_suche);
-    gtk_box_append(GTK_BOX(zeile), knopf);
+    s->e_titel = entry_neu("Titel", 6);
+    s->e_vorname = entry_neu("Vorname", 12);
+    s->e_name = entry_neu("Name (auch Firma, Behörde)", 22);
+    gtk_widget_set_hexpand(s->e_name, TRUE);
+    s->dd_art = gtk_drop_down_new_from_strings(ART_NAMEN);
+    gtk_box_append(GTK_BOX(zeile), s->dd_art);
+    gtk_box_append(GTK_BOX(zeile), s->e_titel);
+    gtk_box_append(GTK_BOX(zeile), s->e_vorname);
+    gtk_box_append(GTK_BOX(zeile), s->e_name);
+    gtk_box_append(GTK_BOX(zeile), anlegen);
     gtk_box_append(GTK_BOX(box), zeile);
 
     s->liste = gtk_list_box_new();
@@ -318,19 +323,6 @@ void sond_kontakt_suche(GtkWindow *parent, SondClient *client, const gchar *tite
     gtk_label_set_wrap(GTK_LABEL(s->hinweis), TRUE);
     gtk_box_append(GTK_BOX(box), s->hinweis);
 
-    s->e_titel = entry_neu("Titel", 6);
-    s->e_vorname = entry_neu("Vorname", 12);
-    s->e_name = entry_neu("Name (auch Firma, Behörde)", 22);
-    gtk_widget_set_hexpand(s->e_name, TRUE);
-    s->dd_art = gtk_drop_down_new_from_strings(ART_NAMEN);
-    gtk_box_append(GTK_BOX(neu_zeile), s->dd_art);
-    gtk_box_append(GTK_BOX(neu_zeile), s->e_titel);
-    gtk_box_append(GTK_BOX(neu_zeile), s->e_vorname);
-    gtk_box_append(GTK_BOX(neu_zeile), s->e_name);
-    gtk_box_append(GTK_BOX(neu_zeile), anlegen);
-    gtk_expander_set_child(GTK_EXPANDER(neu), neu_zeile);
-    gtk_box_append(GTK_BOX(box), neu);
-
     gtk_widget_set_margin_top(box, 12);
     gtk_widget_set_margin_bottom(box, 12);
     gtk_widget_set_margin_start(box, 12);
@@ -342,9 +334,12 @@ void sond_kontakt_suche(GtkWindow *parent, SondClient *client, const gchar *tite
         gtk_drop_down_set_selected(GTK_DROP_DOWN(s->dd_art), strcmp(nur_art, "O") == 0 ? 2 : 1);
         gtk_widget_set_sensitive(s->dd_art, FALSE);
     }
-    g_signal_connect(s->e_suche, "activate", G_CALLBACK(on_suchen), s);
-    g_signal_connect(knopf, "clicked", G_CALLBACK(on_suchen), s);
+    g_signal_connect(s->e_vorname, "changed", G_CALLBACK(on_eingabe), s);
+    g_signal_connect(s->e_name, "changed", G_CALLBACK(on_eingabe), s);
+    g_signal_connect(s->e_vorname, "activate", G_CALLBACK(on_enter), s);
+    g_signal_connect(s->e_name, "activate", G_CALLBACK(on_enter), s);
     g_signal_connect(s->liste, "row-activated", G_CALLBACK(on_treffer), s);
     g_signal_connect(anlegen, "clicked", G_CALLBACK(on_anlegen_clicked), s);
     gtk_window_present(s->fenster);
+    gtk_widget_grab_focus(s->e_name);
 }

@@ -50,6 +50,10 @@ gchar* kontakt_wert(SondGraphNode *node, const gchar *key);
 gchar* kontakt_kante_wert(SondGraphEdge *edge, const gchar *key);
 void kontakt_teil_anhaengen(GString *s, const gchar *trenner, const gchar *teil);
 
+/* Beginnt ein Wort in @wert mit @eingabe (Groß/klein egal)? Mit '*' gilt die Eingabe als Muster ab
+ * Feldanfang. Der Server sucht vorab mit "*eingabe*". */
+gboolean kontakt_wortanfang(const gchar *wert, const gchar *eingabe);
+
 gchar* kontakt_name(const KontaktUmfeld *u, GArray *ids);
 gchar* kontakt_anschrift_text(SondGraphNode *anschrift);
 /* Die Anschrift @wunsch, sonst die erste gültige des Kontakts, sonst die der übergeordneten */

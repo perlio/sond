@@ -2,11 +2,11 @@
 
 Offene Punkte für zond. Erledigtes steht in [HISTORY.md](HISTORY.md), Hinweise zum Bauen in [BUILD.md](BUILD.md).
 
-Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #300.
+Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #301.
 
 ## Inhalt
 
-Offen: #298, #299
+Offen: #298, #299, #300
 Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #245, #247, #251, #252, #253, #259, #260, #289, #283, #284, #285, #286, #276, #262
 Ideen: #167, #169, #205, #232, #233
 
@@ -48,8 +48,40 @@ Betreff, Von/An, Stand, Versand).
 Rechnungen sind Dokumente mit Rechnungsnummer (RVG-Modul); der Rechnungsordner kann dann aus der
 Datenbank kommen. Keine Nummernvergabe aus LibreOffice heraus.
 
-Offen: Was gilt für Eingänge, die
-ohne Serververbindung importiert oder nur in zond gestempelt werden.
+Datenmodell (25.12.2026): ein Knoten "Dokument" je Schreiben, Eingang oder Aktennotiz. Die Zettel in
+der Aktenbibliothek führen (#300), der Knoten ist das Verzeichnis dazu.
+
+```text
+richtung      eingang, ausgang, intern
+art           Schriftsatz, Schreiben, Rechnung, Notiz, Nachricht
+datum         Eingangsdatum bzw. Datum des Schreibens
+betreff
+stand         nur Ausgang: entwurf, ausgefertigt, versandt
+korb          "offen", solange im Eingangskorb
+erledigt      wann, von wem
+fuer          Kürzel; leer = Sachbearbeiter der Akte
+datei         je Datei: Pfad in der Aktenbibliothek, Rolle (Haupt, PDF, Anlage), Prüfsumme
+text, rueckruf   nur Notiz
+rechnungsnr      nur Rechnung
+```
+
+Kanten: Akte -> Dokument ("Dokument", fehlt bei Notiz ohne Akte); Dokument -> Kontakt "Von"
+(Unbekannte nur als Name am Knoten); Dokument -> Kontakt "An", je Empfänger mit Anschrift, Weg,
+Versanddatum, Versender, Ausfertigungen (zusammen das Ausgangsbuch). Ein Schreiben gehört zu einer
+Akte.
+
+Dateien: Ausgang in Schriftverkehr/, Eingang dort, wo der Import ablegt (importierter Ordner = ein
+Schreiben mit Anlagen, lose Dateien je eines, zusammenfassbar). Umbenannte oder verschobene Dateien
+über die Prüfsumme wiederfinden und den Pfad berichtigen (nicht bei Entwürfen).
+
+Abfragen: E-Akte = Kanten "Dokument" der Akte; Eingangskorb = korb "offen" ("Meine" über
+Sachbearbeiter.konto); Rechnungen = art "Rechnung".
+
+Eingangsstempel bleiben, datum ist eine Kopie. Gestempelte Dateien ohne Knoten zeigt die E-Akte als
+"noch nicht erfasst" mit Nachtragen.
+
+Stufen: (1) Knoten anlegen, lesen, speichern mit Tests; E-Akte; neues Schreiben mit Adressat und
+Vorlage. Danach Eingangskorb, Ausfertigen/Ausgang, Benachrichtigung und Messenger (#299).
 
 ### #299 Benachrichtigung per WebSocket und Messenger (Client)
 
@@ -64,6 +96,39 @@ Kalender, Aktensperren), darauf der Messenger.
 Messenger: an Personen oder Gruppen, auf Wunsch mit Verweis auf eine Akte; eine Nachricht lässt sich
 in die E-Akte übernehmen. Jeder sieht nur, was an ihn oder seine Gruppen geht; Vertraulichkeit
 zwischen den Benutzern ist nicht verlangt (es genügt, im Client zu filtern). Nur im Client, keine App.
+
+### #300 Schreiben und Eingänge offline (Client, zu #298)
+
+Status: Konzept (25.12.2026, mit Nutzer besprochen), nichts gebaut.
+
+Anlass: ohne Server Eingänge importieren, Schreiben entwerfen und ausfertigen (z.B. Antrag in der
+Hauptverhandlung). Kein automatisches Offlinehalten der Aktenbibliotheken: Neues lässt sich auch in
+Platzhalter-Verzeichnisse schreiben.
+
+Zettel: Je Vorgang (angelegt, ausgefertigt, versandt, Eingang) eine neue Datei unter
+.sond/schriftverkehr/ der Aktenbibliothek (feste Kennung je Schreiben, Angaben, Dateien,
+Prüfsummen); vorhandene werden nie geändert. Die Akte führt, der Graph ist das Verzeichnis (E-Akte
+geht offline; Eingangskorb, Ausgangsbuch und Rechnungen über den Graph). Online trägt der Client
+sofort ein, offline merkt er sich "noch nicht im Graph" und holt es beim Verbinden in der
+Reihenfolge der Zettel nach (ohne Doppeleinträge).
+
+Lokale Kopie je Arbeitsplatz (%LOCALAPPDATA%/sond, SQLite und Vorlagen-Ordner), nur zum Lesen,
+ganzer Bestand (klein): Akten, Beteiligte je Akte, Kontakte und Anschriften, Sachbearbeiter,
+Vorlagen; keine Dokumente. Dazu die Merkliste "noch nicht im Graph" (darf nicht verloren gehen).
+Aktualisiert bei jedem Verbinden und über #299; der Server braucht dafür eine Abfrage "geändert oder
+gelöscht seit X". Mandantendaten: Laptops verschlüsseln.
+
+Ablauf Eingang: Akte aus der Merkliste, Dateien, Datum, Art, Absender, Betreff, bündeln; in die
+Aktenbibliothek kopieren; Eingangsstempel und Zettel schreiben; merken.
+Ablauf Ausgang: Adressat aus der Kopie, Vorlage, Datei nach Schriftverkehr/ (Name mit Kürzel),
+Zettel "angelegt", LibreOffice; als Anlage nur, was lokal vorhanden ist; Ausfertigen (Datum, PDF,
+Zettel); Versand per beA (Internet), Druck oder Übergabe in der Verhandlung, dann "versandt".
+
+Grenzen: keine Rechnungsnummer offline (Rechnung bleibt Entwurf); Kollegen sehen Offline-Stände
+erst nach der Verbindung; Konfliktkopien von SeaDrive anzeigen.
+
+Vorher prüfen: Schreiben in einen nie geöffneten Ordner bei getrennter Verbindung; Start des
+Clients ohne Anmeldung am Server.
 
 ## Zurückgestellt
 
