@@ -39,8 +39,6 @@
 
 #define VORLAGE_STANDARD "Schreiben.ott"
 
-static const gchar *ARTEN[] = { "Schreiben", "Schriftsatz", NULL };
-
 typedef struct {
 	SondClient *client;
 	gint64 akte_id;
@@ -54,7 +52,7 @@ typedef struct {
 	GPtrArray *beteiligte;      /* SondClientEdgeNode */
 	gchar *an_name;             /* des gewählten Empfängers */
 	GtkWidget *fenster;
-	GtkWidget *dd_an, *tv_anschrift, *tv_anrede, *dd_vorlage, *dd_art, *e_betreff, *datum, *status;
+	GtkWidget *dd_an, *tv_anschrift, *tv_anrede, *tv_betreff, *dd_vorlage, *datum, *status;
 	GtkStringList *vorlagen;
 } Fenster;
 
@@ -104,6 +102,20 @@ static SondClientEdgeNode* empfaenger_gewaehlt(Fenster *f) {
 	return i < f->beteiligte->len ? g_ptr_array_index(f->beteiligte, i) : NULL;
 }
 
+/* die Betreff-Felder am Beteiligten, je eine Zeile */
+static gchar* betreffzeilen(SondGraphEdge *edge) {
+	static const gchar *keys[] = { "betreff1", "betreff2", "betreff3" };
+	GString *s = g_string_new(NULL);
+
+	for (guint i = 0; i < G_N_ELEMENTS(keys); i++) {
+		g_autofree gchar *wert = kontakt_kante_wert(edge, keys[i]);
+
+		kontakt_teil_anhaengen(s, "\n", wert);
+	}
+
+	return g_string_free(s, FALSE);
+}
+
 static void on_empfaenger(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	Fenster *f = user_data;
 	SondClientEdgeNode *en = empfaenger_gewaehlt(f);
@@ -113,8 +125,14 @@ static void on_empfaenger(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	g_clear_pointer(&f->an_name, g_free);
 	view_setzen(f->tv_anschrift, "");
 	view_setzen(f->tv_anrede, "");
+	view_setzen(f->tv_betreff, "");
 	if (!en)
 		return;
+	{
+		g_autofree gchar *zeilen = betreffzeilen(en->edge);
+
+		view_setzen(f->tv_betreff, zeilen);
+	}
 	if (!sond_akte_beteiligte_anschreiben(f->client, sond_graph_node_get_id(en->node), en->edge,
 			&f->an_name, &block, &anrede, &error)) {
 		fehler_melden(f, "Anschrift nicht geladen", &error);
@@ -128,15 +146,15 @@ static void on_empfaenger(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 
 /* Platzhalter der Vorlage */
 typedef struct {
-	const gchar *anschrift, *anrede, *betreff, *datum, *unser, *ihr, *akte;
+	const gchar *anschrift, *anrede, *betreffzeilen, *datum, *unser, *akte;
 } Werte;
 
 static gchar* wert_fuer(const gchar *name, gpointer data) {
 	const Werte *w = data;
 	const struct {
 		const gchar *name, *wert;
-	} alle[] = { { "anschrift", w->anschrift }, { "anrede", w->anrede }, { "betreff", w->betreff },
-			{ "datum", w->datum }, { "unser_zeichen", w->unser }, { "ihr_zeichen", w->ihr },
+	} alle[] = { { "anschrift", w->anschrift }, { "anrede", w->anrede }, { "betreffzeilen", w->betreffzeilen },
+			{ "datum", w->datum }, { "unser_zeichen", w->unser },
 			{ "akte", w->akte } };
 
 	for (guint i = 0; i < G_N_ELEMENTS(alle); i++)
@@ -144,20 +162,6 @@ static gchar* wert_fuer(const gchar *name, gpointer data) {
 			return g_strdup(alle[i].wert ? alle[i].wert : "");
 
 	return NULL;
-}
-
-/* die Betreffzeilen am Beteiligten sind die Zeichen des Empfängers */
-static gchar* ihr_zeichen(SondGraphEdge *edge) {
-	static const gchar *keys[] = { "betreff1", "betreff2", "betreff3" };
-	GString *s = g_string_new(NULL);
-
-	for (guint i = 0; i < G_N_ELEMENTS(keys); i++) {
-		g_autofree gchar *wert = kontakt_kante_wert(edge, keys[i]);
-
-		kontakt_teil_anhaengen(s, "\n", wert);
-	}
-
-	return g_string_free(s, FALSE);
 }
 
 /* freier Pfad in Schriftverkehr/; @relativ bekommt den Teil ab der Bibliothek */
@@ -189,11 +193,9 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 	Fenster *f = user_data;
 	SondClientEdgeNode *en = empfaenger_gewaehlt(f);
 	guint v = gtk_drop_down_get_selected(GTK_DROP_DOWN(f->dd_vorlage));
-	guint a = gtk_drop_down_get_selected(GTK_DROP_DOWN(f->dd_art));
 	g_autofree gchar *anschrift = view_text(f->tv_anschrift);
 	g_autofree gchar *anrede = view_text(f->tv_anrede);
-	g_autofree gchar *betreff = g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(f->e_betreff))));
-	g_autofree gchar *iso = NULL, *datum = NULL, *ihr = NULL, *vorlage = NULL, *ordner = NULL,
+	g_autofree gchar *iso = NULL, *datum = NULL, *zeilen = NULL, *vorlage = NULL, *ordner = NULL,
 			*dateiname = NULL, *ziel = NULL, *zettel = NULL;
 	SondDokument *d = NULL;
 	GError *error = NULL;
@@ -219,7 +221,7 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 			g_date_get_day(&tag));
 	datum = g_strdup_printf("%02u.%02u.%04u", g_date_get_day(&tag), g_date_get_month(&tag),
 			g_date_get_year(&tag));
-	ihr = ihr_zeichen(en->edge);
+	zeilen = betreffzeilen(en->edge);
 	vorlage = g_build_filename(f->vorlagen_dir, gtk_string_list_get_string(f->vorlagen, v), NULL);
 
 	ordner = g_build_filename(f->akte_dir, SOND_DOKUMENT_ORDNER, NULL);
@@ -230,16 +232,17 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 	}
 
 	d = sond_dokument_new();
-	d->art = g_strdup(ARTEN[a < G_N_ELEMENTS(ARTEN) - 1 ? a : 0]);
+	d->art = g_strdup("Schreiben");
 	d->datum = g_strdup(iso);
-	d->betreff = g_strdup(betreff);
+	/* für die Liste in einer Zeile */
+	d->betreff = g_strdelimit(g_strdup(zeilen), "\n", ' ');
 	d->an_id = sond_graph_node_get_id(en->node);
 	d->an_name = g_strdup(f->an_name);
 	d->anschrift = g_strdup(anschrift);
-	dateiname = sond_dokument_dateiname(iso, f->an_name, betreff);
+	dateiname = sond_dokument_dateiname(iso, f->an_name, NULL);
 	ziel = ziel_bilden(f, dateiname, &d->datei);
 
-	Werte werte = { anschrift, anrede, betreff, datum, f->zeichen, ihr, f->akte };
+	Werte werte = { anschrift, anrede, zeilen, datum, f->zeichen, f->akte };
 	SondOdtFuellung fuellung = { wert_fuer, NULL, NULL, NULL, &werte };
 
 	if (!sond_odt_erstellen(vorlage, ziel, &fuellung, &error)) {
@@ -281,7 +284,7 @@ static gint namen_vergleich(gconstpointer a, gconstpointer b) {
 static gboolean vorlagen_laden(Fenster *f, gboolean *neu, GError **error) {
 	static const gchar *absaetze[] = { "Kanzlei – Briefkopf in dieser Vorlage anpassen", "",
 			"{{anschrift}}", "", "{{datum}}", "Unser Zeichen: {{unser_zeichen}}",
-			"Ihr Zeichen: {{ihr_zeichen}}", "", "{{betreff}}", "", "{{anrede}}", "", "", "",
+			"", "{{betreffzeilen}}", "", "{{anrede}}", "", "", "",
 			"Mit freundlichen Grüßen", "", "", "Rechtsanwalt" };
 	g_autoptr(GPtrArray) namen = g_ptr_array_new_with_free_func(g_free);
 	const gchar *name = NULL;
@@ -392,7 +395,8 @@ static GtkWidget* textfeld(GtkWidget *grid, gint nr, const gchar *name, gint hoe
 	GtkWidget *view = gtk_text_view_new();
 	GtkWidget *rahmen = gtk_scrolled_window_new();
 
-	gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(view), FALSE);
+	/* nur Vorschau; geändert wird am Beteiligten */
+	gtk_widget_set_sensitive(view, FALSE);
 	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(rahmen), view);
 	gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(rahmen), TRUE);
 	gtk_widget_set_size_request(rahmen, -1, hoehe);
@@ -443,15 +447,12 @@ void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64
 	zeile(grid, 0, "Empfänger", f->dd_an);
 	f->tv_anschrift = textfeld(grid, 1, "Anschriftfeld", 120);
 	f->tv_anrede = textfeld(grid, 2, "Briefanrede", 44);
+	f->tv_betreff = textfeld(grid, 3, "Betreffzeilen", 64);
 	f->dd_vorlage = gtk_drop_down_new(G_LIST_MODEL(f->vorlagen), NULL);
-	zeile(grid, 3, "Vorlage", f->dd_vorlage);
-	f->dd_art = gtk_drop_down_new_from_strings(ARTEN);
-	zeile(grid, 4, "Art", f->dd_art);
-	f->e_betreff = gtk_entry_new();
-	zeile(grid, 5, "Betreff", f->e_betreff);
+	zeile(grid, 4, "Vorlage", f->dd_vorlage);
 	f->datum = sond_datum_feld_new();
 	gtk_editable_set_text(GTK_EDITABLE(f->datum), heute);
-	zeile(grid, 6, "Datum", f->datum);
+	zeile(grid, 5, "Datum", f->datum);
 	gtk_box_append(GTK_BOX(box), grid);
 
 	f->status = gtk_label_new("");

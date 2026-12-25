@@ -40,7 +40,7 @@ typedef struct {
 	gint64 id;              /* Knoten, 0 = noch nicht gespeichert */
 	gchar *kennung;         /* UUID, verbindet Zettel und Knoten */
 	gchar *richtung;        /* "ausgang" */
-	gchar *art;             /* "Schreiben", "Schriftsatz" */
+	gchar *art;             /* "Schreiben" */
 	gchar *datum;           /* "JJJJ-MM-TT" */
 	gchar *betreff;
 	gchar *stand;           /* "entwurf" */

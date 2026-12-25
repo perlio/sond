@@ -25,7 +25,7 @@
 static SondDokument* beispiel(void) {
     SondDokument *d = sond_dokument_new();
 
-    d->art = g_strdup("Schriftsatz");
+    d->art = g_strdup("Schreiben");
     d->datum = g_strdup("2026-12-25");
     d->betreff = g_strdup("Klage wegen Miete");
     d->datei = g_strdup("Schriftverkehr/2026-12-25 Amtsgericht.odt");

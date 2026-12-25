@@ -16,9 +16,12 @@ Ideen: #167, #169, #205, #232, #233
 
 Status: Konzept (24.12.2026, mit Nutzer besprochen). Stufe 1 gebaut (25.12.2026), noch nicht
 ausprobiert: Seite "Schriftverkehr" in der Akte, "Neues Schreiben" aus Vorlage (Platzhalter
-{{anschrift}}, {{anrede}}, {{betreff}}, {{datum}}, {{unser_zeichen}}, {{ihr_zeichen}}, {{akte}}),
+{{anschrift}}, {{anrede}}, {{betreffzeilen}} aus den Betreff-Feldern des Beteiligten, {{datum}},
+{{unser_zeichen}}, {{akte}}),
 Zettel unter .sond/schriftverkehr, Knoten "Dokument"; Vorlagen im Ordner "Vorlagen" der in der
-Verwaltung eingestellten Bibliothek (Vorgabe "Kanzlei"). Code: sond_client/modules/schriftverkehr/,
+Verwaltung eingestellten Bibliothek (Vorgabe "Kanzlei"). Später: eigene Vorlage für Gericht und
+Staatsanwaltschaft (Betreffzeilen zentriert, ohne Anrede), Vorauswahl nach der Rolle des
+Empfängers. Code: sond_client/modules/schriftverkehr/,
 sond_client/modules/sond_odt.c (Vorlagenfüllung, auch für die Rechnung).
 
 Ausgang: Aus dem Aktenmodul Schreiben anlegen: Adressat aus den Beteiligten, Vorlage wählen, Datei
@@ -58,7 +61,7 @@ der Aktenbibliothek führen (#300), der Knoten ist das Verzeichnis dazu.
 
 ```text
 richtung      eingang, ausgang, intern
-art           Schriftsatz, Schreiben, Rechnung, Notiz, Nachricht
+art           Schreiben, Rechnung, Notiz, Nachricht
 datum         Eingangsdatum bzw. Datum des Schreibens
 betreff
 stand         nur Ausgang: entwurf, ausgefertigt, versandt
