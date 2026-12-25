@@ -109,7 +109,9 @@ Eingang und Verfügung (25.12.2026, mit Nutzer besprochen; ersetzt oben "Stand o
 - Bau: (1) Datenschicht (gebaut 25.12.2026, gegen den Server noch nicht geprüft), (2) Import (gebaut 25.12.2026, noch nicht ausprobiert; Haken "in den
   Eingangskorb" und Feld "Von" mit Auswahl aus den Beteiligten; die Art des Eingangsstempels ist
   der Weg; offline kein Korb-Eintrag),
-  (3) Bereich "Eingang" mit "Zu verfügen", (4) "Auszuführen" und Anzeige in der E-Akte.
+  (3) Bereich "Eingang" mit "Zu verfügen" (gebaut
+  25.12.2026, noch nicht ausprobiert; "Meine" = Akten mit mir als Sachbearbeiter oder ohne; ein im
+  Fenster "Verfügen" angelegter Kalendereintrag bleibt auch bei Abbrechen), (4) "Auszuführen" und Anzeige in der E-Akte.
 - Vorschlag, noch nicht entschieden: beim Import Haken "in den Eingangskorb" (vorab gesetzt) und
   Feld "Von" (darf leer bleiben).
 - Später mitdenken: Zustelldatum (kann vom Importtag abweichen); bei wiederholter Akteneinsicht,

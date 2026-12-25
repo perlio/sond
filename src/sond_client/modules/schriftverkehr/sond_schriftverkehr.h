@@ -36,6 +36,10 @@ void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte
 /* FALSE sperrt "Neues Schreiben" (abgelegte Akte) */
 void sond_schriftverkehr_set_aenderbar(GtkWidget *seite, gboolean aenderbar);
 
+/* Datei @datei (relativ zur Library der Akte) mit der Anwendung des Systems öffnen */
+void sond_schriftverkehr_datei_oeffnen(GtkWindow *parent, SondClient *client, guint lfd_nr,
+		guint year, const gchar *datei);
+
 /* Seite der Verwaltung: Bibliothek mit dem Ordner "Vorlagen" */
 GtkWidget* sond_schriftverkehr_einstellungen_seite_new(SondClient *client);
 

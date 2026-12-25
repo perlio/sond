@@ -65,21 +65,14 @@ static GtkWindow* fenster_von(Stand *s) {
 	return GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL;
 }
 
-static void meldung(Stand *s, const gchar *text) {
-	GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", text);
-
-	gtk_alert_dialog_show(dialog, fenster_von(s));
-	g_object_unref(dialog);
-}
-
-static void datei_oeffnen(Stand *s, const gchar *datei) {
-	guint lfd_nr = 0, year = 0;
+void sond_schriftverkehr_datei_oeffnen(GtkWindow *parent, SondClient *client, guint lfd_nr,
+		guint year, const gchar *datei) {
 	g_autofree gchar *root = NULL, *name = NULL, *dir = NULL, *pfad = NULL;
 	GError *error = NULL;
 
-	if (!datei || !sond_client_get_current_akte(s->client, &lfd_nr, &year))
+	if (!datei)
 		return;
-	root = sond_client_find_seadrive_root(s->client, &error);
+	root = sond_client_find_seadrive_root(client, &error);
 	if (root) {
 		name = sond_akten_library_name(lfd_nr, year);
 		dir = sond_import_find_library_dir(root, name, &error);
@@ -89,8 +82,10 @@ static void datei_oeffnen(Stand *s, const gchar *datei) {
 	if (!pfad || !sond_exists(pfad)) {
 		g_autofree gchar *text = g_strdup_printf("Datei nicht erreichbar: %s",
 				error ? error->message : datei);
+		GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", text);
 
-		meldung(s, text);
+		gtk_alert_dialog_show(dialog, parent);
+		g_object_unref(dialog);
 		g_clear_error(&error);
 
 		return;
@@ -99,9 +94,16 @@ static void datei_oeffnen(Stand *s, const gchar *datei) {
 	GFile *file = g_file_new_for_path(pfad);
 	GtkFileLauncher *launcher = gtk_file_launcher_new(file);
 
-	gtk_file_launcher_launch(launcher, fenster_von(s), NULL, NULL, NULL);
+	gtk_file_launcher_launch(launcher, parent, NULL, NULL, NULL);
 	g_object_unref(launcher);
 	g_object_unref(file);
+}
+
+static void datei_oeffnen(Stand *s, const gchar *datei) {
+	guint lfd_nr = 0, year = 0;
+
+	if (sond_client_get_current_akte(s->client, &lfd_nr, &year))
+		sond_schriftverkehr_datei_oeffnen(fenster_von(s), s->client, lfd_nr, year, datei);
 }
 
 static void zeile_oeffnen(Stand *s, GtkListBoxRow *row) {
@@ -241,6 +243,14 @@ static void on_neu(GtkButton *button, gpointer user_data) {
 			nachladen_free);
 }
 
+/* beim Anzeigen neu laden: im Bereich "Eingang" kann verfügt worden sein */
+static void on_map(GtkWidget *seite, gpointer user_data) {
+	Stand *s = user_data;
+
+	if (s->akte_id > 0)
+		sond_schriftverkehr_laden(seite, s->client, s->akte_id);
+}
+
 GtkWidget* sond_schriftverkehr_new(void) {
 	Stand *s = g_new0(Stand, 1);
 	GtkWidget *scroll = gtk_scrolled_window_new();
@@ -269,6 +279,7 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	gtk_box_append(GTK_BOX(s->seite), leiste);
 
 	g_object_set_data_full(G_OBJECT(s->seite), "stand", s, stand_free);
+	g_signal_connect(s->seite, "map", G_CALLBACK(on_map), s);
 	knoepfe_aktualisieren(s);
 
 	return s->seite;

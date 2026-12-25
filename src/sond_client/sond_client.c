@@ -660,6 +660,13 @@ gboolean sond_client_create_and_lock_node(SondClient *client,
                     gint64 node_id = sond_graph_node_get_id(updated_node);
                     sond_graph_node_set_id(node, node_id);
                     g_object_unref(updated_node);
+
+                    /* Der Server hat gesperrt: merken, sonst gibt
+                     * sond_client_unlock_node die Sperre nie zurück */
+                    gint64 *key = g_new(gint64, 1);
+
+                    *key = node_id;
+                    g_hash_table_replace(client->held_locks, key, GINT_TO_POINTER(1));
                 }
                 
                 g_free(saved_json);
