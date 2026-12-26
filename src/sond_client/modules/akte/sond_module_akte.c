@@ -67,7 +67,7 @@ typedef struct {
     
     GtkWidget *btn_neue_akte;
     GtkWidget *btn_import;         /* Import-Dialog für die gewählte Akte */
-    GtkWidget *btn_abrechnung;     /* RVG-Abrechnung zur gewählten Akte */
+    GtkWidget *btn_abrechnung;     /* auf der Seite "Abrechnung" */
     GtkWidget *btn_ok;
     GtkWidget *btn_speichern;
     GtkWidget *btn_abbrechen;
@@ -3207,19 +3207,8 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     
     priv->main_widget = main_box;
 
-    /* Zwei Fragen untereinander: Welche Akte? Was soll mit ihr geschehen? */
-    GtkWidget *top_grid = gtk_grid_new();
-    gtk_grid_set_row_spacing(GTK_GRID(top_grid), 8);
-    gtk_grid_set_column_spacing(GTK_GRID(top_grid), 12);
-    gtk_box_append(GTK_BOX(main_box), top_grid);
-
-    GtkWidget *frage_akte = gtk_label_new("Welche Akte?");
-    gtk_widget_add_css_class(frage_akte, "heading");
-    gtk_widget_set_halign(frage_akte, GTK_ALIGN_START);
-    gtk_grid_attach(GTK_GRID(top_grid), frage_akte, 0, 0, 1, 1);
-
     GtkWidget *wahl_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
-    gtk_grid_attach(GTK_GRID(top_grid), wahl_box, 1, 0, 1, 1);
+    gtk_box_append(GTK_BOX(main_box), wahl_box);
 
     priv->regnr_entry = sond_akten_suche_new(priv->client);
     sond_akten_suche_set_funcs(priv->regnr_entry, on_akte_gewaehlt, on_akte_unbekannt, priv);
@@ -3228,27 +3217,6 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     priv->btn_neue_akte = gtk_button_new_with_label("Neue Akte");
     g_signal_connect(priv->btn_neue_akte, "clicked", G_CALLBACK(on_neue_akte_clicked), priv);
     gtk_box_append(GTK_BOX(wahl_box), priv->btn_neue_akte);
-
-    GtkWidget *frage_tun = gtk_label_new("Was soll geschehen?");
-    gtk_widget_add_css_class(frage_tun, "heading");
-    gtk_widget_set_halign(frage_tun, GTK_ALIGN_START);
-    gtk_grid_attach(GTK_GRID(top_grid), frage_tun, 0, 1, 1, 1);
-
-    GtkWidget *tun_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
-    gtk_grid_attach(GTK_GRID(top_grid), tun_box, 1, 1, 1, 1);
-
-    priv->btn_import = gtk_button_new_with_label("Import ...");
-    gtk_widget_set_tooltip_text(priv->btn_import,
-            "Dokumente in die gewählte Akte importieren");
-    g_signal_connect(priv->btn_import, "clicked", G_CALLBACK(on_import_clicked), priv);
-    gtk_box_append(GTK_BOX(tun_box), priv->btn_import);
-
-    priv->btn_break_lock = gtk_button_new_with_label("Erneut versuchen");
-    gtk_widget_set_tooltip_text(priv->btn_break_lock,
-            "Akte sperren und neu laden");
-    gtk_widget_set_visible(priv->btn_break_lock, FALSE);
-    g_signal_connect(priv->btn_break_lock, "clicked", G_CALLBACK(on_break_lock_clicked), priv);
-    gtk_box_append(GTK_BOX(tun_box), priv->btn_break_lock);
 
     /* Separator */
     GtkWidget *separator = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
@@ -3323,6 +3291,15 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_stack_add_titled(GTK_STACK(stack), termine_box, "termine", "Termine");
     gtk_stack_add_titled(GTK_STACK(stack), priv->schriftverkehr, "schriftverkehr", "E-Akte");
 
+    GtkWidget *abrechnung_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+
+    priv->btn_abrechnung = gtk_button_new_with_label("Abrechnung nach RVG ...");
+    gtk_widget_set_halign(priv->btn_abrechnung, GTK_ALIGN_START);
+    gtk_widget_set_sensitive(priv->btn_abrechnung, FALSE);
+    g_signal_connect(priv->btn_abrechnung, "clicked", G_CALLBACK(on_abrechnung_clicked), priv);
+    gtk_box_append(GTK_BOX(abrechnung_box), priv->btn_abrechnung);
+    gtk_stack_add_titled(GTK_STACK(stack), abrechnung_box, "abrechnung", "Abrechnung");
+
     priv->btn_neue_wv = gtk_button_new_with_label("Neue Wiedervorlage");
     priv->btn_neue_frist = gtk_button_new_with_label("Neue Frist");
     gtk_widget_set_sensitive(priv->btn_neue_wv, FALSE);
@@ -3355,16 +3332,24 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     priv->status_label = gtk_label_new("Status: -");
     gtk_widget_set_halign(priv->status_label, GTK_ALIGN_START);
     gtk_box_append(GTK_BOX(status_box), priv->status_label);
+
+    /* neben dem Status, der den Grund nennt */
+    priv->btn_break_lock = gtk_button_new_with_label("Erneut versuchen");
+    gtk_widget_set_tooltip_text(priv->btn_break_lock, "Akte sperren und neu laden");
+    gtk_widget_set_visible(priv->btn_break_lock, FALSE);
+    g_signal_connect(priv->btn_break_lock, "clicked", G_CALLBACK(on_break_lock_clicked), priv);
+    gtk_box_append(GTK_BOX(status_box), priv->btn_break_lock);
     
 	/* Spacer */
     GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_hexpand(spacer, TRUE);
     gtk_box_append(GTK_BOX(status_box), spacer);
     
-    priv->btn_abrechnung = gtk_button_new_with_label("RVG-Abrechnung");
-    gtk_widget_set_sensitive(priv->btn_abrechnung, FALSE);
-    g_signal_connect(priv->btn_abrechnung, "clicked", G_CALLBACK(on_abrechnung_clicked), priv);
-    gtk_box_append(GTK_BOX(status_box), priv->btn_abrechnung);
+    priv->btn_import = gtk_button_new_with_label("Import ...");
+    gtk_widget_set_tooltip_text(priv->btn_import,
+            "Dokumente in die gewählte Akte importieren");
+    g_signal_connect(priv->btn_import, "clicked", G_CALLBACK(on_import_clicked), priv);
+    gtk_box_append(GTK_BOX(status_box), priv->btn_import);
 
     priv->btn_ablegen = gtk_button_new_with_label("Akte ablegen");
     g_signal_connect(priv->btn_ablegen, "clicked", G_CALLBACK(on_ablegen_clicked), priv);

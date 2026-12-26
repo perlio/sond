@@ -243,6 +243,9 @@ Anforderungen (25.12.2026, Nutzer; noch nichts geplant oder gebaut):
 - Neben RVG-Rechnungen auch Zeithonorarrechnungen: Zeiten aus der Zeiterfassung ziehen,
   Stundensatz und Takt (z. B. angefangene fünf Minuten) angeben.
 
+Gebaut (26.12.2026): Die Akte hat eine eigene Seite "Abrechnung", vorerst nur mit dem Weg zum
+RVG-Fenster.
+
 Gedanken dazu (Vorschlag, nicht entschieden):
 - Ein Rechenkern, zwei Ergebnisse. Die Gebührenberechnung darf nicht als zweite Rechnung mit
   Steuerausweis erscheinen. Platzhalter {{gebuehrenberechnung}} im Schreiben.
