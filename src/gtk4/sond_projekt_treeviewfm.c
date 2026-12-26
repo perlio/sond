@@ -786,7 +786,7 @@ static gboolean vfunc_fs_entry_moved(SondTreeviewFM *tree, gchar const *old_rel,
 	return geaendert;
 }
 
-/* Auf der obersten Ebene sind Einträge hinzugekommen (Import, auch von einem anderen Rechner): die
+/* Auf der obersten Ebene sind Einträge hinzugekommen (auch von einem anderen Rechner): die
  * Zettel nachlesen, die dabei in .sond/eingang entstanden sind, und die Spalte auffrischen */
 static void on_root_entries_added(SondTreeviewFM *tree, gpointer data) {
 	SondEingangCache *cache = eingang_cache_of(priv_of(tree));

@@ -342,7 +342,18 @@ static void eingang_oeffnen(DokData *d) {
     }
 }
 
+/* neue Eingangsstempel nachlesen; Importe legen ihre Dateien in Unterordner ab, die der Monitor
+ * der obersten Ebene nicht meldet */
+static void eingang_pruefen(DokData *d) {
+    guint n_zettel = 0;
+
+    if (d->tree && d->eingang_cache &&
+            !sond_eingang_cache_reload(d->eingang_cache, &n_zettel, NULL) && n_zettel > 0)
+        sond_treeviewfm_eingang_refresh(SOND_TREEVIEWFM(d->tree));
+}
+
 static gboolean dateien_pruefen(gpointer data) {
+    eingang_pruefen(data);
     projekt_pruefen(data);
     sperre_pruefen(data);
 
