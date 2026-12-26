@@ -34,7 +34,6 @@ struct _SondClientWindow {
     
     /* UI-Elemente */
     GtkWidget *main_stack;
-    GtkWidget *module_selector;
     
     /* Module */
     GtkWidget *module_akte;
@@ -48,18 +47,16 @@ struct _SondClientWindow {
 
 G_DEFINE_TYPE(SondClientWindow, sond_client_window, GTK_TYPE_APPLICATION_WINDOW)
 
-static void on_module_button_clicked(GtkButton *button, SondClientWindow *window) {
-    const gchar *module_name = (const gchar *)g_object_get_data(G_OBJECT(button), "module-name");
-    
-    if (module_name) {
-        gtk_stack_set_visible_child_name(GTK_STACK(window->main_stack), module_name);
-        if (!g_strcmp0(module_name, "akte"))
-            sond_module_akte_focus_entry(window->module_akte);
-        else if (!g_strcmp0(module_name, "projekt"))
-            sond_module_projekt_focus_entry(window->module_projekt);
-        else if (!g_strcmp0(module_name, "kontakte"))
-            sond_module_kontakte_focus_entry(window->module_kontakte);
-    }
+static void on_modul_gewechselt(GObject *stack, GParamSpec *pspec, gpointer user_data) {
+    SondClientWindow *window = user_data;
+    const gchar *module_name = gtk_stack_get_visible_child_name(GTK_STACK(stack));
+
+    if (!g_strcmp0(module_name, "akte"))
+        sond_module_akte_focus_entry(window->module_akte);
+    else if (!g_strcmp0(module_name, "projekt"))
+        sond_module_projekt_focus_entry(window->module_projekt);
+    else if (!g_strcmp0(module_name, "kontakte"))
+        sond_module_kontakte_focus_entry(window->module_kontakte);
 }
 
 /* Schließen des Clients: alle Module führen ihr "Abbrechen" aus (s. sond_module.h) */
@@ -88,67 +85,19 @@ static void sond_client_window_init(SondClientWindow *self) {
     gtk_header_bar_set_show_title_buttons(GTK_HEADER_BAR(header), TRUE);
     gtk_window_set_titlebar(GTK_WINDOW(self), header);
     
-    /* Modul-Auswahlleiste */
-    GtkWidget *module_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
-    gtk_widget_set_margin_start(module_box, 10);
-    gtk_widget_set_margin_end(module_box, 10);
-    gtk_widget_set_margin_top(module_box, 10);
-    gtk_widget_set_margin_bottom(module_box, 10);
-    gtk_box_append(GTK_BOX(main_box), module_box);
-    
-    GtkWidget *label = gtk_label_new("Module:");
-    gtk_box_append(GTK_BOX(module_box), label);
-    
-    /* Button für "Akte"-Modul */
-    GtkWidget *btn_eingang = gtk_button_new_with_label("Eingang");
-    g_object_set_data(G_OBJECT(btn_eingang), "module-name", (gpointer)"eingang");
-    g_signal_connect(btn_eingang, "clicked", G_CALLBACK(on_module_button_clicked), self);
-    gtk_box_append(GTK_BOX(module_box), btn_eingang);
-
-    GtkWidget *btn_ausgang = gtk_button_new_with_label("Ausgang");
-    g_object_set_data(G_OBJECT(btn_ausgang), "module-name", (gpointer)"ausgang");
-    g_signal_connect(btn_ausgang, "clicked", G_CALLBACK(on_module_button_clicked), self);
-    gtk_box_append(GTK_BOX(module_box), btn_ausgang);
-
-    GtkWidget *btn_akte = gtk_button_new_with_label("Akte");
-    g_object_set_data(G_OBJECT(btn_akte), "module-name", (gpointer)"akte");
-    g_signal_connect(btn_akte, "clicked", G_CALLBACK(on_module_button_clicked), self);
-    gtk_box_append(GTK_BOX(module_box), btn_akte);
-
-    /* Button für "Kalender"-Modul */
-    GtkWidget *btn_kalender = gtk_button_new_with_label("Kalender");
-    g_object_set_data(G_OBJECT(btn_kalender), "module-name", (gpointer)"kalender");
-    g_signal_connect(btn_kalender, "clicked", G_CALLBACK(on_module_button_clicked), self);
-    gtk_box_append(GTK_BOX(module_box), btn_kalender);
-
-    /* Button für "Kontakte"-Modul */
-    GtkWidget *btn_kontakte = gtk_button_new_with_label("Kontakte");
-    g_object_set_data(G_OBJECT(btn_kontakte), "module-name", (gpointer)"kontakte");
-    g_signal_connect(btn_kontakte, "clicked", G_CALLBACK(on_module_button_clicked), self);
-    gtk_box_append(GTK_BOX(module_box), btn_kontakte);
-
-    /* Button für "Projekt"-Modul */
-    GtkWidget *btn_projekt = gtk_button_new_with_label("Projekt");
-    g_object_set_data(G_OBJECT(btn_projekt), "module-name", (gpointer)"projekt");
-    g_signal_connect(btn_projekt, "clicked", G_CALLBACK(on_module_button_clicked), self);
-    gtk_box_append(GTK_BOX(module_box), btn_projekt);
-
-    /* Button für "Verwaltung"-Modul */
-    GtkWidget *btn_verwaltung = gtk_button_new_with_label("Verwaltung");
-    g_object_set_data(G_OBJECT(btn_verwaltung), "module-name", (gpointer)"verwaltung");
-    g_signal_connect(btn_verwaltung, "clicked", G_CALLBACK(on_module_button_clicked), self);
-    gtk_box_append(GTK_BOX(module_box), btn_verwaltung);
-
-    /* Separator */
-    GtkWidget *separator = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
-    gtk_box_append(GTK_BOX(main_box), separator);
-    
     /* Stack für Module */
     self->main_stack = gtk_stack_new();
     gtk_stack_set_transition_type(GTK_STACK(self->main_stack), 
                                    GTK_STACK_TRANSITION_TYPE_SLIDE_LEFT_RIGHT);
     gtk_widget_set_vexpand(self->main_stack, TRUE);
     gtk_box_append(GTK_BOX(main_box), self->main_stack);
+    g_signal_connect(self->main_stack, "notify::visible-child-name",
+                     G_CALLBACK(on_modul_gewechselt), self);
+
+    /* Modul-Umschalter in der Titelleiste; zeigt die Seiten mit Titel */
+    GtkWidget *umschalter = gtk_stack_switcher_new();
+    gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(umschalter), GTK_STACK(self->main_stack));
+    gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), umschalter);
     
     /* Platzhalter für leere Ansicht */
     GtkWidget *welcome = gtk_label_new("Bitte wählen Sie ein Modul aus.");
@@ -165,33 +114,33 @@ SondClientWindow* sond_client_window_new(GtkApplication *app, SondClient *client
     
     window->client = g_object_ref(client);
     
-    /* Akte-Modul erstellen */
-    window->module_akte = sond_module_akte_new(client);
-    gtk_stack_add_named(GTK_STACK(window->main_stack), window->module_akte, "akte");
-
-    /* Kalender-Modul erstellen */
-    window->module_kalender = sond_module_kalender_new(client);
-    gtk_stack_add_named(GTK_STACK(window->main_stack), window->module_kalender, "kalender");
-
-    /* Kontakte-Modul erstellen */
-    window->module_kontakte = sond_module_kontakte_new(client);
-    gtk_stack_add_named(GTK_STACK(window->main_stack), window->module_kontakte, "kontakte");
-
     /* Eingangskorb */
     window->module_eingang = sond_module_eingang_new(client);
-    gtk_stack_add_named(GTK_STACK(window->main_stack), window->module_eingang, "eingang");
+    gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_eingang, "eingang", "Eingang");
 
     /* Ausgang und Ausgangsbuch */
     window->module_ausgang = sond_module_ausgang_new(client);
-    gtk_stack_add_named(GTK_STACK(window->main_stack), window->module_ausgang, "ausgang");
+    gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_ausgang, "ausgang", "Ausgang");
+
+    /* Akte-Modul erstellen */
+    window->module_akte = sond_module_akte_new(client);
+    gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_akte, "akte", "Akte");
+
+    /* Kalender-Modul erstellen */
+    window->module_kalender = sond_module_kalender_new(client);
+    gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_kalender, "kalender", "Kalender");
+
+    /* Kontakte-Modul erstellen */
+    window->module_kontakte = sond_module_kontakte_new(client);
+    gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_kontakte, "kontakte", "Kontakte");
 
     /* Projekt-Modul erstellen (verwaltet auch die Schreibberechtigung der Akten) */
     window->module_projekt = sond_module_projekt_new(client);
-    gtk_stack_add_named(GTK_STACK(window->main_stack), window->module_projekt, "projekt");
+    gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_projekt, "projekt", "Projekt");
 
     /* Verwaltungs-Modul erstellen */
     window->module_verwaltung = sond_module_verwaltung_new(client);
-    gtk_stack_add_named(GTK_STACK(window->main_stack), window->module_verwaltung, "verwaltung");
+    gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_verwaltung, "verwaltung", "Verwaltung");
 
     return window;
 }
