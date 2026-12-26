@@ -59,9 +59,16 @@ static void test_knoten(void) {
     SondGraphNode *node = sond_graph_node_new();
     SondDokument *e = NULL;
 
+    d->anlage = g_strdup("Ausgang/x.pdf");
     sond_dokument_in_knoten(d, node);
     e = sond_dokument_aus_knoten(node);
     g_assert_cmpstr(e->kennung, ==, d->kennung);
+    g_assert_cmpstr(e->anlage, ==, "Ausgang/x.pdf");
+    {
+        g_autofree gchar *v = sond_dokument_verlauf(e, NULL, NULL);
+
+        g_assert_true(g_str_has_suffix(v, "\nAnlage: Ausgang/x.pdf"));
+    }
     g_assert_cmpstr(e->richtung, ==, "ausgang");
     g_assert_cmpstr(e->stand, ==, "entwurf");
     g_assert_cmpstr(e->betreff, ==, d->betreff);
@@ -144,6 +151,7 @@ static void test_versand(void) {
     g_free(d->stand);
     d->stand = g_strdup(SOND_DOKUMENT_AUSGEFERTIGT);
     d->ausgefertigt_am = g_strdup("2026-12-26");
+    d->ausgefertigt_zeit = g_strdup("11:00");
     d->ausgefertigt_von = g_strdup("kr");
     {
         g_autofree gchar *t = sond_dokument_offen_text(d, NULL, NULL, NULL);
@@ -169,7 +177,7 @@ static void test_versand(void) {
 
         g_assert_cmpstr(t, ==,
                 "Schreiben vom 25.12.2026\n"
-                "Ausgefertigt 26.12.2026 von kr\n"
+                "Ausgefertigt 26.12.2026 11:00 von kr\n"
                 "Versandt an Amtsgericht Musterstadt per beA am 27.12.2026 (kr)\n"
                 "Dateien: Schriftverkehr/2026-12-25 Amtsgericht.odt");
     }
@@ -177,6 +185,25 @@ static void test_versand(void) {
     sond_dokument_datei_anhaengen(d, "Ausgang/2026-12-25 Amtsgericht.pdf");
     g_assert_cmpstr(sond_dokument_entwurf(d), ==, d->dateien[0]);
     g_assert_cmpstr(sond_dokument_pdf(d), ==, "Ausgang/2026-12-25 Amtsgericht.pdf");
+
+    e->zeit = g_strdup("14:05");
+    {
+        g_autofree gchar *t = sond_dokument_verlauf(d, NULL, NULL);
+
+        g_assert_nonnull(strstr(t, "am 27.12.2026 14:05 (kr)"));
+    }
+
+    g_assert_cmpint(sond_zeitpunkt_vergleich("2026-12-26", "09:00", "2026-12-26", "14:05"), <, 0);
+    g_assert_cmpint(sond_zeitpunkt_vergleich("2026-12-27", "09:00", "2026-12-26", "14:05"), >, 0);
+    g_assert_cmpint(sond_zeitpunkt_vergleich("2026-12-26", NULL, "2026-12-26", "00:00"), <, 0);
+
+    {
+        g_autofree gchar *mit = sond_zeitpunkt_anzeige("2026-12-27", "14:05");
+        g_autofree gchar *ohne = sond_zeitpunkt_anzeige("2026-12-27", NULL);
+
+        g_assert_cmpstr(mit, ==, "27.12.2026 14:05");
+        g_assert_cmpstr(ohne, ==, "27.12.2026");
+    }
 
     sond_empfaenger_free(f);
     g_object_unref(edge);
@@ -230,6 +257,14 @@ static void test_offen_und_verlauf(void) {
                 "Verfügt 21.12.2026 von KR:\n"
                 "  zu den Akten\n"
                 "  Durchschrift an Mandant, Sekretariat, bis 23.12.2026 (ausgeführt 22.12.2026 von KR)");
+    }
+    d->verfuegt_zeit = g_strdup("10:05");
+    v->ausgefuehrt_zeit = g_strdup("09:30");
+    {
+        g_autofree gchar *t = sond_dokument_verlauf(d, punkte, kuerzel);
+
+        g_assert_nonnull(strstr(t, "Verfügt 21.12.2026 10:05 von KR:"));
+        g_assert_nonnull(strstr(t, "(ausgeführt 22.12.2026 09:30 von KR)"));
     }
     /* die Kopie für die Anzeige hat den Punkt nicht geändert */
     g_assert_cmpstr(v->ausgefuehrt_von, ==, "name@example.org");

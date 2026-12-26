@@ -22,6 +22,7 @@
 #include <gtk/gtk.h>
 
 #include "../../sond_client.h"
+#include "sond_dokument.h"
 
 G_BEGIN_DECLS
 
@@ -33,6 +34,11 @@ typedef void (*SondSchreibenFertig)(gpointer user_data);
 void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_id,
 		gint64 an_id, const gchar *rolle,
 		SondSchreibenFertig fertig, gpointer user_data, GDestroyNotify frei);
+
+/* Anschreiben zur Durchschrift von @original an den Beteiligten @an_id als Entwurf anlegen
+ * (Vorlage "Durchschrift.ott"), ohne Fenster. Rückgabe: Pfad der Datei (g_free) */
+gchar* sond_schreiben_durchschrift(SondClient *client, gint64 akte_id, gint64 an_id,
+		const SondDokument *original, GError **error);
 
 G_END_DECLS
 

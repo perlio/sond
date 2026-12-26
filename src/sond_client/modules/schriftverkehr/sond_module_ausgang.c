@@ -103,30 +103,19 @@ static void zeile_fertig(GtkWidget *liste, GtkWidget *box, Zeile *z) {
 	gtk_list_box_append(GTK_LIST_BOX(liste), box);
 }
 
-/* "an Name" und wie viele außerdem */
-static gchar* empfaenger_text(const SondDokument *d) {
-	guint n = d->empfaenger ? d->empfaenger->len : 0;
-
-	if (!d->an_name)
-		return g_strdup("");
-
-	return n > 1 ? g_strdup_printf("an %s (+%u)", d->an_name, n - 1) :
-			g_strconcat("an ", d->an_name, NULL);
-}
-
 static void offen_anhaengen(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akte) {
 	const SondDokument *d = k->dokument;
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	g_autofree gchar *datum = kal_datum_anzeige(d->datum);
+	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->ausgefertigt_am,
+			d->ausgefertigt_zeit);
 	g_autofree gchar *akte_text = akte ? kal_akte_text(akte) : g_strdup("ohne Akte");
-	g_autofree gchar *an = empfaenger_text(d);
-	gboolean teil = sond_empfaenger_versandt_an_einen(d->empfaenger);
+	g_autofree gchar *an = d->an_name ? g_strconcat("an ", d->an_name, NULL) : NULL;
 
-	gtk_box_append(GTK_BOX(box), spalte(datum, 10, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(akte_text, 28, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(d->betreff ? d->betreff : "", 30, TRUE));
-	gtk_box_append(GTK_BOX(box), spalte(an, 28, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(teil ? "teilweise versandt" : "", 18, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(an ? an : "", 28, FALSE));
+	gtk_widget_set_tooltip_text(box, "Zeitpunkt der Ausfertigung");
 	zeile_fertig(a->offen, box, zeile_neu(k, akte));
 }
 
@@ -135,11 +124,11 @@ static void buch_anhaengen(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *
 	const SondDokument *d = k->dokument;
 	const SondEmpfaenger *e = k->empfaenger;
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	g_autofree gchar *datum = kal_datum_anzeige(e->datum);
+	g_autofree gchar *datum = sond_zeitpunkt_anzeige(e->datum, e->zeit);
 	g_autofree gchar *akte_text = akte ? kal_akte_text(akte) : g_strdup("ohne Akte");
 	const gchar *wer = e->von ? g_hash_table_lookup(kuerzel, e->von) : NULL;
 
-	gtk_box_append(GTK_BOX(box), spalte(datum, 10, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(e->weg ? e->weg : "", 8, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(e->name ? e->name : "", 28, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(akte_text, 24, FALSE));

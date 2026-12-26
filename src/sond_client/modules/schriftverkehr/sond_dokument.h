@@ -55,7 +55,7 @@ G_BEGIN_DECLS
 #define SOND_VERFUEGUNG_FREITEXT "Aufgabe"
 #define SOND_DOKUMENT_ORDNER "Entwürfe"  /* neue Schreiben, unterhalb der Aktenbibliothek */
 
-/* ein Empfänger und sein Versand (Kante "An") */
+/* ein Empfänger und sein Versand (Kante "An"); je Versandweg eine eigene Kante */
 typedef struct {
 	gint64 kante_id;        /* 0 = noch nicht gespeichert */
 	gint64 an_id;
@@ -63,6 +63,7 @@ typedef struct {
 	gchar *anschrift;
 	gchar *weg;             /* "Post", "beA", ... */
 	gchar *datum;           /* "JJJJ-MM-TT", NULL = noch nicht versandt */
+	gchar *zeit;            /* "HH:MM", darf fehlen */
 	gchar *von;             /* Benutzer */
 	gchar *ausfertigungen;  /* nur Papier */
 	gchar *abschriften;
@@ -74,9 +75,12 @@ typedef struct {
 	gchar *richtung;        /* "ausgang", "eingang" */
 	gchar *art;             /* "Schreiben" */
 	gchar *datum;           /* "JJJJ-MM-TT" */
+	gchar *zeit;            /* "HH:MM" zum Datum, darf fehlen */
 	gchar *betreff;
+	gchar *anlage;          /* Datei, die dem Schreiben beizufügen ist */
 	gchar *stand;           /* nur Ausgang: SOND_DOKUMENT_ENTWURF, ... */
 	gchar *ausgefertigt_am; /* "JJJJ-MM-TT" */
+	gchar *ausgefertigt_zeit;  /* "HH:MM" */
 	gchar *ausgefertigt_von;
 	/* relativ zur Aktenbibliothek, '/' als Trenner; nur die oberste Ebene (Ordner oder Datei),
 	 * NULL-terminiert */
@@ -85,6 +89,7 @@ typedef struct {
 	gchar *weg;             /* "Post", "beA", ... */
 	gchar *korb;            /* SOND_DOKUMENT_ZU_VERFUEGEN oder NULL */
 	gchar *verfuegt_am;     /* "JJJJ-MM-TT" */
+	gchar *verfuegt_zeit;   /* "HH:MM" */
 	gchar *verfuegt_von;
 	gint64 von_id;          /* Absender, 0 = kein Kontakt */
 	gchar *von_name;
@@ -104,6 +109,7 @@ typedef struct {
 	gchar *faellig;         /* "JJJJ-MM-TT" */
 	gchar *stand;
 	gchar *ausgefuehrt_am;
+	gchar *ausgefuehrt_zeit;
 	gchar *ausgefuehrt_von;
 } SondVerfuegung;
 
@@ -123,6 +129,13 @@ gboolean sond_empfaenger_versandt_an_einen(const GPtrArray *empfaenger);
 /* die NULL-terminierte Dateiliste eines ausgefertigten Schreibens: PDF, dann Entwurf */
 const gchar* sond_dokument_entwurf(const SondDokument *d);  /* .odt, NULL = keiner */
 const gchar* sond_dokument_pdf(const SondDokument *d);      /* .pdf, NULL = keines */
+
+/* aufsteigend nach Datum, dann Uhrzeit; ohne Angabe zuerst */
+gint sond_zeitpunkt_vergleich(const gchar *datum_a, const gchar *zeit_a, const gchar *datum_b,
+		const gchar *zeit_b);
+
+/* "TT.MM.JJJJ HH:MM", ohne Uhrzeit nur das Datum (g_free) */
+gchar* sond_zeitpunkt_anzeige(const gchar *datum, const gchar *zeit);
 
 /* ohne Empfänger gilt der Punkt sofort als ausgeführt */
 SondVerfuegung* sond_verfuegung_new(const gchar *art, const gchar *fuer);

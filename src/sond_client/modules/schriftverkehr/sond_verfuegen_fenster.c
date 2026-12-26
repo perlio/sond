@@ -256,7 +256,7 @@ void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDo
 	gtk_widget_set_margin_end(box, 12);
 	gtk_window_set_child(GTK_WINDOW(f->fenster), box);
 
-	datum = kal_datum_anzeige(d->datum);
+	datum = sond_zeitpunkt_anzeige(d->datum, d->zeit);
 	kopfzeile = g_strdup_printf("%s\nEingang %s%s%s%s%s", akte_text ? akte_text : "ohne Akte",
 			datum, d->weg ? ", " : "", d->weg ? d->weg : "",
 			d->von_name ? ", von " : "", d->von_name ? d->von_name : "");

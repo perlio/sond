@@ -239,7 +239,7 @@ static GtkWidget* spalte_farbig(const gchar *text, const gchar *farbe, gint zeic
 static void zeile_anhaengen(Stand *s, SondDokument *d, GPtrArray *punkte,
 		GHashTable *kuerzel, const gchar *heute) {
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	g_autofree gchar *datum = kal_datum_anzeige(d->datum);
+	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->datum, d->zeit);
 	gboolean eingang = g_strcmp0(d->richtung, "eingang") == 0;
 	gboolean ueberfaellig = FALSE;
 	g_autofree gchar *offen = sond_dokument_offen_text(d, punkte, heute, &ueberfaellig);
@@ -250,7 +250,7 @@ static void zeile_anhaengen(Stand *s, SondDokument *d, GPtrArray *punkte,
 	g_autofree gchar *mit = wer ? g_strconcat(eingang ? "von " : "an ", wer, NULL) : NULL;
 
 	gtk_box_append(GTK_BOX(box), zeichen(d));
-	gtk_box_append(GTK_BOX(box), spalte(datum, 10, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(art ? art : "", 11, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(d->betreff ? d->betreff : "", 28, TRUE));
 	gtk_box_append(GTK_BOX(box), spalte(mit ? mit : "", 24, FALSE));

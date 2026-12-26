@@ -26,6 +26,7 @@
 #include "../schriftverkehr/sond_schriftverkehr_server.h"
 #include "../../../sond_log_and_error.h"
 #include "../../../sond_eingang_zettel.h"
+#include "../kalender/sond_kalender_hilfen.h"
 #include "../../../sond_graph/sond_graph_node.h"
 
 #include <string.h>
@@ -42,6 +43,7 @@ typedef struct {
     GtkWidget *stamp_box;    /* Name, Eingang, Art */
     GtkWidget *entry_name;   /* nur bei Ordnern */
     GtkWidget *entry_datum;  /* Eingang, TT.MM.JJJJ */
+    GtkWidget *entry_zeit;   /* Uhrzeit dazu, darf leer sein */
     GtkWidget *calendar;
     GtkWidget *popover;
     GtkWidget *drop_art;
@@ -92,6 +94,7 @@ typedef struct {
     gchar *path;
     gchar *folder_name;      /* (nullable) Zielname eines Ordners */
     gchar *eingang;          /* "JJJJ-MM-TT" */
+    gchar *zeit;             /* "HH:MM" (nullable) */
     gchar *art;              /* (nullable) */
     gchar *von_name;         /* (nullable) */
     gint64 von_id;
@@ -135,6 +138,7 @@ static void job_source_free(gpointer data) {
     g_free(js->path);
     g_free(js->folder_name);
     g_free(js->eingang);
+    g_free(js->zeit);
     g_free(js->art);
     g_free(js->von_name);
     g_free(js);
@@ -437,6 +441,20 @@ static void add_source(ImportPriv *priv, const gchar *path) {
         g_free(heute);
     }
 
+    row->entry_zeit = gtk_entry_new();
+    gtk_editable_set_width_chars(GTK_EDITABLE(row->entry_zeit), 5);
+    gtk_widget_set_tooltip_text(row->entry_zeit,
+            "Uhrzeit des Eingangs (HH:MM), darf leer bleiben");
+    if (prev)
+        gtk_editable_set_text(GTK_EDITABLE(row->entry_zeit),
+                gtk_editable_get_text(GTK_EDITABLE(prev->entry_zeit)));
+    else {
+        g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+        g_autofree gchar *uhr = g_date_time_format(jetzt, "%H:%M");
+
+        gtk_editable_set_text(GTK_EDITABLE(row->entry_zeit), uhr);
+    }
+
     row->calendar = gtk_calendar_new();
     row->popover = gtk_popover_new();
     gtk_popover_set_child(GTK_POPOVER(row->popover), row->calendar);
@@ -455,6 +473,7 @@ static void add_source(ImportPriv *priv, const gchar *path) {
 
         gtk_box_append(GTK_BOX(datum_box), row->entry_datum);
         gtk_box_append(GTK_BOX(datum_box), btn_cal);
+        gtk_box_append(GTK_BOX(datum_box), row->entry_zeit);
         gtk_box_append(GTK_BOX(row->stamp_box), labeled("Eingang:", datum_box));
     }
 
@@ -724,6 +743,7 @@ static void eingaenge_eintragen(ImportPriv *priv, ImportJob *job, GString *s) {
         if (!job->korb)
             g_clear_pointer(&d->korb, g_free);
         d->datum = g_strdup(js->eingang);
+        d->zeit = g_strdup(js->zeit);
         d->weg = g_strdup(js->art);
         d->betreff = g_path_get_basename(entry->rel);
         d->von_id = js->von_id;
@@ -909,6 +929,17 @@ static void on_import_clicked(GtkButton *button, gpointer user_data) {
             g_free(detail);
             g_ptr_array_unref(job_sources);
             return;
+        }
+
+        {
+            const gchar *zeit = gtk_editable_get_text(GTK_EDITABLE(row->entry_zeit));
+
+            if (zeit[0] && !(js->zeit = kal_zeit_zu_text(zeit))) {
+                show_error(priv->main_box, "Uhrzeit ungültig",
+                        "Bitte als HH:MM eingeben oder leer lassen.");
+                g_ptr_array_unref(job_sources);
+                return;
+            }
         }
 
         if (row->entry_name) {

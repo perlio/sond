@@ -129,11 +129,11 @@ static void zeile_fertig(GtkWidget *liste, GtkWidget *box, Zeile *z) {
 static void eingang_anhaengen(Eingang *e, const SondKorbEintrag *k, SondGraphNode *akte) {
 	const SondDokument *d = k->dokument;
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	g_autofree gchar *datum = kal_datum_anzeige(d->datum);
+	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->datum, d->zeit);
 	g_autofree gchar *von = d->von_name ? g_strconcat("von ", d->von_name, NULL) : NULL;
 	Zeile *z = zeile_neu(k, akte);
 
-	gtk_box_append(GTK_BOX(box), spalte(datum, 10, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(d->weg ? d->weg : "", 10, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(z->akte_text ? z->akte_text : "ohne Akte", 28, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(d->betreff ? d->betreff : "", 30, TRUE));
@@ -145,7 +145,9 @@ static void aufgabe_anhaengen(Eingang *e, const SondKorbEintrag *k, SondGraphNod
 	const SondDokument *d = k->dokument;
 	const SondVerfuegung *v = k->verfuegung;
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	g_autofree gchar *eingang = kal_datum_anzeige(d->datum);
+	g_autofree gchar *verfuegt = sond_zeitpunkt_anzeige(d->verfuegt_am, d->verfuegt_zeit);
+	g_autofree gchar *eingang = sond_zeitpunkt_anzeige(d->datum, d->zeit);
+	g_autofree gchar *tip = g_strdup_printf("Verfügt %s\nEingegangen %s", verfuegt, eingang);
 	g_autofree gchar *faellig = v->faellig ? kal_datum_anzeige(v->faellig) : NULL;
 	g_autofree gchar *bis = faellig ? g_strconcat("bis ", faellig, NULL) : NULL;
 	g_autofree gchar *was = v->text ? g_strconcat(v->art, ": ", v->text, NULL) : g_strdup(v->art);
@@ -155,12 +157,13 @@ static void aufgabe_anhaengen(Eingang *e, const SondKorbEintrag *k, SondGraphNod
 	z->punkt_art = g_strdup(v->art);
 	z->datei = g_strdup(d->dateien ? d->dateien[0] : NULL);
 
-	gtk_box_append(GTK_BOX(box), spalte(eingang, 10, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(verfuegt, 16, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(was, 30, TRUE));
 	gtk_box_append(GTK_BOX(box), spalte(v->fuer ? v->fuer : "", 11, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(bis ? bis : "", 14, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(z->akte_text ? z->akte_text : "ohne Akte", 24, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(d->betreff ? d->betreff : "", 24, FALSE));
+	gtk_widget_set_tooltip_text(box, tip);
 	zeile_fertig(e->aufgaben, box, z);
 }
 
@@ -215,13 +218,17 @@ static void fuer_fuellen(Eingang *e, GPtrArray *kuerzel, const gchar *eigenes,
 	e->fuer_fest = TRUE;
 }
 
-/* Aufgaben mit Fälligkeit zuerst nach dieser, die übrigen nach dem Eingang */
+/* Aufgaben mit Fälligkeit zuerst nach dieser, die übrigen nach der Verfügung */
 static gint aufgaben_vergleich(gconstpointer a, gconstpointer b) {
 	const SondKorbEintrag *x = *(SondKorbEintrag* const*) a;
 	const SondKorbEintrag *y = *(SondKorbEintrag* const*) b;
 
-	return g_strcmp0(x->verfuegung->faellig ? x->verfuegung->faellig : x->dokument->datum,
-			y->verfuegung->faellig ? y->verfuegung->faellig : y->dokument->datum);
+	const gchar *a_faellig = x->verfuegung->faellig, *b_faellig = y->verfuegung->faellig;
+
+	return sond_zeitpunkt_vergleich(a_faellig ? a_faellig : x->dokument->verfuegt_am,
+			a_faellig ? NULL : x->dokument->verfuegt_zeit,
+			b_faellig ? b_faellig : y->dokument->verfuegt_am,
+			b_faellig ? NULL : y->dokument->verfuegt_zeit);
 }
 
 static void laden_jetzt(Eingang *e) {

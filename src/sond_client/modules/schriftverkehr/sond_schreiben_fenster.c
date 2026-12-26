@@ -37,6 +37,7 @@
 #include "../../../sond_file_helper.h"
 
 #define VORLAGE_STANDARD "Schreiben.ott"
+#define VORLAGE_DURCHSCHRIFT "Durchschrift.ott"
 
 typedef struct {
 	SondClient *client;
@@ -146,6 +147,8 @@ static void on_empfaenger(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 /* Platzhalter der Vorlage */
 typedef struct {
 	const gchar *anschrift, *anrede, *betreffzeilen, *unser, *akte;
+	/* nur Anschreiben zur Durchschrift */
+	const gchar *durchschrift_an, *durchschrift_vom;
 } Werte;
 
 static gchar* wert_fuer(const gchar *name, gpointer data) {
@@ -154,7 +157,8 @@ static gchar* wert_fuer(const gchar *name, gpointer data) {
 		const gchar *name, *wert;
 	} alle[] = { { "anschrift", w->anschrift }, { "anrede", w->anrede }, { "betreffzeilen", w->betreffzeilen },
 			{ "unser_zeichen", w->unser },
-			{ "akte", w->akte } };
+			{ "akte", w->akte }, { "durchschrift_an", w->durchschrift_an },
+			{ "durchschrift_vom", w->durchschrift_vom } };
 
 	for (guint i = 0; i < G_N_ELEMENTS(alle); i++)
 		if (strcmp(name, alle[i].name) == 0)
@@ -188,16 +192,43 @@ static void oeffnen(Fenster *f, const gchar *pfad) {
 	g_object_unref(file);
 }
 
+/* Datei aus @vorlage und Knoten; @d bekommt Art, Datum, Empfänger und Datei. Rückgabe: Pfad
+ * der Datei (g_free), NULL bei Fehler */
+static gchar* anlegen(Fenster *f, SondDokument *d, const gchar *vorlage, Werte *werte,
+		GError **error) {
+	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+	g_autofree gchar *ordner = g_build_filename(f->akte_dir, SOND_DOKUMENT_ORDNER, NULL);
+	g_autofree gchar *dateiname = NULL, *relativ = NULL;
+	gchar *ziel = NULL;
+	SondOdtFuellung fuellung = { wert_fuer, NULL, NULL, NULL, werte };
+
+	if (!sond_import_ordner_anlegen(f->akte_dir, error)
+			|| !sond_mkdir_with_parents(ordner, error))
+		return NULL;
+	d->art = g_strdup("Schreiben");
+	d->datum = g_date_time_format(jetzt, "%Y-%m-%d");
+	d->zeit = g_date_time_format(jetzt, "%H:%M");
+	dateiname = sond_dokument_dateiname(d->datum, d->an_name, NULL);
+	ziel = ziel_bilden(f, dateiname, &relativ);
+	sond_dokument_datei_anhaengen(d, relativ);
+
+	if (!sond_odt_erstellen(vorlage, ziel, &fuellung, error))
+		g_clear_pointer(&ziel, g_free);
+	else if (!sond_schriftverkehr_eintragen(f->client, f->akte_id, d, error)) {
+		sond_remove(ziel, NULL);
+		g_clear_pointer(&ziel, g_free);
+	}
+
+	return ziel;
+}
+
 static void on_erstellen(GtkButton *button, gpointer user_data) {
 	Fenster *f = user_data;
 	SondClientEdgeNode *en = empfaenger_gewaehlt(f);
 	guint v = gtk_drop_down_get_selected(GTK_DROP_DOWN(f->dd_vorlage));
 	g_autofree gchar *anschrift = view_text(f->tv_anschrift);
 	g_autofree gchar *anrede = view_text(f->tv_anrede);
-	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
-	g_autofree gchar *iso = g_date_time_format(jetzt, "%Y-%m-%d");
-	g_autofree gchar *zeilen = NULL, *vorlage = NULL, *ordner = NULL, *dateiname = NULL,
-			*ziel = NULL, *relativ = NULL;
+	g_autofree gchar *zeilen = NULL, *vorlage = NULL, *ziel = NULL;
 	SondDokument *d = NULL;
 	GError *error = NULL;
 
@@ -214,45 +245,24 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 	zeilen = betreffzeilen(en->edge);
 	vorlage = g_build_filename(f->vorlagen_dir, gtk_string_list_get_string(f->vorlagen, v), NULL);
 
-	ordner = g_build_filename(f->akte_dir, SOND_DOKUMENT_ORDNER, NULL);
-	if (!sond_import_ordner_anlegen(f->akte_dir, &error) ||
-			!sond_mkdir_with_parents(ordner, &error)) {
-		fehler_melden(f, "Ordner nicht angelegt", &error);
-
-		return;
-	}
-
 	d = sond_dokument_new();
-	d->art = g_strdup("Schreiben");
-	d->datum = g_strdup(iso);
 	/* für die Liste in einer Zeile */
 	d->betreff = g_strdelimit(g_strdup(zeilen), "\n", ' ');
 	d->an_id = sond_graph_node_get_id(en->node);
 	d->an_name = g_strdup(f->an_name);
 	d->anschrift = g_strdup(anschrift);
-	dateiname = sond_dokument_dateiname(iso, f->an_name, NULL);
-	ziel = ziel_bilden(f, dateiname, &relativ);
-	sond_dokument_datei_anhaengen(d, relativ);
 
-	Werte werte = { anschrift, anrede, zeilen, f->zeichen, f->akte };
-	SondOdtFuellung fuellung = { wert_fuer, NULL, NULL, NULL, &werte };
+	Werte werte = { anschrift, anrede, zeilen, f->zeichen, f->akte, NULL, NULL };
 
-	if (!sond_odt_erstellen(vorlage, ziel, &fuellung, &error)) {
-		fehler_melden(f, "Schreiben nicht erstellt", &error);
-		sond_dokument_free(d);
-
-		return;
-	}
-	if (!sond_schriftverkehr_eintragen(f->client, f->akte_id, d, &error)) {
-		sond_remove(ziel, NULL);
+	ziel = anlegen(f, d, vorlage, &werte, &error);
+	sond_dokument_free(d);
+	if (!ziel) {
 		fehler_melden(f, "Schreiben nicht angelegt", &error);
-		sond_dokument_free(d);
 
 		return;
 	}
 
 	oeffnen(f, ziel);
-	sond_dokument_free(d);
 	if (f->fertig)
 		f->fertig(f->user_data);
 	gtk_window_destroy(GTK_WINDOW(f->fenster));
@@ -301,6 +311,10 @@ static gboolean vorlagen_laden(Fenster *f, gboolean *neu, GError **error) {
 		*neu = TRUE;
 	}
 	g_ptr_array_sort(namen, namen_vergleich);
+	/* die Standardvorlage zuerst: sie ist vorgewählt */
+	for (guint i = 0; i < namen->len; i++)
+		if (g_strcmp0(g_ptr_array_index(namen, i), VORLAGE_STANDARD) == 0)
+			g_ptr_array_insert(namen, 0, g_ptr_array_steal_index(namen, i));
 	for (guint i = 0; i < namen->len; i++)
 		gtk_string_list_append(f->vorlagen, g_ptr_array_index(namen, i));
 
@@ -506,4 +520,74 @@ void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64
 		melden(f, "Die Akte hat noch keine Beteiligten.");
 
 	gtk_window_present(GTK_WINDOW(f->fenster));
+}
+
+/* legt die Vorlage für das Anschreiben an, wenn sie fehlt */
+static gboolean durchschrift_vorlage(const gchar *pfad, GError **error) {
+	static const gchar *absaetze[] = { "Kanzlei – Briefkopf in dieser Vorlage anpassen", "",
+			"{{anschrift}}", "", "{{datum}}", "Unser Zeichen: {{unser_zeichen}}", "",
+			"{{betreffzeilen}}", "", "{{anrede}}", "",
+			"anbei erhalten Sie eine Durchschrift unseres Schreibens an {{durchschrift_an}} "
+			"vom {{durchschrift_vom}} zur Kenntnisnahme.", "", "Mit freundlichen Grüßen",
+			"", "", "Rechtsanwalt" };
+
+	return sond_exists(pfad)
+			|| sond_odt_vorlage_schreiben(pfad, absaetze, G_N_ELEMENTS(absaetze), error);
+}
+
+gchar* sond_schreiben_durchschrift(SondClient *client, gint64 akte_id, gint64 an_id,
+		const SondDokument *original, GError **error) {
+	Fenster *f = g_new0(Fenster, 1);
+	GtkStringList *namen = gtk_string_list_new(NULL);
+	SondClientEdgeNode *en = NULL;
+	g_autofree gchar *block = NULL, *anrede = NULL, *zeilen = NULL, *vorlage = NULL,
+			*vom = NULL;
+	gchar *ziel = NULL;
+	gboolean neu = FALSE;
+	SondDokument *d = NULL;
+
+	f->client = g_object_ref(client);
+	f->akte_id = akte_id;
+	f->vorlagen = gtk_string_list_new(NULL);
+	/* vorlagen_laden legt bei Bedarf auch die Standardvorlage an */
+	if (!akte_laden(f, namen, error) || !vorlagen_laden(f, &neu, error))
+		goto ende;
+	for (guint i = 0; !en && i < f->beteiligte->len; i++) {
+		SondClientEdgeNode *kandidat = g_ptr_array_index(f->beteiligte, i);
+
+		if (sond_graph_node_get_id(kandidat->node) == an_id)
+			en = kandidat;
+	}
+	if (!en) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+				"Der Empfänger ist nicht mehr an der Akte beteiligt.");
+		goto ende;
+	}
+	vorlage = g_build_filename(f->vorlagen_dir, VORLAGE_DURCHSCHRIFT, NULL);
+	if (!durchschrift_vorlage(vorlage, error)
+			|| !sond_akte_beteiligte_anschreiben(client, an_id, en->edge, &f->an_name, &block,
+					&anrede, error))
+		goto ende;
+
+	zeilen = betreffzeilen(en->edge);
+	vom = sond_zeitpunkt_anzeige(original->datum, NULL);
+	d = sond_dokument_new();
+	d->betreff = g_strconcat("Durchschrift: ", original->betreff ? original->betreff : "", NULL);
+	d->an_id = an_id;
+	d->an_name = g_strdup(f->an_name);
+	d->anschrift = g_strdup(block);
+	d->anlage = g_strdup(sond_dokument_pdf(original));
+
+	Werte werte = { block, anrede, zeilen, f->zeichen, f->akte,
+			original->an_name ? original->an_name : "", vom };
+
+	ziel = anlegen(f, d, vorlage, &werte, error);
+	sond_dokument_free(d);
+
+ende:
+	g_object_unref(namen);
+	g_object_unref(f->vorlagen);
+	fenster_free(f);
+
+	return ziel;
 }
