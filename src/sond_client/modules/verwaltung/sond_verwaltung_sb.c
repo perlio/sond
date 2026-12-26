@@ -30,6 +30,7 @@
 #define BREITE_KUERZEL 8
 #define BREITE_NAME 28
 #define BREITE_DATUM 11
+#define BREITE_ROLLE 12
 #define BREITE_KONTO 12
 
 typedef struct {
@@ -266,6 +267,10 @@ static void liste_aufbauen(SbSeite *s, gint64 gewaehlt) {
         g_free(markup);
         gtk_box_append(GTK_BOX(box), l_kuerzel);
         gtk_box_append(GTK_BOX(box), feld_label(name ? name : "", BREITE_NAME, TRUE));
+        gchar *rolle = eigenschaft(n, "rolle");
+
+        gtk_box_append(GTK_BOX(box), feld_label(rolle ? rolle : KAL_ROLLE_ANWALT, BREITE_ROLLE, FALSE));
+        g_free(rolle);
         gtk_box_append(GTK_BOX(box), feld_label(von_text, BREITE_DATUM, FALSE));
         gtk_box_append(GTK_BOX(box), feld_label(bis_text, BREITE_DATUM, FALSE));
         gtk_box_append(GTK_BOX(box), feld_label(konto_text, BREITE_KONTO, FALSE));
@@ -295,7 +300,7 @@ static void liste_aufbauen(SbSeite *s, gint64 gewaehlt) {
     if (auswahl != NULL)
         gtk_list_box_select_row(GTK_LIST_BOX(s->liste), auswahl);
 
-    gchar *status = g_strdup_printf("%u Sachbearbeiter", sichtbar);
+    gchar *status = g_strdup_printf("%u Mitarbeiter", sichtbar);
 
     gtk_label_set_text(GTK_LABEL(s->l_status), status);
     g_free(status);
@@ -309,7 +314,7 @@ static void laden(SbSeite *s) {
     GPtrArray *neu = knoten_suchen(s->client, &error);
 
     if (neu == NULL) {
-        gchar *text = g_strdup_printf("Die Sachbearbeiter konnten nicht geladen werden: %s",
+        gchar *text = g_strdup_printf("Die Mitarbeiter konnten nicht geladen werden: %s",
                 error ? error->message : "unbekannter Fehler");
 
         gtk_label_set_text(GTK_LABEL(s->l_status), text);
@@ -337,6 +342,7 @@ typedef struct {
     GtkWidget *fenster;
     GtkWidget *e_kuerzel;
     GtkWidget *e_name;
+    GtkWidget *dd_rolle;
     GtkWidget *b_farbe;
     GtkWidget *e_von;
     GtkWidget *e_bis;
@@ -388,6 +394,9 @@ static void dlg_felder_setzen(Dlg *d, SondGraphNode *node, const gchar *von, con
     farbe = *gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(d->b_farbe));
     farbe_str = farbe_text(&farbe);
     kal_eigenschaft_setzen(node, "name", name);
+    kal_eigenschaft_setzen(node, "rolle",
+            gtk_drop_down_get_selected(GTK_DROP_DOWN(d->dd_rolle)) == 1 ?
+                    KAL_ROLLE_SEKRETARIAT : KAL_ROLLE_ANWALT);
     kal_eigenschaft_setzen(node, "farbe", farbe_str);
     kal_eigenschaft_setzen(node, "von", von);
     kal_eigenschaft_setzen(node, "bis", bis);
@@ -497,7 +506,7 @@ static void on_dlg_ok(GtkButton *button, gpointer user_data) {
 
     dlg_schliessen(d, TRUE);
     if (!zugeordnet) {
-        gchar *text = g_strdup_printf("Der Sachbearbeiter wurde angelegt, die Zuordnung Ihres Kontos ist aber "
+        gchar *text = g_strdup_printf("Der Mitarbeiter wurde angelegt, die Zuordnung Ihres Kontos ist aber "
                 "fehlgeschlagen: %s", fehler ? fehler : "unbekannter Fehler");
 
         hinweis_zeigen(haupt, text);
@@ -567,7 +576,7 @@ static void dialog_oeffnen(SbSeite *s, gint64 id) {
     }
 
     d->fenster = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(d->fenster), id > 0 ? "Sachbearbeiter bearbeiten" : "Neuer Sachbearbeiter");
+    gtk_window_set_title(GTK_WINDOW(d->fenster), id > 0 ? "Mitarbeiter bearbeiten" : "Neuer Mitarbeiter");
     gtk_window_set_modal(GTK_WINDOW(d->fenster), TRUE);
     gtk_window_set_transient_for(GTK_WINDOW(d->fenster), parent);
     gtk_window_set_default_size(GTK_WINDOW(d->fenster), 420, -1);
@@ -592,6 +601,12 @@ static void dialog_oeffnen(SbSeite *s, gint64 id) {
     d->e_name = gtk_entry_new();
     dlg_zeile(grid, r++, "Name", d->e_name);
 
+    const char *rollen[] = { KAL_ROLLE_ANWALT, KAL_ROLLE_SEKRETARIAT, NULL };
+
+    d->dd_rolle = gtk_drop_down_new_from_strings(rollen);
+    gtk_widget_set_tooltip_text(d->dd_rolle, "Eine Akte kann nur auf einen Anwalt laufen");
+    dlg_zeile(grid, r++, "Rolle", d->dd_rolle);
+
     GdkRGBA farbe;
 
     d->b_farbe = gtk_color_dialog_button_new(gtk_color_dialog_new());
@@ -606,10 +621,10 @@ static void dialog_oeffnen(SbSeite *s, gint64 id) {
     dlg_zeile(grid, r++, "Von", d->e_von);
 
     d->e_bis = sond_datum_feld_new();
-    gtk_widget_set_tooltip_text(d->e_bis, "Ab diesem Tag steht der Sachbearbeiter nicht mehr in den Auswahllisten");
+    gtk_widget_set_tooltip_text(d->e_bis, "Ab diesem Tag steht der Mitarbeiter nicht mehr in den Auswahllisten");
     dlg_zeile(grid, r++, "Bis", d->e_bis);
 
-    d->chk_zuordnen = gtk_check_button_new_with_label("Mein Konto diesem Sachbearbeiter zuordnen");
+    d->chk_zuordnen = gtk_check_button_new_with_label("Mein Konto diesem Mitarbeiter zuordnen");
     gtk_grid_attach(GTK_GRID(grid), d->chk_zuordnen, 1, r++, 1, 1);
     gtk_box_append(GTK_BOX(box), grid);
 
@@ -640,6 +655,11 @@ static void dialog_oeffnen(SbSeite *s, gint64 id) {
         gchar *name = eigenschaft(d->node, "name");
         gchar *farbe_alt = eigenschaft(d->node, "farbe");
         gchar *von = eigenschaft(d->node, "von");
+        gchar *rolle = eigenschaft(d->node, "rolle");
+
+        if (g_strcmp0(rolle, KAL_ROLLE_SEKRETARIAT) == 0)
+            gtk_drop_down_set_selected(GTK_DROP_DOWN(d->dd_rolle), 1);
+        g_free(rolle);
         gchar *bis = eigenschaft(d->node, "bis");
         gchar *von_text = kal_datum_anzeige(von);
         gchar *bis_text = kal_datum_anzeige(bis);
@@ -816,7 +836,7 @@ static void on_ausscheiden_clicked(GtkButton *button, gpointer user_data) {
 
     Auftrag *a = g_new0(Auftrag, 1);
     gchar *kuerzel = eigenschaft(n, "kuerzel");
-    GtkAlertDialog *dialog = gtk_alert_dialog_new("%s ausscheiden lassen? Der Sachbearbeiter steht dann nicht mehr "
+    GtkAlertDialog *dialog = gtk_alert_dialog_new("%s ausscheiden lassen? Der Mitarbeiter steht dann nicht mehr "
             "in den Auswahllisten, seine Termine bleiben erhalten.", kuerzel ? kuerzel : "");
     const gchar *knoepfe[] = { "Ausscheiden lassen", "Abbrechen", NULL };
 
@@ -862,6 +882,7 @@ static GtkWidget* kopfzeile_neu(void) {
 
     gtk_box_append(GTK_BOX(box), feld_label("Kürzel", BREITE_KUERZEL, FALSE));
     gtk_box_append(GTK_BOX(box), feld_label("Name", BREITE_NAME, TRUE));
+    gtk_box_append(GTK_BOX(box), feld_label("Rolle", BREITE_ROLLE, FALSE));
     gtk_box_append(GTK_BOX(box), feld_label("Von", BREITE_DATUM, FALSE));
     gtk_box_append(GTK_BOX(box), feld_label("Bis", BREITE_DATUM, FALSE));
     gtk_box_append(GTK_BOX(box), feld_label("Konto", BREITE_KONTO, FALSE));
@@ -875,7 +896,7 @@ static GtkWidget* kopfzeile_neu(void) {
 GtkWidget* sond_verwaltung_sb_seite_new(SondClient *client) {
     SbSeite *s = g_new0(SbSeite, 1);
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    GtkWidget *titel = gtk_label_new("Sachbearbeiter");
+    GtkWidget *titel = gtk_label_new("Mitarbeiter");
     GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *scroll = gtk_scrolled_window_new();
 
@@ -891,15 +912,15 @@ GtkWidget* sond_verwaltung_sb_seite_new(SondClient *client) {
     gtk_widget_set_halign(titel, GTK_ALIGN_START);
     gtk_box_append(GTK_BOX(box), titel);
 
-    knopf(leiste, "Neu", "Legt einen Sachbearbeiter an", G_CALLBACK(on_neu_clicked), s);
+    knopf(leiste, "Neu", "Legt einen Mitarbeiter an", G_CALLBACK(on_neu_clicked), s);
     s->btn_bearbeiten = knopf(leiste, "Bearbeiten", "Ändert Name, Farbe, von und bis (Doppelklick)",
             G_CALLBACK(on_bearbeiten_clicked), s);
     s->btn_ausscheiden = knopf(leiste, "Ausscheiden lassen",
-            "Setzt bis auf heute: der Sachbearbeiter steht nicht mehr in den Auswahllisten",
+            "Setzt bis auf heute: der Mitarbeiter steht nicht mehr in den Auswahllisten",
             G_CALLBACK(on_ausscheiden_clicked), s);
     gtk_box_append(GTK_BOX(leiste), gtk_separator_new(GTK_ORIENTATION_VERTICAL));
     s->btn_zuordnen = knopf(leiste, "Mir zuordnen",
-            "Ordnet Ihr Konto diesem Sachbearbeiter zu (eine bisherige Zuordnung entfällt)",
+            "Ordnet Ihr Konto diesem Mitarbeiter zu (eine bisherige Zuordnung entfällt)",
             G_CALLBACK(on_zuordnen_clicked), s);
     s->btn_loesen = knopf(leiste, "Zuordnung lösen",
             "Löst die Zuordnung des Kontos (bei Ausgeschiedenen auch die eines anderen Kontos)",

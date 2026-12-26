@@ -114,6 +114,13 @@ Eingang und Verfügung (25.12.2026, mit Nutzer besprochen; ersetzt oben "Stand o
   Fenster "Verfügen" angelegter Kalendereintrag bleibt auch bei Abbrechen), (4) "Auszuführen" und Anzeige in der E-Akte (gebaut 25.12.2026, noch nicht
   ausprobiert; "Durchschrift an Mandant" und "Antwort" bieten "Neues Schreiben" mit vorgewähltem
   Empfänger; die Anlage wird von Hand beigefügt, abgehakt wird von Hand).
+- Mitarbeiter (26.12.2026): Knoten "Sachbearbeiter" mit "rolle" (Anwalt, Sekretariat; ohne Angabe
+  Anwalt), in der Verwaltung "Mitarbeiter". Der SB der Akte wird im Aktenmodul angehakt (nur
+  Anwälte, mehrere möglich). Verfügt wird an "Sekretariat" als gemeinsamen Empfänger; wer dazugehört,
+  sieht unter "Auszuführen" vorab "Ich und Sekretariat". Gebaut, noch nicht ausprobiert.
+- SeaDrive (26.12.2026): Akten-, Vorlagen- und Rechnungs-Bibliotheken werden nur unter den
+  Gruppen-Bibliotheken gesucht ("Für meine Gruppen" bzw. "Shared with groups"); sie müssen für die
+  Gruppe freigegeben sein.
 - Entschieden (26.12.2026): Jeder Import in eine Akte (online) erzeugt Einträge in der E-Akte; der
   Haken "Muss verfügt werden" (vorab gesetzt) entscheidet nur über den Eingangskorb. Feld "Von" darf
   leer bleiben. Gebaut 26.12.2026, noch nicht ausprobiert.

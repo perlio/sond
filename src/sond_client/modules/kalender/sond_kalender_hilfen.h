@@ -38,8 +38,16 @@ gchar* kal_akte_text(SondGraphNode *akte);          /* "69/26 Kurzbezeichnung" *
 gchar* kal_fehlertext(const GError *error);         /* auch "Gesperrt von X." */
 void kal_eigenschaft_setzen(SondGraphNode *node, const gchar *key, const gchar *wert);   /* leer = entfernen */
 
-/* Kürzel der aktiven Sachbearbeiter, sortiert; @eigenes (nullable) = Kürzel des angemeldeten Kontos */
+/* Eigenschaft "rolle" eines Mitarbeiters (Knoten "Sachbearbeiter"); ohne Angabe Anwalt */
+#define KAL_ROLLE_ANWALT "Anwalt"
+#define KAL_ROLLE_SEKRETARIAT "Sekretariat"
+
+/* Kürzel der aktiven Mitarbeiter, sortiert; @eigenes (nullable) = Kürzel des angemeldeten Kontos */
 GPtrArray* kal_sb_kuerzel_laden(SondClient *client, gchar **eigenes);
+/* Ebenso; @sekretariat (nullable) = das angemeldete Konto gehört zum Sekretariat;
+ * @nur_anwaelte: nur, auf wen eine Akte laufen kann */
+GPtrArray* kal_sb_laden(SondClient *client, gchar **eigenes, gboolean *sekretariat,
+        gboolean nur_anwaelte);
 
 /* Die Terminkategorien stehen fest; im Termin und an der Terminart steht unter "kat" nur das Kürzel.
  * Die Terminarten sind Knoten Terminart im Graph. */

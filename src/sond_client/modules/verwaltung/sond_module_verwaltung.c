@@ -926,7 +926,7 @@ GtkWidget* sond_module_verwaltung_new(SondClient *client) {
 
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), archiv, gtk_label_new("Archivierung"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), sond_verwaltung_sb_seite_new(client),
-            gtk_label_new("Sachbearbeiter"));
+            gtk_label_new("Mitarbeiter"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), sond_verwaltung_termine_seite_new(client),
             gtk_label_new("Termine"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), sond_rvg_einstellungen_seite_new(client),

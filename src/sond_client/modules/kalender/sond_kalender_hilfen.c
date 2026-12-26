@@ -119,6 +119,11 @@ static gint kuerzel_vergleich(gconstpointer a, gconstpointer b) {
 }
 
 GPtrArray* kal_sb_kuerzel_laden(SondClient *client, gchar **eigenes) {
+    return kal_sb_laden(client, eigenes, NULL, FALSE);
+}
+
+GPtrArray* kal_sb_laden(SondClient *client, gchar **eigenes, gboolean *sekretariat,
+        gboolean nur_anwaelte) {
     GPtrArray *liste = g_ptr_array_new_with_free_func(g_free);
     SondGraphNodeSearchCriteria *criteria = sond_graph_node_search_criteria_new();
     GError *error = NULL;
@@ -129,6 +134,8 @@ GPtrArray* kal_sb_kuerzel_laden(SondClient *client, gchar **eigenes) {
     criteria->limit = 0;
     if (eigenes != NULL)
         *eigenes = NULL;
+    if (sekretariat != NULL)
+        *sekretariat = FALSE;
 
     GPtrArray *knoten = sond_client_search_nodes(client, criteria, &error);
 
@@ -142,9 +149,17 @@ GPtrArray* kal_sb_kuerzel_laden(SondClient *client, gchar **eigenes) {
         gboolean ehemalig = bis != NULL && bis[0] != '\0' && strcmp(bis, heute) <= 0;
 
         if (kuerzel != NULL && kuerzel[0] != '\0' && !ehemalig) {
-            g_ptr_array_add(liste, g_strdup(kuerzel));
-            if (eigenes != NULL && *eigenes == NULL && nutzer != NULL && g_strcmp0(konto, nutzer) == 0)
+            gchar *rolle = sond_graph_node_get_property_string(n, "rolle");
+            gboolean sekr = g_strcmp0(rolle, KAL_ROLLE_SEKRETARIAT) == 0;
+            gboolean meins = nutzer != NULL && g_strcmp0(konto, nutzer) == 0;
+
+            g_free(rolle);
+            if (!nur_anwaelte || !sekr)
+                g_ptr_array_add(liste, g_strdup(kuerzel));
+            if (meins && eigenes != NULL && *eigenes == NULL)
                 *eigenes = g_strdup(kuerzel);
+            if (meins && sekr && sekretariat != NULL)
+                *sekretariat = TRUE;
         }
         g_free(kuerzel);
         g_free(bis);

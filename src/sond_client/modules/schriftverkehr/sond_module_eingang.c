@@ -38,6 +38,7 @@ typedef struct {
 	GtkWidget *dd_fuer;
 	GtkStringList *fuer;    /* "Alle", "Sekretariat", Kürzel */
 	gboolean fuer_fest;     /* Vorgabe ist gesetzt */
+	guint fuer_beide;       /* Stelle von "Ich und Sekretariat", 0 = gibt es nicht */
 	GtkWidget *btn_oeffnen, *btn_schreiben, *btn_erledigt;
 	GtkWidget *hinweis;
 	gboolean laedt;
@@ -194,8 +195,10 @@ static void akten_laden(Eingang *e, GPtrArray *eintraege, GHashTable *akten) {
 	}
 }
 
-/* Auswahl "für"; beim ersten Mal das eigene Kürzel, ohne Kürzel das Sekretariat */
-static void fuer_fuellen(Eingang *e, GPtrArray *kuerzel, const gchar *eigenes) {
+/* Auswahl "für"; beim ersten Mal das eigene Kürzel, im Sekretariat samt dessen Aufgaben,
+ * ohne Kürzel das Sekretariat */
+static void fuer_fuellen(Eingang *e, GPtrArray *kuerzel, const gchar *eigenes,
+		gboolean sekretariat) {
 	guint wahl = 0;
 
 	if (e->fuer_fest)
@@ -204,6 +207,11 @@ static void fuer_fuellen(Eingang *e, GPtrArray *kuerzel, const gchar *eigenes) {
 		gtk_string_list_append(e->fuer, g_ptr_array_index(kuerzel, i));
 		if (g_strcmp0(g_ptr_array_index(kuerzel, i), eigenes) == 0)
 			wahl = i + 2;
+	}
+	if (sekretariat && wahl) {
+		e->fuer_beide = kuerzel->len + 2;
+		gtk_string_list_append(e->fuer, "Ich und Sekretariat");
+		wahl = e->fuer_beide;
 	}
 	gtk_drop_down_set_selected(GTK_DROP_DOWN(e->dd_fuer), wahl ? wahl : 1);
 	e->fuer_fest = TRUE;
@@ -226,6 +234,7 @@ static void laden_jetzt(Eingang *e) {
 	gboolean nur_meine = gtk_check_button_get_active(GTK_CHECK_BUTTON(e->meine));
 	const gchar *fuer = NULL;
 	guint wahl = 0;
+	gboolean sekretariat = FALSE, beide = FALSE;
 
 	gtk_list_box_remove_all(GTK_LIST_BOX(e->liste));
 	gtk_list_box_remove_all(GTK_LIST_BOX(e->aufgaben));
@@ -255,8 +264,8 @@ static void laden_jetzt(Eingang *e) {
 	akten = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_object_unref);
 	akten_laden(e, eintraege, akten);
 	akten_laden(e, aufgaben, akten);
-	kuerzel = kal_sb_kuerzel_laden(e->client, &eigenes);
-	fuer_fuellen(e, kuerzel, eigenes);
+	kuerzel = kal_sb_laden(e->client, &eigenes, &sekretariat, FALSE);
+	fuer_fuellen(e, kuerzel, eigenes, sekretariat);
 
 	for (guint i = 0; i < eintraege->len; i++) {
 		SondKorbEintrag *k = g_ptr_array_index(eintraege, i);
@@ -267,13 +276,20 @@ static void laden_jetzt(Eingang *e) {
 	}
 
 	wahl = gtk_drop_down_get_selected(GTK_DROP_DOWN(e->dd_fuer));
-	if (wahl > 0)
+	beide = e->fuer_beide && wahl == e->fuer_beide;
+	if (wahl > 0 && !beide)
 		fuer = gtk_string_list_get_string(e->fuer, wahl);
 	g_ptr_array_sort(aufgaben, aufgaben_vergleich);
 	for (guint i = 0; i < aufgaben->len; i++) {
 		SondKorbEintrag *k = g_ptr_array_index(aufgaben, i);
 
-		if (!fuer || g_strcmp0(k->verfuegung->fuer, fuer) == 0)
+		const gchar *an = k->verfuegung->fuer;
+		gboolean passt = beide ?
+				g_strcmp0(an, eigenes) == 0 ||
+						g_strcmp0(an, KAL_ROLLE_SEKRETARIAT) == 0 :
+				!fuer || g_strcmp0(an, fuer) == 0;
+
+		if (passt)
 			aufgabe_anhaengen(e, k, g_hash_table_lookup(akten, &k->akte_id));
 	}
 

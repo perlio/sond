@@ -63,6 +63,8 @@ typedef struct {
     GtkWidget *regnr_entry;        /* Format: "23/26" */
     GtkWidget *entry_kurzbezeichnung;
     GtkWidget *textview_gegenstand;
+    GtkWidget *sb_box;             /* je Anwalt ein Haken */
+    gboolean sb_gefuellt;          /* nur dann wird "sb" beim Speichern geschrieben */
     
     GtkWidget *btn_neue_akte;
     GtkWidget *btn_import;         /* Import-Dialog für die gewählte Akte */
@@ -133,6 +135,64 @@ extern SoupSession* sond_client_get_session(SondClient *client);
 /* ========================================================================
  * UI State Management
  * ======================================================================== */
+
+static void sb_leeren(SondModuleAktePrivate *priv) {
+    GtkWidget *kind = NULL;
+
+    while ((kind = gtk_widget_get_first_child(priv->sb_box)))
+        gtk_box_remove(GTK_BOX(priv->sb_box), kind);
+    priv->sb_gefuellt = FALSE;
+}
+
+static void sb_haken(SondModuleAktePrivate *priv, const gchar *kuerzel, gboolean an) {
+    GtkWidget *haken = gtk_check_button_new_with_label(kuerzel);
+
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(haken), an);
+    gtk_box_append(GTK_BOX(priv->sb_box), haken);
+}
+
+/* Haken für alle Anwälte; was an der Akte steht, bleibt auch dann erhalten, wenn es nicht
+ * (mehr) dazugehört oder die Liste nicht geladen werden kann */
+static void sb_fuellen(SondModuleAktePrivate *priv, SondGraphNode *node) {
+    GPtrArray *werte = node ? sond_graph_node_get_property(node, "sb") : NULL;
+    GPtrArray *anwaelte = kal_sb_laden(priv->client, NULL, NULL, TRUE);
+
+    sb_leeren(priv);
+    for (guint i = 0; i < anwaelte->len; i++) {
+        const gchar *kuerzel = g_ptr_array_index(anwaelte, i);
+
+        sb_haken(priv, kuerzel, werte &&
+                g_ptr_array_find_with_equal_func(werte, kuerzel, g_str_equal, NULL));
+    }
+    for (guint i = 0; werte && i < werte->len; i++)
+        if (!g_ptr_array_find_with_equal_func(anwaelte, g_ptr_array_index(werte, i),
+                g_str_equal, NULL))
+            sb_haken(priv, g_ptr_array_index(werte, i), TRUE);
+    priv->sb_gefuellt = TRUE;
+    g_ptr_array_unref(anwaelte);
+    if (werte)
+        g_ptr_array_unref(werte);
+}
+
+/* Haken in den Knoten */
+static void sb_uebernehmen(SondModuleAktePrivate *priv) {
+    GPtrArray *werte = NULL;
+
+    if (!priv->sb_gefuellt)
+        return;
+    werte = g_ptr_array_new();
+    for (GtkWidget *kind = gtk_widget_get_first_child(priv->sb_box); kind;
+            kind = gtk_widget_get_next_sibling(kind))
+        if (gtk_check_button_get_active(GTK_CHECK_BUTTON(kind)))
+            g_ptr_array_add(werte,
+                    (gpointer) gtk_check_button_get_label(GTK_CHECK_BUTTON(kind)));
+    if (werte->len)
+        sond_graph_node_set_property(priv->current_node, "sb",
+                (const gchar**) werte->pdata, werte->len);
+    else
+        sond_graph_node_remove_property(priv->current_node, "sb");
+    g_ptr_array_unref(werte);
+}
 
 static void set_akte_state(SondModuleAktePrivate *priv, AkteState new_state) {
     priv->state = new_state;
@@ -272,6 +332,11 @@ static void set_akte_state(SondModuleAktePrivate *priv, AkteState new_state) {
     }
 
     update_action_widgets(priv);
+
+    //neue Akte: die Haken gibt es noch nicht
+    if ((new_state == AKTE_STATE_CREATING || new_state == AKTE_STATE_EDITING) &&
+            !priv->sb_gefuellt)
+        sb_fuellen(priv, priv->current_node);
 }
 
 /* Die geladene Akte ist (gespeichert) abgelegt, auch wenn sie archiviert ist oder
@@ -330,6 +395,7 @@ static void clear_akte_fields(SondModuleAktePrivate *priv) {
     gtk_editable_set_text(GTK_EDITABLE(priv->regnr_entry), "");
     gtk_editable_set_text(GTK_EDITABLE(priv->entry_kurzbezeichnung), "");
     gtk_editable_set_text(GTK_EDITABLE(priv->textview_gegenstand), "");  /* Jetzt Entry */
+    sb_leeren(priv);
     termine_leeren(priv);
     sond_akte_beteiligte_laden(priv->beteiligte_liste, priv->client, 0);
     sond_schriftverkehr_laden(priv->schriftverkehr, priv->client, 0);
@@ -1019,6 +1085,7 @@ static void update_ui_from_node(SondModuleAktePrivate *priv) {
     {
         guint alt_timeout = sond_client_set_io_timeout(priv->client, SERVER_KURZ_TIMEOUT);
 
+        sb_fuellen(priv, priv->current_node);
         sond_akte_beteiligte_laden(priv->beteiligte_liste, priv->client, sond_graph_node_get_id(priv->current_node));
         sond_schriftverkehr_laden(priv->schriftverkehr, priv->client, sond_graph_node_get_id(priv->current_node));
         sond_client_set_io_timeout(priv->client, alt_timeout);
@@ -2453,6 +2520,7 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
             if (gegenstand && strlen(gegenstand) > 0) {
                 sond_graph_node_set_property_string(priv->current_node, "ggstd", gegenstand);
             }
+            sb_uebernehmen(priv);
 
             /* "von"-Property setzen - Akte wird damit "materiell" */
             GDateTime *now = g_date_time_new_now_local();
@@ -2568,6 +2636,7 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
             if (gegenstand && strlen(gegenstand) > 0) {
                 sond_graph_node_set_property_string(priv->current_node, "ggstd", gegenstand);
             }
+            sb_uebernehmen(priv);
 
             /* "von"-Property setzen */
             GDateTime *now = g_date_time_new_now_local();
@@ -2652,6 +2721,7 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
     if (gegenstand && strlen(gegenstand) > 0) {
         sond_graph_node_set_property_string(priv->current_node, "ggstd", gegenstand);
     }
+    sb_uebernehmen(priv);
 
     /* "von"-Property setzen falls noch nicht vorhanden (bei erster Speicherung) */
     von_props = sond_graph_node_get_property(priv->current_node, "von");
@@ -3110,6 +3180,13 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     priv->textview_gegenstand = gtk_entry_new();  /* Jetzt Entry statt TextView! */
     gtk_widget_set_hexpand(priv->textview_gegenstand, TRUE);
     gtk_grid_attach(GTK_GRID(grid), priv->textview_gegenstand, 1, 1, 1, 1);
+
+    GtkWidget *label_sb = gtk_label_new("SB:");
+    gtk_widget_set_halign(label_sb, GTK_ALIGN_END);
+    gtk_grid_attach(GTK_GRID(grid), label_sb, 0, 2, 1, 1);
+
+    priv->sb_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_grid_attach(GTK_GRID(grid), priv->sb_box, 1, 2, 1, 1);
 
     /* Beteiligte und Termine der Akte, umschaltbar: bewusst nicht in akte_fields_box, die ausgegraut
      * ist, solange nicht bearbeitet wird; die Listen sollen immer scrollbar sein */
