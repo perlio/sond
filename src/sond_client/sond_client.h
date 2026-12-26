@@ -656,6 +656,10 @@ guint sond_client_set_io_timeout(SondClient *client, guint seconds);
  */
 gboolean sond_client_login(SondClient *client, GError **error);
 
+/* E-Mail über den Server senden; @nachricht ohne Absender. @gesendet: die fertige Nachricht */
+gboolean sond_client_mail_senden(SondClient *client, const gchar *empfaenger,
+        GBytes *nachricht, GBytes **gesendet, GError **error);
+
 /**
  * sond_client_set_last_regnr:
  * @client: SondClient

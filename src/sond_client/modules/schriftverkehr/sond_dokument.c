@@ -230,6 +230,77 @@ static gchar* datum_deutsch(const gchar *iso) {
 	return g_strdup(iso ? iso : "");
 }
 
+/* die Wege, die @zeile nennt; @vermerk: die Zeile ist ein Versandvermerk */
+static guint zeile_wege(const gchar *zeile, gboolean *vermerk, gboolean *vorab) {
+	g_autofree gchar *klein = g_utf8_strdown(zeile, -1);
+	g_auto(GStrv) woerter = NULL;
+	guint wege = 0;
+
+	*vermerk = FALSE;
+	*vorab = FALSE;
+	/* "E-Mail" soll ein Wort sein */
+	for (gchar *c = klein; (c = strstr(c, "e-mail")); )
+		memcpy(c, " email", 6);
+	woerter = g_strsplit_set(klein, " \t/,;.:!+&()-", -1);
+	for (guint i = 0; woerter[i]; i++) {
+		const gchar *w = woerter[i];
+
+		if (!strcmp(w, "per") || !strcmp(w, "via"))
+			*vermerk = TRUE;
+		else if (!strcmp(w, "vorab"))
+			*vermerk = *vorab = TRUE;
+		else if (!strcmp(w, "bea"))
+			wege |= SOND_WEG_BEA;
+		else if (!strcmp(w, "fax") || !strcmp(w, "telefax"))
+			wege |= SOND_WEG_FAX;
+		else if (!strcmp(w, "email") || !strcmp(w, "mail"))
+			wege |= SOND_WEG_EMAIL;
+		else if (!strcmp(w, "post"))
+			wege |= SOND_WEG_POST;
+		else if (g_str_has_prefix(w, "einschreiben") || !strcmp(w, "einwurfeinschreiben")
+				|| !strcmp(w, "zustellungsurkunde")) {
+			wege |= SOND_WEG_POST;
+			*vermerk = TRUE;
+		} else if (!strcmp(w, "boten") || !strcmp(w, "bote") || !strcmp(w, "übergabe")) {
+			wege |= SOND_WEG_UEBERGABE;
+			*vermerk = TRUE;
+		}
+	}
+
+	return wege;
+}
+
+gchar* sond_versandvermerk(const gchar *anschrift) {
+	gchar *zeile = NULL;
+	gboolean vermerk = FALSE, vorab = FALSE;
+
+	if (!anschrift)
+		return NULL;
+	zeile = g_strstrip(g_strndup(anschrift, strcspn(anschrift, "\n")));
+	/* ohne "per" u. ä. ist es der Name, auch wenn er "Post" enthält */
+	zeile_wege(zeile, &vermerk, &vorab);
+	if (!vermerk)
+		g_clear_pointer(&zeile, g_free);
+
+	return zeile;
+}
+
+guint sond_versandwege(const gchar *anschrift) {
+	g_autofree gchar *zeile = sond_versandvermerk(anschrift);
+	gboolean vermerk = FALSE, vorab = FALSE;
+	guint wege = 0;
+
+	if (zeile)
+		wege = zeile_wege(zeile, &vermerk, &vorab);
+	if (!wege)
+		return SOND_WEG_POST;
+	/* "vorab per Fax" allein: das Original folgt mit der Post */
+	if (vorab && !(wege & (wege - 1)))
+		wege |= SOND_WEG_POST;
+
+	return wege;
+}
+
 gchar* sond_zeitpunkt_anzeige(const gchar *datum, const gchar *zeit) {
 	g_autofree gchar *tag = datum_deutsch(datum);
 

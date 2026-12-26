@@ -131,6 +131,22 @@ const gchar* sond_dokument_entwurf(const SondDokument *d);  /* .odt, NULL = kein
 const gchar* sond_dokument_pdf(const SondDokument *d);      /* .pdf, NULL = keines */
 
 /* aufsteigend nach Datum, dann Uhrzeit; ohne Angabe zuerst */
+/* Versandwege als Bits */
+typedef enum {
+	SOND_WEG_BEA = 1 << 0,
+	SOND_WEG_POST = 1 << 1,
+	SOND_WEG_FAX = 1 << 2,
+	SOND_WEG_EMAIL = 1 << 3,
+	SOND_WEG_UEBERGABE = 1 << 4
+} SondVersandweg;
+
+/* Wege laut Versandvermerk in der ersten Zeile von @anschrift, z. B. "per beA/vorab per E-Mail";
+ * ohne Vermerk Post */
+guint sond_versandwege(const gchar *anschrift);
+
+/* der Vermerk selbst (g_free), NULL, wenn die erste Zeile keiner ist */
+gchar* sond_versandvermerk(const gchar *anschrift);
+
 gint sond_zeitpunkt_vergleich(const gchar *datum_a, const gchar *zeit_a, const gchar *datum_b,
 		const gchar *zeit_b);
 

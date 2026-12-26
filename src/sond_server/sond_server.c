@@ -23,6 +23,7 @@
 
 #include "sond_server.h"
 #include "sond_server_seafile.h"
+#include "sond_server_mail.h"
 #include "sond_server_archiv_job.h"
 #include "sond_server_auth.h"
 #include "../sond_graph/sond_graph_db.h"
@@ -1721,6 +1722,8 @@ static gboolean sond_server_load_config(SondServer *server,
                                                                  "session_inactivity_minutes", NULL);
 
     /* === Seafile Config === */
+    sond_server_mail_config(keyfile);
+
     server->seafile_url = g_key_file_get_string(keyfile, "seafile", "url", NULL);
     data_config->sf_user = g_key_file_get_string(keyfile, "seafile", "username", NULL);
     data_config->sf_passfile = g_key_file_get_string(keyfile, "seafile", "password_file", NULL);
@@ -1904,6 +1907,8 @@ static gboolean sond_server_prepare(SondServer*server,
                            handle_node_lock, server, NULL);
     soup_server_add_handler(server->soup_server, "/node/unlock",
                            handle_node_unlock, server, NULL);
+    soup_server_add_handler(server->soup_server, "/mail/send",
+                           sond_server_mail_handle, server, NULL);
     soup_server_add_handler(server->soup_server, "/edge/save",
                            handle_edge_save, server, NULL);
     soup_server_add_handler(server->soup_server, "/edge/delete",

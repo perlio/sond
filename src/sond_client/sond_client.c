@@ -1529,6 +1529,56 @@ static GBytes* graph_anfrage(SondClient *client, const gchar *methode, const gch
     }
 }
 
+gboolean sond_client_mail_senden(SondClient *client, const gchar *empfaenger,
+        GBytes *nachricht, GBytes **gesendet, GError **error) {
+    g_return_val_if_fail(SOND_IS_CLIENT(client), FALSE);
+
+    gsize len = 0;
+    const guchar *daten = g_bytes_get_data(nachricht, &len);
+    g_autofree gchar *kodiert = g_base64_encode(daten, len);
+    g_autoptr(JsonObject) obj = json_object_new();
+    g_autoptr(JsonNode) root = json_node_new(JSON_NODE_OBJECT);
+    g_autofree gchar *body = NULL;
+
+    json_object_set_string_member(obj, "recipients", empfaenger);
+    json_object_set_string_member(obj, "message", kodiert);
+    json_node_set_object(root, obj);
+    body = json_to_string(root, FALSE);
+
+    /* der Server antwortet erst, wenn der Mailserver die Mail angenommen hat */
+    guint alt = sond_client_set_io_timeout(client, 180);
+    GBytes *response = graph_anfrage(client, "POST", "/mail/send", body, error);
+
+    sond_client_set_io_timeout(client, alt);
+    if (!response)
+        return FALSE;
+
+    g_autoptr(JsonParser) parser = json_parser_new();
+    gsize laenge = 0;
+    const gchar *text = g_bytes_get_data(response, &laenge);
+    const gchar *fertig = NULL;
+
+    if (json_parser_load_from_data(parser, text, laenge, NULL) &&
+            JSON_NODE_HOLDS_OBJECT(json_parser_get_root(parser))) {
+        JsonObject *antwort = json_node_get_object(json_parser_get_root(parser));
+        JsonObject *data = json_object_has_member(antwort, "data") ?
+                json_object_get_object_member(antwort, "data") : NULL;
+
+        if (data && json_object_has_member(data, "message"))
+            fertig = json_object_get_string_member(data, "message");
+    }
+    if (fertig) {
+        gsize n = 0;
+        guchar *roh = g_base64_decode(fertig, &n);
+
+        *gesendet = g_bytes_new_take(roh, n);
+    } else
+        *gesendet = g_bytes_ref(nachricht);     /* gesendet ist sie trotzdem */
+    g_bytes_unref(response);
+
+    return TRUE;
+}
+
 gboolean sond_client_save_edge(SondClient *client, gpointer edge_ptr, GError **error) {
     g_return_val_if_fail(SOND_IS_CLIENT(client), FALSE);
     g_return_val_if_fail(SOND_IS_GRAPH_EDGE(edge_ptr), FALSE);

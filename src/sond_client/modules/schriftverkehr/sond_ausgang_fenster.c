@@ -23,6 +23,7 @@
 #include "sond_ausfertigen.h"
 #include "sond_schriftverkehr_server.h"
 #include "sond_schreiben_fenster.h"
+#include "sond_mail_fenster.h"
 #include "../kontakt/sond_kontakt_daten.h"
 #include "../sond_akten.h"
 #include "../sond_import.h"
@@ -317,7 +318,9 @@ void sond_ausfertigen_fenster_zeigen(GtkWindow *parent, SondClient *client, Sond
 
 /* ---- Versand ------------------------------------------------------------------------------- */
 
+/* Reihenfolge wie die Bits von SondVersandweg */
 static const gchar *WEGE[] = { "beA", "Post", "Fax", "E-Mail", "Übergabe", NULL };
+#define WEG_EMAIL 3
 
 typedef struct {
 	SondClient *client;
@@ -330,6 +333,8 @@ typedef struct {
 	GtkWidget *dd_durchschrift;    /* NULL: keine Beteiligten zur Wahl */
 	GArray *durchschrift_ids;      /* Kontakt je Eintrag ab der zweiten Stelle */
 	GtkWidget *fenster, *datum, *zeit, *ausfertigungen, *abschriften, *status, *ja, *nein;
+	/* was zu vermerken ist, während das Mail-Fenster offen ist */
+	GPtrArray *versand, *neue;
 } Versand;
 
 static void versand_free(gpointer data) {
@@ -341,6 +346,8 @@ static void versand_free(gpointer data) {
 	g_ptr_array_unref(v->aufgaben);
 	g_ptr_array_unref(v->aufgaben_haken);
 	g_array_unref(v->durchschrift_ids);
+	g_clear_pointer(&v->versand, g_ptr_array_unref);
+	g_clear_pointer(&v->neue, g_ptr_array_unref);
 	g_free(v);
 }
 
@@ -362,6 +369,21 @@ static GPtrArray* adressaten(const SondDokument *d) {
 }
 
 /* Adressat(en) und was schon hinausgegangen ist */
+/* solange nichts versandt ist: die Wege laut Vermerk im Schreiben ankreuzen */
+static void wege_vorwaehlen(Versand *v) {
+	g_autoptr(GPtrArray) an = adressaten(v->d);
+	guint wege = 0;
+
+	for (guint i = 0; v->d->empfaenger && i < v->d->empfaenger->len; i++)
+		if (((SondEmpfaenger*) g_ptr_array_index(v->d->empfaenger, i))->datum)
+			return;
+	if (!an->len)
+		return;
+	wege = sond_versandwege(((SondEmpfaenger*) g_ptr_array_index(an, 0))->anschrift);
+	for (guint w = 0; w < G_N_ELEMENTS(v->wege); w++)
+		gtk_check_button_set_active(GTK_CHECK_BUTTON(v->wege[w]), (wege >> w) & 1);
+}
+
 static void adressat_zeigen(Versand *v, GtkWidget *box) {
 	g_autoptr(GPtrArray) an = adressaten(v->d);
 
@@ -373,6 +395,13 @@ static void adressat_zeigen(Versand *v, GtkWidget *box) {
 		if (e->anschrift)
 			gtk_widget_set_tooltip_text(label, e->anschrift);
 		gtk_box_append(GTK_BOX(box), label);
+		g_autofree gchar *vermerk = sond_versandvermerk(e->anschrift);
+
+		if (vermerk) {
+			g_autofree gchar *zeile = g_strdup_printf("Vermerk im Schreiben: %s", vermerk);
+
+			gtk_box_append(GTK_BOX(box), text_label(zeile));
+		}
 	}
 	for (guint i = 0; v->d->empfaenger && i < v->d->empfaenger->len; i++) {
 		SondEmpfaenger *e = g_ptr_array_index(v->d->empfaenger, i);
@@ -500,38 +529,14 @@ static void durchschrift_anlegen(Versand *v, GtkWindow *parent) {
 	g_object_unref(file);
 }
 
-static void on_versenden(GtkButton *button, gpointer user_data) {
+/* die vorbereiteten Vermerke speichern, Aufgaben abhaken, Fenster schließen */
+static void versand_abschliessen(gpointer user_data) {
 	Versand *v = user_data;
-	g_autofree gchar *iso = NULL, *zeit = NULL;
-	g_autofree gchar *ausf = g_strstrip(g_strdup(
-			gtk_editable_get_text(GTK_EDITABLE(v->ausfertigungen))));
-	g_autofree gchar *abschr = g_strstrip(g_strdup(
-			gtk_editable_get_text(GTK_EDITABLE(v->abschriften))));
-	g_autoptr(GPtrArray) neue = g_ptr_array_new_with_free_func(
-			(GDestroyNotify) sond_empfaenger_free);
-	g_autoptr(GPtrArray) versand = NULL;
 	g_autoptr(GString) offen = g_string_new(NULL);
 	GtkWindow *parent = gtk_window_get_transient_for(GTK_WINDOW(v->fenster));
 	GError *error = NULL;
 
-	if (!datum_lesen(v->datum, &iso, NULL)) {
-		gtk_label_set_text(GTK_LABEL(v->status), "Das Datum ist nicht lesbar.");
-
-		return;
-	}
-	zeit = kal_zeit_zu_text(gtk_editable_get_text(GTK_EDITABLE(v->zeit)));
-	if (!zeit) {
-		gtk_label_set_text(GTK_LABEL(v->status), "Die Uhrzeit ist nicht lesbar (HH:MM).");
-
-		return;
-	}
-	versand = vermerke(v, iso, zeit, ausf, abschr, neue);
-	if (!versand->len) {
-		gtk_label_set_text(GTK_LABEL(v->status), "Es ist kein Weg angekreuzt.");
-
-		return;
-	}
-	if (!sond_schriftverkehr_versenden(v->client, v->d, versand, &error)) {
+	if (!sond_schriftverkehr_versenden(v->client, v->d, v->versand, &error)) {
 		/* ein Teil kann gespeichert sein: neu öffnen zeigt den Stand */
 		melden(parent, "Versand nicht (vollständig) vermerkt", &error);
 		if (v->danach.fertig)
@@ -568,6 +573,50 @@ static void on_versenden(GtkButton *button, gpointer user_data) {
 }
 
 /* offene "Antwort" und "Durchschrift an Mandant" der Akte; Fehler: ohne Angebot */
+static void on_versenden(GtkButton *button, gpointer user_data) {
+	Versand *v = user_data;
+	g_autofree gchar *iso = NULL, *zeit = NULL;
+	g_autofree gchar *ausf = g_strstrip(g_strdup(
+			gtk_editable_get_text(GTK_EDITABLE(v->ausfertigungen))));
+	g_autofree gchar *abschr = g_strstrip(g_strdup(
+			gtk_editable_get_text(GTK_EDITABLE(v->abschriften))));
+
+	if (!datum_lesen(v->datum, &iso, NULL)) {
+		gtk_label_set_text(GTK_LABEL(v->status), "Das Datum ist nicht lesbar.");
+
+		return;
+	}
+	zeit = kal_zeit_zu_text(gtk_editable_get_text(GTK_EDITABLE(v->zeit)));
+	if (!zeit) {
+		gtk_label_set_text(GTK_LABEL(v->status), "Die Uhrzeit ist nicht lesbar (HH:MM).");
+
+		return;
+	}
+	g_clear_pointer(&v->versand, g_ptr_array_unref);
+	g_clear_pointer(&v->neue, g_ptr_array_unref);
+	v->neue = g_ptr_array_new_with_free_func((GDestroyNotify) sond_empfaenger_free);
+	v->versand = vermerke(v, iso, zeit, ausf, abschr, v->neue);
+	if (!v->versand->len) {
+		gtk_label_set_text(GTK_LABEL(v->status), "Es ist kein Weg angekreuzt.");
+
+		return;
+	}
+	/* E-Mail: erst senden, dann vermerken */
+	if (gtk_check_button_get_active(GTK_CHECK_BUTTON(v->wege[WEG_EMAIL]))
+			&& v->akte_id > 0 && sond_dokument_pdf(v->d)) {
+		g_autoptr(GString) hinweis = g_string_new("Danach werden vermerkt:");
+
+		for (guint w = 0; w < G_N_ELEMENTS(v->wege); w++)
+			if (gtk_check_button_get_active(GTK_CHECK_BUTTON(v->wege[w])))
+				g_string_append_printf(hinweis, " %s", WEGE[w]);
+		sond_mail_fenster(GTK_WINDOW(v->fenster), v->client, v->akte_id, v->d, hinweis->str,
+				versand_abschliessen, v);
+
+		return;
+	}
+	versand_abschliessen(v);
+}
+
 static void aufgaben_laden(Versand *v, GtkWidget *box) {
 	GPtrArray *liste = sond_schriftverkehr_liste(v->client, v->akte_id, NULL);
 	GHashTable *verfuegungen = liste ?
@@ -634,6 +683,7 @@ void sond_versand_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDoku
 			v->wege[w] = gtk_check_button_new_with_label(WEGE[w]);
 			gtk_box_append(GTK_BOX(wege), v->wege[w]);
 		}
+		wege_vorwaehlen(v);
 		zeile(grid, 0, "Weg", wege);
 		v->datum = datum_heute();
 		zeile(grid, 1, "Versanddatum", v->datum);

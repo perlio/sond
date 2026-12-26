@@ -149,6 +149,20 @@ Ausfertigen und Ausgang (26.12.2026, gebaut, noch nicht ausprobiert):
   und per Post); je Weg eine Kante "An" (weg, datum, zeit, von, ausfertigungen, abschriften); ein
   weiterer Weg lässt sich später nachtragen. Offene "Antwort" und "Durchschrift an Mandant" der Akte
   lassen sich mit abhaken.
+- Versandweg aus dem Vermerk (26.12.2026): die erste Adresszeile bestimmt die vorgekreuzten Wege
+  (beA, Fax, E-Mail, Post/Einschreiben, Boten/Übergabe; auch Kombinationen wie "per beA/vorab per
+  E-Mail"). "vorab per Fax" allein heißt Fax und Post, ohne Vermerk Post. Gelesen wird die beim
+  Anlegen gespeicherte Anschrift, nicht eine später von Hand geänderte ODT.
+- E-Mail (26.12.2026): ist "E-Mail" angekreuzt, öffnet "Vermerken" das Fenster "E-Mail senden"
+  (An aus dem Kontakt, Betreff aus den Betreffzeilen, Text aus Vorlagen/E-Mail.txt, Anlagen PDF und
+  Anlage). sond_server sendet (POST /mail/send) und setzt den Absender; Blindkopie an die
+  Kanzleiadresse; die .eml liegt neben dem PDF. Server-Konfiguration, ohne Abschnitt ist E-Mail aus:
+      [smtp]
+      host=...  port=587  security=starttls (oder tls, 465)  from=...  user=...
+      password_file=...
+  (je Schlüssel eine Zeile). sond_server braucht dafür libcurl.
+- Ideen (noch offen): Drucken aus sond nach dem Ausfertigen; Warnung, wenn der Vermerk in der ODT
+  abweicht; Vermerk "per beA" verlangt Versand durch den Anwalt selbst oder qualifizierte Signatur.
 - Uhrzeit (26.12.2026) in der ganzen Kette: Eingang (Import-Dialog), Verfügung, Ausführung,
   Anlegen, Ausfertigung, Versand. "Zu versenden" ordnet nach der Ausfertigung, "Auszuführen" ohne
   Fälligkeit nach der Verfügung; der Verlauf im Tooltip nennt alle Zeitpunkte.

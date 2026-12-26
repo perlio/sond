@@ -320,6 +320,37 @@ static void test_ausfertigen(void) {
     g_rmdir(dir);
 }
 
+static void test_versandwege(void) {
+    static const struct {
+        const gchar *zeile;
+        guint wege;
+    } faelle[] = {
+        { "per beA", SOND_WEG_BEA },
+        { "per beA/vorab per E-Mail", SOND_WEG_BEA | SOND_WEG_EMAIL },
+        { "per Fax und per E-Mail", SOND_WEG_FAX | SOND_WEG_EMAIL },
+        { "Vorab per Telefax", SOND_WEG_FAX | SOND_WEG_POST },
+        { "vorab per E-Mail!", SOND_WEG_EMAIL | SOND_WEG_POST },
+        { "Einschreiben/Rückschein", SOND_WEG_POST },
+        { "Einschreiben, vorab per Fax", SOND_WEG_POST | SOND_WEG_FAX },
+        { "Per Boten", SOND_WEG_UEBERGABE },
+        { "Persönlich/Vertraulich", SOND_WEG_POST },
+        { "Deutsche Post AG", SOND_WEG_POST },
+        { "Fax GmbH", SOND_WEG_POST },
+        { "Herrn", SOND_WEG_POST },
+    };
+    g_autofree gchar *vermerk = sond_versandvermerk("per beA\nAmtsgericht Bonn");
+
+    for (guint i = 0; i < G_N_ELEMENTS(faelle); i++) {
+        g_autofree gchar *block = g_strconcat(faelle[i].zeile, "\nName\nOrt", NULL);
+
+        g_test_message("%s", faelle[i].zeile);
+        g_assert_cmpuint(sond_versandwege(block), ==, faelle[i].wege);
+    }
+    g_assert_cmpstr(vermerk, ==, "per beA");
+    g_assert_null(sond_versandvermerk("Herrn\nMax Muster"));
+    g_assert_cmpuint(sond_versandwege(NULL), ==, SOND_WEG_POST);
+}
+
 void test_sond_dokument_register(void) {
     g_test_add_func("/sond_dokument/ausfertigen", test_ausfertigen);
     g_test_add_func("/sond_dokument/offen", test_offen_und_verlauf);
@@ -327,4 +358,5 @@ void test_sond_dokument_register(void) {
     g_test_add_func("/sond_dokument/dateiname", test_dateiname);
     g_test_add_func("/sond_dokument/knoten", test_knoten);
     g_test_add_func("/sond_dokument/versand", test_versand);
+    g_test_add_func("/sond_dokument/versandwege", test_versandwege);
 }
