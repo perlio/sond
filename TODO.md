@@ -6,7 +6,7 @@ Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #302.
 
 ## Inhalt
 
-Offen: #298, #299, #300, #301
+Offen: #298, #299, #300, #301, #302
 Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #245, #247, #251, #252, #253, #259, #260, #289, #283, #284, #285, #286, #276, #262
 Ideen: #167, #169, #205, #232, #233
 
@@ -145,12 +145,19 @@ Ausfertigen und Ausgang (26.12.2026, gebaut, noch nicht ausprobiert):
 - Stände eines Ausgangs: Entwurf, ausgefertigt, versandt. Ausfertigen (E-Akte): {{datum}} wird in
   einer Kopie eingesetzt, LibreOffice macht daraus die PDF in Ausgang/ (eigenes Profil; ist der
   Entwurf geöffnet, Abbruch). Die ODT bleibt in Entwürfe/. "Neues Schreiben" hat kein Datumsfeld mehr.
-- Versand vermerken: je Empfänger an der Kante "An" (weg, datum, von, ausfertigungen, abschriften);
-  "versandt", wenn an alle versandt ist. Weitere Empfänger aus den Beteiligten; offene "Antwort" und
-  "Durchschrift an Mandant" der Akte lassen sich mit abhaken.
+- Versand vermerken: nur an den Adressaten, Wege zum Ankreuzen (auch mehrere, z. B. vorab per Fax
+  und per Post); je Weg eine Kante "An" (weg, datum, zeit, von, ausfertigungen, abschriften); ein
+  weiterer Weg lässt sich später nachtragen. Offene "Antwort" und "Durchschrift an Mandant" der Akte
+  lassen sich mit abhaken.
+- Uhrzeit (26.12.2026) in der ganzen Kette: Eingang (Import-Dialog), Verfügung, Ausführung,
+  Anlegen, Ausfertigung, Versand. "Zu versenden" ordnet nach der Ausfertigung, "Auszuführen" ohne
+  Fälligkeit nach der Verfügung; der Verlauf im Tooltip nennt alle Zeitpunkte.
 - Zurücknehmen nur, solange an niemanden versandt ist; die PDF wird gelöscht.
 - Bereich "Ausgang": "Zu versenden" und "Ausgangsbuch" (Zeitraum, je Empfänger eine Zeile).
-- Offen: Anlagen zum Schreiben, Rechnungen als Dokument, Ausfertigen ohne Server.
+- Durchschrift (26.12.2026): im Versandfenster "Durchschrift an" (Beteiligte, Mandanten zuerst).
+  sond legt ein Anschreiben aus Vorlagen/Durchschrift.ott als Entwurf an ({{durchschrift_an}},
+  {{durchschrift_vom}}); die PDF steht am Anschreiben als "anlage" und wird von Hand beigefügt.
+- Offen: weitere Anlagen zum Schreiben, Rechnungen als Dokument, Ausfertigen ohne Server.
 
 Kontakte (25.12.2026): Die Kante "Tätig bei" heißt "erreichbar über" (Kontakt -> Kontakt; von, bis,
 Zimmer, Funktion, Durchwahlen). Ohne eigene Anschrift gilt die des Ziels: bei einer Person "c/o
@@ -231,6 +238,23 @@ Gedanken dazu (Vorschlag, nicht entschieden):
 
 Offen: Takt je Tätigkeit oder auf die Summe; Stundensatz je Akte/Sachbearbeiter;
 Vorschussrechnungen und ihr Abzug; E-Rechnung an Unternehmer (Übergangsfristen 2027/2028 prüfen).
+
+### #302 Akte beim Anwählen sperren (Client)
+
+Status: gebaut (26.12.2026), noch nicht ausprobiert
+
+```text
+Entweder alles bearbeitbar oder nichts (Nutzer): Beim Anwählen wird die Akte gesperrt und bleibt
+es bis "Ok" oder "Abbrechen". "Bearbeiten" entfällt.
+- Gesperrt: Stammdaten, Beteiligte, E-Akte und Termine bearbeitbar.
+- Fremde Sperre oder Sperren gescheitert: nur Ansicht; Knopf "Sperre brechen ..." bzw.
+  "Erneut versuchen".
+- Offline: nur Nummer und Bezeichnung; Import und zond gehen.
+- Abgelegt: nur lesbar, "Reaktivieren" möglich.
+- "Ok" speichert nur, wenn sich Stammdaten geändert haben; "Abbrechen" nimmt Änderungen an
+  Beteiligten, Terminen und E-Akte nicht zurück (die sind sofort gespeichert).
+Anlass: Beteiligte speichern scheiterte ohne "Bearbeiten" an der fehlenden Sperre.
+```
 
 ## Zurückgestellt
 

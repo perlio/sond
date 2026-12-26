@@ -47,9 +47,8 @@ typedef enum {
     AKTE_STATE_EDITING,       /* Bestehende/Entry-Akte wird bearbeitet */
     AKTE_STATE_READONLY,      /* Akte ist gelockt von anderem User */
     AKTE_STATE_ABGELEGT,      /* Akte ist abgelegt (read-only mit Reaktivierungs-Option) */
-    AKTE_STATE_AUSGEWAEHLT    /* Akte ausgewählt, nicht gesperrt: Ansicht (online mit Daten
-                                 vom Server, sonst nur Nummer und Bezeichnung); Import und
-                                 zond gehen, Änderungen erst nach "Bearbeiten" (online) */
+    AKTE_STATE_AUSGEWAEHLT    /* Akte ausgewählt, aber nicht gesperrt (offline, Sperren
+                                 gescheitert): nur Ansicht; Import und zond gehen */
 } AkteState;
 
 typedef struct {
@@ -123,6 +122,7 @@ static void update_status_display(SondModuleAktePrivate *priv);
 static void suggest_last_regnr(SondModuleAktePrivate *priv);
 static gboolean ist_akte_aktiv(SondGraphNode *node);
 static void update_action_widgets(SondModuleAktePrivate *priv);
+static void akte_sperren(SondModuleAktePrivate *priv);
 static SondGraphNode* search_node_by_regnr(SondModuleAktePrivate *priv,
                                            guint lfd_nr, guint year, GError **error);
 static void select_akte(SondModuleAktePrivate *priv, guint lfd_nr, guint year,
@@ -310,8 +310,7 @@ static void set_akte_state(SondModuleAktePrivate *priv, AkteState new_state) {
 
         case AKTE_STATE_AUSGEWAEHLT:
             /* Nur Ansicht ohne Sperre. Die gefundene Akte "rastet ein": der Entry ist gesperrt, bis
-             * "Ok" oder "Abbrechen" die Auswahl beendet. Ablegen/Reaktivieren erst nach
-             * "Bearbeiten" (dann gesperrt). */
+             * "Ok" oder "Abbrechen" die Auswahl beendet. */
             gtk_widget_set_sensitive(priv->regnr_entry, FALSE);
             sond_akten_suche_stil_apply(priv->regnr_entry, FALSE);
 
@@ -358,6 +357,13 @@ static gboolean akte_ist_abgelegt(SondModuleAktePrivate *priv) {
     return materiell && !ist_akte_aktiv(priv->current_node);
 }
 
+/* TRUE, wenn die Akte vom Server geladen, gesperrt und nicht abgelegt ist */
+static gboolean akte_bearbeitbar(SondModuleAktePrivate *priv) {
+    return (priv->state == AKTE_STATE_EDITING || priv->state == AKTE_STATE_CREATING) &&
+            priv->current_node && sond_graph_node_get_id(priv->current_node) > 0 &&
+            !akte_ist_abgelegt(priv);
+}
+
 /* Freischaltung der Knöpfe. Es gibt keinen Online-Zustand: Serverfunktionen
  * (Neue Akte, Bearbeiten, Speichern, Ablegen ...) sind bedienbar, wo sie
  * inhaltlich Sinn haben, und scheitern beim Klick mit einer Meldung, wenn der
@@ -377,13 +383,23 @@ static void update_action_widgets(SondModuleAktePrivate *priv) {
     gtk_widget_set_sensitive(priv->btn_abrechnung,
             gewaehlt && st != AKTE_STATE_CREATING);
 
-    sond_akte_beteiligte_set_aenderbar(priv->beteiligte_liste, arbeit);
-    sond_schriftverkehr_set_aenderbar(priv->schriftverkehr, arbeit);
+    //Beteiligte, E-Akte und Termine wie die Stammdaten: nur mit der Sperre auf die Akte
+    gboolean gesperrt = akte_bearbeitbar(priv);
 
-    //"Bearbeiten": solange die Akte gewählt oder nur gesperrt angezeigt wird
-    gtk_widget_set_sensitive(priv->btn_break_lock,
+    sond_akte_beteiligte_set_aenderbar(priv->beteiligte_liste, gesperrt);
+    sond_schriftverkehr_set_aenderbar(priv->schriftverkehr, gesperrt);
+    if (priv->btn_neue_wv && priv->btn_neue_frist) {
+        gtk_widget_set_sensitive(priv->btn_neue_wv, gesperrt);
+        gtk_widget_set_sensitive(priv->btn_neue_frist, gesperrt);
+    }
+
+    //nur wenn die Akte nicht gesperrt werden konnte
+    gtk_widget_set_visible(priv->btn_break_lock,
             gewaehlt && (st == AKTE_STATE_READONLY ||
                     st == AKTE_STATE_AUSGEWAEHLT));
+    gtk_button_set_label(GTK_BUTTON(priv->btn_break_lock),
+            st == AKTE_STATE_READONLY && priv->locked_by_other ?
+                    "Sperre brechen ..." : "Erneut versuchen");
 }
 
 static void clear_akte_fields(SondModuleAktePrivate *priv) {
@@ -445,18 +461,32 @@ static void speicher_hinweis(SondModuleAktePrivate *priv, const gchar *message) 
 /**
  * select_akte:
  *
- * Wählt eine Akte aus (ohne Sperre) und zeigt sie an. @node sind die Daten vom
+ * Wählt eine Akte aus und zeigt sie an. @node sind die Daten vom
  * Server, falls die Suche sie lieferte; @server sagt, wie es der Server bei
  * der Suche hielt. Hat er geantwortet, ohne die Akte zu liefern (Treffer nur
  * über den Gegenstand), wird sie einmal gezielt geladen; bei Fehler oder ohne
  * Befragung gibt es keinen weiteren Versuch, die Maske zeigt dann nur Nummer
- * und Bezeichnung. Gearbeitet wird erst nach "Bearbeiten".
+ * und Bezeichnung. Gesperrt wird gleich beim Anwählen.
  */
 static void select_akte(SondModuleAktePrivate *priv, guint lfd_nr, guint year,
                         const gchar *bezeichnung, const gchar *gegenstand,
                         SondGraphNode *node, SondSucheServer server) {
     SondGraphNode *geladen = NULL;
     const gchar *herkunft = NULL;
+
+    //Sperre einer noch gehaltenen Akte zurückgeben (ohne gehaltene Sperre wirkungslos)
+    if (priv->current_node && sond_graph_node_get_id(priv->current_node) > 0)
+        sond_client_unlock_node(priv->client,
+                sond_graph_node_get_id(priv->current_node), NULL);
+
+    //noch nicht angemeldet: zum Sperren und Laden anmelden
+    if (!node && server != SOND_SUCHE_SERVER_OK && server != SOND_SUCHE_SERVER_FEHLER) {
+        guint alt = sond_client_set_io_timeout(priv->client, SERVER_KURZ_TIMEOUT);
+
+        if (sond_client_login(priv->client, NULL))
+            server = SOND_SUCHE_SERVER_OK;
+        sond_client_set_io_timeout(priv->client, alt);
+    }
 
     if (!node && server == SOND_SUCHE_SERVER_OK) {
         GError *error = NULL;
@@ -521,9 +551,13 @@ static void select_akte(SondModuleAktePrivate *priv, guint lfd_nr, guint year,
 
     set_akte_state(priv, AKTE_STATE_AUSGEWAEHLT);
 
+    if (priv->current_node)
+        akte_sperren(priv);
+
     /* Wird die Akte gerade wiederhergestellt: Stand abfragen und, wenn der Job fertig
      * ist, die Akte gleich fertigstellen (nur wenn angemeldet) */
     if (priv->current_node && sond_client_is_logged_in(priv->client) &&
+            (priv->state == AKTE_STATE_READONLY || priv->state == AKTE_STATE_AUSGEWAEHLT) &&
             sond_archiv_wiederherstellung(priv->current_node, NULL)) {
         wh_beim_auswaehlen(priv);
         if (priv->current_node && !sond_archiv_wiederherstellung(priv->current_node, NULL))
@@ -845,7 +879,7 @@ static void on_termine_pressed(GtkGestureClick *gesture, gint n_press, gdouble x
     GtkListBoxRow *row = NULL;
     GtkWidget *label = NULL;
 
-    if (n_press < 2)
+    if (n_press < 2 || !akte_bearbeitbar(priv))
         return;
     row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(priv->termine_liste), (gint)y);
     if (row == NULL)
@@ -958,8 +992,6 @@ static void termine_laden(SondModuleAktePrivate *priv) {
     if (!priv->termine_liste || !priv->current_node || sond_graph_node_get_id(priv->current_node) <= 0)
         return;
 
-    gtk_widget_set_sensitive(priv->btn_neue_wv, TRUE);
-    gtk_widget_set_sensitive(priv->btn_neue_frist, TRUE);
 
     alt_timeout = sond_client_set_io_timeout(priv->client, SERVER_KURZ_TIMEOUT);
     termine = sond_client_load_edges(priv->client, sond_graph_node_get_id(priv->current_node),
@@ -1569,14 +1601,14 @@ static void wh_beim_auswaehlen(SondModuleAktePrivate *priv) {
         break;
     case WH_UNKLAR_DA:
         wh_status_setzen(priv, "Stand unklar (Dokumentenordner vorhanden, Job unbekannt); "
-                "wird beim Bearbeiten geklärt");
+                "wird beim Sperren geklärt");
         break;
     case WH_NICHT_ABRUFBAR:
         wh_status_setzen(priv, "Stand der Wiederherstellung nicht abrufbar");
         break;
     default:
         wh_status_setzen(priv, stand == WH_FERTIG ?
-                "fertig; wird beim Bearbeiten abgeschlossen" : "wird beim Bearbeiten abgeschlossen");
+                "fertig; wird beim Sperren abgeschlossen" : "wird beim Sperren abgeschlossen");
         break;
     }
 
@@ -1612,7 +1644,7 @@ static void wh_beim_auswaehlen(SondModuleAktePrivate *priv) {
                         g_free(m);
                     }
                 } else {
-                    wh_status_setzen(priv, "Abschluss nicht gespeichert; wird beim Bearbeiten wiederholt");
+                    wh_status_setzen(priv, "Abschluss nicht gespeichert; wird beim Sperren wiederholt");
                     g_clear_error(&error);
                 }
             } else {
@@ -2086,6 +2118,16 @@ static gboolean reload_and_try_lock(SondModuleAktePrivate *priv) {
         priv->locked_at_other = locked_at;
         g_free(priv->lock_reason_other);
         priv->lock_reason_other = lock_reason;
+        if (!priv->locked_by_other) {
+            gchar *text = g_strdup_printf("Nur Ansicht - Akte nicht gesperrt: %s",
+                    lock_error ? lock_error->message : "Unbekannt");
+
+            g_clear_error(&lock_error);
+            set_akte_state(priv, AKTE_STATE_AUSGEWAEHLT);
+            gtk_label_set_text(GTK_LABEL(priv->status_label), text);
+            g_free(text);
+            return FALSE;
+        }
         if (lock_error) g_error_free(lock_error);
 
         /* Auch die Leseansicht auf den aktuellen Stand bringen (kein Lock noetig) */
@@ -2150,6 +2192,14 @@ static gboolean reload_and_try_lock(SondModuleAktePrivate *priv) {
                           ist_akte_aktiv(priv->current_node)) ?
                    AKTE_STATE_EDITING : AKTE_STATE_ABGELEGT);
     return FALSE;
+}
+
+/* Gleich beim Anwählen sperren; eine fremde Sperre wird nur angezeigt */
+static void akte_sperren(SondModuleAktePrivate *priv) {
+    guint alt = sond_client_set_io_timeout(priv->client, SERVER_KURZ_TIMEOUT);
+
+    reload_and_try_lock(priv);
+    sond_client_set_io_timeout(priv->client, alt);
 }
 
 static void start_edit_attempt(SondModuleAktePrivate *priv) {
@@ -2244,7 +2294,6 @@ static void on_discard_confirm_response(GObject *source, GAsyncResult *result,
     start_edit_attempt(priv);
 }
 
-/* Button "Bearbeiten" (nur im Lesemodus sichtbar) */
 /* Eine nur lokal gewählte Akte vom Server laden (mit Login, falls nötig), um sie
  * bearbeiten zu können. Scheitert das, bleibt die lokale Ansicht unverändert. */
 static gboolean load_node_from_server(SondModuleAktePrivate *priv) {
@@ -2871,6 +2920,57 @@ static void on_ok_discard_response(GObject *source, GAsyncResult *result,
     }
 }
 
+static gboolean feld_geaendert(SondModuleAktePrivate *priv, const gchar *key, GtkWidget *feld) {
+    gchar *alt = sond_graph_node_get_property_string(priv->current_node, key);
+    gboolean neu = g_strcmp0(alt ? alt : "", gtk_editable_get_text(GTK_EDITABLE(feld))) != 0;
+
+    g_free(alt);
+
+    return neu;
+}
+
+static gboolean sb_geaendert(SondModuleAktePrivate *priv) {
+    GPtrArray *alt = NULL;
+    guint an = 0;
+    gboolean neu = FALSE;
+
+    if (!priv->sb_gefuellt)
+        return FALSE;
+    alt = sond_graph_node_get_property(priv->current_node, "sb");
+    for (GtkWidget *kind = gtk_widget_get_first_child(priv->sb_box); kind;
+            kind = gtk_widget_get_next_sibling(kind)) {
+        if (!gtk_check_button_get_active(GTK_CHECK_BUTTON(kind)))
+            continue;
+        an++;
+        if (!alt || !g_ptr_array_find_with_equal_func(alt,
+                gtk_check_button_get_label(GTK_CHECK_BUTTON(kind)), g_str_equal, NULL))
+            neu = TRUE;
+    }
+    if (an != (alt ? alt->len : 0))
+        neu = TRUE;
+    if (alt)
+        g_ptr_array_unref(alt);
+
+    return neu;
+}
+
+/* TRUE, wenn "Ok" etwas zu speichern hat */
+static gboolean akte_geaendert(SondModuleAktePrivate *priv) {
+    GPtrArray *von = NULL;
+    gboolean angelegt = FALSE;
+
+    if (priv->ablegen_vorgemerkt || priv->reaktivieren_vorgemerkt || priv->is_new_from_entry)
+        return TRUE;
+    von = sond_graph_node_get_property(priv->current_node, "von");
+    if (von) {
+        angelegt = von->len > 0;
+        g_ptr_array_unref(von);
+    }
+
+    return !angelegt || feld_geaendert(priv, "kurzb", priv->entry_kurzbezeichnung) ||
+            feld_geaendert(priv, "ggstd", priv->textview_gegenstand) || sb_geaendert(priv);
+}
+
 static void on_ok_clicked(GtkButton *button, SondModuleAktePrivate *priv) {
     /* Nur ausgewählt (nichts gesperrt, nichts zu speichern): Auswahl beenden */
     if (priv->state == AKTE_STATE_AUSGEWAEHLT) {
@@ -2917,7 +3017,7 @@ static void on_ok_clicked(GtkButton *button, SondModuleAktePrivate *priv) {
 
     /* Erst speichern. Schlaegt das Speichern fehl (Dialog wurde bereits
      * gezeigt), bleibt die Akte offen - sonst gingen die Eingaben verloren. */
-    if (priv->state != AKTE_STATE_READONLY) {   /* Lesemodus: nichts zu speichern */
+    if (priv->state != AKTE_STATE_READONLY && akte_geaendert(priv)) {
         priv->last_save_ok = FALSE;
         priv->ok_laeuft = TRUE;   //bei "Ok" kein Hinweis: das Schließen der Maske ist die Rückmeldung
         on_speichern_clicked(button, priv);
@@ -3143,9 +3243,10 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     g_signal_connect(priv->btn_import, "clicked", G_CALLBACK(on_import_clicked), priv);
     gtk_box_append(GTK_BOX(tun_box), priv->btn_import);
 
-    priv->btn_break_lock = gtk_button_new_with_label("Bearbeiten");
+    priv->btn_break_lock = gtk_button_new_with_label("Erneut versuchen");
     gtk_widget_set_tooltip_text(priv->btn_break_lock,
-            "Aktendaten bearbeiten (die Akte wird dafür gesperrt)");
+            "Akte sperren und neu laden");
+    gtk_widget_set_visible(priv->btn_break_lock, FALSE);
     g_signal_connect(priv->btn_break_lock, "clicked", G_CALLBACK(on_break_lock_clicked), priv);
     gtk_box_append(GTK_BOX(tun_box), priv->btn_break_lock);
 
