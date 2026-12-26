@@ -23,6 +23,7 @@
 #include "sond_dokument.h"
 #include "sond_schriftverkehr_server.h"
 #include "sond_schreiben_fenster.h"
+#include "sond_ausgang_fenster.h"
 #include "../sond_akten.h"
 #include "../sond_import.h"
 #include "../kalender/sond_kalender_hilfen.h"
@@ -36,12 +37,15 @@ typedef struct {
 	gint64 akte_id;
 	gboolean aenderbar;
 	GtkWidget *btn_neu, *btn_oeffnen;
+	GtkWidget *btn_ausfertigen, *btn_versenden, *btn_zurueck;
+	GPtrArray *dokumente;   /* die angezeigten */
 } Stand;
 
 static void stand_free(gpointer data) {
 	Stand *s = data;
 
 	g_clear_object(&s->client);
+	g_clear_pointer(&s->dokumente, g_ptr_array_unref);
 	g_free(s);
 }
 
@@ -49,10 +53,25 @@ static Stand* stand(GtkWidget *seite) {
 	return g_object_get_data(G_OBJECT(seite), "stand");
 }
 
+static SondDokument* gewaehlt(Stand *s) {
+	GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(s->liste));
+
+	return row ? g_object_get_data(G_OBJECT(gtk_list_box_row_get_child(row)), "dokument") : NULL;
+}
+
 static void knoepfe_aktualisieren(Stand *s) {
+	SondDokument *d = gewaehlt(s);
+	gboolean aus = s->aenderbar && d && g_strcmp0(d->richtung, "ausgang") == 0;
+	gboolean entwurf = aus && g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0;
+	gboolean fertig = aus && g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0;
+
 	gtk_widget_set_sensitive(s->btn_neu, s->aenderbar && s->akte_id > 0);
-	gtk_widget_set_sensitive(s->btn_oeffnen,
-			gtk_list_box_get_selected_row(GTK_LIST_BOX(s->liste)) != NULL);
+	gtk_widget_set_sensitive(s->btn_oeffnen, d != NULL);
+	gtk_widget_set_sensitive(s->btn_ausfertigen, entwurf && sond_dokument_entwurf(d));
+	gtk_widget_set_sensitive(s->btn_versenden,
+			fertig || (aus && g_strcmp0(d->stand, SOND_DOKUMENT_VERSANDT) == 0));
+	gtk_widget_set_sensitive(s->btn_zurueck,
+			fertig && !sond_empfaenger_versandt_an_einen(d->empfaenger));
 }
 
 static void on_auswahl(GtkListBox *liste, gpointer user_data) {
@@ -107,8 +126,11 @@ static void datei_oeffnen(Stand *s, const gchar *datei) {
 }
 
 static void zeile_oeffnen(Stand *s, GtkListBoxRow *row) {
-	if (row)
-		datei_oeffnen(s, g_object_get_data(G_OBJECT(gtk_list_box_row_get_child(row)), "datei"));
+	SondDokument *d = row ?
+			g_object_get_data(G_OBJECT(gtk_list_box_row_get_child(row)), "dokument") : NULL;
+
+	if (d && d->dateien)
+		datei_oeffnen(s, d->dateien[0]);
 }
 
 static void on_oeffnen(GtkButton *button, gpointer user_data) {
@@ -214,7 +236,7 @@ static GtkWidget* spalte_farbig(const gchar *text, const gchar *farbe, gint zeic
 	return label;
 }
 
-static void zeile_anhaengen(Stand *s, const SondDokument *d, GPtrArray *punkte,
+static void zeile_anhaengen(Stand *s, SondDokument *d, GPtrArray *punkte,
 		GHashTable *kuerzel, const gchar *heute) {
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	g_autofree gchar *datum = kal_datum_anzeige(d->datum);
@@ -239,8 +261,7 @@ static void zeile_anhaengen(Stand *s, const SondDokument *d, GPtrArray *punkte,
 	gtk_widget_set_margin_top(box, 3);
 	gtk_widget_set_margin_bottom(box, 3);
 	gtk_widget_set_tooltip_text(box, verlauf);
-	g_object_set_data_full(G_OBJECT(box), "datei",
-			g_strdup(d->dateien ? d->dateien[0] : NULL), g_free);
+	g_object_set_data(G_OBJECT(box), "dokument", d);
 	gtk_list_box_append(GTK_LIST_BOX(s->liste), box);
 }
 
@@ -250,6 +271,7 @@ void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte
 	GPtrArray *liste = NULL;
 
 	gtk_list_box_remove_all(GTK_LIST_BOX(s->liste));
+	g_clear_pointer(&s->dokumente, g_ptr_array_unref);
 	g_set_object(&s->client, client);
 	s->akte_id = 0;
 	knoepfe_aktualisieren(s);
@@ -285,7 +307,7 @@ void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte
 	if (verfuegungen)
 		g_hash_table_destroy(verfuegungen);
 	g_hash_table_destroy(kuerzel);
-	g_ptr_array_unref(liste);
+	s->dokumente = liste;
 	knoepfe_aktualisieren(s);
 }
 
@@ -318,6 +340,63 @@ static void on_neu(GtkButton *button, gpointer user_data) {
 	n->akte_id = s->akte_id;
 	sond_schreiben_fenster_zeigen(fenster_von(s), s->client, s->akte_id, 0, NULL, nachladen, n,
 			nachladen_free);
+}
+
+static Nachladen* nachladen_neu(Stand *s) {
+	Nachladen *n = g_new0(Nachladen, 1);
+
+	n->seite = g_object_ref(s->seite);
+	n->akte_id = s->akte_id;
+
+	return n;
+}
+
+typedef enum {
+	AKTION_AUSFERTIGEN,
+	AKTION_VERSENDEN,
+	AKTION_ZURUECK
+} Aktion;
+
+/* die Fenster arbeiten mit einem frisch geladenen Dokument */
+static void aktion(Stand *s, Aktion was) {
+	SondDokument *alt = gewaehlt(s), *d = NULL;
+	guint lfd_nr = 0, year = 0;
+	GError *error = NULL;
+
+	if (!alt || !sond_client_get_current_akte(s->client, &lfd_nr, &year))
+		return;
+	d = sond_schriftverkehr_laden_dokument(s->client, alt->id, &error);
+	if (!d) {
+		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
+		GtkAlertDialog *dialog = gtk_alert_dialog_new("Nicht geladen: %s", grund);
+
+		gtk_alert_dialog_show(dialog, fenster_von(s));
+		g_object_unref(dialog);
+		g_clear_error(&error);
+
+		return;
+	}
+	if (was == AKTION_AUSFERTIGEN)
+		sond_ausfertigen_fenster_zeigen(fenster_von(s), s->client, d, lfd_nr, year, nachladen,
+				nachladen_neu(s), nachladen_free);
+	else if (was == AKTION_VERSENDEN)
+		sond_versand_fenster_zeigen(fenster_von(s), s->client, d, s->akte_id, nachladen,
+				nachladen_neu(s), nachladen_free);
+	else
+		sond_ausgang_zuruecknehmen(fenster_von(s), s->client, d, lfd_nr, year, nachladen,
+				nachladen_neu(s), nachladen_free);
+}
+
+static void on_ausfertigen(GtkButton *button, gpointer user_data) {
+	aktion(user_data, AKTION_AUSFERTIGEN);
+}
+
+static void on_versenden(GtkButton *button, gpointer user_data) {
+	aktion(user_data, AKTION_VERSENDEN);
+}
+
+static void on_zurueck(GtkButton *button, gpointer user_data) {
+	aktion(user_data, AKTION_ZURUECK);
 }
 
 /* beim Anzeigen neu laden: im Bereich "Eingang" kann verfügt worden sein */
@@ -353,6 +432,15 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	g_signal_connect(s->btn_oeffnen, "clicked", G_CALLBACK(on_oeffnen), s);
 	gtk_box_append(GTK_BOX(leiste), s->btn_neu);
 	gtk_box_append(GTK_BOX(leiste), s->btn_oeffnen);
+	s->btn_ausfertigen = gtk_button_new_with_label("Ausfertigen …");
+	s->btn_versenden = gtk_button_new_with_label("Versand vermerken …");
+	s->btn_zurueck = gtk_button_new_with_label("Zurücknehmen");
+	g_signal_connect(s->btn_ausfertigen, "clicked", G_CALLBACK(on_ausfertigen), s);
+	g_signal_connect(s->btn_versenden, "clicked", G_CALLBACK(on_versenden), s);
+	g_signal_connect(s->btn_zurueck, "clicked", G_CALLBACK(on_zurueck), s);
+	gtk_box_append(GTK_BOX(leiste), s->btn_ausfertigen);
+	gtk_box_append(GTK_BOX(leiste), s->btn_versenden);
+	gtk_box_append(GTK_BOX(leiste), s->btn_zurueck);
 	gtk_box_append(GTK_BOX(s->seite), leiste);
 
 	g_object_set_data_full(G_OBJECT(s->seite), "stand", s, stand_free);

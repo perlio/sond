@@ -22,8 +22,6 @@
 #include "sond_verfuegen_fenster.h"
 #include "sond_schreiben_fenster.h"
 #include "sond_schriftverkehr.h"
-#include "../sond_akten.h"
-#include "../sond_import.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../../../sond_graph/sond_graph_node.h"
 
@@ -366,40 +364,6 @@ static void on_schreiben(GtkButton *button, gpointer user_data) {
 			antwort ? absender(e, z->id) : 0, antwort ? NULL : "Mandant", NULL, NULL, NULL);
 }
 
-/* Zettel in die Library der Akte; ein Fehlschlag ändert am Stand nichts */
-static void ausgefuehrt_zettel(Eingang *e, const Zeile *z, SondVerfuegung *v) {
-	g_autofree gchar *root = NULL, *name = NULL, *dir = NULL, *pfad = NULL;
-	SondGraphNode *node = NULL;
-	SondDokument *d = NULL;
-	GPtrArray *punkte = NULL;
-	GError *error = NULL;
-
-	node = sond_client_load_node(e->client, z->id, &error);
-	if (node)
-		root = sond_client_find_seadrive_root(e->client, &error);
-	if (root) {
-		name = sond_akten_library_name(z->lfd_nr, z->year);
-		dir = sond_import_find_library_dir(root, name, &error);
-	}
-	if (dir) {
-		d = sond_dokument_aus_knoten(node);
-		punkte = g_ptr_array_new();
-		g_ptr_array_add(punkte, v);
-		pfad = sond_dokument_zettel_schreiben(d, dir, "ausgefuehrt",
-				sond_client_get_user_id(e->client), punkte, &error);
-		g_ptr_array_unref(punkte);
-		sond_dokument_free(d);
-	}
-	if (!pfad) {
-		g_autofree gchar *text = g_strdup_printf("Ausgeführt, aber ohne Zettel: %s",
-				error ? error->message : "unbekannt");
-
-		gtk_label_set_text(GTK_LABEL(e->hinweis), text);
-	}
-	g_clear_error(&error);
-	g_clear_object(&node);
-}
-
 static void on_erledigt(GtkButton *button, gpointer user_data) {
 	Eingang *e = user_data;
 	Zeile *z = aufgabe_gewaehlt(e);
@@ -421,10 +385,6 @@ static void on_erledigt(GtkButton *button, gpointer user_data) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
 
 		meldung = g_strdup_printf("Nicht abgehakt: %s", grund);
-	} else if (z->akte_id > 0) {
-		gtk_label_set_text(GTK_LABEL(e->hinweis), "");
-		ausgefuehrt_zettel(e, z, v);
-		meldung = g_strdup(gtk_label_get_text(GTK_LABEL(e->hinweis)));
 	}
 	g_clear_error(&error);
 	sond_verfuegung_free(v);

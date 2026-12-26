@@ -22,7 +22,6 @@
 
 #include <string.h>
 #include <gio/gio.h>
-#include <json-glib/json-glib.h>
 
 #include "../../../sond_file_helper.h"
 
@@ -33,7 +32,7 @@ SondDokument* sond_dokument_new(void) {
 
 	d->kennung = g_uuid_string_random();
 	d->richtung = g_strdup("ausgang");
-	d->stand = g_strdup("entwurf");
+	d->stand = g_strdup(SOND_DOKUMENT_ENTWURF);
 
 	return d;
 }
@@ -47,6 +46,8 @@ void sond_dokument_free(SondDokument *d) {
 	g_free(d->datum);
 	g_free(d->betreff);
 	g_free(d->stand);
+	g_free(d->ausgefertigt_am);
+	g_free(d->ausgefertigt_von);
 	g_strfreev(d->dateien);
 	g_free(d->weg);
 	g_free(d->korb);
@@ -55,6 +56,8 @@ void sond_dokument_free(SondDokument *d) {
 	g_free(d->von_name);
 	g_free(d->an_name);
 	g_free(d->anschrift);
+	if (d->empfaenger)
+		g_ptr_array_unref(d->empfaenger);
 	g_free(d);
 }
 
@@ -74,6 +77,109 @@ void sond_dokument_datei_anhaengen(SondDokument *d, const gchar *pfad) {
 	d->dateien = g_renew(gchar*, d->dateien, n + 2);
 	d->dateien[n] = g_strdup(pfad);
 	d->dateien[n + 1] = NULL;
+}
+
+typedef struct {
+	const gchar *name;
+	gsize offset;
+} Feld;
+
+/* Name an der Kante, Lage in SondEmpfaenger */
+static const Feld EMPFAENGER[] = {
+		{ "name", G_STRUCT_OFFSET(SondEmpfaenger, name) },
+		{ "anschrift", G_STRUCT_OFFSET(SondEmpfaenger, anschrift) },
+		{ "weg", G_STRUCT_OFFSET(SondEmpfaenger, weg) },
+		{ "datum", G_STRUCT_OFFSET(SondEmpfaenger, datum) },
+		{ "von", G_STRUCT_OFFSET(SondEmpfaenger, von) },
+		{ "ausfertigungen", G_STRUCT_OFFSET(SondEmpfaenger, ausfertigungen) },
+		{ "abschriften", G_STRUCT_OFFSET(SondEmpfaenger, abschriften) } };
+
+static gchar** feld(gconstpointer d, const Feld *f) {
+	return &G_STRUCT_MEMBER(gchar*, (gpointer) d, f->offset);
+}
+
+void sond_empfaenger_free(SondEmpfaenger *e) {
+	if (!e)
+		return;
+	for (guint i = 0; i < G_N_ELEMENTS(EMPFAENGER); i++)
+		g_free(*feld(e, &EMPFAENGER[i]));
+	g_free(e);
+}
+
+SondGraphEdge* sond_empfaenger_in_kante(const SondEmpfaenger *e, gint64 dokument_id) {
+	SondGraphEdge *edge = sond_graph_edge_new();
+
+	if (e->kante_id > 0)
+		sond_graph_edge_set_id(edge, e->kante_id);
+	sond_graph_edge_set_label(edge, SOND_DOKUMENT_KANTE_AN);
+	sond_graph_edge_set_source_id(edge, dokument_id);
+	sond_graph_edge_set_target_id(edge, e->an_id);
+	for (guint i = 0; i < G_N_ELEMENTS(EMPFAENGER); i++) {
+		const gchar *wert = *feld(e, &EMPFAENGER[i]);
+
+		if (wert && wert[0])
+			sond_graph_edge_set_property_string(edge, EMPFAENGER[i].name, wert);
+	}
+
+	return edge;
+}
+
+SondEmpfaenger* sond_empfaenger_aus_kante(SondGraphEdge *edge) {
+	SondEmpfaenger *e = g_new0(SondEmpfaenger, 1);
+
+	e->kante_id = sond_graph_edge_get_id(edge);
+	e->an_id = sond_graph_edge_get_target_id(edge);
+	for (guint i = 0; i < G_N_ELEMENTS(EMPFAENGER); i++) {
+		GPtrArray *wert = sond_graph_edge_get_property(edge, EMPFAENGER[i].name);
+
+		if (wert && wert->len)
+			*feld(e, &EMPFAENGER[i]) = g_strdup(g_ptr_array_index(wert, 0));
+		if (wert)
+			g_ptr_array_unref(wert);
+	}
+
+	return e;
+}
+
+gboolean sond_empfaenger_alle_versandt(const GPtrArray *empfaenger) {
+	for (guint i = 0; empfaenger && i < empfaenger->len; i++) {
+		const SondEmpfaenger *e = g_ptr_array_index(empfaenger, i);
+
+		if (!e->datum)
+			return FALSE;
+	}
+
+	return empfaenger && empfaenger->len;
+}
+
+gboolean sond_empfaenger_versandt_an_einen(const GPtrArray *empfaenger) {
+	for (guint i = 0; empfaenger && i < empfaenger->len; i++) {
+		const SondEmpfaenger *e = g_ptr_array_index(empfaenger, i);
+
+		if (e->datum)
+			return TRUE;
+	}
+
+	return FALSE;
+}
+
+static const gchar* datei_mit_endung(const SondDokument *d, const gchar *endung) {
+	for (guint i = 0; d->dateien && d->dateien[i]; i++) {
+		g_autofree gchar *klein = g_ascii_strdown(d->dateien[i], -1);
+
+		if (g_str_has_suffix(klein, endung))
+			return d->dateien[i];
+	}
+
+	return NULL;
+}
+
+const gchar* sond_dokument_entwurf(const SondDokument *d) {
+	return datei_mit_endung(d, ".odt");
+}
+
+const gchar* sond_dokument_pdf(const SondDokument *d) {
+	return datei_mit_endung(d, ".pdf");
 }
 
 SondVerfuegung* sond_verfuegung_new(const gchar *art, const gchar *fuer) {
@@ -146,8 +252,10 @@ gchar* sond_dokument_offen_text(const SondDokument *d, const GPtrArray *punkte,
 		*ueberfaellig = FALSE;
 	if (d->korb)
 		return g_strdup("zu verfügen");
-	if (g_strcmp0(d->stand, "entwurf") == 0)
+	if (g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0)
 		return g_strdup("Entwurf");
+	if (g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0)
+		return g_strdup("zu versenden");
 	for (guint i = 0; punkte && i < punkte->len; i++) {
 		const SondVerfuegung *v = g_ptr_array_index(punkte, i);
 
@@ -187,6 +295,25 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 				d->weg ? d->weg : "");
 	else
 		g_string_append_printf(s, "%s vom %s", d->art ? d->art : "Schreiben", datum);
+	if (d->ausgefertigt_am) {
+		g_autofree gchar *tag = datum_deutsch(d->ausgefertigt_am);
+		const gchar *wer = kuerzel_fuer(kuerzel, d->ausgefertigt_von);
+
+		g_string_append_printf(s, "\nAusgefertigt %s%s%s", tag, wer ? " von " : "",
+				wer ? wer : "");
+	}
+	for (guint i = 0; d->empfaenger && i < d->empfaenger->len; i++) {
+		const SondEmpfaenger *e = g_ptr_array_index(d->empfaenger, i);
+
+		if (!e->datum)
+			continue;
+		g_autofree gchar *tag = datum_deutsch(e->datum);
+		const gchar *wer = kuerzel_fuer(kuerzel, e->von);
+
+		g_string_append_printf(s, "\nVersandt an %s%s%s am %s%s%s%s",
+				e->name ? e->name : "?", e->weg ? " per " : "", e->weg ? e->weg : "", tag,
+				wer ? " (" : "", wer ? wer : "", wer ? ")" : "");
+	}
 	if (d->verfuegt_am) {
 		g_autofree gchar *tag = datum_deutsch(d->verfuegt_am);
 		const gchar *wer = kuerzel_fuer(kuerzel, d->verfuegt_von);
@@ -212,12 +339,7 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 	return g_string_free(s, FALSE);
 }
 
-typedef struct {
-	const gchar *name;
-	gsize offset;
-} Feld;
-
-/* Name im Knoten und im Zettel, Lage in SondDokument */
+/* Name im Knoten, Lage in SondDokument */
 static const Feld FELDER[] = {
 		{ "kennung", G_STRUCT_OFFSET(SondDokument, kennung) },
 		{ "richtung", G_STRUCT_OFFSET(SondDokument, richtung) },
@@ -225,6 +347,8 @@ static const Feld FELDER[] = {
 		{ "datum", G_STRUCT_OFFSET(SondDokument, datum) },
 		{ "betreff", G_STRUCT_OFFSET(SondDokument, betreff) },
 		{ "stand", G_STRUCT_OFFSET(SondDokument, stand) },
+		{ "ausgefertigt_am", G_STRUCT_OFFSET(SondDokument, ausgefertigt_am) },
+		{ "ausgefertigt_von", G_STRUCT_OFFSET(SondDokument, ausgefertigt_von) },
 		{ "weg", G_STRUCT_OFFSET(SondDokument, weg) },
 		{ "korb", G_STRUCT_OFFSET(SondDokument, korb) },
 		{ "verfuegt_am", G_STRUCT_OFFSET(SondDokument, verfuegt_am) },
@@ -240,10 +364,6 @@ static const Feld VERFUEGUNG[] = {
 		{ "stand", G_STRUCT_OFFSET(SondVerfuegung, stand) },
 		{ "ausgefuehrt_am", G_STRUCT_OFFSET(SondVerfuegung, ausgefuehrt_am) },
 		{ "ausgefuehrt_von", G_STRUCT_OFFSET(SondVerfuegung, ausgefuehrt_von) } };
-
-static gchar** feld(gconstpointer d, const Feld *f) {
-	return &G_STRUCT_MEMBER(gchar*, (gpointer) d, f->offset);
-}
 
 void sond_verfuegung_in_knoten(const SondVerfuegung *v, SondGraphNode *node) {
 	sond_graph_node_set_label(node, SOND_VERFUEGUNG_LABEL);
@@ -311,129 +431,4 @@ gchar* sond_dokument_dateiname(const gchar *datum, const gchar *name, const gcha
 	mit = g_strconcat(roh, ".odt", NULL);
 
 	return sond_sanitize_filename(mit);
-}
-
-static void text_setzen(JsonObject *o, const gchar *name, const gchar *wert) {
-	if (wert && wert[0])
-		json_object_set_string_member(o, name, wert);
-}
-
-gchar* sond_dokument_zettel_schreiben(const SondDokument *d, const gchar *bibliothek_dir,
-		const gchar *vorgang, const gchar *benutzer, const GPtrArray *verfuegungen,
-		GError **error) {
-	g_autofree gchar *dir = g_build_filename(bibliothek_dir, ".sond", "schriftverkehr", NULL);
-	g_autoptr(GDateTime) jetzt = g_date_time_new_now_utc();
-	g_autofree gchar *angelegt = g_date_time_format(jetzt, "%Y-%m-%dT%H:%M:%SZ");
-	g_autofree gchar *stempel = g_date_time_format(jetzt, "%Y%m%dT%H%M%SZ");
-	g_autofree gchar *id = g_uuid_string_random();
-	g_autofree gchar *name = NULL;
-	g_autofree gchar *json = NULL;
-	gchar *pfad = NULL;
-	JsonObject *o = json_object_new();
-	JsonNode *wurzel = json_node_new(JSON_NODE_OBJECT);
-	JsonGenerator *gen = json_generator_new();
-
-	json_object_set_int_member(o, "format", 1);
-	text_setzen(o, "id", id);
-	text_setzen(o, "vorgang", vorgang);
-	text_setzen(o, "angelegt", angelegt);
-	text_setzen(o, "benutzer", benutzer);
-	text_setzen(o, "rechner", g_get_host_name());
-	for (guint i = 0; i < G_N_ELEMENTS(FELDER); i++)
-		text_setzen(o, FELDER[i].name, *feld(d, &FELDER[i]));
-	if (d->an_id > 0)
-		json_object_set_int_member(o, "an_id", d->an_id);
-	text_setzen(o, "an_name", d->an_name);
-	text_setzen(o, "anschrift", d->anschrift);
-	if (d->von_id > 0)
-		json_object_set_int_member(o, "von_id", d->von_id);
-	if (d->dateien && d->dateien[0]) {
-		JsonArray *a = json_array_new();
-
-		for (guint i = 0; d->dateien[i]; i++)
-			json_array_add_string_element(a, d->dateien[i]);
-		json_object_set_array_member(o, "dateien", a);
-	}
-	if (verfuegungen && verfuegungen->len) {
-		JsonArray *a = json_array_new();
-
-		for (guint i = 0; i < verfuegungen->len; i++) {
-			const SondVerfuegung *v = g_ptr_array_index(verfuegungen, i);
-			JsonObject *p = json_object_new();
-
-			for (guint k = 0; k < G_N_ELEMENTS(VERFUEGUNG); k++)
-				text_setzen(p, VERFUEGUNG[k].name, *feld(v, &VERFUEGUNG[k]));
-			json_array_add_object_element(a, p);
-		}
-		json_object_set_array_member(o, "verfuegungen", a);
-	}
-
-	json_node_take_object(wurzel, o);
-	json_generator_set_root(gen, wurzel);
-	json_generator_set_pretty(gen, TRUE);
-	json = json_generator_to_data(gen, NULL);
-	json_node_unref(wurzel);
-	g_object_unref(gen);
-
-	if (!sond_mkdir_with_parents(dir, error))
-		return NULL;
-	name = g_strdup_printf("%s_%.8s.json", stempel, id);
-	pfad = g_build_filename(dir, name, NULL);
-	/* schreibt unter einem Hilfsnamen und benennt um */
-	if (!g_file_set_contents(pfad, json, -1, error))
-		g_clear_pointer(&pfad, g_free);
-
-	return pfad;
-}
-
-SondDokument* sond_dokument_zettel_lesen(const gchar *pfad, gchar **vorgang,
-		GPtrArray **verfuegungen, GError **error) {
-	g_autoptr(JsonParser) parser = json_parser_new();
-	SondDokument *d = NULL;
-	JsonNode *wurzel = NULL;
-	JsonObject *o = NULL;
-
-	if (!json_parser_load_from_file(parser, pfad, error))
-		return NULL;
-	wurzel = json_parser_get_root(parser);
-	if (!wurzel || !JSON_NODE_HOLDS_OBJECT(wurzel)) {
-		g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "'%s' ist kein Zettel", pfad);
-
-		return NULL;
-	}
-	o = json_node_get_object(wurzel);
-	d = g_new0(SondDokument, 1);
-	for (guint i = 0; i < G_N_ELEMENTS(FELDER); i++)
-		*feld(d, &FELDER[i]) = g_strdup(
-				json_object_get_string_member_with_default(o, FELDER[i].name, NULL));
-	d->an_id = json_object_get_int_member_with_default(o, "an_id", 0);
-	d->an_name = g_strdup(json_object_get_string_member_with_default(o, "an_name", NULL));
-	d->anschrift = g_strdup(json_object_get_string_member_with_default(o, "anschrift", NULL));
-	d->von_id = json_object_get_int_member_with_default(o, "von_id", 0);
-	if (json_object_has_member(o, "dateien")) {
-		JsonArray *a = json_object_get_array_member(o, "dateien");
-
-		for (guint i = 0; a && i < json_array_get_length(a); i++)
-			sond_dokument_datei_anhaengen(d, json_array_get_string_element(a, i));
-	} else if (json_object_has_member(o, "datei"))  /* ältere Zettel */
-		sond_dokument_datei_anhaengen(d, json_object_get_string_member(o, "datei"));
-	if (verfuegungen) {
-		JsonArray *a = json_object_has_member(o, "verfuegungen") ?
-				json_object_get_array_member(o, "verfuegungen") : NULL;
-
-		*verfuegungen = g_ptr_array_new_with_free_func((GDestroyNotify) sond_verfuegung_free);
-		for (guint i = 0; a && i < json_array_get_length(a); i++) {
-			JsonObject *p = json_array_get_object_element(a, i);
-			SondVerfuegung *v = g_new0(SondVerfuegung, 1);
-
-			for (guint k = 0; k < G_N_ELEMENTS(VERFUEGUNG); k++)
-				*feld(v, &VERFUEGUNG[k]) = g_strdup(
-						json_object_get_string_member_with_default(p, VERFUEGUNG[k].name, NULL));
-			g_ptr_array_add(*verfuegungen, v);
-		}
-	}
-	if (vorgang)
-		*vorgang = g_strdup(json_object_get_string_member_with_default(o, "vorgang", NULL));
-
-	return d;
 }

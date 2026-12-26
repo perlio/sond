@@ -1,0 +1,47 @@
+/*
+ sond (sond_ausgang_fenster.h) - Akten, Beweisstücke, Unterlagen
+ Copyright (C) 2026  pelo america
+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU Affero General Public License as
+ published by the Free Software Foundation, either version 3 of the
+ License, or (at your option) any later version.
+
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU Affero General Public License for more details.
+
+ You should have received a copy of the GNU Affero General Public License
+ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/* Ausfertigen, Versand vermerken und Ausfertigung zurücknehmen */
+
+#ifndef SOND_AUSGANG_FENSTER_H
+#define SOND_AUSGANG_FENSTER_H
+
+#include <gtk/gtk.h>
+
+#include "../../sond_client.h"
+#include "sond_dokument.h"
+
+G_BEGIN_DECLS
+
+/* nach einer Änderung am Dokument */
+typedef void (*SondAusgangFertig)(gpointer user_data);
+
+/* Alle drei übernehmen @d. @lfd_nr/@year: Akte, deren Bibliothek die Dateien enthält.
+ * @fertig (optional) nach Erfolg; @frei räumt @user_data ab, auch ohne Erfolg. */
+void sond_ausfertigen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
+		guint lfd_nr, guint year, SondAusgangFertig fertig, gpointer user_data,
+		GDestroyNotify frei);
+void sond_versand_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
+		gint64 akte_id, SondAusgangFertig fertig, gpointer user_data, GDestroyNotify frei);
+void sond_ausgang_zuruecknehmen(GtkWindow *parent, SondClient *client, SondDokument *d,
+		guint lfd_nr, guint year, SondAusgangFertig fertig, gpointer user_data,
+		GDestroyNotify frei);
+
+G_END_DECLS
+
+#endif

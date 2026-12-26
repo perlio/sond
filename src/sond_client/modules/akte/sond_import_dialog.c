@@ -731,14 +731,7 @@ static void eingaenge_eintragen(ImportPriv *priv, ImportJob *job, GString *s) {
         sond_dokument_datei_anhaengen(d, entry->rel);
 
         if (sond_schriftverkehr_eintragen(priv->client, priv->akte_id, d, &error)) {
-            g_autofree gchar *zettel = sond_dokument_zettel_schreiben(d,
-                    job->target, "eingegangen", job->user, NULL, &error);
-
             ok++;
-            if (!zettel)
-                g_string_append_printf(s, "Zettel zu \"%s\" nicht "
-                        "geschrieben: %s\n", entry->rel,
-                        error ? error->message : "unbekannt");
         } else
             g_string_append_printf(s, "ACHTUNG: \"%s\" steht nicht in der "
                     "E-Akte: %s\n", entry->rel,

@@ -162,7 +162,7 @@ static gint neueste_zuerst(gconstpointer a, gconstpointer b) {
 	return cmp ? cmp : (y->id > x->id) - (y->id < x->id);
 }
 
-/* Empfängernamen von den Kanten "An" */
+/* Empfänger von den Kanten "An" */
 static gboolean empfaenger_laden(SondClient *client, GPtrArray *liste, GError **error) {
 	GHashTable *nach_id = g_hash_table_new(g_int64_hash, g_int64_equal);
 	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
@@ -171,6 +171,9 @@ static gboolean empfaenger_laden(SondClient *client, GPtrArray *liste, GError **
 	for (guint i = 0; i < liste->len; i++) {
 		SondDokument *d = g_ptr_array_index(liste, i);
 
+		if (!d->empfaenger)
+			d->empfaenger = g_ptr_array_new_with_free_func(
+					(GDestroyNotify) sond_empfaenger_free);
 		g_hash_table_insert(nach_id, &d->id, d);
 		g_array_append_val(ids, d->id);
 	}
@@ -186,14 +189,18 @@ static gboolean empfaenger_laden(SondClient *client, GPtrArray *liste, GError **
 			SondClientEdgeNode *en = g_ptr_array_index(kanten, k);
 			gint64 von = sond_graph_edge_get_source_id(en->edge);
 			SondDokument *d = g_hash_table_lookup(nach_id, &von);
-			GPtrArray *name = sond_graph_edge_get_property(en->edge, "name");
+			SondEmpfaenger *e = NULL;
 
-			if (d && !d->an_name && name && name->len)
-				d->an_name = g_strdup(g_ptr_array_index(name, 0));
-			if (d)
-				d->an_id = sond_graph_node_get_id(en->node);
-			if (name)
-				g_ptr_array_unref(name);
+			if (!d)
+				continue;
+			e = sond_empfaenger_aus_kante(en->edge);
+			e->an_id = sond_graph_node_get_id(en->node);
+			g_ptr_array_add(d->empfaenger, e);
+			/* für die Listen: der erste Empfänger, weitere nur als Zahl */
+			if (!d->an_name) {
+				d->an_name = g_strdup(e->name);
+				d->an_id = e->an_id;
+			}
 		}
 		g_ptr_array_unref(kanten);
 	}
@@ -385,6 +392,7 @@ void sond_korb_eintrag_free(SondKorbEintrag *e) {
 		return;
 	sond_dokument_free(e->dokument);
 	sond_verfuegung_free(e->verfuegung);
+	sond_empfaenger_free(e->empfaenger);
 	g_free(e);
 }
 
@@ -538,6 +546,293 @@ GPtrArray* sond_schriftverkehr_auszufuehren(SondClient *client, GError **error) 
 		g_clear_pointer(&liste, g_ptr_array_unref);
 	if (liste)
 		g_ptr_array_sort(liste, aelteste_zuerst);
+
+	return liste;
+}
+
+SondDokument* sond_schriftverkehr_laden_dokument(SondClient *client, gint64 id, GError **error) {
+	SondGraphNode *node = sond_client_load_node(client, id, error);
+	GPtrArray *liste = NULL;
+	SondDokument *d = NULL;
+
+	if (!node)
+		return NULL;
+	d = sond_dokument_aus_knoten(node);
+	g_object_unref(node);
+	liste = g_ptr_array_new();
+	g_ptr_array_add(liste, d);
+	if (!empfaenger_laden(client, liste, error))
+		g_clear_pointer(&d, sond_dokument_free);
+	g_ptr_array_unref(liste);
+
+	return d;
+}
+
+/* Stand, Dateien und Ausfertigung von @neu in den Knoten und nach @d */
+static gboolean stand_speichern(SondClient *client, SondGraphNode *node, SondDokument *d,
+		SondDokument *neu, GError **error) {
+	static const gchar *weg[] = { "datei", "ausgefertigt_am", "ausgefertigt_von" };
+
+	for (guint i = 0; i < G_N_ELEMENTS(weg); i++)
+		sond_graph_node_remove_property(node, weg[i]);
+	sond_dokument_in_knoten(neu, node);
+	if (!sond_client_save_node(client, node, error))
+		return FALSE;
+	g_free(d->stand);
+	d->stand = g_strdup(neu->stand);
+	g_free(d->datum);
+	d->datum = g_strdup(neu->datum);
+	g_free(d->ausgefertigt_am);
+	d->ausgefertigt_am = g_strdup(neu->ausgefertigt_am);
+	g_free(d->ausgefertigt_von);
+	d->ausgefertigt_von = g_strdup(neu->ausgefertigt_von);
+	g_strfreev(d->dateien);
+	d->dateien = g_strdupv(neu->dateien);
+
+	return TRUE;
+}
+
+/* sperrt den Knoten und lädt ihn frisch: ein anderer kann schon gehandelt haben. Bei Erfolg
+ * bleibt er gesperrt. */
+static SondGraphNode* gesperrt_laden(SondClient *client, gint64 id, const gchar *grund,
+		GError **error) {
+	SondGraphNode *node = NULL;
+
+	if (!sond_client_lock_node(client, id, grund, error))
+		return NULL;
+	node = sond_client_load_node(client, id, error);
+	if (!node)
+		sond_client_unlock_node(client, id, NULL);
+
+	return node;
+}
+
+static void freigeben(SondClient *client, SondGraphNode *node) {
+	sond_client_unlock_node(client, sond_graph_node_get_id(node), NULL);
+	g_object_unref(node);
+}
+
+gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, const gchar *pdf,
+		const gchar *datum, GError **error) {
+	SondGraphNode *node = gesperrt_laden(client, d->id, "Ausfertigen", error);
+	SondDokument *neu = NULL;
+	g_autofree gchar *tag = heute();
+	const gchar *entwurf = NULL;
+	gboolean ok = FALSE;
+
+	if (!node)
+		return FALSE;
+	neu = sond_dokument_aus_knoten(node);
+	entwurf = sond_dokument_entwurf(neu);
+	if (g_strcmp0(neu->stand, SOND_DOKUMENT_ENTWURF) != 0 || !entwurf)
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+				"Das Schreiben ist kein Entwurf mehr.");
+	else {
+		gchar **dateien = g_new0(gchar*, 3);
+
+		dateien[0] = g_strdup(pdf);
+		dateien[1] = g_strdup(entwurf);
+		g_strfreev(neu->dateien);
+		neu->dateien = dateien;
+		g_free(neu->stand);
+		neu->stand = g_strdup(SOND_DOKUMENT_AUSGEFERTIGT);
+		g_free(neu->datum);
+		neu->datum = g_strdup(datum);
+		g_free(neu->ausgefertigt_am);
+		neu->ausgefertigt_am = g_strdup(tag);
+		g_free(neu->ausgefertigt_von);
+		neu->ausgefertigt_von = g_strdup(sond_client_get_user_id(client));
+		ok = stand_speichern(client, node, d, neu, error);
+	}
+	sond_dokument_free(neu);
+	freigeben(client, node);
+
+	return ok;
+}
+
+gboolean sond_schriftverkehr_zuruecknehmen(SondClient *client, SondDokument *d, GError **error) {
+	SondGraphNode *node = gesperrt_laden(client, d->id, "Zurücknehmen", error);
+	SondDokument *neu = NULL, *mit = NULL;
+	gboolean ok = FALSE;
+
+	if (!node)
+		return FALSE;
+	neu = sond_dokument_aus_knoten(node);
+	mit = sond_schriftverkehr_laden_dokument(client, d->id, error);
+	if (!mit)
+		goto ende;
+	if (g_strcmp0(neu->stand, SOND_DOKUMENT_AUSGEFERTIGT) != 0
+			|| sond_empfaenger_versandt_an_einen(mit->empfaenger)) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+				"Das Schreiben ist nicht (mehr) zurückzunehmen: es ist kein unversandt "
+				"ausgefertigtes Schreiben.");
+		goto ende;
+	}
+	{
+		gchar **dateien = g_new0(gchar*, 2);
+
+		dateien[0] = g_strdup(sond_dokument_entwurf(neu));
+		g_strfreev(neu->dateien);
+		neu->dateien = dateien;
+	}
+	g_free(neu->stand);
+	neu->stand = g_strdup(SOND_DOKUMENT_ENTWURF);
+	g_clear_pointer(&neu->ausgefertigt_am, g_free);
+	g_clear_pointer(&neu->ausgefertigt_von, g_free);
+	ok = stand_speichern(client, node, d, neu, error);
+
+ende:
+	sond_dokument_free(mit);
+	sond_dokument_free(neu);
+	freigeben(client, node);
+
+	return ok;
+}
+
+gboolean sond_schriftverkehr_versenden(SondClient *client, SondDokument *d, GPtrArray *versand,
+		GError **error) {
+	SondGraphNode *node = gesperrt_laden(client, d->id, "Versenden", error);
+	SondDokument *neu = NULL, *mit = NULL;
+	gboolean ok = FALSE;
+
+	if (!node)
+		return FALSE;
+	neu = sond_dokument_aus_knoten(node);
+	if (g_strcmp0(neu->stand, SOND_DOKUMENT_AUSGEFERTIGT) != 0
+			&& g_strcmp0(neu->stand, SOND_DOKUMENT_VERSANDT) != 0) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+				"Das Schreiben ist nicht ausgefertigt.");
+		goto ende;
+	}
+	for (guint i = 0; i < versand->len; i++) {
+		SondEmpfaenger *e = g_ptr_array_index(versand, i);
+		SondGraphEdge *edge = NULL;
+		gboolean gespeichert = FALSE;
+
+		g_free(e->von);
+		e->von = g_strdup(sond_client_get_user_id(client));
+		edge = sond_empfaenger_in_kante(e, d->id);
+		gespeichert = sond_client_save_edge(client, edge, error);
+		if (gespeichert)
+			e->kante_id = sond_graph_edge_get_id(edge);
+		g_object_unref(edge);
+		if (!gespeichert)
+			goto ende;
+	}
+	mit = sond_schriftverkehr_laden_dokument(client, d->id, error);
+	if (!mit)
+		goto ende;
+	g_free(neu->stand);
+	neu->stand = g_strdup(sond_empfaenger_alle_versandt(mit->empfaenger) ?
+			SOND_DOKUMENT_VERSANDT : SOND_DOKUMENT_AUSGEFERTIGT);
+	ok = stand_speichern(client, node, d, neu, error);
+	if (ok) {
+		if (d->empfaenger)
+			g_ptr_array_unref(d->empfaenger);
+		d->empfaenger = g_steal_pointer(&mit->empfaenger);
+	}
+
+ende:
+	sond_dokument_free(mit);
+	sond_dokument_free(neu);
+	freigeben(client, node);
+
+	return ok;
+}
+
+/* Dokumente eines Standes als Korbeinträge anhängen */
+static gboolean ausgang_suchen(SondClient *client, const gchar *stand, GPtrArray *liste,
+		GError **error) {
+	GPtrArray *knoten = suchen(client, SOND_DOKUMENT_LABEL, "stand", stand, error);
+
+	if (!knoten)
+		return FALSE;
+	for (guint i = 0; i < knoten->len; i++) {
+		SondKorbEintrag *e = g_new0(SondKorbEintrag, 1);
+
+		e->dokument = sond_dokument_aus_knoten(g_ptr_array_index(knoten, i));
+		g_ptr_array_add(liste, e);
+	}
+	g_ptr_array_unref(knoten);
+
+	return TRUE;
+}
+
+/* Empfänger und Akten der Einträge nachladen */
+static gboolean ausgang_ergaenzen(SondClient *client, GPtrArray *liste, GError **error) {
+	GPtrArray *dokumente = g_ptr_array_new();
+	gboolean ok = FALSE;
+
+	for (guint i = 0; i < liste->len; i++)
+		g_ptr_array_add(dokumente, ((SondKorbEintrag*) g_ptr_array_index(liste, i))->dokument);
+	ok = empfaenger_laden(client, dokumente, error) && akten_zuordnen(client, liste, error);
+	g_ptr_array_unref(dokumente);
+
+	return ok;
+}
+
+GPtrArray* sond_schriftverkehr_zu_versenden(SondClient *client, GError **error) {
+	GPtrArray *liste = g_ptr_array_new_with_free_func((GDestroyNotify) sond_korb_eintrag_free);
+
+	if (!ausgang_suchen(client, SOND_DOKUMENT_AUSGEFERTIGT, liste, error)
+			|| !ausgang_ergaenzen(client, liste, error)) {
+		g_ptr_array_unref(liste);
+
+		return NULL;
+	}
+	g_ptr_array_sort(liste, aelteste_zuerst);
+
+	return liste;
+}
+
+static gint versand_neueste_zuerst(gconstpointer a, gconstpointer b) {
+	const SondKorbEintrag *x = *(SondKorbEintrag* const*) a;
+	const SondKorbEintrag *y = *(SondKorbEintrag* const*) b;
+	gint cmp = g_strcmp0(y->empfaenger->datum, x->empfaenger->datum);
+
+	return cmp ? cmp : (y->dokument->id > x->dokument->id) - (y->dokument->id < x->dokument->id);
+}
+
+GPtrArray* sond_schriftverkehr_ausgangsbuch(SondClient *client, const gchar *von,
+		const gchar *bis, GError **error) {
+	GPtrArray *alle = g_ptr_array_new_with_free_func((GDestroyNotify) sond_korb_eintrag_free);
+	GPtrArray *liste = NULL;
+
+	/* auch teilweise versandte Schreiben stehen im Ausgangsbuch */
+	if (!ausgang_suchen(client, SOND_DOKUMENT_VERSANDT, alle, error)
+			|| !ausgang_suchen(client, SOND_DOKUMENT_AUSGEFERTIGT, alle, error)
+			|| !ausgang_ergaenzen(client, alle, error)) {
+		g_ptr_array_unref(alle);
+
+		return NULL;
+	}
+	liste = g_ptr_array_new_with_free_func((GDestroyNotify) sond_korb_eintrag_free);
+	for (guint i = 0; i < alle->len; i++) {
+		SondKorbEintrag *e = g_ptr_array_index(alle, i);
+
+		for (guint k = 0; e->dokument->empfaenger && k < e->dokument->empfaenger->len; k++) {
+			SondEmpfaenger *an = g_ptr_array_index(e->dokument->empfaenger, k);
+
+			if (!an->datum || g_strcmp0(an->datum, von) < 0 || g_strcmp0(an->datum, bis) > 0)
+				continue;
+
+			SondKorbEintrag *neu = g_new0(SondKorbEintrag, 1);
+			SondGraphNode *node = sond_graph_node_new();
+			SondGraphEdge *edge = sond_empfaenger_in_kante(an, e->dokument->id);
+
+			/* eigene Kopie je Zeile */
+			sond_dokument_in_knoten(e->dokument, node);
+			neu->dokument = sond_dokument_aus_knoten(node);
+			neu->dokument->id = e->dokument->id;
+			neu->empfaenger = sond_empfaenger_aus_kante(edge);
+			neu->akte_id = e->akte_id;
+			g_object_unref(node);
+			g_object_unref(edge);
+			g_ptr_array_add(liste, neu);
+		}
+	}
+	g_ptr_array_unref(alle);
+	g_ptr_array_sort(liste, versand_neueste_zuerst);
 
 	return liste;
 }

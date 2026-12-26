@@ -21,8 +21,6 @@
 #include <string.h>
 
 #include "sond_schriftverkehr.h"
-#include "../sond_akten.h"
-#include "../sond_import.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../kalender/sond_kalender_frist.h"
 
@@ -153,28 +151,10 @@ static GPtrArray* punkte_sammeln(Fenster *f) {
 	return punkte;
 }
 
-/* Zettel in die Library der Akte; ein Fehlschlag macht die Verfügung nicht ungültig */
-static gboolean zettel(Fenster *f, GPtrArray *punkte, GError **error) {
-	g_autofree gchar *root = NULL, *name = NULL, *dir = NULL, *pfad = NULL;
-
-	root = sond_client_find_seadrive_root(f->client, error);
-	if (!root)
-		return FALSE;
-	name = sond_akten_library_name(f->lfd_nr, f->year);
-	dir = sond_import_find_library_dir(root, name, error);
-	if (!dir)
-		return FALSE;
-	pfad = sond_dokument_zettel_schreiben(f->d, dir, "verfuegt",
-			sond_client_get_user_id(f->client), punkte, error);
-
-	return pfad != NULL;
-}
-
 static void on_verfuegen(GtkButton *button, gpointer user_data) {
 	Fenster *f = user_data;
 	GPtrArray *punkte = punkte_sammeln(f);
 	GError *error = NULL;
-	GtkWindow *parent = gtk_window_get_transient_for(GTK_WINDOW(f->fenster));
 
 	if (!punkte)
 		return;
@@ -186,11 +166,6 @@ static void on_verfuegen(GtkButton *button, gpointer user_data) {
 		g_ptr_array_unref(punkte);
 
 		return;
-	}
-	if (f->akte_id > 0 && !zettel(f, punkte, &error)) {
-		meldung(parent, "Verfügt, aber der Zettel wurde nicht geschrieben",
-				error ? error->message : NULL);
-		g_clear_error(&error);
 	}
 	g_ptr_array_unref(punkte);
 	if (f->fertig)

@@ -18,9 +18,16 @@
 
 #include <string.h>
 #include <glib.h>
+#include <gio/gio.h>
 #include <glib/gstdio.h>
 
 #include "../sond_client/modules/schriftverkehr/sond_dokument.h"
+#include "../sond_client/modules/schriftverkehr/sond_ausfertigen.h"
+#include "../sond_client/modules/sond_odt.h"
+
+static gchar* kein_wert(const gchar *name, gpointer data) {
+    return NULL;
+}
 
 static SondDokument* beispiel(void) {
     SondDokument *d = sond_dokument_new();
@@ -67,46 +74,15 @@ static void test_knoten(void) {
     g_object_unref(node);
 }
 
-static void test_zettel(void) {
-    GError *error = NULL;
-    g_autofree gchar *dir = g_dir_make_tmp("sond-dok-XXXXXX", &error);
-    g_autofree gchar *pfad = NULL, *unter = NULL, *sond = NULL, *vorgang = NULL;
-    SondDokument *d = beispiel();
-    SondDokument *e = NULL;
-
-    g_assert_no_error(error);
-    pfad = sond_dokument_zettel_schreiben(d, dir, "angelegt", "kr", NULL, &error);
-    g_assert_no_error(error);
-    g_assert_nonnull(pfad);
-    e = sond_dokument_zettel_lesen(pfad, &vorgang, NULL, &error);
-    g_assert_no_error(error);
-    g_assert_cmpstr(vorgang, ==, "angelegt");
-    g_assert_cmpstr(e->kennung, ==, d->kennung);
-    g_assert_cmpstr(e->anschrift, ==, d->anschrift);
-    g_assert_cmpint(e->an_id, ==, 42);
-
-    g_remove(pfad);
-    unter = g_path_get_dirname(pfad);
-    g_rmdir(unter);
-    sond = g_path_get_dirname(unter);
-    g_rmdir(sond);
-    g_rmdir(dir);
-    sond_dokument_free(e);
-    sond_dokument_free(d);
-}
-
 static void test_eingang(void) {
-    GError *error = NULL;
-    g_autofree gchar *dir = g_dir_make_tmp("sond-dok-XXXXXX", &error);
-    g_autofree gchar *pfad = NULL, *unter = NULL, *sond = NULL;
     SondDokument *d = sond_dokument_eingang_new();
     SondDokument *e = NULL;
     SondGraphNode *node = sond_graph_node_new();
     GPtrArray *punkte = g_ptr_array_new_with_free_func((GDestroyNotify) sond_verfuegung_free);
-    GPtrArray *gelesen = NULL;
+    SondGraphNode *punkt = NULL;
+    SondVerfuegung *gelesen = NULL;
     SondVerfuegung *v = NULL;
 
-    g_assert_no_error(error);
     d->datum = g_strdup("2026-12-24");
     d->weg = g_strdup("beA");
     d->von_name = g_strdup("Amtsgericht Musterstadt");
@@ -129,34 +105,81 @@ static void test_eingang(void) {
     g_assert_cmpstr(((SondVerfuegung*) punkte->pdata[0])->stand, ==, SOND_VERFUEGUNG_AUSGEFUEHRT);
     g_assert_cmpstr(v->stand, ==, SOND_VERFUEGUNG_OFFEN);
 
-    pfad = sond_dokument_zettel_schreiben(d, dir, "verfuegt", "kr", punkte, &error);
-    g_assert_no_error(error);
-    e = sond_dokument_zettel_lesen(pfad, NULL, &gelesen, &error);
-    g_assert_no_error(error);
-    g_assert_cmpuint(g_strv_length(e->dateien), ==, 2);
-    g_assert_cmpuint(gelesen->len, ==, 2);
-    v = g_ptr_array_index(gelesen, 1);
-    g_assert_cmpstr(v->fuer, ==, "Sekretariat");
-    g_assert_cmpstr(v->text, ==, "mit Bitte um Stellungnahme");
+    punkt = sond_graph_node_new();
+    sond_verfuegung_in_knoten(v, punkt);
+    gelesen = sond_verfuegung_aus_knoten(punkt);
+    g_assert_cmpstr(gelesen->fuer, ==, "Sekretariat");
+    g_assert_cmpstr(gelesen->text, ==, "mit Bitte um Stellungnahme");
     {
-        g_autofree gchar *zeile = sond_verfuegung_text(v);
-        g_autofree gchar *akten = sond_verfuegung_text(g_ptr_array_index(gelesen, 0));
+        g_autofree gchar *zeile = sond_verfuegung_text(gelesen);
+        g_autofree gchar *akten = sond_verfuegung_text(g_ptr_array_index(punkte, 0));
 
         g_assert_cmpstr(zeile, ==,
                 "Durchschrift an Mandant: mit Bitte um Stellungnahme, Sekretariat (offen)");
         g_assert_cmpstr(akten, ==, "zu den Akten");
     }
 
-    g_remove(pfad);
-    unter = g_path_get_dirname(pfad);
-    g_rmdir(unter);
-    sond = g_path_get_dirname(unter);
-    g_rmdir(sond);
-    g_rmdir(dir);
-    g_ptr_array_unref(gelesen);
+    sond_verfuegung_free(gelesen);
+    g_object_unref(punkt);
     g_ptr_array_unref(punkte);
     g_object_unref(node);
-    sond_dokument_free(e);
+    sond_dokument_free(d);
+}
+
+static void test_versand(void) {
+    SondDokument *d = beispiel();
+    SondEmpfaenger *e = g_new0(SondEmpfaenger, 1), *f = NULL;
+    SondGraphEdge *edge = NULL;
+
+    d->empfaenger = g_ptr_array_new_with_free_func((GDestroyNotify) sond_empfaenger_free);
+    g_assert_false(sond_empfaenger_alle_versandt(d->empfaenger));
+
+    e->an_id = 42;
+    e->name = g_strdup("Amtsgericht Musterstadt");
+    e->anschrift = g_strdup("Musterweg 1");
+    g_ptr_array_add(d->empfaenger, e);
+    g_assert_false(sond_empfaenger_alle_versandt(d->empfaenger));
+    g_assert_false(sond_empfaenger_versandt_an_einen(d->empfaenger));
+
+    g_free(d->stand);
+    d->stand = g_strdup(SOND_DOKUMENT_AUSGEFERTIGT);
+    d->ausgefertigt_am = g_strdup("2026-12-26");
+    d->ausgefertigt_von = g_strdup("kr");
+    {
+        g_autofree gchar *t = sond_dokument_offen_text(d, NULL, NULL, NULL);
+
+        g_assert_cmpstr(t, ==, "zu versenden");
+    }
+
+    e->weg = g_strdup("beA");
+    e->datum = g_strdup("2026-12-27");
+    e->von = g_strdup("kr");
+    g_assert_true(sond_empfaenger_alle_versandt(d->empfaenger));
+    g_assert_true(sond_empfaenger_versandt_an_einen(d->empfaenger));
+
+    edge = sond_empfaenger_in_kante(e, 7);
+    g_assert_cmpint(sond_graph_edge_get_source_id(edge), ==, 7);
+    f = sond_empfaenger_aus_kante(edge);
+    g_assert_cmpint(f->an_id, ==, 42);
+    g_assert_cmpstr(f->datum, ==, "2026-12-27");
+    g_assert_cmpstr(f->weg, ==, "beA");
+    g_assert_null(f->ausfertigungen);
+    {
+        g_autofree gchar *t = sond_dokument_verlauf(d, NULL, NULL);
+
+        g_assert_cmpstr(t, ==,
+                "Schreiben vom 25.12.2026\n"
+                "Ausgefertigt 26.12.2026 von kr\n"
+                "Versandt an Amtsgericht Musterstadt per beA am 27.12.2026 (kr)\n"
+                "Dateien: Schriftverkehr/2026-12-25 Amtsgericht.odt");
+    }
+
+    sond_dokument_datei_anhaengen(d, "Ausgang/2026-12-25 Amtsgericht.pdf");
+    g_assert_cmpstr(sond_dokument_entwurf(d), ==, d->dateien[0]);
+    g_assert_cmpstr(sond_dokument_pdf(d), ==, "Ausgang/2026-12-25 Amtsgericht.pdf");
+
+    sond_empfaenger_free(f);
+    g_object_unref(edge);
     sond_dokument_free(d);
 }
 
@@ -216,10 +239,57 @@ static void test_offen_und_verlauf(void) {
     sond_dokument_free(d);
 }
 
+/* gegen das installierte LibreOffice */
+static void test_ausfertigen(void) {
+    static const gchar *absaetze[] = { "{{datum}}", "Text" };
+    g_autofree gchar *soffice = sond_ausfertigen_soffice();
+    g_autofree gchar *dir = NULL, *vorlage = NULL, *odt = NULL, *pdf = NULL, *sperre = NULL,
+            *inhalt = NULL;
+    SondOdtFuellung leer = { 0 };
+    GError *error = NULL;
+    gsize laenge = 0;
+
+    if (!soffice) {
+        g_test_skip("LibreOffice nicht gefunden");
+
+        return;
+    }
+    dir = g_dir_make_tmp("sond-dok-XXXXXX", &error);
+    g_assert_no_error(error);
+    vorlage = g_build_filename(dir, "v.ott", NULL);
+    odt = g_build_filename(dir, "Entwurf für Müller.odt", NULL);
+    pdf = g_build_filename(dir, "Müller.pdf", NULL);
+    sperre = g_build_filename(dir, ".~lock.Entwurf für Müller.odt#", NULL);
+    g_assert_true(sond_odt_vorlage_schreiben(vorlage, absaetze, G_N_ELEMENTS(absaetze), &error));
+    leer.wert = kein_wert;
+    g_assert_true(sond_odt_erstellen(vorlage, odt, &leer, &error));
+
+    g_assert_false(sond_ausfertigen_offen(odt));
+    g_assert_true(g_file_set_contents(sperre, "x", -1, &error));
+    g_assert_true(sond_ausfertigen_offen(odt));
+    g_remove(sperre);
+
+    g_assert_true(sond_ausfertigen_pdf(odt, "26.12.2026", pdf, &error));
+    g_assert_no_error(error);
+    g_assert_true(g_file_get_contents(pdf, &inhalt, &laenge, &error));
+    g_assert_cmpuint(laenge, >, 100);
+    g_assert_true(g_str_has_prefix(inhalt, "%PDF"));
+    /* Vorhandenes wird nicht überschrieben */
+    g_assert_false(sond_ausfertigen_pdf(odt, "26.12.2026", pdf, &error));
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+    g_clear_error(&error);
+
+    g_remove(pdf);
+    g_remove(odt);
+    g_remove(vorlage);
+    g_rmdir(dir);
+}
+
 void test_sond_dokument_register(void) {
+    g_test_add_func("/sond_dokument/ausfertigen", test_ausfertigen);
     g_test_add_func("/sond_dokument/offen", test_offen_und_verlauf);
     g_test_add_func("/sond_dokument/eingang", test_eingang);
     g_test_add_func("/sond_dokument/dateiname", test_dateiname);
     g_test_add_func("/sond_dokument/knoten", test_knoten);
-    g_test_add_func("/sond_dokument/zettel", test_zettel);
+    g_test_add_func("/sond_dokument/versand", test_versand);
 }

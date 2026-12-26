@@ -54,11 +54,35 @@ gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 /* offenen Punkt als ausgeführt kennzeichnen; @v wird nachgeführt */
 gboolean sond_schriftverkehr_ausgefuehrt(SondClient *client, SondVerfuegung *v, GError **error);
 
-/* Eintrag einer der beiden Listen des Korbs */
+/* Entwurf -> ausgefertigt: @pdf (relativ zur Aktenbibliothek) wird erste Datei, @datum ist das
+ * Briefdatum. @d wird nachgeführt. */
+gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, const gchar *pdf,
+		const gchar *datum, GError **error);
+
+/* wieder Entwurf; scheitert, wenn schon an jemanden versandt ist. Die PDF löscht der Aufrufer. */
+gboolean sond_schriftverkehr_zuruecknehmen(SondClient *client, SondDokument *d, GError **error);
+
+/* Versand vermerken: @versand (SondEmpfaenger mit Weg und Datum), bei kante_id 0 ein neuer
+ * Empfänger. Danach "versandt", wenn an alle versandt ist. @d wird nachgeführt. */
+gboolean sond_schriftverkehr_versenden(SondClient *client, SondDokument *d, GPtrArray *versand,
+		GError **error);
+
+/* ein Dokument samt Empfängern (frisch) */
+SondDokument* sond_schriftverkehr_laden_dokument(SondClient *client, gint64 id, GError **error);
+
+/* ausgefertigt, aber noch nicht an alle versandt (element-type SondKorbEintrag), älteste zuerst */
+GPtrArray* sond_schriftverkehr_zu_versenden(SondClient *client, GError **error);
+
+/* Ausgangsbuch: je versandtem Empfänger ein Eintrag mit Datum in [@von, @bis], neueste zuerst */
+GPtrArray* sond_schriftverkehr_ausgangsbuch(SondClient *client, const gchar *von,
+		const gchar *bis, GError **error);
+
+/* Eintrag einer der Listen */
 typedef struct {
 	gint64 akte_id;             /* 0 = ohne Akte */
 	SondDokument *dokument;
-	SondVerfuegung *verfuegung; /* NULL bei "Zu verfügen" */
+	SondVerfuegung *verfuegung; /* nur "Auszuführen" */
+	SondEmpfaenger *empfaenger; /* nur Ausgangsbuch */
 } SondKorbEintrag;
 
 void sond_korb_eintrag_free(SondKorbEintrag *e);

@@ -18,7 +18,7 @@ Status: Konzept (24.12.2026, mit Nutzer besprochen). Stufe 1 gebaut (25.12.2026)
 (26.12.2026): Seite "Schriftverkehr" in der Akte, "Neues Schreiben" aus Vorlage (Platzhalter
 {{anschrift}}, {{anrede}}, {{betreffzeilen}} aus den Betreff-Feldern des Beteiligten, {{datum}},
 {{unser_zeichen}}, {{akte}}),
-Zettel unter .sond/schriftverkehr, Knoten "Dokument"; Vorlagen im Ordner "Vorlagen" der in der
+Knoten "Dokument"; Vorlagen im Ordner "Vorlagen" der in der
 Verwaltung eingestellten Bibliothek (Vorgabe "Kanzlei"). Später: eigene Vorlage für Gericht und
 Staatsanwaltschaft (Betreffzeilen zentriert, ohne Anrede), Vorauswahl nach der Rolle des
 Empfängers. Code: sond_client/modules/schriftverkehr/,
@@ -57,8 +57,8 @@ Rechnungen sind Dokumente mit Rechnungsnummer (RVG-Modul); der Rechnungsordner k
 Datenbank kommen. Keine Nummernvergabe aus LibreOffice heraus.
 
 Datenmodell (25.12.2026): ein Knoten "Dokument" je Schreiben, Eingang oder Aktennotiz. Die Datenbank führt
-(Entscheidung 26.12.2026, #300); die Zettel unter .sond/schriftverkehr werden noch geschrieben und
-entfallen.
+(Entscheidung 26.12.2026, #300); die Zettel unter .sond/schriftverkehr sind
+entfallen (26.12.2026).
 
 ```text
 richtung      eingang, ausgang, intern
@@ -141,6 +141,17 @@ Eingang und Verfügung (25.12.2026, mit Nutzer besprochen; ersetzt oben "Stand o
 Stufen: (1) Knoten anlegen, lesen, speichern mit Tests; E-Akte; neues Schreiben mit Adressat und
 Vorlage. Danach Eingangskorb, Ausfertigen/Ausgang, Benachrichtigung und Messenger (#299).
 
+Ausfertigen und Ausgang (26.12.2026, gebaut, noch nicht ausprobiert):
+- Stände eines Ausgangs: Entwurf, ausgefertigt, versandt. Ausfertigen (E-Akte): {{datum}} wird in
+  einer Kopie eingesetzt, LibreOffice macht daraus die PDF in Ausgang/ (eigenes Profil; ist der
+  Entwurf geöffnet, Abbruch). Die ODT bleibt in Entwürfe/. "Neues Schreiben" hat kein Datumsfeld mehr.
+- Versand vermerken: je Empfänger an der Kante "An" (weg, datum, von, ausfertigungen, abschriften);
+  "versandt", wenn an alle versandt ist. Weitere Empfänger aus den Beteiligten; offene "Antwort" und
+  "Durchschrift an Mandant" der Akte lassen sich mit abhaken.
+- Zurücknehmen nur, solange an niemanden versandt ist; die PDF wird gelöscht.
+- Bereich "Ausgang": "Zu versenden" und "Ausgangsbuch" (Zeitraum, je Empfänger eine Zeile).
+- Offen: Anlagen zum Schreiben, Rechnungen als Dokument, Ausfertigen ohne Server.
+
 Kontakte (25.12.2026): Die Kante "Tätig bei" heißt "erreichbar über" (Kontakt -> Kontakt; von, bis,
 Zimmer, Funktion, Durchwahlen). Ohne eigene Anschrift gilt die des Ziels: bei einer Person "c/o
 Name", bei einer Organisation deren Name. Angezeigt werden alle Erreichbarkeiten ohne Vorrang.
@@ -177,7 +188,7 @@ Projektdatei, Suchindex und Eingangsstempel (.sond/eingang, liest und schreibt a
 mit der Bibliothek über SeaDrive). Alles Kanzleiwissen kommt aus der Datenbank und ihrer Kopie in
 der SQLite. Offline Erfasstes steht dort in einer Ausgangsliste und wird beim Verbinden in der
 Reihenfolge nachgetragen (ohne Doppeleinträge); die E-Akte geht offline aus der Lesekopie.
-Es entfallen: die Zettel unter .sond/schriftverkehr (werden geschrieben, aber nirgends gelesen) und,
+Es entfallen: die Zettel unter .sond/schriftverkehr (entfernt 26.12.2026) und,
 erst wenn die SQLite gebaut ist, die Namensdateien unter .sond/akte (nur für die Aktensuche ohne
 Server; bis dahin bleiben sie). Folge: ohne die Datenbank fehlen Absender, Verfügungen und Aufgaben,
 auf ihre Sicherung kommt es an.

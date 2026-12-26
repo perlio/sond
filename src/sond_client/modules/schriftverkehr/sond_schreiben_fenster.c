@@ -17,8 +17,8 @@
  */
 
 /*
- * Neues Schreiben: Datei aus der Vorlage in der Aktenbibliothek, Zettel, Knoten. Scheitert das
- * Eintragen in die Datenbank, werden Datei und Zettel wieder entfernt.
+ * Neues Schreiben: Datei aus der Vorlage in der Aktenbibliothek, Knoten. Scheitert das Eintragen
+ * in die Datenbank, wird die Datei wieder entfernt. {{datum}} bleibt bis zum Ausfertigen stehen.
  */
 
 #include "sond_schreiben_fenster.h"
@@ -34,7 +34,6 @@
 #include "../akte/sond_akte_beteiligte_fenster.h"
 #include "../kontakt/sond_kontakt_daten.h"
 #include "../kalender/sond_kalender_hilfen.h"
-#include "../../../gtk4/sond_datum_feld.h"
 #include "../../../sond_file_helper.h"
 
 #define VORLAGE_STANDARD "Schreiben.ott"
@@ -52,7 +51,7 @@ typedef struct {
 	GPtrArray *beteiligte;      /* SondClientEdgeNode */
 	gchar *an_name;             /* des gewählten Empfängers */
 	GtkWidget *fenster;
-	GtkWidget *dd_an, *tv_anschrift, *tv_anrede, *tv_betreff, *dd_vorlage, *datum, *status;
+	GtkWidget *dd_an, *tv_anschrift, *tv_anrede, *tv_betreff, *dd_vorlage, *status;
 	GtkStringList *vorlagen;
 } Fenster;
 
@@ -146,7 +145,7 @@ static void on_empfaenger(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 
 /* Platzhalter der Vorlage */
 typedef struct {
-	const gchar *anschrift, *anrede, *betreffzeilen, *datum, *unser, *akte;
+	const gchar *anschrift, *anrede, *betreffzeilen, *unser, *akte;
 } Werte;
 
 static gchar* wert_fuer(const gchar *name, gpointer data) {
@@ -154,7 +153,7 @@ static gchar* wert_fuer(const gchar *name, gpointer data) {
 	const struct {
 		const gchar *name, *wert;
 	} alle[] = { { "anschrift", w->anschrift }, { "anrede", w->anrede }, { "betreffzeilen", w->betreffzeilen },
-			{ "datum", w->datum }, { "unser_zeichen", w->unser },
+			{ "unser_zeichen", w->unser },
 			{ "akte", w->akte } };
 
 	for (guint i = 0; i < G_N_ELEMENTS(alle); i++)
@@ -195,13 +194,13 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 	guint v = gtk_drop_down_get_selected(GTK_DROP_DOWN(f->dd_vorlage));
 	g_autofree gchar *anschrift = view_text(f->tv_anschrift);
 	g_autofree gchar *anrede = view_text(f->tv_anrede);
-	g_autofree gchar *iso = NULL, *datum = NULL, *zeilen = NULL, *vorlage = NULL, *ordner = NULL,
-			*dateiname = NULL, *ziel = NULL, *zettel = NULL, *relativ = NULL;
+	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+	g_autofree gchar *iso = g_date_time_format(jetzt, "%Y-%m-%d");
+	g_autofree gchar *zeilen = NULL, *vorlage = NULL, *ordner = NULL, *dateiname = NULL,
+			*ziel = NULL, *relativ = NULL;
 	SondDokument *d = NULL;
 	GError *error = NULL;
-	GDate tag;
 
-	g_date_clear(&tag, 1);
 	if (!en) {
 		melden(f, "Der Empfänger fehlt.");
 
@@ -212,15 +211,6 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 
 		return;
 	}
-	if (!sond_datum_feld_parse(gtk_editable_get_text(GTK_EDITABLE(f->datum)), &tag)) {
-		melden(f, "Das Datum ist nicht lesbar.");
-
-		return;
-	}
-	iso = g_strdup_printf("%04u-%02u-%02u", g_date_get_year(&tag), g_date_get_month(&tag),
-			g_date_get_day(&tag));
-	datum = g_strdup_printf("%02u.%02u.%04u", g_date_get_day(&tag), g_date_get_month(&tag),
-			g_date_get_year(&tag));
 	zeilen = betreffzeilen(en->edge);
 	vorlage = g_build_filename(f->vorlagen_dir, gtk_string_list_get_string(f->vorlagen, v), NULL);
 
@@ -244,7 +234,7 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 	ziel = ziel_bilden(f, dateiname, &relativ);
 	sond_dokument_datei_anhaengen(d, relativ);
 
-	Werte werte = { anschrift, anrede, zeilen, datum, f->zeichen, f->akte };
+	Werte werte = { anschrift, anrede, zeilen, f->zeichen, f->akte };
 	SondOdtFuellung fuellung = { wert_fuer, NULL, NULL, NULL, &werte };
 
 	if (!sond_odt_erstellen(vorlage, ziel, &fuellung, &error)) {
@@ -253,11 +243,7 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 
 		return;
 	}
-	zettel = sond_dokument_zettel_schreiben(d, f->akte_dir, "angelegt",
-			sond_client_get_user_id(f->client), NULL, &error);
-	if (!zettel || !sond_schriftverkehr_eintragen(f->client, f->akte_id, d, &error)) {
-		if (zettel)
-			sond_remove(zettel, NULL);
+	if (!sond_schriftverkehr_eintragen(f->client, f->akte_id, d, &error)) {
 		sond_remove(ziel, NULL);
 		fehler_melden(f, "Schreiben nicht angelegt", &error);
 		sond_dokument_free(d);
@@ -446,8 +432,6 @@ void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64
 	GtkWidget *fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	GtkWidget *abbrechen = gtk_button_new_with_label("Abbrechen");
 	GtkWidget *erstellen = gtk_button_new_with_label("Erstellen");
-	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
-	g_autofree gchar *heute = g_date_time_format(jetzt, "%d.%m.%Y");
 	gboolean neue_vorlage = FALSE;
 	GError *error = NULL;
 	gboolean ok = FALSE;
@@ -483,9 +467,6 @@ void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64
 	f->tv_betreff = textfeld(grid, 3, "Betreffzeilen", 64);
 	f->dd_vorlage = gtk_drop_down_new(G_LIST_MODEL(f->vorlagen), NULL);
 	zeile(grid, 4, "Vorlage", f->dd_vorlage);
-	f->datum = sond_datum_feld_new();
-	gtk_editable_set_text(GTK_EDITABLE(f->datum), heute);
-	zeile(grid, 5, "Datum", f->datum);
 	gtk_box_append(GTK_BOX(box), grid);
 
 	f->status = gtk_label_new("");

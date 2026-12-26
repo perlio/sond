@@ -17,8 +17,7 @@
  */
 
 /*
- * Ein Schreiben oder eine Sendung: Zettel in der Aktenbibliothek (führt) und Knoten "Dokument" (Verzeichnis dazu).
- * Ohne GTK.
+ * Ein Schreiben oder eine Sendung: Knoten "Dokument", Empfänger an den Kanten "An". Ohne GTK.
  */
 
 #ifndef SOND_DOKUMENT_H
@@ -27,12 +26,16 @@
 #include <glib.h>
 
 #include "../../../sond_graph/sond_graph_node.h"
+#include "../../../sond_graph/sond_graph_edge.h"
 
 G_BEGIN_DECLS
 
 #define SOND_DOKUMENT_LABEL "Dokument"
 #define SOND_DOKUMENT_KANTE_AKTE "Dokument"    /* Akte -> Dokument */
-#define SOND_DOKUMENT_KANTE_AN "An"            /* Dokument -> Kontakt, Property "anschrift" */
+#define SOND_DOKUMENT_KANTE_AN "An"            /* Dokument -> Kontakt, je Empfänger */
+#define SOND_DOKUMENT_ENTWURF "entwurf"        /* Stände eines Ausgangs */
+#define SOND_DOKUMENT_AUSGEFERTIGT "ausgefertigt"
+#define SOND_DOKUMENT_VERSANDT "versandt"
 #define SOND_DOKUMENT_KANTE_VON "Von"          /* Eingang -> Absender */
 #define SOND_DOKUMENT_ZU_VERFUEGEN "verfuegen" /* korb eines neuen Eingangs */
 
@@ -51,16 +54,30 @@ G_BEGIN_DECLS
 #define SOND_VERFUEGUNG_ANTWORT "Antwort"
 #define SOND_VERFUEGUNG_FREITEXT "Aufgabe"
 #define SOND_DOKUMENT_ORDNER "Entwürfe"  /* neue Schreiben, unterhalb der Aktenbibliothek */
-#define SOND_DOKUMENT_ZETTEL_ORDNER ".sond/schriftverkehr"
+
+/* ein Empfänger und sein Versand (Kante "An") */
+typedef struct {
+	gint64 kante_id;        /* 0 = noch nicht gespeichert */
+	gint64 an_id;
+	gchar *name;
+	gchar *anschrift;
+	gchar *weg;             /* "Post", "beA", ... */
+	gchar *datum;           /* "JJJJ-MM-TT", NULL = noch nicht versandt */
+	gchar *von;             /* Benutzer */
+	gchar *ausfertigungen;  /* nur Papier */
+	gchar *abschriften;
+} SondEmpfaenger;
 
 typedef struct {
 	gint64 id;              /* Knoten, 0 = noch nicht gespeichert */
-	gchar *kennung;         /* UUID, verbindet Zettel und Knoten */
+	gchar *kennung;         /* UUID */
 	gchar *richtung;        /* "ausgang", "eingang" */
 	gchar *art;             /* "Schreiben" */
 	gchar *datum;           /* "JJJJ-MM-TT" */
 	gchar *betreff;
-	gchar *stand;           /* nur Ausgang: "entwurf" */
+	gchar *stand;           /* nur Ausgang: SOND_DOKUMENT_ENTWURF, ... */
+	gchar *ausgefertigt_am; /* "JJJJ-MM-TT" */
+	gchar *ausgefertigt_von;
 	/* relativ zur Aktenbibliothek, '/' als Trenner; nur die oberste Ebene (Ordner oder Datei),
 	 * NULL-terminiert */
 	gchar **dateien;
@@ -74,6 +91,7 @@ typedef struct {
 	gint64 an_id;           /* Empfänger */
 	gchar *an_name;
 	gchar *anschrift;       /* Anschriftfeld, mehrzeilig */
+	GPtrArray *empfaenger;  /* SondEmpfaenger von den Kanten, NULL = nicht geladen */
 } SondDokument;
 
 /* ein Punkt einer Verfügung */
@@ -94,17 +112,29 @@ SondDokument* sond_dokument_eingang_new(void);  /* neue Kennung, noch zu verfüg
 void sond_dokument_free(SondDokument *d);
 void sond_dokument_datei_anhaengen(SondDokument *d, const gchar *pfad);
 
+void sond_empfaenger_free(SondEmpfaenger *e);
+/* Kante "An" mit allen Angaben, von @dokument_id zum Empfänger */
+SondGraphEdge* sond_empfaenger_in_kante(const SondEmpfaenger *e, gint64 dokument_id);
+SondEmpfaenger* sond_empfaenger_aus_kante(SondGraphEdge *edge);
+/* TRUE, wenn es Empfänger gibt und an jeden versandt ist */
+gboolean sond_empfaenger_alle_versandt(const GPtrArray *empfaenger);
+/* an wenigstens einen versandt */
+gboolean sond_empfaenger_versandt_an_einen(const GPtrArray *empfaenger);
+/* die NULL-terminierte Dateiliste eines ausgefertigten Schreibens: PDF, dann Entwurf */
+const gchar* sond_dokument_entwurf(const SondDokument *d);  /* .odt, NULL = keiner */
+const gchar* sond_dokument_pdf(const SondDokument *d);      /* .pdf, NULL = keines */
+
 /* ohne Empfänger gilt der Punkt sofort als ausgeführt */
 SondVerfuegung* sond_verfuegung_new(const gchar *art, const gchar *fuer);
 void sond_verfuegung_free(SondVerfuegung *v);
 /* eine Zeile für die Anzeige, z. B. "Vorlage mit Akte, ab, bis 31.12.2026 (offen)" (g_free) */
 gchar* sond_verfuegung_text(const SondVerfuegung *v);
-/* was an dem Dokument noch zu tun ist: "zu verfügen", "Entwurf" oder die offenen Aufgaben; NULL,
- * wenn nichts. @punkte (SondVerfuegung) und @heute ("JJJJ-MM-TT") dürfen NULL sein,
+/* was an dem Dokument noch zu tun ist: "zu verfügen", "Entwurf", "zu versenden" oder die offenen
+ * Aufgaben; NULL, wenn nichts. @punkte (SondVerfuegung) und @heute ("JJJJ-MM-TT") dürfen NULL sein,
  * @ueberfaellig (optional): eine Aufgabe ist vor @heute fällig (g_free) */
 gchar* sond_dokument_offen_text(const SondDokument *d, const GPtrArray *punkte,
 		const gchar *heute, gboolean *ueberfaellig);
-/* mehrzeilig: Eingang bzw. Schreiben, Verfügung mit Ausführung, Dateien. @kuerzel (optional):
+/* mehrzeilig: Eingang bzw. Schreiben mit Ausfertigung und Versand, Verfügung mit Ausführung, Dateien. @kuerzel (optional):
  * Benutzername -> Kürzel (g_free) */
 gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 		GHashTable *kuerzel);
@@ -117,15 +147,6 @@ SondDokument* sond_dokument_aus_knoten(SondGraphNode *node);
 
 /* "2026-12-25 Name - Betreff.odt", als Dateiname zulässig und gekürzt */
 gchar* sond_dokument_dateiname(const gchar *datum, const gchar *name, const gchar *betreff);
-
-/* neuen Zettel schreiben (nie ändern); @verfuegungen (SondVerfuegung) darf NULL sein.
- * Rückgabe: sein Pfad, NULL bei Fehler */
-gchar* sond_dokument_zettel_schreiben(const SondDokument *d, const gchar *bibliothek_dir,
-		const gchar *vorgang, const gchar *benutzer, const GPtrArray *verfuegungen,
-		GError **error);
-/* @verfuegungen (optional): (element-type SondVerfuegung), leer ohne */
-SondDokument* sond_dokument_zettel_lesen(const gchar *pfad, gchar **vorgang,
-		GPtrArray **verfuegungen, GError **error);
 
 G_END_DECLS
 
