@@ -40,15 +40,18 @@ static SondAkteEintrag* finde(GPtrArray *liste, const gchar *lib) {
 
 static void test_zustand_im_scan(void) {
 	gchar *root = g_dir_make_tmp("akten_XXXXXX", NULL);
-	gchar *kat = g_build_filename(root, "Meine Bibliotheken", NULL);
+	gchar *kat = g_build_filename(root, "Für meine Gruppen", NULL);
 	gchar *ml = g_build_filename(root, "akten.json", NULL);
 	gchar *l4 = g_build_filename(kat, "2026-4", NULL);
 	gchar *l6 = g_build_filename(kat, "2026-6", NULL);
+	//alter Ordner außerhalb der Gruppen-Bibliotheken: zählt nicht
+	gchar *alt = g_build_filename(root, "Meine Bibliotheken", "2026-9", NULL);
 	GPtrArray *liste = NULL;
 	SondAkteEintrag *e = NULL;
 
 	g_assert_cmpint(g_mkdir_with_parents(l4, 0700), ==, 0);
 	g_assert_cmpint(g_mkdir_with_parents(l6, 0700), ==, 0);
+	g_assert_cmpint(g_mkdir_with_parents(alt, 0700), ==, 0);
 
 	sond_akten_merken(ml, "2026-4", "Müller ./. Meier", "Kaufvertrag");
 	sond_akten_zustand_merken(ml, "2026-4", SOND_AKTE_ZUSTAND_ABGELEGT, NULL);
@@ -79,7 +82,10 @@ static void test_zustand_im_scan(void) {
 	g_assert_cmpint(e->zustand, ==, SOND_AKTE_ZUSTAND_UNBEKANNT);
 	g_assert_nonnull(e->library_dir);
 
+	g_assert_null(finde(liste, "2026-9"));
+
 	g_ptr_array_unref(liste);
+	g_free(alt);
 	g_free(l4);
 	g_free(l6);
 	g_free(kat);
@@ -89,7 +95,7 @@ static void test_zustand_im_scan(void) {
 
 static void test_zustand_wird_ersetzt_und_nicht_angelegt_nicht_gemerkt(void) {
 	gchar *root = g_dir_make_tmp("akten_XXXXXX", NULL);
-	gchar *kat = g_build_filename(root, "Kat", NULL);
+	gchar *kat = g_build_filename(root, "Shared with groups", NULL);
 	gchar *ml = g_build_filename(root, "akten.json", NULL);
 	gchar *l7 = g_build_filename(kat, "2026-7", NULL);
 	GPtrArray *liste = NULL;

@@ -91,4 +91,14 @@ gchar* sond_akte_name_make(gchar art, const gchar *wert);
 gchar sond_akte_name_parse(const gchar *dateiname, gchar **wert,
         gboolean *neues_format);
 
+/**
+ * sond_akte_name_gruppenkategorie:
+ * @kategorie: Verzeichnis direkt unter der SeaDrive-Wurzel
+ *
+ * Nur dort liegen die Libraries der Kanzlei: Sie sind für die Gruppe freigegeben.
+ * Unter "Meine Bibliotheken" stehen sie beim Eigentümer ein zweites Mal, und dort
+ * können veraltete Ordner liegen bleiben.
+ */
+gboolean sond_akte_name_gruppenkategorie(const gchar *kategorie);
+
 #endif /* SOND_AKTE_NAME_H */

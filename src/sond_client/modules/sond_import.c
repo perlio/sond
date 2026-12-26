@@ -16,6 +16,7 @@
  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "../../sond_akte_name.h"
 #include "sond_import.h"
 
 #include <gio/gio.h>
@@ -200,6 +201,7 @@ gchar* sond_import_find_library_dir(const gchar *seadrive_root,
     SondDir *dir = NULL;
     const gchar *cat = NULL;
     gchar *found = NULL;
+    gboolean gruppen = FALSE;
 
     g_return_val_if_fail(seadrive_root != NULL, NULL);
     g_return_val_if_fail(library_name != NULL && *library_name, NULL);
@@ -214,10 +216,13 @@ gchar* sond_import_find_library_dir(const gchar *seadrive_root,
     if (!dir)
         return NULL;
 
-    /* Kategorien ("Meine Bibliotheken", "Für meine Gruppen", ...): die Namen
-     * sind lokalisiert, deshalb werden alle durchsucht. Nur die Existenz von
-     * <Kategorie>/<Library> wird geprüft, nichts wird aufgelistet. */
+    /* Nur die Gruppenkategorie. Geprüft wird die Existenz von <Kategorie>/<Library>,
+     * nichts wird aufgelistet. */
     while ((cat = sond_dir_read_name(dir))) {
+        if (!sond_akte_name_gruppenkategorie(cat))
+            continue;
+        gruppen = TRUE;
+
         gchar *cat_path = g_build_filename(seadrive_root, cat, NULL);
         gchar *cand = g_build_filename(cat_path, library_name, NULL);
 
@@ -241,8 +246,9 @@ gchar* sond_import_find_library_dir(const gchar *seadrive_root,
     sond_dir_close(dir);
 
     if (!found)
-        g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                "Library '%s' ist im SeaDrive-Laufwerk (noch) nicht sichtbar",
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, gruppen ?
+                "Library '%s' ist im SeaDrive unter den Gruppen (noch) nicht sichtbar" :
+                "Library '%s': SeaDrive zeigt keine Gruppen-Bibliotheken",
                 library_name);
 
     return found;

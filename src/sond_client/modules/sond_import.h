@@ -54,7 +54,7 @@ gchar* sond_import_detect_seadrive_root(const gchar *server_hint,
  * @library_name: Name der Library (z.B. "2026-23")
  * @error: Fehler-Rückgabe
  *
- * Sucht das Verzeichnis der Library direkt unter den Kategorien. Ein frisch
+ * Sucht das Verzeichnis der Library unter den Gruppen-Bibliotheken. Ein frisch
  * angelegte Library erscheint in SeaDrive erst nach dessen nächster
  * Aktualisierung (G_IO_ERROR_NOT_FOUND). Mehrfach vorhanden: G_IO_ERROR_EXISTS.
  *

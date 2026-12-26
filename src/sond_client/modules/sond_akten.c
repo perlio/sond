@@ -449,14 +449,13 @@ GPtrArray* sond_akten_scan(const gchar *seadrive_root, const gchar *merkliste,
     gesehen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     gemerkt = merkliste_laden(merkliste);
 
-    //Kategorien ("Meine Bibliotheken", "Für meine Gruppen", ...): lokalisiert,
-    //deshalb alle durchsehen; es werden nur Verzeichnisnamen gelesen
+    //nur die Gruppenkategorie; es werden nur Verzeichnisnamen gelesen
     while ((cat = sond_dir_read_name(root_dir))) {
         gchar *cat_path = NULL;
         SondDir *cat_dir = NULL;
         const gchar *lib = NULL;
 
-        if (!strcmp(cat, ".") || !strcmp(cat, ".."))
+        if (!sond_akte_name_gruppenkategorie(cat))
             continue;
 
         cat_path = g_build_filename(seadrive_root, cat, NULL);

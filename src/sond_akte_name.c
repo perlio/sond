@@ -142,3 +142,9 @@ gchar sond_akte_name_parse(const gchar *dateiname, gchar **wert,
 
     return art;
 }
+
+gboolean sond_akte_name_gruppenkategorie(const gchar *kategorie) {
+	/* die Namen richten sich nach der Sprache von SeaDrive */
+	return g_strcmp0(kategorie, "Für meine Gruppen") == 0 ||
+			g_strcmp0(kategorie, "Shared with groups") == 0;
+}
