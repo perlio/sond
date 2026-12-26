@@ -16,6 +16,7 @@
  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "../../../sond_file_helper.h"
 #include "sond_import_dialog.h"
 #include "sond_module_akte.h"
 #include "../sond_import.h"
@@ -101,7 +102,7 @@ typedef struct {
 struct _ImportJob {
     GWeakRef box;
     GPtrArray *sources;      /* (element-type JobSource) */
-    gchar *target;
+    gchar *target;           /* Aktenbibliothek */
     gint cancel;
     gboolean eintragen;      /* Einträge in der E-Akte (nur online) */
     gboolean korb;           /* sie müssen verfügt werden */
@@ -724,7 +725,7 @@ static void eingaenge_eintragen(ImportPriv *priv, ImportJob *job, GString *s) {
             g_clear_pointer(&d->korb, g_free);
         d->datum = g_strdup(js->eingang);
         d->weg = g_strdup(js->art);
-        d->betreff = g_strdup(entry->rel);
+        d->betreff = g_path_get_basename(entry->rel);
         d->von_id = js->von_id;
         d->von_name = g_strdup(js->von_name);
         sond_dokument_datei_anhaengen(d, entry->rel);
@@ -856,9 +857,27 @@ static gpointer import_thread(gpointer data) {
         g_ptr_array_add(core_sources, cs);
     }
 
-    job->result = sond_import_copy(core_sources, job->target, on_progress, job,
-            &job->cancel, &job->error);
+    //von außen Gekommenes je Importtag in einen eigenen Ordner
+    GDateTime *jetzt = g_date_time_new_now_local();
+    g_autofree gchar *tag = g_date_time_format(jetzt, "%Y-%m-%d");
+    g_autofree gchar *unter = g_strconcat(SOND_ORDNER_EINGANG, "/", tag, NULL);
+    g_autofree gchar *ziel = g_build_filename(job->target, SOND_ORDNER_EINGANG,
+            tag, NULL);
+
+    g_date_time_unref(jetzt);
+    if (sond_import_ordner_anlegen(job->target, &job->error) &&
+            sond_mkdir_with_parents(ziel, &job->error))
+        job->result = sond_import_copy(core_sources, ziel, on_progress, job,
+                &job->cancel, &job->error);
     g_ptr_array_unref(core_sources);
+    //Zettel und E-Akte brauchen den Pfad ab der Bibliothek
+    for (guint i = 0; job->result && i < job->result->entries->len; i++) {
+        SondImportEntry *entry = g_ptr_array_index(job->result->entries, i);
+        gchar *rel = g_strconcat(unter, "/", entry->rel, NULL);
+
+        g_free(entry->rel);
+        entry->rel = rel;
+    }
     write_zettel(job);
     g_idle_add(done_idle, job);
 

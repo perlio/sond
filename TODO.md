@@ -56,8 +56,9 @@ Betreff, Von/An, Stand, Versand).
 Rechnungen sind Dokumente mit Rechnungsnummer (RVG-Modul); der Rechnungsordner kann dann aus der
 Datenbank kommen. Keine Nummernvergabe aus LibreOffice heraus.
 
-Datenmodell (25.12.2026): ein Knoten "Dokument" je Schreiben, Eingang oder Aktennotiz. Die Zettel in
-der Aktenbibliothek führen (#300), der Knoten ist das Verzeichnis dazu.
+Datenmodell (25.12.2026): ein Knoten "Dokument" je Schreiben, Eingang oder Aktennotiz. Die Datenbank führt
+(Entscheidung 26.12.2026, #300); die Zettel unter .sond/schriftverkehr werden noch geschrieben und
+entfallen.
 
 ```text
 richtung      eingang, ausgang, intern
@@ -121,6 +122,15 @@ Eingang und Verfügung (25.12.2026, mit Nutzer besprochen; ersetzt oben "Stand o
 - SeaDrive (26.12.2026): Akten-, Vorlagen- und Rechnungs-Bibliotheken werden nur unter den
   Gruppen-Bibliotheken gesucht ("Für meine Gruppen" bzw. "Shared with groups"); sie müssen für die
   Gruppe freigegeben sein.
+- E-Akte (26.12.2026, vorher Seite "Schriftverkehr"): Pfeil und Farbe für Ein- und Ausgang, rechts
+  nur offene Punkte ("zu verfügen", offene Aufgaben, "Entwurf"; überfällig rot), Verlauf der
+  Verfügung im Tooltip mit Kürzel statt Benutzername. Solange es kein Ausfertigen gibt, bleibt jedes
+  eigene Schreiben "Entwurf". Gebaut, noch nicht ausprobiert.
+- Ablage in der Aktenbibliothek (26.12.2026): Eingang/JJJJ-MM-TT/ (Importtag), Intern/
+  (Auswertungen, Tabellen, Grafiken; ohne Eintrag in der E-Akte), Entwürfe/ (ODT), Ausgang/
+  (ausgefertigte PDF). Eine abgelegte Datei wird nie verschoben, Vorhandenes zieht nicht um. In der
+  E-Akte Pfeile für Ein- und Ausgang, ein Punkt, solange ein Schreiben nicht versandt ist. Gebaut,
+  noch nicht ausprobiert.
 - Entschieden (26.12.2026): Jeder Import in eine Akte (online) erzeugt Einträge in der E-Akte; der
   Haken "Muss verfügt werden" (vorab gesetzt) entscheidet nur über den Eingangskorb. Feld "Von" darf
   leer bleiben. Gebaut 26.12.2026, noch nicht ausprobiert.
@@ -162,24 +172,27 @@ Anlass: ohne Server Eingänge importieren, Schreiben entwerfen und ausfertigen (
 Hauptverhandlung). Kein automatisches Offlinehalten der Aktenbibliotheken: Neues lässt sich auch in
 Platzhalter-Verzeichnisse schreiben.
 
-Zettel: Je Vorgang (angelegt, ausgefertigt, versandt, Eingang) eine neue Datei unter
-.sond/schriftverkehr/ der Aktenbibliothek (feste Kennung je Schreiben, Angaben, Dateien,
-Prüfsummen); vorhandene werden nie geändert. Die Akte führt, der Graph ist das Verzeichnis (E-Akte
-geht offline; Eingangskorb, Ausgangsbuch und Rechnungen über den Graph). Online trägt der Client
-sofort ein, offline merkt er sich "noch nicht im Graph" und holt es beim Verbinden in der
-Reihenfolge der Zettel nach (ohne Doppeleinträge).
+Ablage (Entscheidung 26.12.2026): Bei den Dateien bleibt nur, was zond ohne Server braucht:
+Projektdatei, Suchindex und Eingangsstempel (.sond/eingang, liest und schreibt auch zond; wandern
+mit der Bibliothek über SeaDrive). Alles Kanzleiwissen kommt aus der Datenbank und ihrer Kopie in
+der SQLite. Offline Erfasstes steht dort in einer Ausgangsliste und wird beim Verbinden in der
+Reihenfolge nachgetragen (ohne Doppeleinträge); die E-Akte geht offline aus der Lesekopie.
+Es entfallen: die Zettel unter .sond/schriftverkehr (werden geschrieben, aber nirgends gelesen) und,
+erst wenn die SQLite gebaut ist, die Namensdateien unter .sond/akte (nur für die Aktensuche ohne
+Server; bis dahin bleiben sie). Folge: ohne die Datenbank fehlen Absender, Verfügungen und Aufgaben,
+auf ihre Sicherung kommt es an.
 
 Lokale Kopie je Arbeitsplatz (%LOCALAPPDATA%/sond, SQLite und Vorlagen-Ordner), nur zum Lesen,
-ganzer Bestand (klein): Akten, Beteiligte je Akte, Kontakte und Anschriften, Sachbearbeiter,
-Vorlagen; keine Dokumente. Dazu die Merkliste "noch nicht im Graph" (darf nicht verloren gehen).
+ganzer Bestand (klein): Akten, E-Akte, Beteiligte je Akte, Kontakte und Anschriften, Sachbearbeiter,
+Vorlagen; keine Dokumente. Dazu die Ausgangsliste "noch nicht im Graph" (darf nicht verloren gehen).
 Aktualisiert bei jedem Verbinden und über #299; der Server braucht dafür eine Abfrage "geändert oder
 gelöscht seit X". Mandantendaten: Laptops verschlüsseln.
 
 Ablauf Eingang: Akte aus der Merkliste, Dateien, Datum, Art, Absender, Betreff, bündeln; in die
-Aktenbibliothek kopieren; Eingangsstempel und Zettel schreiben; merken.
-Ablauf Ausgang: Adressat aus der Kopie, Vorlage, Datei nach Schriftverkehr/ (Name mit Kürzel),
-Zettel "angelegt", LibreOffice; als Anlage nur, was lokal vorhanden ist; Ausfertigen (Datum, PDF,
-Zettel); Versand per beA (Internet), Druck oder Übergabe in der Verhandlung, dann "versandt".
+Aktenbibliothek (Eingang/Datum/) kopieren; Eingangsstempel schreiben; in die Ausgangsliste.
+Ablauf Ausgang: Adressat aus der Kopie, Vorlage, Datei nach Entwürfe/ (Name mit Kürzel),
+Ausgangsliste, LibreOffice; als Anlage nur, was lokal vorhanden ist; Ausfertigen (Datum, PDF nach
+Ausgang/); Versand per beA (Internet), Druck oder Übergabe in der Verhandlung, dann "versandt".
 
 Grenzen: keine Rechnungsnummer offline (Rechnung bleibt Entwurf); Kollegen sehen Offline-Stände
 erst nach der Verbindung; Konfliktkopien von SeaDrive anzeigen.
@@ -555,8 +568,8 @@ Status: zurückgestellt (erst mit der Umstellung von zond auf GTK4)
     Umbenennen, Löschen, Auflösen), Schreibpfad über sond_projekt_pflege (Hooks permit,
     write_begin/_end, critical, tx_done), read_only, Überschreibschutz beim Verschieben, Eingang
     (Spalte, Menü Setzen/Entfernen/Neu einlesen, Dialog sond_eingang_dialog, Nachführen bei
-    Umbenennen/Verschieben/Löschen; Nachlesen neuer Zettel per Signal root-entries-added des
-    Wurzel-Monitors, Konvention: Importe nur auf der Wurzel-Ebene). zond und Dokumentenfenster
+    Umbenennen/Verschieben/Löschen; Nachlesen neuer Zettel im Takt des Dokumentenfensters und per Signal root-entries-added des
+    Wurzel-Monitors). zond und Dokumentenfenster
     einer Akte laufen nie gleichzeitig: zond im Akten-Modus (--akte-projekt, eigene Instanz,
     Schließen beendet zond), der Client verfolgt die zond-PID (sond_zond_prozess, State-Datei)
     und sperrt gegenseitig. Die Takte für Projekt-DB und Index im Dokumentenfenster bleiben

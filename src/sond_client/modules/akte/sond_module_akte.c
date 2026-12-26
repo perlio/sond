@@ -3220,7 +3220,7 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
 
     gtk_widget_set_halign(termine_kopf, GTK_ALIGN_END);
     gtk_stack_add_titled(GTK_STACK(stack), termine_box, "termine", "Termine");
-    gtk_stack_add_titled(GTK_STACK(stack), priv->schriftverkehr, "schriftverkehr", "Schriftverkehr");
+    gtk_stack_add_titled(GTK_STACK(stack), priv->schriftverkehr, "schriftverkehr", "E-Akte");
 
     priv->btn_neue_wv = gtk_button_new_with_label("Neue Wiedervorlage");
     priv->btn_neue_frist = gtk_button_new_with_label("Neue Frist");

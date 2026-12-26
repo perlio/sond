@@ -160,7 +160,64 @@ static void test_eingang(void) {
     sond_dokument_free(d);
 }
 
+static void test_offen_und_verlauf(void) {
+    SondDokument *d = sond_dokument_eingang_new();
+    GPtrArray *punkte = g_ptr_array_new_with_free_func((GDestroyNotify) sond_verfuegung_free);
+    GHashTable *kuerzel = g_hash_table_new(g_str_hash, g_str_equal);
+    SondVerfuegung *v = NULL;
+    gboolean ueber = TRUE;
+
+    d->datum = g_strdup("2026-12-20");
+    d->weg = g_strdup("beA");
+    {
+        g_autofree gchar *t = sond_dokument_offen_text(d, NULL, "2026-12-26", &ueber);
+
+        g_assert_cmpstr(t, ==, "zu verfügen");
+        g_assert_false(ueber);
+    }
+
+    g_clear_pointer(&d->korb, g_free);
+    g_assert_null(sond_dokument_offen_text(d, NULL, NULL, NULL));
+
+    d->verfuegt_am = g_strdup("2026-12-21");
+    d->verfuegt_von = g_strdup("name@example.org");
+    g_hash_table_insert(kuerzel, "name@example.org", "KR");
+    g_ptr_array_add(punkte, sond_verfuegung_new(SOND_VERFUEGUNG_ZU_DEN_AKTEN, NULL));
+    v = sond_verfuegung_new(SOND_VERFUEGUNG_DURCHSCHRIFT, SOND_VERFUEGUNG_SEKRETARIAT);
+    v->faellig = g_strdup("2026-12-23");
+    g_ptr_array_add(punkte, v);
+    {
+        g_autofree gchar *t = sond_dokument_offen_text(d, punkte, "2026-12-26", &ueber);
+
+        g_assert_cmpstr(t, ==,
+                "offen: Durchschrift an Mandant (Sekretariat, bis 23.12.2026)");
+        g_assert_true(ueber);
+    }
+
+    g_free(v->stand);
+    v->stand = g_strdup(SOND_VERFUEGUNG_AUSGEFUEHRT);
+    v->ausgefuehrt_am = g_strdup("2026-12-22");
+    v->ausgefuehrt_von = g_strdup("name@example.org");
+    g_assert_null(sond_dokument_offen_text(d, punkte, "2026-12-26", NULL));
+    {
+        g_autofree gchar *t = sond_dokument_verlauf(d, punkte, kuerzel);
+
+        g_assert_cmpstr(t, ==,
+                "Eingegangen 20.12.2026 per beA\n"
+                "Verfügt 21.12.2026 von KR:\n"
+                "  zu den Akten\n"
+                "  Durchschrift an Mandant, Sekretariat, bis 23.12.2026 (ausgeführt 22.12.2026 von KR)");
+    }
+    /* die Kopie für die Anzeige hat den Punkt nicht geändert */
+    g_assert_cmpstr(v->ausgefuehrt_von, ==, "name@example.org");
+
+    g_hash_table_destroy(kuerzel);
+    g_ptr_array_unref(punkte);
+    sond_dokument_free(d);
+}
+
 void test_sond_dokument_register(void) {
+    g_test_add_func("/sond_dokument/offen", test_offen_und_verlauf);
     g_test_add_func("/sond_dokument/eingang", test_eingang);
     g_test_add_func("/sond_dokument/dateiname", test_dateiname);
     g_test_add_func("/sond_dokument/knoten", test_knoten);

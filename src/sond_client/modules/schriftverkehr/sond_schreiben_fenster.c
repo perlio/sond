@@ -164,7 +164,7 @@ static gchar* wert_fuer(const gchar *name, gpointer data) {
 	return NULL;
 }
 
-/* freier Pfad in Schriftverkehr/; @relativ bekommt den Teil ab der Bibliothek */
+/* freier Pfad in Entwürfe/; @relativ bekommt den Teil ab der Bibliothek */
 static gchar* ziel_bilden(Fenster *f, const gchar *name, gchar **relativ) {
 	for (guint i = 1; ; i++) {
 		g_autofree gchar *datei = i == 1 ? g_strdup(name) : sond_filename_add_counter(name, i, TRUE);
@@ -225,7 +225,8 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 	vorlage = g_build_filename(f->vorlagen_dir, gtk_string_list_get_string(f->vorlagen, v), NULL);
 
 	ordner = g_build_filename(f->akte_dir, SOND_DOKUMENT_ORDNER, NULL);
-	if (!sond_mkdir_with_parents(ordner, &error)) {
+	if (!sond_import_ordner_anlegen(f->akte_dir, &error) ||
+			!sond_mkdir_with_parents(ordner, &error)) {
 		fehler_melden(f, "Ordner nicht angelegt", &error);
 
 		return;

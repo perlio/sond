@@ -47,6 +47,17 @@ G_BEGIN_DECLS
 gchar* sond_import_detect_seadrive_root(const gchar *server_hint,
                                          GError **error);
 
+/* Ordner einer Aktenbibliothek: von außen gekommen (darunter je Importtag), internes
+ * Arbeitsmaterial, Schreiben in Arbeit, Ausgefertigtes. Eine abgelegte Datei wird nie
+ * verschoben. */
+#define SOND_ORDNER_EINGANG "Eingang"
+#define SOND_ORDNER_INTERN "Intern"
+#define SOND_ORDNER_ENTWUERFE "Entwürfe"
+#define SOND_ORDNER_AUSGANG "Ausgang"
+
+/* legt die vier Ordner an, soweit sie fehlen */
+gboolean sond_import_ordner_anlegen(const gchar *library_dir, GError **error);
+
 /**
  * sond_import_find_library_dir:
  * @seadrive_root: Konto-Verzeichnis von SeaDrive (Konfiguration oder

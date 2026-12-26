@@ -138,6 +138,80 @@ gchar* sond_verfuegung_text(const SondVerfuegung *v) {
 	return g_string_free(s, FALSE);
 }
 
+gchar* sond_dokument_offen_text(const SondDokument *d, const GPtrArray *punkte,
+		const gchar *heute, gboolean *ueberfaellig) {
+	GString *s = NULL;
+
+	if (ueberfaellig)
+		*ueberfaellig = FALSE;
+	if (d->korb)
+		return g_strdup("zu verfügen");
+	if (g_strcmp0(d->stand, "entwurf") == 0)
+		return g_strdup("Entwurf");
+	for (guint i = 0; punkte && i < punkte->len; i++) {
+		const SondVerfuegung *v = g_ptr_array_index(punkte, i);
+
+		if (g_strcmp0(v->stand, SOND_VERFUEGUNG_OFFEN) != 0)
+			continue;
+		if (!s)
+			s = g_string_new("offen: ");
+		else
+			g_string_append(s, "; ");
+		g_string_append(s, v->art ? v->art : "");
+		if (v->fuer || v->faellig) {
+			g_autofree gchar *tag = v->faellig ? datum_deutsch(v->faellig) : NULL;
+
+			g_string_append_printf(s, " (%s%s%s%s)", v->fuer ? v->fuer : "",
+					v->fuer && tag ? ", " : "", tag ? "bis " : "", tag ? tag : "");
+		}
+		if (ueberfaellig && heute && v->faellig && g_strcmp0(v->faellig, heute) < 0)
+			*ueberfaellig = TRUE;
+	}
+
+	return s ? g_string_free(s, FALSE) : NULL;
+}
+
+static const gchar* kuerzel_fuer(GHashTable *kuerzel, const gchar *benutzer) {
+	const gchar *k = (kuerzel && benutzer) ? g_hash_table_lookup(kuerzel, benutzer) : NULL;
+
+	return k ? k : benutzer;
+}
+
+gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
+		GHashTable *kuerzel) {
+	GString *s = g_string_new(NULL);
+	g_autofree gchar *datum = datum_deutsch(d->datum);
+
+	if (g_strcmp0(d->richtung, "eingang") == 0)
+		g_string_append_printf(s, "Eingegangen %s%s%s", datum, d->weg ? " per " : "",
+				d->weg ? d->weg : "");
+	else
+		g_string_append_printf(s, "%s vom %s", d->art ? d->art : "Schreiben", datum);
+	if (d->verfuegt_am) {
+		g_autofree gchar *tag = datum_deutsch(d->verfuegt_am);
+		const gchar *wer = kuerzel_fuer(kuerzel, d->verfuegt_von);
+
+		g_string_append_printf(s, "\nVerfügt %s%s%s:", tag, wer ? " von " : "",
+				wer ? wer : "");
+	}
+	for (guint i = 0; punkte && i < punkte->len; i++) {
+		SondVerfuegung v = *(SondVerfuegung*) g_ptr_array_index(punkte, i);
+		g_autofree gchar *zeile = NULL;
+
+		/* flache Kopie, nur für den Namen in der Zeile */
+		v.ausgefuehrt_von = (gchar*) kuerzel_fuer(kuerzel, v.ausgefuehrt_von);
+		zeile = sond_verfuegung_text(&v);
+		g_string_append_printf(s, "\n  %s", zeile);
+	}
+	if (d->dateien && d->dateien[0]) {
+		g_autofree gchar *alle = g_strjoinv(", ", d->dateien);
+
+		g_string_append_printf(s, "\nDateien: %s", alle);
+	}
+
+	return g_string_free(s, FALSE);
+}
+
 typedef struct {
 	const gchar *name;
 	gsize offset;

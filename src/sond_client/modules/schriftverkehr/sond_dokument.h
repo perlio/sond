@@ -50,7 +50,7 @@ G_BEGIN_DECLS
 #define SOND_VERFUEGUNG_DURCHSCHRIFT "Durchschrift an Mandant"
 #define SOND_VERFUEGUNG_ANTWORT "Antwort"
 #define SOND_VERFUEGUNG_FREITEXT "Aufgabe"
-#define SOND_DOKUMENT_ORDNER "Schriftverkehr"  /* unterhalb der Aktenbibliothek */
+#define SOND_DOKUMENT_ORDNER "Entwürfe"  /* neue Schreiben, unterhalb der Aktenbibliothek */
 #define SOND_DOKUMENT_ZETTEL_ORDNER ".sond/schriftverkehr"
 
 typedef struct {
@@ -99,6 +99,15 @@ SondVerfuegung* sond_verfuegung_new(const gchar *art, const gchar *fuer);
 void sond_verfuegung_free(SondVerfuegung *v);
 /* eine Zeile für die Anzeige, z. B. "Vorlage mit Akte, ab, bis 31.12.2026 (offen)" (g_free) */
 gchar* sond_verfuegung_text(const SondVerfuegung *v);
+/* was an dem Dokument noch zu tun ist: "zu verfügen", "Entwurf" oder die offenen Aufgaben; NULL,
+ * wenn nichts. @punkte (SondVerfuegung) und @heute ("JJJJ-MM-TT") dürfen NULL sein,
+ * @ueberfaellig (optional): eine Aufgabe ist vor @heute fällig (g_free) */
+gchar* sond_dokument_offen_text(const SondDokument *d, const GPtrArray *punkte,
+		const gchar *heute, gboolean *ueberfaellig);
+/* mehrzeilig: Eingang bzw. Schreiben, Verfügung mit Ausführung, Dateien. @kuerzel (optional):
+ * Benutzername -> Kürzel (g_free) */
+gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
+		GHashTable *kuerzel);
 void sond_verfuegung_in_knoten(const SondVerfuegung *v, SondGraphNode *node);
 SondVerfuegung* sond_verfuegung_aus_knoten(SondGraphNode *node);
 

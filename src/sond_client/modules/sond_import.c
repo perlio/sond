@@ -196,6 +196,20 @@ gchar* sond_import_detect_seadrive_root(const gchar *server_hint,
 #endif
 }
 
+gboolean sond_import_ordner_anlegen(const gchar *library_dir, GError **error) {
+    const gchar *ordner[] = { SOND_ORDNER_EINGANG, SOND_ORDNER_INTERN,
+            SOND_ORDNER_ENTWUERFE, SOND_ORDNER_AUSGANG };
+
+    for (guint i = 0; i < G_N_ELEMENTS(ordner); i++) {
+        g_autofree gchar *pfad = g_build_filename(library_dir, ordner[i], NULL);
+
+        if (!sond_mkdir_with_parents(pfad, error))
+            return FALSE;
+    }
+
+    return TRUE;
+}
+
 gchar* sond_import_find_library_dir(const gchar *seadrive_root,
         const gchar *library_name, GError **error) {
     SondDir *dir = NULL;

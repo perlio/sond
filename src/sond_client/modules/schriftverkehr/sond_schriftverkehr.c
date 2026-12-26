@@ -147,68 +147,101 @@ static void hinweis(Stand *s, const gchar *text) {
 	gtk_list_box_append(GTK_LIST_BOX(s->liste), row);
 }
 
-static void zeile_anhaengen(Stand *s, const SondDokument *d, GPtrArray *punkte) {
+typedef enum {
+	RICHTUNG_EINGANG,
+	RICHTUNG_AUSGANG,
+	RICHTUNG_HIER   /* noch nicht versandt */
+} Richtung;
+
+/* Pfeil nach links oder rechts bzw. Punkt; gezeichnet, weil Windows die Pfeilzeichen als
+ * Emoji darstellt */
+static void zeichen_malen(GtkDrawingArea *area, cairo_t *cr, int breite, int hoehe,
+		gpointer user_data) {
+	Richtung richtung = GPOINTER_TO_INT(user_data);
+	double x = breite / 2.0, y = hoehe / 2.0;
+
+	if (richtung == RICHTUNG_HIER) {
+		cairo_set_source_rgb(cr, 0.90, 0.38, 0.0);
+		cairo_arc(cr, x, y, 5.5, 0, 2 * G_PI);
+		cairo_fill(cr);
+
+		return;
+	}
+	if (richtung == RICHTUNG_EINGANG)
+		cairo_set_source_rgb(cr, 0.10, 0.37, 0.71);
+	else
+		cairo_set_source_rgb(cr, 0.15, 0.55, 0.30);
+	/* Umriss eines Pfeils nach rechts, für den Eingang gespiegelt */
+	cairo_translate(cr, x, y);
+	if (richtung == RICHTUNG_EINGANG)
+		cairo_scale(cr, -1, 1);
+	cairo_move_to(cr, -10, -3.5);
+	cairo_line_to(cr, 0, -3.5);
+	cairo_line_to(cr, 0, -8);
+	cairo_line_to(cr, 10, 0);
+	cairo_line_to(cr, 0, 8);
+	cairo_line_to(cr, 0, 3.5);
+	cairo_line_to(cr, -10, 3.5);
+	cairo_close_path(cr);
+	cairo_fill(cr);
+}
+
+static GtkWidget* zeichen(const SondDokument *d) {
+	Richtung richtung = g_strcmp0(d->richtung, "eingang") == 0 ? RICHTUNG_EINGANG :
+			g_strcmp0(d->stand, "versandt") == 0 ? RICHTUNG_AUSGANG : RICHTUNG_HIER;
+	GtkWidget *area = gtk_drawing_area_new();
+
+	gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(area), 24);
+	gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(area), 18);
+	gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), zeichen_malen,
+			GINT_TO_POINTER(richtung), NULL);
+
+	return area;
+}
+
+/* Spalte mit farbigem Text; ohne Farbe wie spalte() */
+static GtkWidget* spalte_farbig(const gchar *text, const gchar *farbe, gint zeichen,
+		gboolean dehnen) {
+	GtkWidget *label = spalte(text, zeichen, dehnen);
+
+	if (farbe) {
+		g_autofree gchar *markup = g_markup_printf_escaped("<span foreground=\"%s\">%s</span>",
+				farbe, text);
+
+		gtk_label_set_markup(GTK_LABEL(label), markup);
+	}
+
+	return label;
+}
+
+static void zeile_anhaengen(Stand *s, const SondDokument *d, GPtrArray *punkte,
+		GHashTable *kuerzel, const gchar *heute) {
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	g_autofree gchar *datum = NULL;
-	guint j = 0, m = 0, t = 0;
-
-	if (d->datum && sscanf(d->datum, "%4u-%2u-%2u", &j, &m, &t) == 3)
-		datum = g_strdup_printf("%02u.%02u.%04u", t, m, j);
-	gtk_box_append(GTK_BOX(box), spalte(datum ? datum : "", 10, FALSE));
-	/* bei Eingängen der Weg */
-	const gchar *art = d->art ? d->art : d->weg;
-
-	gtk_box_append(GTK_BOX(box), spalte(art ? art : "", 12, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(d->betreff ? d->betreff : "", 30, TRUE));
-	/* bei Eingängen der Absender */
+	g_autofree gchar *datum = kal_datum_anzeige(d->datum);
 	gboolean eingang = g_strcmp0(d->richtung, "eingang") == 0;
+	gboolean ueberfaellig = FALSE;
+	g_autofree gchar *offen = sond_dokument_offen_text(d, punkte, heute, &ueberfaellig);
+	g_autofree gchar *verlauf = sond_dokument_verlauf(d, punkte, kuerzel);
+	/* bei Eingängen der Weg und der Absender */
+	const gchar *art = d->art ? d->art : d->weg;
 	const gchar *wer = eingang ? d->von_name : d->an_name;
 	g_autofree gchar *mit = wer ? g_strconcat(eingang ? "von " : "an ", wer, NULL) : NULL;
 
-	gtk_box_append(GTK_BOX(box), spalte(mit ? mit : "", 30, FALSE));
-	const gchar *stand = d->korb ? "zu verfügen" : d->stand;
-
-	gtk_box_append(GTK_BOX(box), spalte(stand ? stand : "", 12, FALSE));
+	gtk_box_append(GTK_BOX(box), zeichen(d));
+	gtk_box_append(GTK_BOX(box), spalte(datum, 10, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(art ? art : "", 11, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(d->betreff ? d->betreff : "", 28, TRUE));
+	gtk_box_append(GTK_BOX(box), spalte(mit ? mit : "", 24, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte_farbig(offen ? offen : "",
+			ueberfaellig ? "#c01c28" : NULL, 40, TRUE));
 	gtk_widget_set_margin_start(box, 6);
 	gtk_widget_set_margin_end(box, 6);
 	gtk_widget_set_margin_top(box, 3);
 	gtk_widget_set_margin_bottom(box, 3);
-	g_autofree gchar *alle = d->dateien ? g_strjoinv("\n", d->dateien) : NULL;
-
-	gtk_widget_set_tooltip_text(box, alle);
+	gtk_widget_set_tooltip_text(box, verlauf);
 	g_object_set_data_full(G_OBJECT(box), "datei",
 			g_strdup(d->dateien ? d->dateien[0] : NULL), g_free);
-	if (!d->verfuegt_am) {
-		gtk_list_box_append(GTK_LIST_BOX(s->liste), box);
-
-		return;
-	}
-
-	/* darunter der Verfügungsvermerk */
-	GtkWidget *beide = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	g_autofree gchar *tag = kal_datum_anzeige(d->verfuegt_am);
-	GString *vermerk = g_string_new(NULL);
-	GtkWidget *label = NULL;
-
-	g_string_append_printf(vermerk, "Verfügt %s%s%s:", tag, d->verfuegt_von ? " von " : "",
-			d->verfuegt_von ? d->verfuegt_von : "");
-	for (guint i = 0; punkte && i < punkte->len; i++) {
-		g_autofree gchar *text = sond_verfuegung_text(g_ptr_array_index(punkte, i));
-
-		g_string_append_printf(vermerk, "%s %s", i ? ";" : "", text);
-	}
-	label = gtk_label_new(vermerk->str);
-	g_string_free(vermerk, TRUE);
-	gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
-	gtk_label_set_wrap(GTK_LABEL(label), TRUE);
-	gtk_widget_set_margin_start(label, 24);
-	gtk_widget_add_css_class(label, "dim-label");
-	gtk_box_append(GTK_BOX(beide), box);
-	gtk_box_append(GTK_BOX(beide), label);
-	/* die Datei steht an dem, was die Zeile hält */
-	g_object_set_data_full(G_OBJECT(beide), "datei",
-			g_strdup(d->dateien ? d->dateien[0] : NULL), g_free);
-	gtk_list_box_append(GTK_LIST_BOX(s->liste), beide);
+	gtk_list_box_append(GTK_LIST_BOX(s->liste), box);
 }
 
 void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte_id) {
@@ -226,7 +259,7 @@ void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte
 	liste = sond_schriftverkehr_liste(client, akte_id, &error);
 	if (!liste) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
-		g_autofree gchar *text = g_strdup_printf("Schriftverkehr nicht geladen: %s", grund);
+		g_autofree gchar *text = g_strdup_printf("E-Akte nicht geladen: %s", grund);
 
 		hinweis(s, text);
 		g_clear_error(&error);
@@ -235,17 +268,23 @@ void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte
 	}
 	s->akte_id = akte_id;
 	if (!liste->len)
-		hinweis(s, "Keine Schreiben");
-	/* ohne die Punkte steht wenigstens "Verfügt am ..." da */
+		hinweis(s, "Keine Einträge");
 	GHashTable *verfuegungen = sond_schriftverkehr_verfuegungen(client, liste, NULL);
+	GHashTable *kuerzel = kal_sb_konten_laden(client);
+	g_autofree gchar *heute = kal_heute_iso();
 
+	/* sonst sähe alles erledigt aus */
+	if (!verfuegungen)
+		hinweis(s, "Offene Aufgaben nicht geladen");
 	for (guint i = 0; i < liste->len; i++) {
 		SondDokument *d = g_ptr_array_index(liste, i);
 
-		zeile_anhaengen(s, d, verfuegungen ? g_hash_table_lookup(verfuegungen, &d->id) : NULL);
+		zeile_anhaengen(s, d, verfuegungen ? g_hash_table_lookup(verfuegungen, &d->id) : NULL,
+				kuerzel, heute);
 	}
 	if (verfuegungen)
 		g_hash_table_destroy(verfuegungen);
+	g_hash_table_destroy(kuerzel);
 	g_ptr_array_unref(liste);
 	knoepfe_aktualisieren(s);
 }

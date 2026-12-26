@@ -42,6 +42,8 @@ void kal_eigenschaft_setzen(SondGraphNode *node, const gchar *key, const gchar *
 #define KAL_ROLLE_ANWALT "Anwalt"
 #define KAL_ROLLE_SEKRETARIAT "Sekretariat"
 
+/* Benutzername -> Kürzel aller Mitarbeiter, auch der ausgeschiedenen; nie NULL */
+GHashTable* kal_sb_konten_laden(SondClient *client);
 /* Kürzel der aktiven Mitarbeiter, sortiert; @eigenes (nullable) = Kürzel des angemeldeten Kontos */
 GPtrArray* kal_sb_kuerzel_laden(SondClient *client, gchar **eigenes);
 /* Ebenso; @sekretariat (nullable) = das angemeldete Konto gehört zum Sekretariat;

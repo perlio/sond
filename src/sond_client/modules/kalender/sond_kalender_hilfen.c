@@ -118,6 +118,35 @@ static gint kuerzel_vergleich(gconstpointer a, gconstpointer b) {
     return g_strcmp0(*(gchar* const*)a, *(gchar* const*)b);
 }
 
+GHashTable* kal_sb_konten_laden(SondClient *client) {
+    GHashTable *konten = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    SondGraphNodeSearchCriteria *criteria = sond_graph_node_search_criteria_new();
+    GError *error = NULL;
+    GPtrArray *knoten = NULL;
+
+    criteria->label = g_strdup("Sachbearbeiter");
+    criteria->limit = 0;
+    knoten = sond_client_search_nodes(client, criteria, &error);
+    sond_graph_node_search_criteria_free(criteria);
+    g_clear_error(&error);
+    for (guint i = 0; knoten != NULL && i < knoten->len; i++) {
+        SondGraphNode *n = g_ptr_array_index(knoten, i);
+        gchar *konto = sond_graph_node_get_property_string(n, "konto");
+        gchar *kuerzel = sond_graph_node_get_property_string(n, "kuerzel");
+
+        if (konto != NULL && konto[0] != '\0' && kuerzel != NULL) {
+            g_hash_table_insert(konten, konto, kuerzel);
+        } else {
+            g_free(konto);
+            g_free(kuerzel);
+        }
+    }
+    if (knoten != NULL)
+        g_ptr_array_unref(knoten);
+
+    return konten;
+}
+
 GPtrArray* kal_sb_kuerzel_laden(SondClient *client, gchar **eigenes) {
     return kal_sb_laden(client, eigenes, NULL, FALSE);
 }
