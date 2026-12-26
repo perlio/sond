@@ -14,8 +14,8 @@ Ideen: #167, #169, #205, #232, #233
 
 ### #298 Schriftverkehr, E-Akte und Posteingang (Client)
 
-Status: Konzept (24.12.2026, mit Nutzer besprochen). Stufe 1 gebaut (25.12.2026), noch nicht
-ausprobiert: Seite "Schriftverkehr" in der Akte, "Neues Schreiben" aus Vorlage (Platzhalter
+Status: Konzept (24.12.2026, mit Nutzer besprochen). Stufe 1 gebaut (25.12.2026), ausprobiert
+(26.12.2026): Seite "Schriftverkehr" in der Akte, "Neues Schreiben" aus Vorlage (Platzhalter
 {{anschrift}}, {{anrede}}, {{betreffzeilen}} aus den Betreff-Feldern des Beteiligten, {{datum}},
 {{unser_zeichen}}, {{akte}}),
 Zettel unter .sond/schriftverkehr, Knoten "Dokument"; Vorlagen im Ordner "Vorlagen" der in der
@@ -107,33 +107,33 @@ Eingang und Verfügung (25.12.2026, mit Nutzer besprochen; ersetzt oben "Stand o
   Verfügung bleibt am Dokument (wer, wann, was, ausgeführt von wem) und steht in der E-Akte.
 - "Sekretariat" ist ein gemeinsamer Empfänger für Aufgaben; abgehakt wird mit dem Namen dessen,
   der es erledigt hat.
-- Bau: (1) Datenschicht (gebaut 25.12.2026, gegen den Server noch nicht geprüft), (2) Import (gebaut 25.12.2026, noch nicht ausprobiert; Haken "in den
+- Bau: (1) Datenschicht (gebaut 25.12.2026, ausprobiert 26.12.2026), (2) Import (gebaut 25.12.2026, ausprobiert; Haken "in den
   Eingangskorb" und Feld "Von" mit Auswahl aus den Beteiligten; die Art des Eingangsstempels ist
   der Weg; offline kein Korb-Eintrag),
   (3) Bereich "Eingang" mit "Zu verfügen" (gebaut
-  25.12.2026, noch nicht ausprobiert; "Meine" = Akten mit mir als Sachbearbeiter oder ohne; ein im
-  Fenster "Verfügen" angelegter Kalendereintrag bleibt auch bei Abbrechen), (4) "Auszuführen" und Anzeige in der E-Akte (gebaut 25.12.2026, noch nicht
+  25.12.2026, ausprobiert; "Meine" = Akten mit mir als Sachbearbeiter oder ohne; ein im
+  Fenster "Verfügen" angelegter Kalendereintrag bleibt auch bei Abbrechen), (4) "Auszuführen" und Anzeige in der E-Akte (gebaut 25.12.2026,
   ausprobiert; "Durchschrift an Mandant" und "Antwort" bieten "Neues Schreiben" mit vorgewähltem
   Empfänger; die Anlage wird von Hand beigefügt, abgehakt wird von Hand).
 - Mitarbeiter (26.12.2026): Knoten "Sachbearbeiter" mit "rolle" (Anwalt, Sekretariat; ohne Angabe
   Anwalt), in der Verwaltung "Mitarbeiter". Der SB der Akte wird im Aktenmodul angehakt (nur
   Anwälte, mehrere möglich). Verfügt wird an "Sekretariat" als gemeinsamen Empfänger; wer dazugehört,
-  sieht unter "Auszuführen" vorab "Ich und Sekretariat". Gebaut, noch nicht ausprobiert.
+  sieht unter "Auszuführen" vorab "Ich und Sekretariat". Gebaut und ausprobiert.
 - SeaDrive (26.12.2026): Akten-, Vorlagen- und Rechnungs-Bibliotheken werden nur unter den
   Gruppen-Bibliotheken gesucht ("Für meine Gruppen" bzw. "Shared with groups"); sie müssen für die
   Gruppe freigegeben sein.
 - E-Akte (26.12.2026, vorher Seite "Schriftverkehr"): Pfeil und Farbe für Ein- und Ausgang, rechts
   nur offene Punkte ("zu verfügen", offene Aufgaben, "Entwurf"; überfällig rot), Verlauf der
   Verfügung im Tooltip mit Kürzel statt Benutzername. Solange es kein Ausfertigen gibt, bleibt jedes
-  eigene Schreiben "Entwurf". Gebaut, noch nicht ausprobiert.
+  eigene Schreiben "Entwurf". Gebaut und ausprobiert.
 - Ablage in der Aktenbibliothek (26.12.2026): Eingang/JJJJ-MM-TT/ (Importtag), Intern/
   (Auswertungen, Tabellen, Grafiken; ohne Eintrag in der E-Akte), Entwürfe/ (ODT), Ausgang/
   (ausgefertigte PDF). Eine abgelegte Datei wird nie verschoben, Vorhandenes zieht nicht um. In der
-  E-Akte Pfeile für Ein- und Ausgang, ein Punkt, solange ein Schreiben nicht versandt ist. Gebaut,
-  noch nicht ausprobiert.
+  E-Akte Pfeile für Ein- und Ausgang, ein Punkt, solange ein Schreiben nicht versandt ist. Gebaut und
+  ausprobiert.
 - Entschieden (26.12.2026): Jeder Import in eine Akte (online) erzeugt Einträge in der E-Akte; der
   Haken "Muss verfügt werden" (vorab gesetzt) entscheidet nur über den Eingangskorb. Feld "Von" darf
-  leer bleiben. Gebaut 26.12.2026, noch nicht ausprobiert.
+  leer bleiben. Gebaut und ausprobiert 26.12.2026.
 - Später mitdenken: Zustelldatum (kann vom Importtag abweichen); bei wiederholter Akteneinsicht,
   welche Seiten neu sind; Absender und Betreff aus Strukturdaten (XJustiz) lesen; Originale des
   Mandanten zurückgeben.

@@ -843,4 +843,10 @@ Neue Einträge: ein Stichpunkt je Thema mit Nummer und Datum.
    löst die Auswahl danach im Hauptthread mit sond_auswahl_aufloesen zu Objekten auf (Container mit
    echtem Typ); sond_process_fileparts und der Server bleiben objektbasiert. sond_file_part_from_filepart_leaf
    entfernt. Datenbankprüfung D1 meldet zusätzlich Links auf nicht angebundene Dateien.
+ - Dokumentenmodul, erste Stufen (#298, 25./26.12., vom Nutzer ausprobiert; #298 bleibt offen): E-Akte
+   im Aktenmodul (Ein-, Ausgang und Entwürfe, offene Punkte, Verlauf im Tooltip), "Neues Schreiben" aus
+   Vorlage; jeder Import in eine Akte erzeugt einen Eintrag; Bereich "Eingang" mit "Zu verfügen" und
+   "Auszuführen"; Rolle je Mitarbeiter, SB an der Akte; Ablage in der Aktenbibliothek unter Eingang/,
+   Intern/, Entwürfe/, Ausgang/; Bibliotheken werden nur unter den Gruppen-Bibliotheken gesucht; neue
+   Eingangsstempel erscheinen im offenen Dokumentenfenster von selbst.
 ```
