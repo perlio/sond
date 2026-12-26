@@ -44,7 +44,7 @@ typedef struct {
     GtkWidget *calendar;
     GtkWidget *popover;
     GtkWidget *drop_art;
-    GtkWidget *von_box;      /* Absender, nur für den Eingangskorb */
+    GtkWidget *von_box;      /* Absender, nur mit Eintrag in der E-Akte */
     GtkWidget *entry_von;
     gint64 von_id;           /* gewählter Beteiligter, 0 = freier Text */
     gint cal_year;           /* zuletzt gezeigter Monat im Kalender */
@@ -70,7 +70,7 @@ struct _ImportPriv {
     GtkWidget *btn_files;
     GtkWidget *btn_clear;
     GtkWidget *list;            /* Quellenzeilen */
-    GtkWidget *check_korb;      /* in den Eingangskorb */
+    GtkWidget *check_korb;      /* muss verfügt werden */
     gint64 akte_id;             /* Knoten der Akte, 0 = unbekannt (offline) */
     GPtrArray *absender;        /* (element-type Absender) */
     GtkWidget *btn_import;
@@ -103,7 +103,8 @@ struct _ImportJob {
     GPtrArray *sources;      /* (element-type JobSource) */
     gchar *target;
     gint cancel;
-    gboolean korb;           /* Einträge in den Eingangskorb */
+    gboolean eintragen;      /* Einträge in der E-Akte (nur online) */
+    gboolean korb;           /* sie müssen verfügt werden */
     gchar *user;
     SondImportResult *result;
     GError *error;
@@ -468,8 +469,7 @@ static void add_source(ImportPriv *priv, const gchar *path) {
                 gtk_editable_get_text(GTK_EDITABLE(prev->entry_von)));
         row->von_id = prev->von_id;
     }
-    gtk_widget_set_sensitive(row->von_box,
-            gtk_check_button_get_active(GTK_CHECK_BUTTON(priv->check_korb)));
+    gtk_widget_set_sensitive(row->von_box, priv->akte_id > 0);
     gtk_box_append(GTK_BOX(row->stamp_box), row->von_box);
 
     btn_remove = gtk_button_new_from_icon_name("window-close-symbolic");
@@ -704,8 +704,9 @@ static void append_list(GString *s, const gchar *title, GPtrArray *list) {
         g_string_append_printf(s, "  %s\n", (const gchar*) g_ptr_array_index(list, i));
 }
 
-/* Je Eintrag der obersten Ebene eine Sendung im Eingangskorb. Läuft im GTK-Thread. */
-static void korb_eintragen(ImportPriv *priv, ImportJob *job, GString *s) {
+/* Je Eintrag der obersten Ebene eine Sendung in der E-Akte, auf Wunsch zugleich im
+ * Eingangskorb. Läuft im GTK-Thread. */
+static void eingaenge_eintragen(ImportPriv *priv, ImportJob *job, GString *s) {
     guint ok = 0;
 
     for (guint i = 0; i < job->result->entries->len; i++) {
@@ -719,6 +720,8 @@ static void korb_eintragen(ImportPriv *priv, ImportJob *job, GString *s) {
         js = g_ptr_array_index(job->sources, entry->source);
 
         d = sond_dokument_eingang_new();
+        if (!job->korb)
+            g_clear_pointer(&d->korb, g_free);
         d->datum = g_strdup(js->eingang);
         d->weg = g_strdup(js->art);
         d->betreff = g_strdup(entry->rel);
@@ -736,13 +739,14 @@ static void korb_eintragen(ImportPriv *priv, ImportJob *job, GString *s) {
                         "geschrieben: %s\n", entry->rel,
                         error ? error->message : "unbekannt");
         } else
-            g_string_append_printf(s, "ACHTUNG: \"%s\" steht nicht im "
-                    "Eingangskorb: %s\n", entry->rel,
+            g_string_append_printf(s, "ACHTUNG: \"%s\" steht nicht in der "
+                    "E-Akte: %s\n", entry->rel,
                     error ? error->message : "unbekannt");
         g_clear_error(&error);
         sond_dokument_free(d);
     }
-    g_string_append_printf(s, "%u Eingang/Eingänge im Eingangskorb.\n", ok);
+    g_string_append_printf(s, "%u Eingang/Eingänge in der E-Akte%s.\n", ok,
+            job->korb ? ", zu verfügen" : "");
 }
 
 static gboolean done_idle(gpointer data) {
@@ -785,8 +789,8 @@ static gboolean done_idle(gpointer data) {
                                     job->zettel_error->message : "unbekannt");
             }
 
-            if (job->korb && r->entries->len > 0)
-                korb_eintragen(priv, job, s);
+            if (job->eintragen && r->entries->len > 0)
+                eingaenge_eintragen(priv, job, s);
 
             append_list(s, "Übersprungen", r->skipped);
             append_list(s, "Fehlgeschlagen", r->failed);
@@ -951,6 +955,7 @@ static void on_import_clicked(GtkButton *button, gpointer user_data) {
     g_weak_ref_init(&job->box, priv->main_box);
     job->sources = job_sources;
     job->target = target;
+    job->eintragen = priv->akte_id > 0;
     job->korb = gtk_check_button_get_active(GTK_CHECK_BUTTON(priv->check_korb));
     //ohne Anmeldung (offline) gilt der Systembenutzer
     job->user = g_strdup(sond_client_get_user_id(priv->client) ?
@@ -963,15 +968,6 @@ static void on_import_clicked(GtkButton *button, gpointer user_data) {
     update_sensitivity(priv);
 
     g_thread_unref(g_thread_new("sond-import", import_thread, job));
-}
-
-static void on_korb_toggled(GtkCheckButton *check, gpointer user_data) {
-    ImportPriv *priv = user_data;
-    gboolean an = gtk_check_button_get_active(check);
-
-    for (guint i = 0; i < priv->sources->len; i++)
-        gtk_widget_set_sensitive(((SourceRow*) g_ptr_array_index(
-                priv->sources, i))->von_box, an);
 }
 
 static void on_cancel_clicked(GtkButton *button, gpointer user_data) {
@@ -1069,9 +1065,8 @@ GtkWindow* sond_import_dialog_show(SondClient *client, GtkWindow *parent,
     gtk_box_append(GTK_BOX(priv->main_box), label);
 
     priv->check_korb = gtk_check_button_new_with_label(
-            "In den Eingangskorb (zu verfügen): je Ordner oder loser Datei "
-            "ein Eingang");
-    g_signal_connect(priv->check_korb, "toggled", G_CALLBACK(on_korb_toggled), priv);
+            "Muss verfügt werden (Eingangskorb). Je Ordner oder loser Datei "
+            "entsteht ein Eingang in der E-Akte.");
     gtk_box_append(GTK_BOX(priv->main_box), priv->check_korb);
 
     /* Aktion */
@@ -1114,7 +1109,8 @@ GtkWindow* sond_import_dialog_show(SondClient *client, GtkWindow *parent,
         gtk_check_button_set_active(GTK_CHECK_BUTTON(priv->check_korb), TRUE);
     } else
         gtk_widget_set_tooltip_text(priv->check_korb,
-                "Ohne Verbindung zum Server nicht möglich");
+                "Ohne Verbindung zum Server kein Eintrag in E-Akte und "
+                "Eingangskorb");
     update_sensitivity(priv);
 
     gtk_window_present(GTK_WINDOW(priv->window));

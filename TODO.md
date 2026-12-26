@@ -114,8 +114,9 @@ Eingang und Verfügung (25.12.2026, mit Nutzer besprochen; ersetzt oben "Stand o
   Fenster "Verfügen" angelegter Kalendereintrag bleibt auch bei Abbrechen), (4) "Auszuführen" und Anzeige in der E-Akte (gebaut 25.12.2026, noch nicht
   ausprobiert; "Durchschrift an Mandant" und "Antwort" bieten "Neues Schreiben" mit vorgewähltem
   Empfänger; die Anlage wird von Hand beigefügt, abgehakt wird von Hand).
-- Vorschlag, noch nicht entschieden: beim Import Haken "in den Eingangskorb" (vorab gesetzt) und
-  Feld "Von" (darf leer bleiben).
+- Entschieden (26.12.2026): Jeder Import in eine Akte (online) erzeugt Einträge in der E-Akte; der
+  Haken "Muss verfügt werden" (vorab gesetzt) entscheidet nur über den Eingangskorb. Feld "Von" darf
+  leer bleiben. Gebaut 26.12.2026, noch nicht ausprobiert.
 - Später mitdenken: Zustelldatum (kann vom Importtag abweichen); bei wiederholter Akteneinsicht,
   welche Seiten neu sind; Absender und Betreff aus Strukturdaten (XJustiz) lesen; Originale des
   Mandanten zurückgeben.
