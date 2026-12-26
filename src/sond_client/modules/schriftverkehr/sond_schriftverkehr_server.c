@@ -225,6 +225,46 @@ GPtrArray* sond_schriftverkehr_liste(SondClient *client, gint64 akte_id, GError 
 	return liste;
 }
 
+GHashTable* sond_schriftverkehr_verfuegungen(SondClient *client, GPtrArray *dokumente,
+		GError **error) {
+	GHashTable *nach_id = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free,
+			(GDestroyNotify) g_ptr_array_unref);
+	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+
+	for (guint i = 0; i < dokumente->len; i++) {
+		SondDokument *d = g_ptr_array_index(dokumente, i);
+
+		g_array_append_val(ids, d->id);
+	}
+	for (guint i = 0; i < ids->len; i += JE_ANFRAGE) {
+		GPtrArray *kanten = sond_client_load_edges_multi(client, &g_array_index(ids, gint64, i),
+				MIN(JE_ANFRAGE, ids->len - i), SOND_VERFUEGUNG_KANTE, FALSE, error);
+
+		if (!kanten) {
+			g_clear_pointer(&nach_id, g_hash_table_destroy);
+			break;
+		}
+		for (guint k = 0; k < kanten->len; k++) {
+			SondClientEdgeNode *en = g_ptr_array_index(kanten, k);
+			gint64 von = sond_graph_edge_get_source_id(en->edge);
+			GPtrArray *punkte = g_hash_table_lookup(nach_id, &von);
+
+			if (!punkte) {
+				gint64 *key = g_new(gint64, 1);
+
+				*key = von;
+				punkte = g_ptr_array_new_with_free_func((GDestroyNotify) sond_verfuegung_free);
+				g_hash_table_insert(nach_id, key, punkte);
+			}
+			g_ptr_array_add(punkte, sond_verfuegung_aus_knoten(en->node));
+		}
+		g_ptr_array_unref(kanten);
+	}
+	g_array_unref(ids);
+
+	return nach_id;
+}
+
 static gchar* heute(void) {
 	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
 

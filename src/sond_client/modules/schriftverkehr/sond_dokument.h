@@ -97,6 +97,8 @@ void sond_dokument_datei_anhaengen(SondDokument *d, const gchar *pfad);
 /* ohne Empfänger gilt der Punkt sofort als ausgeführt */
 SondVerfuegung* sond_verfuegung_new(const gchar *art, const gchar *fuer);
 void sond_verfuegung_free(SondVerfuegung *v);
+/* eine Zeile für die Anzeige, z. B. "Vorlage mit Akte, ab, bis 31.12.2026 (offen)" (g_free) */
+gchar* sond_verfuegung_text(const SondVerfuegung *v);
 void sond_verfuegung_in_knoten(const SondVerfuegung *v, SondGraphNode *node);
 SondVerfuegung* sond_verfuegung_aus_knoten(SondGraphNode *node);
 

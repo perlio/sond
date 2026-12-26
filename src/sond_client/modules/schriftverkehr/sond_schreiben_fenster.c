@@ -329,8 +329,23 @@ static gboolean akte_laden(Fenster *f, GtkStringList *namen, GError **error) {
 	GPtrArray *sb = NULL;
 	GString *zeichen = NULL;
 
-	if (!sond_client_get_current_akte(f->client, &lfd_nr, &year)) {
-		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Keine Akte gewählt");
+	akte = sond_client_load_node(f->client, f->akte_id, error);
+	if (!akte)
+		return FALSE;
+	{
+		/* regnr: Jahr, laufende Nummer */
+		GPtrArray *nr = sond_graph_node_get_property(akte, "regnr");
+
+		if (nr && nr->len >= 2) {
+			year = (guint) g_ascii_strtoull(g_ptr_array_index(nr, 0), NULL, 10);
+			lfd_nr = (guint) g_ascii_strtoull(g_ptr_array_index(nr, 1), NULL, 10);
+		}
+		if (nr)
+			g_ptr_array_unref(nr);
+	}
+	if (!year) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+				"Die Akte hat keine Registernummer");
 
 		return FALSE;
 	}
@@ -349,9 +364,6 @@ static gboolean akte_laden(Fenster *f, GtkStringList *namen, GError **error) {
 		return FALSE;
 	f->vorlagen_dir = g_build_filename(vorlagen_lib, SOND_SCHRIFTVERKEHR_VORLAGEN, NULL);
 
-	akte = sond_client_load_node(f->client, f->akte_id, error);
-	if (!akte)
-		return FALSE;
 	regnr = sond_akten_regnr_anzeige(lfd_nr, year);
 	kurz = sond_graph_node_get_property_string(akte, "kurzb");
 	f->akte = g_strconcat(regnr, kurz ? " " : "", kurz, NULL);
@@ -406,8 +418,26 @@ static GtkWidget* textfeld(GtkWidget *grid, gint nr, const gchar *name, gint hoe
 	return view;
 }
 
+static void vorwaehlen(Fenster *f, gint64 an_id, const gchar *rolle) {
+	guint wahl = GTK_INVALID_LIST_POSITION;
+
+	for (guint i = 0; i < f->beteiligte->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(f->beteiligte, i);
+		g_autofree gchar *r = kontakt_kante_wert(en->edge, "rolle");
+
+		if (an_id > 0 && sond_graph_node_get_id(en->node) == an_id) {
+			wahl = i;
+			break;
+		}
+		if (rolle && wahl == GTK_INVALID_LIST_POSITION && g_str_has_prefix(r, rolle))
+			wahl = i;
+	}
+	if (wahl != GTK_INVALID_LIST_POSITION)
+		gtk_drop_down_set_selected(GTK_DROP_DOWN(f->dd_an), wahl);
+}
+
 void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_id,
-		SondSchreibenFertig fertig, gpointer user_data, GDestroyNotify frei) {
+		gint64 an_id, const gchar *rolle, SondSchreibenFertig fertig, gpointer user_data, GDestroyNotify frei) {
 	Fenster *f = g_new0(Fenster, 1);
 	GtkStringList *namen = gtk_string_list_new(NULL);
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -445,6 +475,7 @@ void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
 	f->dd_an = gtk_drop_down_new(G_LIST_MODEL(namen), NULL);
+	vorwaehlen(f, an_id, rolle);
 	zeile(grid, 0, "Empfänger", f->dd_an);
 	f->tv_anschrift = textfeld(grid, 1, "Anschriftfeld", 120);
 	f->tv_anrede = textfeld(grid, 2, "Briefanrede", 44);

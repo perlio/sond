@@ -27,8 +27,11 @@ G_BEGIN_DECLS
 
 typedef void (*SondSchreibenFertig)(gpointer user_data);
 
-/* Fenster "Neues Schreiben" zur aktuellen Akte @akte_id; @fertig nach dem Anlegen, @frei immer */
+/* Fenster "Neues Schreiben" zur Akte @akte_id; @fertig nach dem Anlegen, @frei immer.
+ * Vorgewählt wird der Beteiligte mit der Kontakt-ID @an_id, sonst der erste, dessen Rolle mit
+ * @rolle beginnt (0 bzw. NULL: keine Vorgabe). */
 void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_id,
+		gint64 an_id, const gchar *rolle,
 		SondSchreibenFertig fertig, gpointer user_data, GDestroyNotify frei);
 
 G_END_DECLS

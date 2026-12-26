@@ -138,6 +138,14 @@ static void test_eingang(void) {
     v = g_ptr_array_index(gelesen, 1);
     g_assert_cmpstr(v->fuer, ==, "Sekretariat");
     g_assert_cmpstr(v->text, ==, "mit Bitte um Stellungnahme");
+    {
+        g_autofree gchar *zeile = sond_verfuegung_text(v);
+        g_autofree gchar *akten = sond_verfuegung_text(g_ptr_array_index(gelesen, 0));
+
+        g_assert_cmpstr(zeile, ==,
+                "Durchschrift an Mandant: mit Bitte um Stellungnahme, Sekretariat (offen)");
+        g_assert_cmpstr(akten, ==, "zu den Akten");
+    }
 
     g_remove(pfad);
     unter = g_path_get_dirname(pfad);

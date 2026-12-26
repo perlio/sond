@@ -18,6 +18,8 @@
 
 #include "sond_dokument.h"
 
+#include <stdio.h>
+
 #include <string.h>
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
@@ -97,6 +99,43 @@ void sond_verfuegung_free(SondVerfuegung *v) {
 	g_free(v->ausgefuehrt_am);
 	g_free(v->ausgefuehrt_von);
 	g_free(v);
+}
+
+/* "JJJJ-MM-TT" -> "TT.MM.JJJJ"; sonst unverändert */
+static gchar* datum_deutsch(const gchar *iso) {
+	guint j = 0, m = 0, t = 0;
+
+	if (iso && sscanf(iso, "%4u-%2u-%2u", &j, &m, &t) == 3)
+		return g_strdup_printf("%02u.%02u.%04u", t, m, j);
+
+	return g_strdup(iso ? iso : "");
+}
+
+gchar* sond_verfuegung_text(const SondVerfuegung *v) {
+	GString *s = g_string_new(v->art ? v->art : "");
+
+	if (v->text)
+		g_string_append_printf(s, ": %s", v->text);
+	if (v->fuer)
+		g_string_append_printf(s, ", %s", v->fuer);
+	if (v->faellig) {
+		g_autofree gchar *tag = datum_deutsch(v->faellig);
+
+		g_string_append_printf(s, ", bis %s", tag);
+	}
+	/* ohne Empfänger gibt es nichts auszuführen */
+	if (v->fuer) {
+		if (g_strcmp0(v->stand, SOND_VERFUEGUNG_AUSGEFUEHRT) == 0) {
+			g_autofree gchar *tag = datum_deutsch(v->ausgefuehrt_am);
+
+			g_string_append_printf(s, " (ausgeführt %s%s%s)", tag,
+					v->ausgefuehrt_von ? " von " : "",
+					v->ausgefuehrt_von ? v->ausgefuehrt_von : "");
+		} else
+			g_string_append(s, " (offen)");
+	}
+
+	return g_string_free(s, FALSE);
 }
 
 typedef struct {

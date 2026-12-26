@@ -41,6 +41,11 @@ gboolean sond_schriftverkehr_eintragen(SondClient *client, gint64 akte_id, SondD
 /* Die Schreiben der Akte, neueste zuerst (element-type SondDokument) */
 GPtrArray* sond_schriftverkehr_liste(SondClient *client, gint64 akte_id, GError **error);
 
+/* Verfügungspunkte zu den Dokumenten: Schlüssel gint64* (Dokument-ID), Wert GPtrArray mit
+ * SondVerfuegung. NULL bei Fehler. */
+GHashTable* sond_schriftverkehr_verfuegungen(SondClient *client, GPtrArray *dokumente,
+		GError **error);
+
 /* Eingang verfügen: Punkte anlegen und ihn aus dem Korb nehmen. Scheitert, wenn er schon verfügt
  * ist. @d bekommt verfuegt_am/von. */
 gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,

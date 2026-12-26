@@ -147,7 +147,7 @@ static void hinweis(Stand *s, const gchar *text) {
 	gtk_list_box_append(GTK_LIST_BOX(s->liste), row);
 }
 
-static void zeile_anhaengen(Stand *s, const SondDokument *d) {
+static void zeile_anhaengen(Stand *s, const SondDokument *d, GPtrArray *punkte) {
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	g_autofree gchar *datum = NULL;
 	guint j = 0, m = 0, t = 0;
@@ -178,7 +178,37 @@ static void zeile_anhaengen(Stand *s, const SondDokument *d) {
 	gtk_widget_set_tooltip_text(box, alle);
 	g_object_set_data_full(G_OBJECT(box), "datei",
 			g_strdup(d->dateien ? d->dateien[0] : NULL), g_free);
-	gtk_list_box_append(GTK_LIST_BOX(s->liste), box);
+	if (!d->verfuegt_am) {
+		gtk_list_box_append(GTK_LIST_BOX(s->liste), box);
+
+		return;
+	}
+
+	/* darunter der Verfügungsvermerk */
+	GtkWidget *beide = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	g_autofree gchar *tag = kal_datum_anzeige(d->verfuegt_am);
+	GString *vermerk = g_string_new(NULL);
+	GtkWidget *label = NULL;
+
+	g_string_append_printf(vermerk, "Verfügt %s%s%s:", tag, d->verfuegt_von ? " von " : "",
+			d->verfuegt_von ? d->verfuegt_von : "");
+	for (guint i = 0; punkte && i < punkte->len; i++) {
+		g_autofree gchar *text = sond_verfuegung_text(g_ptr_array_index(punkte, i));
+
+		g_string_append_printf(vermerk, "%s %s", i ? ";" : "", text);
+	}
+	label = gtk_label_new(vermerk->str);
+	g_string_free(vermerk, TRUE);
+	gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+	gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+	gtk_widget_set_margin_start(label, 24);
+	gtk_widget_add_css_class(label, "dim-label");
+	gtk_box_append(GTK_BOX(beide), box);
+	gtk_box_append(GTK_BOX(beide), label);
+	/* die Datei steht an dem, was die Zeile hält */
+	g_object_set_data_full(G_OBJECT(beide), "datei",
+			g_strdup(d->dateien ? d->dateien[0] : NULL), g_free);
+	gtk_list_box_append(GTK_LIST_BOX(s->liste), beide);
 }
 
 void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte_id) {
@@ -206,8 +236,16 @@ void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte
 	s->akte_id = akte_id;
 	if (!liste->len)
 		hinweis(s, "Keine Schreiben");
-	for (guint i = 0; i < liste->len; i++)
-		zeile_anhaengen(s, g_ptr_array_index(liste, i));
+	/* ohne die Punkte steht wenigstens "Verfügt am ..." da */
+	GHashTable *verfuegungen = sond_schriftverkehr_verfuegungen(client, liste, NULL);
+
+	for (guint i = 0; i < liste->len; i++) {
+		SondDokument *d = g_ptr_array_index(liste, i);
+
+		zeile_anhaengen(s, d, verfuegungen ? g_hash_table_lookup(verfuegungen, &d->id) : NULL);
+	}
+	if (verfuegungen)
+		g_hash_table_destroy(verfuegungen);
 	g_ptr_array_unref(liste);
 	knoepfe_aktualisieren(s);
 }
@@ -239,7 +277,7 @@ static void on_neu(GtkButton *button, gpointer user_data) {
 
 	n->seite = g_object_ref(s->seite);
 	n->akte_id = s->akte_id;
-	sond_schreiben_fenster_zeigen(fenster_von(s), s->client, s->akte_id, nachladen, n,
+	sond_schreiben_fenster_zeigen(fenster_von(s), s->client, s->akte_id, 0, NULL, nachladen, n,
 			nachladen_free);
 }
 

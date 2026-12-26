@@ -2,11 +2,11 @@
 
 Offene Punkte für zond. Erledigtes steht in [HISTORY.md](HISTORY.md), Hinweise zum Bauen in [BUILD.md](BUILD.md).
 
-Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #301.
+Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #302.
 
 ## Inhalt
 
-Offen: #298, #299, #300
+Offen: #298, #299, #300, #301
 Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #245, #247, #251, #252, #253, #259, #260, #289, #283, #284, #285, #286, #276, #262
 Ideen: #167, #169, #205, #232, #233
 
@@ -111,7 +111,9 @@ Eingang und Verfügung (25.12.2026, mit Nutzer besprochen; ersetzt oben "Stand o
   der Weg; offline kein Korb-Eintrag),
   (3) Bereich "Eingang" mit "Zu verfügen" (gebaut
   25.12.2026, noch nicht ausprobiert; "Meine" = Akten mit mir als Sachbearbeiter oder ohne; ein im
-  Fenster "Verfügen" angelegter Kalendereintrag bleibt auch bei Abbrechen), (4) "Auszuführen" und Anzeige in der E-Akte.
+  Fenster "Verfügen" angelegter Kalendereintrag bleibt auch bei Abbrechen), (4) "Auszuführen" und Anzeige in der E-Akte (gebaut 25.12.2026, noch nicht
+  ausprobiert; "Durchschrift an Mandant" und "Antwort" bieten "Neues Schreiben" mit vorgewähltem
+  Empfänger; die Anlage wird von Hand beigefügt, abgehakt wird von Hand).
 - Vorschlag, noch nicht entschieden: beim Import Haken "in den Eingangskorb" (vorab gesetzt) und
   Feld "Von" (darf leer bleiben).
 - Später mitdenken: Zustelldatum (kann vom Importtag abweichen); bei wiederholter Akteneinsicht,
@@ -176,6 +178,27 @@ erst nach der Verbindung; Konfliktkopien von SeaDrive anzeigen.
 
 Vorher prüfen: Schreiben in einen nie geöffneten Ordner bei getrennter Verbindung; Start des
 Clients ohne Anmeldung am Server.
+
+### #301 Rechnungen, Gebührenberechnungen und Zeithonorar (Client, RVG-Modul)
+
+Anforderungen (25.12.2026, Nutzer; noch nichts geplant oder gebaut):
+- Rechnung im Sinne des UStG (nur sie bekommt eine Rechnungsnummer) ist nur die an den Schuldner
+  der Gebühren gerichtete: in der Regel der Mandant, bei gerichtlicher Bestellung auch Gericht
+  oder Staatsanwaltschaft.
+- Alles andere (Rechtsschutzversicherung, Gegner usw.) ist eine Mitteilung der angefallenen
+  Gebühren: eine Gebührenberechnung ohne Nummer, die in ein Schreiben aufgenommen werden kann.
+- Neben RVG-Rechnungen auch Zeithonorarrechnungen: Zeiten aus der Zeiterfassung ziehen,
+  Stundensatz und Takt (z. B. angefangene fünf Minuten) angeben.
+
+Gedanken dazu (Vorschlag, nicht entschieden):
+- Ein Rechenkern, zwei Ergebnisse. Die Gebührenberechnung darf nicht als zweite Rechnung mit
+  Steuerausweis erscheinen. Platzhalter {{gebuehrenberechnung}} im Schreiben.
+- Zeiterfassung an der Akte fehlt noch (Datum, Sachbearbeiter, Dauer, Tätigkeit, abgerechnet).
+- Auslagen ebenso erfassen und "ziehen"; in RA-Micro (tblKosten) liegen Kilometer (KM), Stückzahlen
+  (Fa) und sonstige Beträge (SO), Bedeutung der Schlüssel noch zu bestätigen.
+
+Offen: Takt je Tätigkeit oder auf die Summe; Stundensatz je Akte/Sachbearbeiter;
+Vorschussrechnungen und ihr Abzug; E-Rechnung an Unternehmer (Übergangsfristen 2027/2028 prüfen).
 
 ## Zurückgestellt
 
