@@ -1379,25 +1379,23 @@ GPtrArray* sond_graph_db_search_nodes(MYSQL *conn,
         return NULL;
     }
 
-    /* Nodes laden */
-    GPtrArray *nodes = g_ptr_array_new_with_free_func((GDestroyNotify)g_object_unref);
+    /* Treffer sammeln und in einer Abfrage laden */
+    GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
 
     MYSQL_ROW row;
     while ((row = mysql_fetch_row(result))) {
         gint64 node_id = g_ascii_strtoll(row[0], NULL, 10);
 
-        GError *load_error = NULL;
-        SondGraphNode *node = sond_graph_db_load_node(conn, node_id, &load_error);
-        if (node != NULL) {
-            g_ptr_array_add(nodes, node);
-        } else {
-        	LOG_WARN("Failed to load node %" G_GINT64_FORMAT " %s", node_id,
-                     load_error ? load_error->message : "unknown");
-            g_clear_error(&load_error);
-        }
+        g_array_append_val(ids, node_id);
     }
 
     mysql_free_result(result);
+
+    GPtrArray *nodes = sond_graph_db_load_nodes_plain(conn, (gint64*)ids->data, ids->len, error);
+    g_array_unref(ids);
+    if (nodes == NULL) {
+        g_prefix_error(error, "%s: ", __func__);
+    }
 
     return nodes;
 }

@@ -341,14 +341,14 @@ Aufbau (27.12.2026, mit Nutzer abgestimmt):
   werden nicht übernommen.
 - Stapel: Ansicht ohne Kopien, je Akte einmal: offene Vorlagen, fällige Wiedervorlagen, Fristen
   bis 7 Tage vor Ablauf; geordnet nach dem frühesten Datum.
-- Modul "Arbeitsvorrat" ("Mein Stapel", "Aufträge"), zwischen "Eingang" und "Ausgang".
+- Modul "Schreibtisch" ("Mein Stapel", "Aufträge"), zwischen "Eingang" und "Ausgang".
 
 Bauschritte: 1 Datenschicht (gebaut: modules/vorrat/sond_aufgabe*); 2 Verfügen-Fenster
 (gebaut, nicht ausprobiert: Abheften, Akte vorlegen, Auftrag, Durchschrift an Beteiligten,
 Wiedervorlage/Frist, "auf Fristen geprüft" mit Name und Zeit am Dokument; Vorlage, Auftrag und
 Durchschrift werden Aufgaben, die bis Schritt 3 weiter unter "Auszuführen" und in der E-Akte
 erscheinen; Verschieben löscht die offenen Aufgaben wie bisher die offenen Punkte); 3 Modul
-"Arbeitsvorrat" (gebaut, nicht ausprobiert: "Stapel" je Akte mit Vorlagen, fälligen
+"Schreibtisch" (gebaut, nicht ausprobiert: "Stapel" je Akte mit Vorlagen, fälligen
 Wiedervorlagen und Fristen bis 7 Tage vorher, Anwälte wählbar; "Aufträge" mit Aufträgen und
 Durchschriften; "Auszuführen" ist entfallen, alte offene Verfügungspunkte stehen nur noch in
 der E-Akte); 4 Akte (gebaut, nicht ausprobiert: "Akte vorlegen …" auf der Seite E-Akte, offene

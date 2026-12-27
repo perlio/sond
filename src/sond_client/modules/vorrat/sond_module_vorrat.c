@@ -145,18 +145,14 @@ static void akte_free(gpointer data) {
 	g_free(a);
 }
 
-/* die Akte @id, je Laden nur einmal gelesen; NULL, wenn nicht lesbar */
-static const Akte* akte_holen(Vorrat *v, GHashTable *akten, gint64 id) {
+/* den Aktenknoten @node für dieses Laden merken */
+static const Akte* akte_merken(GHashTable *akten, gint64 id, SondGraphNode *node) {
 	Akte *a = g_hash_table_lookup(akten, &id);
-	SondGraphNode *node = NULL;
 	GPtrArray *regnr = NULL;
 	gint64 *key = NULL;
 
-	if (a || id <= 0)
+	if (a)
 		return a;
-	node = sond_client_load_node(v->client, id, NULL);
-	if (!node)
-		return NULL;
 	a = g_new0(Akte, 1);
 	a->text = kal_akte_text(node);
 	a->sb = sond_graph_node_get_property(node, "sb");
@@ -168,7 +164,6 @@ static const Akte* akte_holen(Vorrat *v, GHashTable *akten, gint64 id) {
 	}
 	if (regnr)
 		g_ptr_array_unref(regnr);
-	g_object_unref(node);
 	key = g_new(gint64, 1);
 	*key = id;
 	g_hash_table_insert(akten, key, a);
@@ -176,8 +171,24 @@ static const Akte* akte_holen(Vorrat *v, GHashTable *akten, gint64 id) {
 	return a;
 }
 
+/* die Akte @id, je Laden nur einmal gelesen; NULL, wenn nicht lesbar */
+static const Akte* akte_holen(Vorrat *v, GHashTable *akten, gint64 id) {
+	const Akte *a = g_hash_table_lookup(akten, &id);
+	SondGraphNode *node = NULL;
+
+	if (a || id <= 0)
+		return a;
+	node = sond_client_load_node(v->client, id, NULL);
+	if (!node)
+		return NULL;
+	a = akte_merken(akten, id, node);
+	g_object_unref(node);
+
+	return a;
+}
+
 static gboolean termine_laden(Vorrat *v, SondStapelArt art, const gchar *heute,
-		GPtrArray *punkte, GError **error) {
+		GPtrArray *punkte, GHashTable *akten, GError **error) {
 	SondGraphNodeSearchCriteria *criteria = sond_graph_node_search_criteria_new();
 	GError *local = NULL;
 	GPtrArray *knoten = NULL;
@@ -246,6 +257,9 @@ static gboolean termine_laden(Vorrat *v, SondStapelArt art, const gchar *heute,
 				if (p->id == sond_graph_edge_get_target_id(en->edge))
 					p->akte_id = sond_graph_edge_get_source_id(en->edge);
 			}
+			/* die Akte kommt mit der Kante, kein eigener Abruf nötig */
+			if (en->node)
+				akte_merken(akten, sond_graph_edge_get_source_id(en->edge), en->node);
 		}
 		g_ptr_array_unref(kanten);
 	}
@@ -504,10 +518,11 @@ static void laden_jetzt(Vorrat *v) {
 	g_ptr_array_unref(kal_sb_kuerzel_laden(v->client, &eigenes));
 
 	punkte = g_ptr_array_new_with_free_func((GDestroyNotify) sond_stapel_punkt_free);
+	akten = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, akte_free);
 	aufgaben = sond_aufgabe_offene(v->client, &error);
 	if (!aufgaben
-			|| !termine_laden(v, SOND_STAPEL_WIEDERVORLAGE, heute, punkte, &error)
-			|| !termine_laden(v, SOND_STAPEL_FRIST, heute, punkte, &error)) {
+			|| !termine_laden(v, SOND_STAPEL_WIEDERVORLAGE, heute, punkte, akten, &error)
+			|| !termine_laden(v, SOND_STAPEL_FRIST, heute, punkte, akten, &error)) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
 		g_autofree gchar *text = g_strdup_printf("Nicht geladen: %s", grund);
 
@@ -516,11 +531,11 @@ static void laden_jetzt(Vorrat *v) {
 		if (aufgaben)
 			g_ptr_array_unref(aufgaben);
 		g_ptr_array_unref(punkte);
+		g_hash_table_destroy(akten);
 
 		return;
 	}
 
-	akten = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, akte_free);
 	for (guint i = 0; i < aufgaben->len; i++) {
 		SondAufgabe *a = g_ptr_array_index(aufgaben, i);
 

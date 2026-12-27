@@ -124,7 +124,7 @@ SondClientWindow* sond_client_window_new(GtkApplication *app, SondClient *client
     /* Stapel und Aufträge */
     window->module_vorrat = sond_module_vorrat_new(client);
     gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_vorrat, "vorrat",
-            "Arbeitsvorrat");
+            "Schreibtisch");
 
     /* Ausgang und Ausgangsbuch */
     window->module_ausgang = sond_module_ausgang_new(client);

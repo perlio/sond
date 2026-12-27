@@ -25,7 +25,7 @@
 
 G_BEGIN_DECLS
 
-/* Bereich "Arbeitsvorrat": "Stapel" und "Aufträge"; lädt beim Anzeigen */
+/* Bereich "Schreibtisch": "Stapel" und "Aufträge"; lädt beim Anzeigen */
 GtkWidget* sond_module_vorrat_new(SondClient *client);
 
 G_END_DECLS
