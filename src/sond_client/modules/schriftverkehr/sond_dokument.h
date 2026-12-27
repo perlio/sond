@@ -48,6 +48,7 @@ G_BEGIN_DECLS
 
 /* übliche Arten; andere Texte sind erlaubt */
 #define SOND_VERFUEGUNG_ZU_DEN_AKTEN "zu den Akten"
+#define SOND_VERFUEGUNG_SCHRANK "in den Schrank"
 #define SOND_VERFUEGUNG_WIEDERVORLAGE "Wiedervorlage"
 #define SOND_VERFUEGUNG_FRIST "Frist"
 #define SOND_VERFUEGUNG_VORLAGE "Vorlage mit Akte"

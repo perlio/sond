@@ -330,8 +330,18 @@ gchar* sond_zeitpunkt_anzeige(const gchar *datum, const gchar *zeit) {
 }
 
 gchar* sond_verfuegung_text(const SondVerfuegung *v) {
-	GString *s = g_string_new(v->art ? v->art : "");
+	GString *s = NULL;
 
+	/* vorgelegt ist mit dem Verfügen, da ist nichts offen */
+	if (g_strcmp0(v->art, SOND_AUFGABE_VORLAGE) == 0) {
+		s = g_string_new("vorgelegt an ");
+		g_string_append(s, v->fuer ? v->fuer : "");
+		if (v->text)
+			g_string_append_printf(s, ": %s", v->text);
+
+		return g_string_free(s, FALSE);
+	}
+	s = g_string_new(v->art ? v->art : "");
 	if (v->text)
 		g_string_append_printf(s, ": %s", v->text);
 	if (v->fuer)
@@ -372,7 +382,8 @@ gchar* sond_dokument_offen_text(const SondDokument *d, const GPtrArray *punkte,
 	for (guint i = 0; punkte && i < punkte->len; i++) {
 		const SondVerfuegung *v = g_ptr_array_index(punkte, i);
 
-		if (g_strcmp0(v->stand, SOND_VERFUEGUNG_OFFEN) != 0)
+		if (g_strcmp0(v->stand, SOND_VERFUEGUNG_OFFEN) != 0
+				|| g_strcmp0(v->art, SOND_AUFGABE_VORLAGE) == 0)
 			continue;
 		if (!s)
 			s = g_string_new("offen: ");

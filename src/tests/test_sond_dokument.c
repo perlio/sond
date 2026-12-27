@@ -291,6 +291,23 @@ static void test_offen_und_verlauf(void) {
                 "Durchschrift: Max Muster, Sekretariat (ausgeführt 23.12.2026 08:00 von KR)"));
     }
 
+    /* vorgelegt ist nie offen */
+    {
+        SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_VORLAGE, "KR");
+        g_autoptr(GPtrArray) nur = g_ptr_array_new_with_free_func(
+                (GDestroyNotify) sond_verfuegung_free);
+        SondVerfuegung *p = NULL;
+        g_autofree gchar *t = NULL;
+
+        a->text = g_strdup("Klageerwiderung");
+        p = sond_verfuegung_aus_aufgabe(a);
+        g_ptr_array_add(nur, p);
+        t = sond_verfuegung_text(p);
+        g_assert_cmpstr(t, ==, "vorgelegt an KR: Klageerwiderung");
+        g_assert_null(sond_dokument_offen_text(d, nur, "2026-12-26", NULL));
+        sond_aufgabe_free(a);
+    }
+
     g_hash_table_destroy(kuerzel);
     g_ptr_array_unref(punkte);
     sond_dokument_free(d);

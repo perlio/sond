@@ -126,6 +126,85 @@ gboolean sond_aufgabe_server_erledigen(SondClient *client, SondAufgabe *a, GErro
 	return ok;
 }
 
+gboolean sond_aufgabe_server_grund_erledigen(SondClient *client, gint64 id, GError **error) {
+	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+	g_autofree gchar *tag = g_date_time_format(jetzt, "%Y-%m-%d");
+	g_autofree gchar *uhr = g_date_time_format(jetzt, "%H:%M");
+	GError *local = NULL;
+	SondGraphNode *node = sond_client_load_node(client, id, &local);
+	gboolean ok = TRUE;
+
+	if (!node) {
+		/* inzwischen gelöscht */
+		g_clear_error(&local);
+
+		return TRUE;
+	}
+	g_object_unref(node);
+	if (!sond_client_lock_node(client, id, "Erledigen", error))
+		return FALSE;
+	node = sond_client_load_node(client, id, error);
+	ok = node != NULL;
+	if (node) {
+		g_autofree gchar *typ = sond_graph_node_get_property_string(node, "typ");
+		g_autofree gchar *am = sond_graph_node_get_property_string(node, "erledigt_am");
+
+		if (!am) {
+			if (typ) {
+				sond_graph_node_set_property_string(node, "erledigt_am", tag);
+				sond_graph_node_set_property_string(node, "erledigt_zeit", uhr);
+				sond_graph_node_set_property_string(node, "erledigt_von",
+						sond_client_get_user_id(client));
+			} else {
+				SondAufgabe *grund = sond_aufgabe_aus_knoten(node);
+
+				sond_aufgabe_erledigen(grund, tag, uhr, sond_client_get_user_id(client));
+				sond_aufgabe_in_knoten(grund, node);
+				sond_aufgabe_free(grund);
+			}
+			ok = sond_client_save_node(client, node, error);
+		}
+		g_object_unref(node);
+	}
+	sond_client_unlock_node(client, id, NULL);
+
+	return ok;
+}
+
+gboolean sond_aufgabe_server_frist_weglegen(SondClient *client, gint64 id, GError **error) {
+	SondGraphNode *node = NULL;
+	gboolean ok = FALSE;
+
+	if (!sond_client_lock_node(client, id, "Vom Stapel", error))
+		return FALSE;
+	node = sond_client_load_node(client, id, error);
+	if (node) {
+		g_autofree gchar *ende = sond_graph_node_get_property_string(node, "ende");
+		g_autofree gchar *tag = ende ? g_strndup(ende, 10) : NULL;
+
+		if (tag) {
+			sond_graph_node_set_property_string(node, "weggelegt_fuer", tag);
+			ok = sond_client_save_node(client, node, error);
+		} else
+			ok = TRUE;
+		g_object_unref(node);
+	}
+	sond_client_unlock_node(client, id, NULL);
+
+	return ok;
+}
+
+gboolean sond_aufgabe_server_ausfuehren(SondClient *client, SondAufgabe *a, GError **error) {
+	for (guint i = 0; a->gruende && a->gruende[i]; i++) {
+		gint64 id = g_ascii_strtoll(a->gruende[i], NULL, 10);
+
+		if (id > 0 && !sond_aufgabe_server_grund_erledigen(client, id, error))
+			return FALSE;
+	}
+
+	return sond_aufgabe_server_erledigen(client, a, error);
+}
+
 /* akte_id bzw. dokument_id aus den eingehenden Kanten @label */
 static gboolean quellen_zuordnen(SondClient *client, GPtrArray *aufgaben, const gchar *label,
 		gsize offset, GError **error) {

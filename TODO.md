@@ -348,8 +348,55 @@ Bauschritte: 1 Datenschicht (gebaut: modules/vorrat/sond_aufgabe*); 2 Verfügen-
 Wiedervorlage/Frist, "auf Fristen geprüft" mit Name und Zeit am Dokument; Vorlage, Auftrag und
 Durchschrift werden Aufgaben, die bis Schritt 3 weiter unter "Auszuführen" und in der E-Akte
 erscheinen; Verschieben löscht die offenen Aufgaben wie bisher die offenen Punkte); 3 Modul
-"Arbeitsvorrat", "Auszuführen" entfällt; 4 Akte ("Vorlegen" ohne Eingang, Anzeige in der E-Akte,
-Verschieben nimmt die Aufgaben mit).
+"Arbeitsvorrat" (gebaut, nicht ausprobiert: "Stapel" je Akte mit Vorlagen, fälligen
+Wiedervorlagen und Fristen bis 7 Tage vorher, Anwälte wählbar; "Aufträge" mit Aufträgen und
+Durchschriften; "Auszuführen" ist entfallen, alte offene Verfügungspunkte stehen nur noch in
+der E-Akte); 4 Akte (gebaut, nicht ausprobiert: "Akte vorlegen …" auf der Seite E-Akte, offene
+Aufgaben ohne Eingang über der Liste; Verschieben nimmt keine Aufgaben mit, die des Eingangs
+entfallen beim Neuverfügen).
+
+Nach der Erprobung umgebaut (27.12.2026, nicht ausprobiert): "auf Fristen geprüft" (freiwillig)
+und "Frist anlegen" im Import-Dialog, unter "Neu" steht sonst "Fristen ungeprüft"; Verfügen:
+Akte "in den Schrank" oder "vorlegen an" mit Stichworten ohne Datum (später heißt Schrank und
+Wiedervorlage), darunter beliebig viele Aufträge (Sonstiges oder Durchschrift an).
+
+Vom Nutzer bestätigt und umgebaut (nicht ausprobiert): Vorlegen ist mit dem Verfügen geschehen;
+in der E-Akte steht "vorgelegt an ...", nichts "offen". Die Akte bleibt im Stapel, bis nichts
+sie mehr hält. Akten mit Frist stehen oben (nächste zuerst), dann die am längsten
+liegende. Liegt eine Akte im Stapel, stehen alle ihre offenen Fristen dabei, die nächste auch in
+der Überschrift. Der Knopf heißt "Vorlage erledigt" (nur der Anlass entfällt; bleibt die Akte
+wegen einer Frist liegen, sagt das eine Meldung). Im Stapel zählt bei Wiedervorlage und Frist das
+Ende des Termins, nicht der Beginn.
+
+Umbau Stapel (nicht ausprobiert): Zeilen als Sätze statt Spalten; nur "Bearbeiten …" bzw.
+Doppelklick (Frist und Wiedervorlage ihr Fenster, Vorlage ein eigenes mit Öffnen, Neues
+Schreiben, In andere Akte, Vorlage erledigt). "Akte vorlegen …" steht in der Akte neben
+"Import …" statt auf der Seite E-Akte und geht auch ohne die Sperre der Akte. "Aufträge"
+ebenso als Sätze mit "Bearbeiten …". Zeilen mit Eingang tragen den blauen Pfeil der E-Akte.
+
+Vom Stapel und Auftrag (nicht ausprobiert; ersetzt "Vorlage erledigt" und "Diktat"): Je Akte
+stehen in der Überschrift "Vom Stapel" und "Auftrag …". Beide erledigen die angezeigten
+Vorlagewünsche und Wiedervorlagen. Fristen bleiben offen und kommen zwei Arbeitstage (ohne
+NRW-Feiertage) vor Ablauf wieder. Der Auftrag (Text, an wen, Fristen, die er wahren soll) steht
+unter "Aufträge"; die Fristen sind erst mit "Erledigt" am Auftrag oder dem Haken beim Vermerken
+des Versands erledigt. "Zurück in den Stapel" macht aus dem Auftrag einen Vorlagewunsch an mich.
+Stapelzeile: "Vorlagewunsch V am ...: Text [Eingang 'datei']", V = wer verfügt hat.
+
+Fristenwarnung (nicht ausprobiert): Sobald angemeldet, und an jedem neuen Tag wieder, ein
+Fenster mit allen nicht erledigten Fristen, die bis heute ablaufen, für alle Anwälte, mit
+"Drucken …".
+
+Akten-Fenster (nicht ausprobiert; ersetzt "Vom Stapel"/"Auftrag" in der Überschrift): Im Stapel
+ist jede Akte ein Eintrag. Ein Klick öffnet ein Fenster mit den Gründen, den Aufträgen und
+"+ Wiedervorlage"; "Ok" legt die Aufträge an und nimmt die Akte vom Stapel, auch ohne Auftrag.
+Auftragsarten: Schreiben (Tondatei, Stichwort, wahrt Fristen), Durchschrift (nur mit Eingang: welcher, an wen),
+Sonstiges; dieselbe Maske beim Verfügen. Tondateien werden in die Library nach "Diktate" kopiert
+und bleiben dort; der Ordner, aus dem gewählt wurde, wird je Arbeitsplatz gemerkt.
+
+Noch offen:
+- E-Mail der Fristenliste vom Server (nicht entschieden); wer den Client nicht öffnet, wird
+  nicht gewarnt.
+- Eine Wiedervorlage merkt sich keinen Eingang (vorgeschlagen, nicht entschieden).
 
 Heute: Fristen und Wiedervorlagen sind Knoten "Termin" (typ, beginn, ende, grund, ausloeser, sb)
 an der Akte, "Löschen" erledigt sie; Verfügungen hängen am Dokument.

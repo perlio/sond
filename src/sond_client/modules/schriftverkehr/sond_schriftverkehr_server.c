@@ -325,8 +325,7 @@ static SondGraphNode* punkt_anlegen(SondClient *client, gint64 dokument_id, Sond
 }
 
 gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
-		GPtrArray *verfuegungen, GPtrArray *aufgaben, gboolean fristen_geprueft,
-		GError **error) {
+		GPtrArray *verfuegungen, GPtrArray *aufgaben, GError **error) {
 	SondGraphNode *dokument = NULL;
 	GPtrArray *angelegt = g_ptr_array_new_with_free_func(g_object_unref);
 	g_autofree gchar *korb = NULL;
@@ -365,12 +364,6 @@ gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 		if (!sond_aufgabe_anlegen(client, a, error))
 			goto ende;
 	}
-	if (fristen_geprueft) {
-		sond_graph_node_set_property_string(dokument, "fristen_geprueft_am", tag);
-		sond_graph_node_set_property_string(dokument, "fristen_geprueft_zeit", uhr);
-		sond_graph_node_set_property_string(dokument, "fristen_geprueft_von",
-				sond_client_get_user_id(client));
-	}
 	sond_graph_node_remove_property(dokument, "korb");
 	sond_graph_node_set_property_string(dokument, "verfuegt_am", tag);
 	sond_graph_node_set_property_string(dokument, "verfuegt_zeit", uhr);
@@ -400,14 +393,6 @@ ende:
 		d->verfuegt_zeit = g_strdup(uhr);
 		g_free(d->verfuegt_von);
 		d->verfuegt_von = g_strdup(sond_client_get_user_id(client));
-		if (fristen_geprueft) {
-			g_free(d->fristen_geprueft_am);
-			d->fristen_geprueft_am = g_strdup(tag);
-			g_free(d->fristen_geprueft_zeit);
-			d->fristen_geprueft_zeit = g_strdup(uhr);
-			g_free(d->fristen_geprueft_von);
-			d->fristen_geprueft_von = g_strdup(sond_client_get_user_id(client));
-		}
 	}
 	g_clear_object(&dokument);
 	g_ptr_array_unref(angelegt);
@@ -561,7 +546,6 @@ void sond_korb_eintrag_free(SondKorbEintrag *e) {
 	if (!e)
 		return;
 	sond_dokument_free(e->dokument);
-	sond_verfuegung_free(e->verfuegung);
 	sond_empfaenger_free(e->empfaenger);
 	g_free(e);
 }
@@ -665,72 +649,6 @@ GPtrArray* sond_schriftverkehr_zu_verfuegen(SondClient *client, GError **error) 
 	}
 	g_ptr_array_unref(knoten);
 	if (!akten_zuordnen(client, liste, error))
-		g_clear_pointer(&liste, g_ptr_array_unref);
-	if (liste)
-		g_ptr_array_sort(liste, aelteste_zuerst);
-
-	return liste;
-}
-
-/* offene Punkte mit @label samt dem Dokument, von dem die Kante @kanten_label kommt */
-static gboolean offene_anhaengen(SondClient *client, const gchar *label,
-		const gchar *kanten_label, GPtrArray *liste, GError **error) {
-	GPtrArray *knoten = suchen(client, label, "stand", SOND_VERFUEGUNG_OFFEN, error);
-	gboolean aufgaben = g_strcmp0(label, SOND_AUFGABE_LABEL) == 0;
-	GPtrArray *kanten = NULL;
-	GArray *ids = NULL;
-
-	if (!knoten)
-		return FALSE;
-	ids = g_array_new(FALSE, FALSE, sizeof(gint64));
-	for (guint i = 0; i < knoten->len; i++) {
-		gint64 id = sond_graph_node_get_id(g_ptr_array_index(knoten, i));
-
-		g_array_append_val(ids, id);
-	}
-	/* am Ende der eingehenden Kante steht hier das Dokument */
-	kanten = eingehende(client, ids, kanten_label, error);
-	g_array_unref(ids);
-	if (!kanten) {
-		g_ptr_array_unref(knoten);
-
-		return FALSE;
-	}
-	for (guint i = 0; i < knoten->len; i++) {
-		SondGraphNode *node = g_ptr_array_index(knoten, i);
-
-		for (guint k = 0; k < kanten->len; k++) {
-			SondClientEdgeNode *en = g_ptr_array_index(kanten, k);
-			SondKorbEintrag *e = NULL;
-
-			if (sond_graph_edge_get_target_id(en->edge) != sond_graph_node_get_id(node))
-				continue;
-			e = g_new0(SondKorbEintrag, 1);
-			if (aufgaben) {
-				SondAufgabe *a = sond_aufgabe_aus_knoten(node);
-
-				e->verfuegung = sond_verfuegung_aus_aufgabe(a);
-				sond_aufgabe_free(a);
-			} else
-				e->verfuegung = sond_verfuegung_aus_knoten(node);
-			e->dokument = sond_dokument_aus_knoten(en->node);
-			g_ptr_array_add(liste, e);
-			break;
-		}
-	}
-	g_ptr_array_unref(kanten);
-	g_ptr_array_unref(knoten);
-
-	return TRUE;
-}
-
-GPtrArray* sond_schriftverkehr_auszufuehren(SondClient *client, GError **error) {
-	GPtrArray *liste = g_ptr_array_new_with_free_func((GDestroyNotify) sond_korb_eintrag_free);
-
-	if (!offene_anhaengen(client, SOND_VERFUEGUNG_LABEL, SOND_VERFUEGUNG_KANTE, liste, error)
-			|| !offene_anhaengen(client, SOND_AUFGABE_LABEL, SOND_AUFGABE_KANTE_ANLASS, liste,
-					error)
-			|| !akten_zuordnen(client, liste, error))
 		g_clear_pointer(&liste, g_ptr_array_unref);
 	if (liste)
 		g_ptr_array_sort(liste, aelteste_zuerst);

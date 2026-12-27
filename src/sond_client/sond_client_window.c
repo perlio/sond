@@ -24,6 +24,8 @@
 #include "modules/kalender/sond_module_kalender.h"
 #include "modules/kontakt/sond_module_kontakte.h"
 #include "modules/schriftverkehr/sond_module_eingang.h"
+#include "modules/vorrat/sond_module_vorrat.h"
+#include "modules/vorrat/sond_fristwarnung.h"
 #include "modules/schriftverkehr/sond_module_ausgang.h"
 #include "../sond_log_and_error.h"
 
@@ -42,6 +44,7 @@ struct _SondClientWindow {
     GtkWidget *module_kalender;
     GtkWidget *module_kontakte;
     GtkWidget *module_eingang;
+    GtkWidget *module_vorrat;
     GtkWidget *module_ausgang;
 };
 
@@ -118,6 +121,11 @@ SondClientWindow* sond_client_window_new(GtkApplication *app, SondClient *client
     window->module_eingang = sond_module_eingang_new(client);
     gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_eingang, "eingang", "Eingang");
 
+    /* Stapel und Aufträge */
+    window->module_vorrat = sond_module_vorrat_new(client);
+    gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_vorrat, "vorrat",
+            "Arbeitsvorrat");
+
     /* Ausgang und Ausgangsbuch */
     window->module_ausgang = sond_module_ausgang_new(client);
     gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_ausgang, "ausgang", "Ausgang");
@@ -141,6 +149,8 @@ SondClientWindow* sond_client_window_new(GtkApplication *app, SondClient *client
     /* Verwaltungs-Modul erstellen */
     window->module_verwaltung = sond_module_verwaltung_new(client);
     gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_verwaltung, "verwaltung", "Verwaltung");
+
+    sond_fristwarnung_starten(GTK_WINDOW(window), client);
 
     return window;
 }

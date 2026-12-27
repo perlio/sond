@@ -30,6 +30,7 @@
 #include "../sond_archiv_kandidaten.h"
 #include "../sond_import.h"
 #include "sond_import_dialog.h"
+#include "../vorrat/sond_vorlegen_fenster.h"
 #include "sond_akte_beteiligte.h"
 #include "../schriftverkehr/sond_schriftverkehr.h"
 #include "../rvg/sond_rvg_fenster.h"
@@ -67,6 +68,7 @@ typedef struct {
     
     GtkWidget *btn_neue_akte;
     GtkWidget *btn_import;         /* Import-Dialog für die gewählte Akte */
+    GtkWidget *btn_vorlegen;       /* Akte auf den Stapel */
     GtkWidget *btn_abrechnung;     /* auf der Seite "Abrechnung" */
     GtkWidget *btn_ok;
     GtkWidget *btn_speichern;
@@ -378,6 +380,10 @@ static void update_action_widgets(SondModuleAktePrivate *priv) {
 
     gtk_widget_set_sensitive(priv->btn_import,
             arbeit && st != AKTE_STATE_CREATING);
+    //ändert an der Akte nichts, geht daher auch ohne die Sperre
+    gtk_widget_set_sensitive(priv->btn_vorlegen,
+            arbeit && st != AKTE_STATE_CREATING && priv->current_node
+                    && sond_graph_node_get_id(priv->current_node) > 0);
 
     //abgerechnet werden kann auch eine abgelegte Akte
     gtk_widget_set_sensitive(priv->btn_abrechnung,
@@ -3154,7 +3160,6 @@ static void on_main_box_destroy(GtkWidget *widget, gpointer user_data) {
  * Anmelden, Import, zond
  * ======================================================================= */
 
-/* Import-Dialog für die gewählte Akte (geht auch offline) */
 /* der Import kann neue Eingänge angelegt haben */
 static void on_import_geschlossen(GtkWidget *fenster, gpointer user_data) {
     SondModuleAktePrivate *priv = user_data;
@@ -3164,6 +3169,19 @@ static void on_import_geschlossen(GtkWidget *fenster, gpointer user_data) {
                 sond_graph_node_get_id(priv->current_node));
 }
 
+/* die E-Akte zeigt, was vorgelegt ist */
+static void on_vorgelegt(gpointer user_data) {
+    on_import_geschlossen(NULL, user_data);
+}
+
+static void on_vorlegen_clicked(GtkButton *button, SondModuleAktePrivate *priv) {
+    if (priv->current_node && sond_graph_node_get_id(priv->current_node) > 0)
+        sond_vorlegen_fenster_zeigen(GTK_WINDOW(gtk_widget_get_root(priv->main_widget)),
+                priv->client, sond_graph_node_get_id(priv->current_node), on_vorgelegt, priv,
+                NULL);
+}
+
+/* Import-Dialog für die gewählte Akte (geht auch offline) */
 static void on_import_clicked(GtkButton *button, SondModuleAktePrivate *priv) {
     guint lfd_nr = 0;
     guint year = 0;
@@ -3358,6 +3376,10 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
             "Dokumente in die gewählte Akte importieren");
     g_signal_connect(priv->btn_import, "clicked", G_CALLBACK(on_import_clicked), priv);
     gtk_box_append(GTK_BOX(status_box), priv->btn_import);
+
+    priv->btn_vorlegen = gtk_button_new_with_label("Akte vorlegen …");
+    g_signal_connect(priv->btn_vorlegen, "clicked", G_CALLBACK(on_vorlegen_clicked), priv);
+    gtk_box_append(GTK_BOX(status_box), priv->btn_vorlegen);
 
     priv->btn_ablegen = gtk_button_new_with_label("Akte ablegen");
     g_signal_connect(priv->btn_ablegen, "clicked", G_CALLBACK(on_ablegen_clicked), priv);

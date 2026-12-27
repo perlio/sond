@@ -27,6 +27,7 @@
 #include "../../../sond_log_and_error.h"
 #include "../../../sond_eingang_zettel.h"
 #include "../kalender/sond_kalender_hilfen.h"
+#include "../kalender/sond_kalender_frist.h"
 #include "../../../sond_graph/sond_graph_node.h"
 
 #include <string.h>
@@ -74,6 +75,8 @@ struct _ImportPriv {
     GtkWidget *btn_clear;
     GtkWidget *list;            /* Quellenzeilen */
     GtkWidget *check_korb;      /* muss verfügt werden */
+    GtkWidget *check_fristen;   /* auf Fristen geprüft */
+    GtkWidget *btn_frist;
     gint64 akte_id;             /* Knoten der Akte, 0 = unbekannt (offline) */
     GPtrArray *absender;        /* (element-type Absender) */
     GtkWidget *btn_import;
@@ -109,6 +112,7 @@ struct _ImportJob {
     gint cancel;
     gboolean eintragen;      /* Einträge in der E-Akte (nur online) */
     gboolean korb;           /* sie müssen verfügt werden */
+    gboolean geprueft;       /* auf Fristen geprüft */
     gchar *user;
     SondImportResult *result;
     GError *error;
@@ -196,6 +200,8 @@ static void update_sensitivity(ImportPriv *priv) {
 
     gtk_widget_set_sensitive(priv->list, !running);
     gtk_widget_set_sensitive(priv->check_korb, !running && priv->akte_id > 0);
+    gtk_widget_set_sensitive(priv->check_fristen, !running && priv->akte_id > 0);
+    gtk_widget_set_sensitive(priv->btn_frist, priv->akte_id > 0 && !priv->gesperrt);
 
     gtk_widget_set_sensitive(priv->btn_folder, !running);
     gtk_widget_set_sensitive(priv->btn_files, !running);
@@ -646,6 +652,13 @@ static void on_files_clicked(GtkButton *button, gpointer user_data) {
     g_object_unref(dialog);
 }
 
+static void on_frist_clicked(GtkButton *button, gpointer user_data) {
+    ImportPriv *priv = user_data;
+
+    kalender_wvfrist_dialog(GTK_WINDOW(priv->window), priv->client, 0, TRUE,
+            priv->akte_id, NULL, NULL);
+}
+
 static void on_clear_clicked(GtkButton *button, gpointer user_data) {
     ImportPriv *priv = user_data;
 
@@ -749,6 +762,13 @@ static void eingaenge_eintragen(ImportPriv *priv, ImportJob *job, GString *s) {
         d->von_id = js->von_id;
         d->von_name = g_strdup(js->von_name);
         sond_dokument_datei_anhaengen(d, entry->rel);
+        if (job->geprueft) {
+            g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+
+            d->fristen_geprueft_am = g_date_time_format(jetzt, "%Y-%m-%d");
+            d->fristen_geprueft_zeit = g_date_time_format(jetzt, "%H:%M");
+            d->fristen_geprueft_von = g_strdup(job->user);
+        }
 
         if (sond_schriftverkehr_eintragen(priv->client, priv->akte_id, d, &error)) {
             ok++;
@@ -1000,6 +1020,9 @@ static void on_import_clicked(GtkButton *button, gpointer user_data) {
     job->target = target;
     job->eintragen = priv->akte_id > 0;
     job->korb = gtk_check_button_get_active(GTK_CHECK_BUTTON(priv->check_korb));
+    job->geprueft = gtk_check_button_get_active(GTK_CHECK_BUTTON(priv->check_fristen));
+    //gilt nur für diesen Lauf
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(priv->check_fristen), FALSE);
     //ohne Anmeldung (offline) gilt der Systembenutzer
     job->user = g_strdup(sond_client_get_user_id(priv->client) ?
             sond_client_get_user_id(priv->client) : g_get_user_name());
@@ -1111,6 +1134,14 @@ GtkWindow* sond_import_dialog_show(SondClient *client, GtkWindow *parent,
             "Muss verfügt werden (Eingangskorb). Je Ordner oder loser Datei "
             "entsteht ein Eingang in der E-Akte.");
     gtk_box_append(GTK_BOX(priv->main_box), priv->check_korb);
+
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    priv->check_fristen = gtk_check_button_new_with_label("Auf Fristen geprüft");
+    gtk_box_append(GTK_BOX(row), priv->check_fristen);
+    priv->btn_frist = gtk_button_new_with_label("Frist anlegen …");
+    g_signal_connect(priv->btn_frist, "clicked", G_CALLBACK(on_frist_clicked), priv);
+    gtk_box_append(GTK_BOX(row), priv->btn_frist);
+    gtk_box_append(GTK_BOX(priv->main_box), row);
 
     /* Aktion */
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);

@@ -36,7 +36,9 @@ G_BEGIN_DECLS
 #define SOND_AUFGABE_KANTE_AN "An"              /* Aufgabe -> Kontakt, bei Durchschrift */
 
 #define SOND_AUFGABE_VORLAGE "Vorlage"          /* Akte auf den Stapel */
-#define SOND_AUFGABE_AUFTRAG "Auftrag"
+#define SOND_AUFGABE_AUFTRAG "Auftrag"          /* Sonstiges */
+#define SOND_AUFGABE_SCHREIBEN "Schreiben"      /* Diktat bzw. zu fertigendes Schreiben */
+#define SOND_AUFGABE_DIKTATE "Diktate"          /* Ordner der Tondateien in der Library */
 #define SOND_AUFGABE_DURCHSCHRIFT "Durchschrift"
 
 #define SOND_AUFGABE_OFFEN "offen"
@@ -56,6 +58,9 @@ typedef struct {
 	gchar *erledigt_am;
 	gchar *erledigt_zeit;
 	gchar *erledigt_von;
+	gchar *tondatei;        /* Pfad in der Library der Akte, darf fehlen */
+	gchar *tonquelle;       /* gewählte Datei vor dem Kopieren, wird nicht gespeichert */
+	gchar **gruende;        /* Auftrag: Knoten-IDs der Fristen, die er wahren soll */
 	/* nicht am Knoten, sondern Kanten */
 	gint64 akte_id;
 	gint64 dokument_id;     /* 0 = ohne Anlass */
@@ -73,6 +78,13 @@ gboolean sond_aufgabe_erledigen(SondAufgabe *a, const gchar *datum, const gchar 
 
 void sond_aufgabe_in_knoten(const SondAufgabe *a, SondGraphNode *node);
 SondAufgabe* sond_aufgabe_aus_knoten(SondGraphNode *node);
+
+/* ein Stapelgrund als Satz, etwa "Frist bis 30.12.2026: Klage" (g_free). @konten (nullable):
+ * Konto -> Kürzel dessen, der vorgelegt hat */
+gchar* sond_aufgabe_grund_satz(SondGraphNode *node, GHashTable *konten);
+
+/* "Diktate/name" zur Datei @quelle, unter @library noch nicht vorhanden (g_free) */
+gchar* sond_aufgabe_tonziel(const gchar *library, const gchar *quelle);
 
 /* dringendste zuerst: nach Fälligkeit, ohne sie nach dem Anlegen (für g_ptr_array_sort) */
 gint sond_aufgabe_vergleich(gconstpointer a, gconstpointer b);

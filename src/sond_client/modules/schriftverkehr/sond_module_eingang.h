@@ -25,7 +25,7 @@
 
 G_BEGIN_DECLS
 
-/* Bereich "Eingang": "Zu verfügen" und "Auszuführen"; lädt beim Anzeigen */
+/* Bereich "Eingang": was neu und zu verfügen ist; lädt beim Anzeigen */
 GtkWidget* sond_module_eingang_new(SondClient *client);
 
 G_END_DECLS

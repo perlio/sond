@@ -18,6 +18,8 @@
 
 #include "sond_aufgabe.h"
 
+#include <string.h>
+
 /* Name im Knoten, Lage in SondAufgabe */
 static const struct {
 	const gchar *name;
@@ -34,7 +36,8 @@ static const struct {
 		{ "angelegt_von", G_STRUCT_OFFSET(SondAufgabe, angelegt_von) },
 		{ "erledigt_am", G_STRUCT_OFFSET(SondAufgabe, erledigt_am) },
 		{ "erledigt_zeit", G_STRUCT_OFFSET(SondAufgabe, erledigt_zeit) },
-		{ "erledigt_von", G_STRUCT_OFFSET(SondAufgabe, erledigt_von) } };
+		{ "erledigt_von", G_STRUCT_OFFSET(SondAufgabe, erledigt_von) },
+		{ "tondatei", G_STRUCT_OFFSET(SondAufgabe, tondatei) } };
 
 static gchar** feld(const SondAufgabe *a, guint i) {
 	return &G_STRUCT_MEMBER(gchar*, (gpointer) a, FELDER[i].offset);
@@ -56,6 +59,8 @@ void sond_aufgabe_free(SondAufgabe *a) {
 		return;
 	for (guint i = 0; i < G_N_ELEMENTS(FELDER); i++)
 		g_free(*feld(a, i));
+	g_strfreev(a->gruende);
+	g_free(a->tonquelle);
 	g_free(a);
 }
 
@@ -87,6 +92,9 @@ void sond_aufgabe_in_knoten(const SondAufgabe *a, SondGraphNode *node) {
 		if (wert && wert[0])
 			sond_graph_node_set_property_string(node, FELDER[i].name, wert);
 	}
+	if (a->gruende && a->gruende[0])
+		sond_graph_node_set_property(node, "gruende", (const gchar**) a->gruende,
+				g_strv_length(a->gruende));
 }
 
 SondAufgabe* sond_aufgabe_aus_knoten(SondGraphNode *node) {
@@ -95,8 +103,71 @@ SondAufgabe* sond_aufgabe_aus_knoten(SondGraphNode *node) {
 	a->id = sond_graph_node_get_id(node);
 	for (guint i = 0; i < G_N_ELEMENTS(FELDER); i++)
 		*feld(a, i) = sond_graph_node_get_property_string(node, FELDER[i].name);
+	{
+		GPtrArray *werte = sond_graph_node_get_property(node, "gruende");
+
+		if (werte && werte->len) {
+			a->gruende = g_new0(gchar*, werte->len + 1);
+			for (guint i = 0; i < werte->len; i++)
+				a->gruende[i] = g_strdup(g_ptr_array_index(werte, i));
+		}
+		if (werte)
+			g_ptr_array_unref(werte);
+	}
 
 	return a;
+}
+
+/* "JJJJ-MM-TT..." als "TT.MM.JJJJ" (g_free) */
+static gchar* tag(const gchar *iso) {
+	if (!iso || strlen(iso) < 10)
+		return g_strdup("?");
+
+	return g_strdup_printf("%.2s.%.2s.%.4s", iso + 8, iso + 5, iso);
+}
+
+gchar* sond_aufgabe_grund_satz(SondGraphNode *node, GHashTable *konten) {
+	g_autofree gchar *typ = sond_graph_node_get_property_string(node, "typ");
+	g_autofree gchar *anfang = NULL, *text = NULL;
+
+	if (typ) {      /* Termin */
+		g_autofree gchar *ende = sond_graph_node_get_property_string(node, "ende");
+		g_autofree gchar *datum = tag(ende);
+
+		anfang = g_strcmp0(typ, "Frist") == 0 ? g_strdup_printf("Frist bis %s", datum) :
+				g_strdup_printf("%s %s", typ, datum);
+		text = sond_graph_node_get_property_string(node, "grund");
+		if (!text)
+			text = sond_graph_node_get_property_string(node, "titel");
+	} else {
+		SondAufgabe *a = sond_aufgabe_aus_knoten(node);
+		g_autofree gchar *datum = tag(a->angelegt_am);
+		const gchar *wer = konten && a->angelegt_von ?
+				g_hash_table_lookup(konten, a->angelegt_von) : NULL;
+
+		anfang = g_strdup_printf("Vorlagewunsch %s am %s", wer ? wer : "?", datum);
+		text = g_strdup(a->text);
+		sond_aufgabe_free(a);
+	}
+
+	return g_strconcat(anfang, text && text[0] ? ": " : "", text && text[0] ? text : "", NULL);
+}
+
+gchar* sond_aufgabe_tonziel(const gchar *library, const gchar *quelle) {
+	g_autofree gchar *name = g_path_get_basename(quelle);
+	const gchar *punkt = strrchr(name, '.');
+	gint stamm = punkt && punkt != name ? (gint) (punkt - name) : (gint) strlen(name);
+	gchar *ziel = g_strconcat(SOND_AUFGABE_DIKTATE, "/", name, NULL);
+
+	for (guint n = 2;; n++) {
+		g_autofree gchar *pfad = g_build_filename(library, ziel, NULL);
+
+		if (!g_file_test(pfad, G_FILE_TEST_EXISTS))
+			return ziel;
+		g_free(ziel);
+		ziel = g_strdup_printf("%s/%.*s (%u)%s", SOND_AUFGABE_DIKTATE, stamm, name, n,
+				name + stamm);
+	}
 }
 
 gint sond_aufgabe_vergleich(gconstpointer a, gconstpointer b) {

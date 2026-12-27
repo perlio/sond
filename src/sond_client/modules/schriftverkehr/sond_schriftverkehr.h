@@ -36,6 +36,9 @@ void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte
 /* FALSE sperrt "Neues Schreiben" (abgelegte Akte) */
 void sond_schriftverkehr_set_aenderbar(GtkWidget *seite, gboolean aenderbar);
 
+/* der Pfeil, der in der E-Akte einen Eingang kennzeichnet */
+GtkWidget* sond_schriftverkehr_zeichen_eingang(void);
+
 /* Datei @datei (relativ zur Library der Akte) mit der Anwendung des Systems öffnen */
 void sond_schriftverkehr_datei_oeffnen(GtkWindow *parent, SondClient *client, guint lfd_nr,
 		guint year, const gchar *datei);

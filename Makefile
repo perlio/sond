@@ -183,6 +183,7 @@ SRCS += $(SRC_DIRS)/tests/test_main.c \
 	$(SRC_DIRS)/sond_client/modules/schriftverkehr/sond_umzug.c \
 	$(SRC_DIRS)/tests/test_sond_aufgabe.c \
 	$(SRC_DIRS)/sond_client/modules/vorrat/sond_aufgabe.c \
+	$(SRC_DIRS)/sond_client/modules/vorrat/sond_stapel.c \
 	$(SRC_DIRS)/tests/test_sond_mail.c \
 	$(SRC_DIRS)/sond_mail.c \
 	$(SRC_DIRS)/sond_client/modules/sond_odt.c \

@@ -28,6 +28,7 @@
 #include "../sond_import.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "sond_verschieben_fenster.h"
+#include "../vorrat/sond_aufgabe_server.h"
 #include "../../../sond_file_helper.h"
 
 /* Zustand an der Seite */
@@ -37,6 +38,7 @@ typedef struct {
 	SondClient *client;
 	gint64 akte_id;
 	gboolean aenderbar;
+	GtkWidget *offen;       /* Aufgaben der Akte ohne Eingang */
 	GtkWidget *btn_neu, *btn_oeffnen;
 	GtkWidget *btn_ausfertigen, *btn_versenden, *btn_zurueck, *btn_verschieben;
 	GPtrArray *dokumente;   /* die angezeigten */
@@ -214,9 +216,7 @@ static void zeichen_malen(GtkDrawingArea *area, cairo_t *cr, int breite, int hoe
 	cairo_fill(cr);
 }
 
-static GtkWidget* zeichen(const SondDokument *d) {
-	Richtung richtung = g_strcmp0(d->richtung, "eingang") == 0 ? RICHTUNG_EINGANG :
-			g_strcmp0(d->stand, "versandt") == 0 ? RICHTUNG_AUSGANG : RICHTUNG_HIER;
+static GtkWidget* zeichen_neu(Richtung richtung) {
 	GtkWidget *area = gtk_drawing_area_new();
 
 	gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(area), 24);
@@ -225,6 +225,15 @@ static GtkWidget* zeichen(const SondDokument *d) {
 			GINT_TO_POINTER(richtung), NULL);
 
 	return area;
+}
+
+static GtkWidget* zeichen(const SondDokument *d) {
+	return zeichen_neu(g_strcmp0(d->richtung, "eingang") == 0 ? RICHTUNG_EINGANG :
+			g_strcmp0(d->stand, "versandt") == 0 ? RICHTUNG_AUSGANG : RICHTUNG_HIER);
+}
+
+GtkWidget* sond_schriftverkehr_zeichen_eingang(void) {
+	return zeichen_neu(RICHTUNG_EINGANG);
 }
 
 /* Spalte mit farbigem Text; ohne Farbe wie spalte() */
@@ -271,6 +280,35 @@ static void zeile_anhaengen(Stand *s, SondDokument *d, GPtrArray *punkte,
 	gtk_list_box_append(GTK_LIST_BOX(s->liste), box);
 }
 
+/* was ohne Eingang läuft (vorgelegt, Aufträge) über der Liste; der Rest steht an den Zeilen */
+static void offene_zeigen(Stand *s, GHashTable *kuerzel) {
+	GError *error = NULL;
+	GPtrArray *aufgaben = sond_aufgabe_der_akte(s->client, s->akte_id, &error);
+	GString *text = g_string_new(NULL);
+
+	if (!aufgaben) {
+		g_string_append(text, "Aufgaben nicht geladen");
+		g_clear_error(&error);
+	}
+	for (guint i = 0; aufgaben && i < aufgaben->len; i++) {
+		SondAufgabe *a = g_ptr_array_index(aufgaben, i);
+		SondVerfuegung *v = NULL;
+		g_autofree gchar *zeile = NULL;
+
+		if (a->dokument_id > 0 || !sond_aufgabe_offen(a))
+			continue;
+		v = sond_verfuegung_aus_aufgabe(a);
+		zeile = sond_verfuegung_text(v);
+		g_string_append_printf(text, "%s%s", text->len ? "\n" : "", zeile);
+		sond_verfuegung_free(v);
+	}
+	gtk_label_set_text(GTK_LABEL(s->offen), text->str);
+	gtk_widget_set_visible(s->offen, text->len > 0);
+	g_string_free(text, TRUE);
+	if (aufgaben)
+		g_ptr_array_unref(aufgaben);
+}
+
 void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte_id) {
 	Stand *s = stand(seite);
 	GError *error = NULL;
@@ -280,6 +318,7 @@ void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte
 	g_clear_pointer(&s->dokumente, g_ptr_array_unref);
 	g_set_object(&s->client, client);
 	s->akte_id = 0;
+	gtk_widget_set_visible(s->offen, FALSE);
 	knoepfe_aktualisieren(s);
 	if (akte_id <= 0)
 		return;
@@ -310,6 +349,7 @@ void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte
 		zeile_anhaengen(s, d, verfuegungen ? g_hash_table_lookup(verfuegungen, &d->id) : NULL,
 				kuerzel, heute);
 	}
+	offene_zeigen(s, kuerzel);
 	if (verfuegungen)
 		g_hash_table_destroy(verfuegungen);
 	g_hash_table_destroy(kuerzel);
@@ -440,6 +480,12 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 140);
 	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), s->liste);
 	gtk_widget_set_vexpand(scroll, TRUE);
+	s->offen = gtk_label_new("");
+	gtk_label_set_xalign(GTK_LABEL(s->offen), 0.0f);
+	gtk_label_set_wrap(GTK_LABEL(s->offen), TRUE);
+	gtk_widget_set_margin_start(s->offen, 6);
+	gtk_widget_set_visible(s->offen, FALSE);
+	gtk_box_append(GTK_BOX(s->seite), s->offen);
 	gtk_box_append(GTK_BOX(s->seite), scroll);
 
 	s->btn_neu = gtk_button_new_with_label("Neues Schreiben");
