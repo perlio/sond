@@ -2,11 +2,11 @@
 
 Offene Punkte für zond. Erledigtes steht in [HISTORY.md](HISTORY.md), Hinweise zum Bauen in [BUILD.md](BUILD.md).
 
-Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #304.
+Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #305.
 
 ## Inhalt
 
-Offen: #298, #299, #300, #301, #302, #303
+Offen: #298, #299, #300, #301, #302, #303, #304
 Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #245, #247, #251, #252, #253, #259, #260, #289, #283, #284, #285, #286, #276, #262
 Ideen: #167, #169, #205, #232, #233
 
@@ -314,6 +314,37 @@ etwas zu, positiver = liegt bei uns.
 
 Vor dem ersten echten Einsatz mit dem Steuerberater klären: GoBD samt Verfahrensdokumentation.
 Offen: Hinweis/Liste zu nicht weitergeleitetem Fremdgeld (Vorschlag).
+
+### #304 Arbeitsvorrat: Verfügungen, Stapel, Fristen (Client, zu #298)
+
+Status: Konzept (27.12.2026); gebaut ist nur der Erledigt-Vermerk für Fristen (nicht ausprobiert):
+Knopf "Erledigt" bzw. "Wieder öffnen" im Fristfenster, Vermerk erledigt_am/_zeit/_von am Termin;
+im Kalender mit Haken, gedämpft, in der Akte "erledigt am".
+
+Vom Nutzer:
+- Importiertes erscheint im Eingang und wird von dort verfügt. "Eingang" zeigt nur Neues, das
+  Laufende bekommt ein eigenes Modul.
+- Verfügungen: zu den Akten; Durchschrift an jemanden; Auftrag an jemanden; Akte muss vom Anwalt
+  bearbeitet werden, sobald er Zeit hat (früher "Akte vorlegen").
+- Fristenprüfung (im Sekretariat) und Wiedervorlagen sind davon unabhängig.
+- Auf den Stapel kann auch etwas ohne Eingang; abgelaufene Wiedervorlagen und bald ablaufende
+  Fristen (etwa eine Woche vorher) gehören dazu.
+- Eine erledigte Frist wird als erledigt vermerkt (am, von), nicht gelöscht.
+
+Vorschlag (noch nicht bestätigt):
+- Arten nach dem, was passieren muss: Abheften (sofort erledigt), Auftrag (kurz, wird
+  abgehakt; Durchschrift mit Knopf fürs Anschreiben), Vorlage (Stapel des Anwalts).
+  "Wiedervorlage" und "Frist" kommen beim Verfügen in einen Kalenderabschnitt statt als Art,
+  "Antwort" geht in der Vorlage auf; Vermerk "auf Fristen geprüft" (Name, Datum) am Dokument.
+- Modell: Knoten "Aufgabe" an der Akte (art, text, fuer, faellig, stand, angelegt_am/von,
+  ausgefuehrt_am/von), Kante vom Dokument nur, wenn aus einem Eingang. Alte Verfügungen
+  werden nicht übernommen.
+- Stapel: Ansicht ohne Kopien, je Akte einmal: offene Vorlagen, fällige Wiedervorlagen, Fristen
+  bis 7 Tage vor Ablauf; geordnet nach dem frühesten Datum.
+- Modul "Arbeitsvorrat" ("Mein Stapel", "Aufträge"), zwischen "Eingang" und "Ausgang".
+
+Heute: Fristen und Wiedervorlagen sind Knoten "Termin" (typ, beginn, ende, grund, ausloeser, sb)
+an der Akte, "Löschen" erledigt sie; Verfügungen hängen am Dokument.
 
 ## Zurückgestellt
 

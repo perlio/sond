@@ -1040,7 +1040,15 @@ static void termine_laden(SondModuleAktePrivate *priv) {
             g_string_append_printf(zeile, "   (%s)", ort);
         if (sb->len > 0)
             g_string_append_printf(zeile, "   [%s]", sb->str);
-        if (aufgehoben)
+        g_autofree gchar *erledigt_am =
+                sond_graph_node_get_property_string(en->node, "erledigt_am");
+
+        if (erledigt_am) {
+            g_autofree gchar *tag = termin_beginn_anzeige(erledigt_am);
+
+            g_string_append_printf(zeile, "   - erledigt am %s", tag);
+            aufgehoben = TRUE;      /* gedämpft */
+        } else if (aufgehoben)
             g_string_append(zeile, "   - aufgehoben");
         else if (vorlaeufig)
             g_string_append(zeile, "   - vorläufig");

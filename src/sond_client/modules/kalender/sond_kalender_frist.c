@@ -51,6 +51,7 @@ typedef struct {
     GtkWidget *e_ausloeser;     /* nur Frist */
     GtkWidget *l_meldung;
     GtkWidget *btn_ok;
+    gint erledigen;             /* nur Frist, beim Speichern: 1 erledigt, -1 wieder offen */
 
     KalenderTerminFertig fertig;
     gpointer fertig_data;
@@ -150,7 +151,9 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
     GPtrArray *sb = NULL;
     gchar *ende_datum = NULL, *beginn_datum = NULL, *zeit = NULL, *beginn = NULL, *ende = NULL;
     gchar *heute = kal_heute_iso();
+    gint erledigen = d->erledigen;
 
+    d->erledigen = 0;
     meldung(d, "", FALSE);
 
     ende_datum = kal_datum_zu_iso(gtk_editable_get_text(GTK_EDITABLE(d->e_ende_datum)));
@@ -223,6 +226,21 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
     else
         sond_graph_node_remove_property(node, "sb");
 
+    /* der Vermerk bleibt an der Frist, sie wird nicht gelöscht */
+    if (erledigen > 0) {
+        g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+        g_autofree gchar *tag = g_date_time_format(jetzt, "%Y-%m-%d");
+        g_autofree gchar *uhr = g_date_time_format(jetzt, "%H:%M");
+
+        kal_eigenschaft_setzen(node, "erledigt_am", tag);
+        kal_eigenschaft_setzen(node, "erledigt_zeit", uhr);
+        kal_eigenschaft_setzen(node, "erledigt_von", sond_client_get_user_id(d->client));
+    } else if (erledigen < 0) {
+        sond_graph_node_remove_property(node, "erledigt_am");
+        sond_graph_node_remove_property(node, "erledigt_zeit");
+        sond_graph_node_remove_property(node, "erledigt_von");
+    }
+
     gboolean ok;
 
     if (d->node == NULL) {
@@ -256,6 +274,9 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
         meldung(d, m, TRUE);
         g_free(m);
         g_clear_error(&error);
+        /* ein späteres "Speichern" soll den Vermerk nicht mitnehmen */
+        if (erledigen > 0 && d->node)
+            sond_graph_node_remove_property(d->node, "erledigt_am");
         goto ende;
     }
     fertig_schliessen(d, TRUE);
@@ -269,6 +290,13 @@ ende:
     g_free(beginn);
     g_free(ende);
     g_free(heute);
+}
+
+static void on_erledigt_clicked(GtkButton *button, gpointer user_data) {
+    Dlg *d = user_data;
+
+    d->erledigen = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "wert"));
+    on_ok_clicked(button, d);
 }
 
 static void on_loeschen_antwort(GObject *quelle, GAsyncResult *res, gpointer user_data) {
@@ -294,7 +322,9 @@ static void on_loeschen_antwort(GObject *quelle, GAsyncResult *res, gpointer use
 
 static void on_loeschen_clicked(GtkButton *button, gpointer user_data) {
     Dlg *d = user_data;
-    GtkAlertDialog *dialog = gtk_alert_dialog_new(d->frist ? "Diese Frist löschen?" : "Diese Wiedervorlage löschen?");
+    GtkAlertDialog *dialog = gtk_alert_dialog_new(d->frist ?
+            "Falsch eingetragene Frist löschen? Eine erledigte Frist bitte nicht löschen, sondern "
+            "mit \"Erledigt\" vermerken." : "Diese Wiedervorlage löschen?");
     const gchar *knoepfe[] = { "Löschen", "Abbrechen", NULL };
 
     gtk_alert_dialog_set_buttons(dialog, knoepfe);
@@ -619,6 +649,26 @@ void kalender_wvfrist_dialog(GtkWindow *parent, SondClient *client, gint64 termi
     gtk_widget_set_sensitive(btn_loeschen, termin_id > 0);
     g_signal_connect(btn_loeschen, "clicked", G_CALLBACK(on_loeschen_clicked), d);
     gtk_box_append(GTK_BOX(knoepfe), btn_loeschen);
+
+    if (d->frist && termin_id > 0 && d->node != NULL) {
+        g_autofree gchar *am = sond_graph_node_get_property_string(d->node, "erledigt_am");
+        GtkWidget *btn = gtk_button_new_with_label(am ? "Wieder öffnen" : "Erledigt");
+
+        g_object_set_data(G_OBJECT(btn), "wert", GINT_TO_POINTER(am ? -1 : 1));
+        g_signal_connect(btn, "clicked", G_CALLBACK(on_erledigt_clicked), d);
+        gtk_box_append(GTK_BOX(knoepfe), btn);
+        if (am) {
+            g_autofree gchar *von = sond_graph_node_get_property_string(d->node, "erledigt_von");
+            g_autofree gchar *tag = kal_datum_anzeige(am);
+            GHashTable *konten = kal_sb_konten_laden(client);
+            const gchar *kuerzel = von ? g_hash_table_lookup(konten, von) : NULL;
+            g_autofree gchar *text = g_strdup_printf("Erledigt am %s%s%s", tag,
+                    von ? " von " : "", kuerzel ? kuerzel : (von ? von : ""));
+
+            meldung(d, text, FALSE);
+            g_hash_table_destroy(konten);
+        }
+    }
 
     GtkWidget *abstand = gtk_label_new("");
 

@@ -68,6 +68,7 @@ typedef struct {
     gboolean band;          /* ganztägig oder mehrtägig: in der Leiste statt im Raster */
     gboolean vorlaeufig;
     gboolean aufgehoben;
+    gboolean erledigt;          /* Frist */
     gboolean eilig;         /* Frist, die im Lauf des Tages endet: rot, mit Uhrzeit */
     gboolean sperre;        /* Kategorie Sperrzeit: steht in der Leiste ganz oben */
     gboolean akte_im_titel; /* der Titel nennt die Akte schon */
@@ -358,6 +359,9 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
     e->band = e->ganz || e->tag_bis > e->tag_von;
     e->vorlaeufig = g_strcmp0(status, "vorläufig") == 0;
     e->aufgehoben = g_strcmp0(status, "aufgehoben") == 0;
+    g_autofree gchar *erledigt_am = sond_graph_node_get_property_string(termin, "erledigt_am");
+
+    e->erledigt = erledigt_am != NULL;
     e->lane = -1;
 
     const KalKategorie *kat = kal_listen_kategorie(listen, kategorie);
@@ -376,7 +380,7 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
     if (frist) {
         e->tag_von = e->tag_bis;
         e->band = TRUE;
-        e->eilig = e->min_bis != 24 * 60 - 1;
+        e->eilig = !e->erledigt && e->min_bis != 24 * 60 - 1;
     }
 
     /* Wiedervorlage und Frist: der Grund steht in "grund", Einträge aus dem Import noch im Titel */
@@ -396,7 +400,8 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
         if (e->eilig)
             g_string_append_printf(kopf, "\xE2\x8F\xB0 %02d:%02d ", e->min_bis / 60, e->min_bis % 60);
         else
-            g_string_append(kopf, wv ? "\xE2\x86\xBB " : "\xE2\x9A\x91 ");
+            g_string_append(kopf, wv ? "\xE2\x86\xBB " :
+                    (e->erledigt ? "\xE2\x9C\x93 " : "\xE2\x9A\x91 "));
         if (e->akte_text[0] != '\0') {
             g_string_append(kopf, e->akte_text);
             if (eigener_titel)
@@ -465,6 +470,11 @@ static Eintrag* eintrag_aus_knoten(SondGraphNode *termin, SondGraphNode *akte, c
         g_string_append(tip, "\nvorläufig");
     if (e->aufgehoben)
         g_string_append(tip, "\naufgehoben");
+    if (e->erledigt) {
+        g_autofree gchar *tag = kal_datum_anzeige(erledigt_am);
+
+        g_string_append_printf(tip, "\nerledigt am %s", tag);
+    }
     if (notiz != NULL && notiz[0] != '\0')
         g_string_append_printf(tip, "\n%s", notiz);
     e->tooltip = g_string_free(tip, FALSE);
@@ -708,7 +718,7 @@ static void linie_zeichnen(cairo_t *cr, const GdkRGBA *farbe, gdouble alpha,
 
 /* Kasten eines Eintrags: Farbfläche, Streifen links; vorläufig gestrichelt und blasser */
 static void kasten_zeichnen(cairo_t *cr, const Eintrag *e, gdouble x, gdouble y, gdouble w, gdouble h) {
-    gdouble alpha = e->aufgehoben ? 0.12 : (e->vorlaeufig ? 0.18 : 0.40);
+    gdouble alpha = (e->aufgehoben || e->erledigt) ? 0.12 : (e->vorlaeufig ? 0.18 : 0.40);
 
     if (e->eilig) {
         /* Frist mit Uhrzeit: rot und kräftiger, damit sie nicht mit den Fristen bis Tagesende verwechselt wird */
@@ -726,7 +736,7 @@ static void kasten_zeichnen(cairo_t *cr, const Eintrag *e, gdouble x, gdouble y,
     cairo_rectangle(cr, x, y, w, h);
     cairo_fill(cr);
 
-    cairo_set_source_rgba(cr, e->farbe.red, e->farbe.green, e->farbe.blue, e->aufgehoben ? 0.4 : 1.0);
+    cairo_set_source_rgba(cr, e->farbe.red, e->farbe.green, e->farbe.blue, (e->aufgehoben || e->erledigt) ? 0.4 : 1.0);
     if (e->vorlaeufig) {
         const gdouble strich[] = { 4.0, 3.0 };
 
@@ -881,7 +891,7 @@ static void kopf_zeichnen(GtkDrawingArea *area, cairo_t *cr, gint breite, gint h
 
         kasten_zeichnen(cr, e, x, y, w, BAND_ZEILE - 2);
         text_zeichnen(widget, cr, &fg, x + 7, y + 1, w - 9, BAND_ZEILE - 4, e->titel, 0.85, e->vorlaeufig,
-                e->aufgehoben, e->eilig, PANGO_ALIGN_LEFT);
+                e->aufgehoben || e->erledigt, e->eilig, PANGO_ALIGN_LEFT);
         treffer_merken(priv->treffer_kopf, x, y, w, BAND_ZEILE - 2, e->tooltip, e->id, e->art);
     }
 }
@@ -897,7 +907,7 @@ static void raster_eintrag(KalenderPrivate *priv, GtkWidget *widget, cairo_t *cr
             : g_strdup(e->titel);
 
     kasten_zeichnen(cr, e, ex, ey, sb - 2, eh - 1);
-    text_zeichnen(widget, cr, fg, ex + 5, ey + 1, sb - 8, eh - 3, text, 0.85, e->vorlaeufig, e->aufgehoben,
+    text_zeichnen(widget, cr, fg, ex + 5, ey + 1, sb - 8, eh - 3, text, 0.85, e->vorlaeufig, e->aufgehoben || e->erledigt,
             FALSE, PANGO_ALIGN_LEFT);
     treffer_merken(priv->treffer_koerper, ex, ey, sb - 2, eh - 1, e->tooltip, e->id, e->art);
     g_free(text);
@@ -1035,7 +1045,7 @@ static void monat_zeichnen(KalenderPrivate *priv, GtkWidget *widget, cairo_t *cr
 
                 kasten_zeichnen(cr, e, x + 2, ey, cw - 4, MONAT_TEXT - 1);
                 text_zeichnen(widget, cr, fg, x + 6, ey, cw - 10, MONAT_TEXT - 1, e->titel, 0.82,
-                        e->vorlaeufig, e->aufgehoben, FALSE, PANGO_ALIGN_LEFT);
+                        e->vorlaeufig, e->aufgehoben || e->erledigt, FALSE, PANGO_ALIGN_LEFT);
                 treffer_merken(priv->treffer_koerper, x + 2, ey, cw - 4, MONAT_TEXT - 1, e->tooltip, e->id, e->art);
             } else {
                 g_string_append_printf(rest, "%s%s", rest->len ? "\n" : "", e->titel);
