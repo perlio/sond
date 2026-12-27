@@ -401,6 +401,32 @@ Noch offen:
 Heute: Fristen und Wiedervorlagen sind Knoten "Termin" (typ, beginn, ende, grund, ausloeser, sb)
 an der Akte, "Löschen" erledigt sie; Verfügungen hängen am Dokument.
 
+Vereinheitlichtes Modell (27.12.2026, nicht ausprobiert; ersetzt die Knoten "Verfuegung"):
+- Alles Zutuende ist eine Aufgabe, am Dokument steht nur, dass verfügt wurde (dazu "ergebnis" =
+  in den Schrank).
+- Verbindungen: Dokument "Anlass" -> Aufgabe bzw. Termin; Aufgabe "wahrt" -> Frist, "Folge" ->
+  Nachfolgerin, "Ergebnis" -> entstandenes Schreiben.
+- Nichts wird gelöscht: Stand "weitergegeben", "zurückgegeben", "aufgehoben". Beim Verschieben
+  werden offene Aufgaben aufgehoben, offene Fristen und Wiedervorlagen ziehen mit.
+- Schreiben-Auftrag: "Neues Schreiben …" vermerkt das Ergebnis, "Zur Durchsicht" legt die Akte mit
+  dem Entwurf auf den Stapel des Auftraggebers.
+- Alte Verfügungen aus Versuchen werden nicht mehr angezeigt.
+- Offen: beim Import mit mehreren Eingängen wird eine dort angelegte Frist mit keinem verknüpft;
+  für die Antwort auf eine Durchsicht (freigeben, mit Anmerkung zurück) gibt es keine eigenen
+  Knöpfe.
+
+### #305 Player für Diktate (DSS/DS2) (Client, zu #304)
+
+Status: zurückgestellt (27.12.2026), nichts gebaut oder ausprobiert. Bisher öffnet "Diktat
+abspielen" die Datei mit dem in Windows eingestellten Programm.
+
+- Dekoder: FFmpeg hat DS2 am 21.12.2026 übernommen (Pull Request 25881; QP und verschlüsselte
+  Dateien genannt, SP unklar), vermutlich noch in keiner fertigen Version. Alternative:
+  github.com/hirparak/dss-codec (MIT, Rust, Kommandozeile, wandelt nach WAV, nicht geprüft).
+- Player: eigenes Fenster mit Start/Pause per Taste, Rücksprung beim Weiterlaufen,
+  Geschwindigkeit, ggf. Fußschalter.
+- Zuerst: eine harmlose Testaufnahme vom eigenen Gerät dekodieren.
+
 ## Zurückgestellt
 
 ### #202 Dateisuche: Filter nach Endung, Größe, Datum

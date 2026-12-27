@@ -234,13 +234,11 @@ GPtrArray* sond_schriftverkehr_liste(SondClient *client, gint64 akte_id, GError 
 }
 
 /* die Punkte hinter den Kanten @label je Dokument einsammeln */
-static gboolean punkte_laden(SondClient *client, GArray *ids, const gchar *label,
+static gboolean punkte_laden(SondClient *client, GArray *ids,
 		GHashTable *nach_id, GError **error) {
-	gboolean aufgaben = g_strcmp0(label, SOND_AUFGABE_KANTE_ANLASS) == 0;
-
 	for (guint i = 0; i < ids->len; i += JE_ANFRAGE) {
 		GPtrArray *kanten = sond_client_load_edges_multi(client, &g_array_index(ids, gint64, i),
-				MIN(JE_ANFRAGE, ids->len - i), label, FALSE, error);
+				MIN(JE_ANFRAGE, ids->len - i), SOND_AUFGABE_KANTE_ANLASS, FALSE, error);
 
 		if (!kanten)
 			return FALSE;
@@ -257,13 +255,13 @@ static gboolean punkte_laden(SondClient *client, GArray *ids, const gchar *label
 				punkte = g_ptr_array_new_with_free_func((GDestroyNotify) sond_verfuegung_free);
 				g_hash_table_insert(nach_id, key, punkte);
 			}
-			if (aufgaben) {
+			if (g_strcmp0(sond_graph_node_get_label(en->node), SOND_AUFGABE_LABEL) == 0) {
 				SondAufgabe *a = sond_aufgabe_aus_knoten(en->node);
 
 				v = sond_verfuegung_aus_aufgabe(a);
 				sond_aufgabe_free(a);
 			} else
-				v = sond_verfuegung_aus_knoten(en->node);
+				v = sond_verfuegung_aus_termin(en->node);
 			g_ptr_array_add(punkte, v);
 		}
 		g_ptr_array_unref(kanten);
@@ -283,8 +281,7 @@ GHashTable* sond_schriftverkehr_verfuegungen(SondClient *client, GPtrArray *doku
 
 		g_array_append_val(ids, d->id);
 	}
-	if (!punkte_laden(client, ids, SOND_VERFUEGUNG_KANTE, nach_id, error)
-			|| !punkte_laden(client, ids, SOND_AUFGABE_KANTE_ANLASS, nach_id, error))
+	if (!punkte_laden(client, ids, nach_id, error))
 		g_clear_pointer(&nach_id, g_hash_table_destroy);
 	g_array_unref(ids);
 
@@ -303,42 +300,17 @@ static gchar* uhrzeit(void) {
 	return g_date_time_format(jetzt, "%H:%M");
 }
 
-/* Punkt anlegen und an das Dokument hängen */
-static SondGraphNode* punkt_anlegen(SondClient *client, gint64 dokument_id, SondVerfuegung *v,
-		GError **error) {
-	SondGraphNode *node = sond_graph_node_new();
-
-	sond_verfuegung_in_knoten(v, node);
-	if (!sond_client_create_and_lock_node(client, node, "Verfügung", error)) {
-		g_object_unref(node);
-
-		return NULL;
-	}
-	v->id = sond_graph_node_get_id(node);
-	if (!kante(client, SOND_VERFUEGUNG_KANTE, dokument_id, v->id, NULL, NULL, error)) {
-		sond_client_delete_node(client, node, NULL);
-		v->id = 0;
-		g_clear_object(&node);
-	}
-
-	return node;
-}
-
 gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
-		GPtrArray *verfuegungen, GPtrArray *aufgaben, GError **error) {
+		GPtrArray *aufgaben, GError **error) {
 	SondGraphNode *dokument = NULL;
-	GPtrArray *angelegt = g_ptr_array_new_with_free_func(g_object_unref);
 	g_autofree gchar *korb = NULL;
 	g_autofree gchar *tag = heute();
 	g_autofree gchar *uhr = uhrzeit();
 	gboolean ok = FALSE;
 	guint neue = 0;         /* angelegte Aufgaben */
 
-	if (!sond_client_lock_node(client, d->id, "Verfügen", error)) {
-		g_ptr_array_unref(angelegt);
-
+	if (!sond_client_lock_node(client, d->id, "Verfügen", error))
 		return FALSE;
-	}
 	/* frisch laden: ein anderer kann schon verfügt haben */
 	dokument = sond_client_load_node(client, d->id, error);
 	if (!dokument)
@@ -349,14 +321,6 @@ gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 				"Der Eingang ist schon verfügt.");
 		goto ende;
 	}
-	for (guint i = 0; i < verfuegungen->len; i++) {
-		SondGraphNode *node = punkt_anlegen(client, d->id,
-				g_ptr_array_index(verfuegungen, i), error);
-
-		if (!node)
-			goto ende;
-		g_ptr_array_add(angelegt, node);
-	}
 	for (; neue < aufgaben->len; neue++) {
 		SondAufgabe *a = g_ptr_array_index(aufgaben, neue);
 
@@ -365,6 +329,8 @@ gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 			goto ende;
 	}
 	sond_graph_node_remove_property(dokument, "korb");
+	if (d->ergebnis)
+		sond_graph_node_set_property_string(dokument, "ergebnis", d->ergebnis);
 	sond_graph_node_set_property_string(dokument, "verfuegt_am", tag);
 	sond_graph_node_set_property_string(dokument, "verfuegt_zeit", uhr);
 	sond_graph_node_set_property_string(dokument, "verfuegt_von", sond_client_get_user_id(client));
@@ -377,14 +343,6 @@ ende:
 		sond_aufgabe_server_loeschen(client, a->id, NULL);
 		a->id = 0;
 	}
-	for (guint i = 0; i < angelegt->len; i++) {
-		SondGraphNode *node = g_ptr_array_index(angelegt, i);
-
-		if (ok)
-			sond_client_unlock_node(client, sond_graph_node_get_id(node), NULL);
-		else
-			sond_client_delete_node(client, node, NULL);
-	}
 	if (ok) {
 		g_clear_pointer(&d->korb, g_free);
 		g_free(d->verfuegt_am);
@@ -395,7 +353,6 @@ ende:
 		d->verfuegt_von = g_strdup(sond_client_get_user_id(client));
 	}
 	g_clear_object(&dokument);
-	g_ptr_array_unref(angelegt);
 	sond_client_unlock_node(client, d->id, NULL);
 
 	return ok;
@@ -422,33 +379,41 @@ static gboolean akte_umhaengen(SondClient *client, gint64 dokument_id, gint64 al
 	return ok;
 }
 
-/* offene Punkte und Aufgaben hinter den Kanten @label löschen */
-static gboolean offene_hinter_loeschen(SondClient *client, gint64 dokument_id,
-		const gchar *label, GError **error) {
-	GPtrArray *kanten = sond_client_load_edges(client, dokument_id, label, FALSE, error);
-	gboolean ok = TRUE;
+/* was der Eingang in der alten Akte ausgelöst hat: offene Aufgaben werden aufgehoben, offene
+ * Fristen und Wiedervorlagen ziehen mit */
+static void anlass_umziehen(SondClient *client, gint64 dokument_id, gint64 alte_akte,
+		gint64 neue_akte) {
+	GPtrArray *kanten = sond_client_load_edges(client, dokument_id, SOND_AUFGABE_KANTE_ANLASS,
+			FALSE, NULL);
 
-	if (!kanten)
-		return FALSE;
-	for (guint i = 0; ok && i < kanten->len; i++) {
+	for (guint i = 0; kanten && i < kanten->len; i++) {
 		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
-		g_autofree gchar *stand = sond_graph_node_get_property_string(en->node, "stand");
+		gint64 id = sond_graph_node_get_id(en->node);
 
-		if (g_strcmp0(stand, SOND_VERFUEGUNG_OFFEN) == 0) {
-			gint64 id = sond_graph_node_get_id(en->node);
+		if (g_strcmp0(sond_graph_node_get_label(en->node), SOND_AUFGABE_LABEL) == 0)
+			/* schon abgeschlossene lehnen das ab */
+			sond_aufgabe_server_weitergeben(client, id, SOND_AUFGABE_AUFGEHOBEN, NULL, NULL);
+		else {
+			g_autofree gchar *am = sond_graph_node_get_property_string(en->node, "erledigt_am");
+			GPtrArray *alt = NULL;
 
-			ok = sond_client_lock_node(client, id, "Verschieben", error)
-					&& sond_client_delete_node(client, en->node, error);
+			if (am || !sond_client_lock_node(client, id, "Verschieben", NULL))
+				continue;
+			alt = sond_client_load_edges(client, id, "Termin", TRUE, NULL);
+			if (alt && kante(client, "Termin", neue_akte, id, NULL, NULL, NULL))
+				for (guint k = 0; k < alt->len; k++) {
+					SondClientEdgeNode *a = g_ptr_array_index(alt, k);
+
+					if (sond_graph_node_get_id(a->node) == alte_akte)
+						sond_client_delete_edge(client, sond_graph_edge_get_id(a->edge), NULL);
+				}
+			if (alt)
+				g_ptr_array_unref(alt);
+			sond_client_unlock_node(client, id, NULL);
 		}
 	}
-	g_ptr_array_unref(kanten);
-
-	return ok;
-}
-
-static gboolean offene_loeschen(SondClient *client, gint64 dokument_id, GError **error) {
-	return offene_hinter_loeschen(client, dokument_id, SOND_VERFUEGUNG_KANTE, error)
-			&& offene_hinter_loeschen(client, dokument_id, SOND_AUFGABE_KANTE_ANLASS, error);
+	if (kanten)
+		g_ptr_array_unref(kanten);
 }
 
 gboolean sond_schriftverkehr_verschieben(SondClient *client, gint64 dokument_id, gint64 alte_akte,
@@ -478,15 +443,17 @@ gboolean sond_schriftverkehr_verschieben(SondClient *client, gint64 dokument_id,
 		sond_graph_node_remove_property(node, "verfuegt_am");
 		sond_graph_node_remove_property(node, "verfuegt_zeit");
 		sond_graph_node_remove_property(node, "verfuegt_von");
+		g_clear_pointer(&d->ergebnis, g_free);
+		sond_graph_node_remove_property(node, "ergebnis");
 		sond_dokument_in_knoten(d, node);
 		ok = sond_client_save_node(client, node, error);
 		if (!ok)    /* zurück, die Dateien bleiben in der alten Akte */
 			akte_umhaengen(client, dokument_id, neue_akte, alte_akte, NULL);
 	}
-	/* der Eintrag ist umgezogen; bleibt ein alter Punkt stehen, schadet das weniger als ein
-	 * halber Umzug */
+	/* der Eintrag ist umgezogen; misslingt hier etwas, schadet das weniger als ein halber
+	 * Umzug */
 	if (ok)
-		offene_loeschen(client, dokument_id, NULL);
+		anlass_umziehen(client, dokument_id, alte_akte, neue_akte);
 	sond_dokument_free(d);
 	g_clear_object(&node);
 	sond_client_unlock_node(client, dokument_id, NULL);
@@ -495,49 +462,14 @@ gboolean sond_schriftverkehr_verschieben(SondClient *client, gint64 dokument_id,
 }
 
 gboolean sond_schriftverkehr_ausgefuehrt(SondClient *client, SondVerfuegung *v, GError **error) {
-	SondGraphNode *node = NULL;
-	g_autofree gchar *tag = heute();
-	g_autofree gchar *uhr = uhrzeit();
-	gboolean ok = FALSE;
+	SondAufgabe *a = sond_aufgabe_server_laden(client, v->id, error);
+	gboolean ok = a && sond_aufgabe_server_erledigen(client, a, error);
 
-	if (!sond_client_lock_node(client, v->id, "Ausführen", error))
-		return FALSE;
-	node = sond_client_load_node(client, v->id, error);
-	if (node && g_strcmp0(sond_graph_node_get_label(node), SOND_AUFGABE_LABEL) == 0) {
-		SondAufgabe *a = sond_aufgabe_aus_knoten(node);
-
-		/* die Aufgabe sperrt selbst */
-		g_object_unref(node);
-		sond_client_unlock_node(client, v->id, NULL);
-		ok = sond_aufgabe_server_erledigen(client, a, error);
-		if (ok) {
-			g_free(v->stand);
-			v->stand = g_strdup(SOND_VERFUEGUNG_AUSGEFUEHRT);
-		}
-		sond_aufgabe_free(a);
-
-		return ok;
-	}
-	if (node) {
-		sond_graph_node_set_property_string(node, "stand", SOND_VERFUEGUNG_AUSGEFUEHRT);
-		sond_graph_node_set_property_string(node, "ausgefuehrt_am", tag);
-		sond_graph_node_set_property_string(node, "ausgefuehrt_zeit", uhr);
-		sond_graph_node_set_property_string(node, "ausgefuehrt_von",
-				sond_client_get_user_id(client));
-		ok = sond_client_save_node(client, node, error);
-		g_object_unref(node);
-	}
-	sond_client_unlock_node(client, v->id, NULL);
 	if (ok) {
 		g_free(v->stand);
 		v->stand = g_strdup(SOND_VERFUEGUNG_AUSGEFUEHRT);
-		g_free(v->ausgefuehrt_am);
-		v->ausgefuehrt_am = g_strdup(tag);
-		g_free(v->ausgefuehrt_zeit);
-		v->ausgefuehrt_zeit = g_strdup(uhr);
-		g_free(v->ausgefuehrt_von);
-		v->ausgefuehrt_von = g_strdup(sond_client_get_user_id(client));
 	}
+	sond_aufgabe_free(a);
 
 	return ok;
 }
@@ -965,4 +897,16 @@ GPtrArray* sond_schriftverkehr_ausgangsbuch(SondClient *client, const gchar *von
 	g_ptr_array_sort(liste, versand_neueste_zuerst);
 
 	return liste;
+}
+
+gboolean sond_schriftverkehr_anlass(SondClient *client, gint64 dokument_id, gint64 termin_id,
+		GError **error) {
+	gboolean ok = FALSE;
+
+	if (!sond_client_lock_node(client, dokument_id, "Anlass", error))
+		return FALSE;
+	ok = kante(client, SOND_AUFGABE_KANTE_ANLASS, dokument_id, termin_id, NULL, NULL, error);
+	sond_client_unlock_node(client, dokument_id, NULL);
+
+	return ok;
 }

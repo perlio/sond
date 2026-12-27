@@ -57,6 +57,7 @@ void sond_dokument_free(SondDokument *d) {
 	g_free(d->verfuegt_am);
 	g_free(d->verfuegt_zeit);
 	g_free(d->verfuegt_von);
+	g_free(d->ergebnis);
 	g_free(d->fristen_geprueft_am);
 	g_free(d->fristen_geprueft_zeit);
 	g_free(d->fristen_geprueft_von);
@@ -233,11 +234,29 @@ SondVerfuegung* sond_verfuegung_aus_aufgabe(const SondAufgabe *a) {
 	v->text = g_strdup(a->text);
 	v->fuer = g_strdup(a->fuer);
 	v->faellig = g_strdup(a->faellig);
-	v->stand = g_strdup(sond_aufgabe_offen(a) ?
-			SOND_VERFUEGUNG_OFFEN : SOND_VERFUEGUNG_AUSGEFUEHRT);
+	v->stand = g_strdup(sond_aufgabe_offen(a) ? SOND_VERFUEGUNG_OFFEN :
+			g_strcmp0(a->stand, SOND_AUFGABE_ERLEDIGT) == 0 ?
+					SOND_VERFUEGUNG_AUSGEFUEHRT : a->stand);
 	v->ausgefuehrt_am = g_strdup(a->erledigt_am);
 	v->ausgefuehrt_zeit = g_strdup(a->erledigt_zeit);
 	v->ausgefuehrt_von = g_strdup(a->erledigt_von);
+
+	return v;
+}
+
+SondVerfuegung* sond_verfuegung_aus_termin(SondGraphNode *node) {
+	SondVerfuegung *v = g_new0(SondVerfuegung, 1);
+	g_autofree gchar *ende = sond_graph_node_get_property_string(node, "ende");
+
+	v->id = sond_graph_node_get_id(node);
+	v->art = sond_graph_node_get_property_string(node, "typ");
+	v->text = sond_graph_node_get_property_string(node, "grund");
+	if (!v->text)
+		v->text = sond_graph_node_get_property_string(node, "titel");
+	v->faellig = ende ? g_strndup(ende, 10) : NULL;
+	v->ausgefuehrt_am = sond_graph_node_get_property_string(node, "erledigt_am");
+	v->stand = g_strdup(v->ausgefuehrt_am ?
+			SOND_VERFUEGUNG_AUSGEFUEHRT : SOND_VERFUEGUNG_OFFEN);
 
 	return v;
 }
@@ -351,7 +370,12 @@ gchar* sond_verfuegung_text(const SondVerfuegung *v) {
 
 		g_string_append_printf(s, ", bis %s", tag);
 	}
-	/* ohne Empfänger gibt es nichts auszuführen */
+	/* ohne Empfänger (Termin, Schrank) steht nur eine Erledigung da */
+	if (!v->fuer && v->ausgefuehrt_am) {
+		g_autofree gchar *tag = datum_deutsch(v->ausgefuehrt_am);
+
+		g_string_append_printf(s, " (erledigt %s)", tag);
+	}
 	if (v->fuer) {
 		if (g_strcmp0(v->stand, SOND_VERFUEGUNG_AUSGEFUEHRT) == 0) {
 			g_autofree gchar *tag = sond_zeitpunkt_anzeige(v->ausgefuehrt_am,
@@ -360,8 +384,10 @@ gchar* sond_verfuegung_text(const SondVerfuegung *v) {
 			g_string_append_printf(s, " (ausgeführt %s%s%s)", tag,
 					v->ausgefuehrt_von ? " von " : "",
 					v->ausgefuehrt_von ? v->ausgefuehrt_von : "");
-		} else
+		} else if (g_strcmp0(v->stand, SOND_VERFUEGUNG_OFFEN) == 0)
 			g_string_append(s, " (offen)");
+		else
+			g_string_append_printf(s, " (%s)", v->stand);
 	}
 
 	return g_string_free(s, FALSE);
@@ -445,8 +471,8 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->verfuegt_am, d->verfuegt_zeit);
 		const gchar *wer = kuerzel_fuer(kuerzel, d->verfuegt_von);
 
-		g_string_append_printf(s, "\nVerfügt %s%s%s:", tag, wer ? " von " : "",
-				wer ? wer : "");
+		g_string_append_printf(s, "\nVerfügt %s%s%s:%s%s", tag, wer ? " von " : "",
+				wer ? wer : "", d->ergebnis ? " " : "", d->ergebnis ? d->ergebnis : "");
 	}
 	if (d->fristen_geprueft_am) {
 		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->fristen_geprueft_am,
@@ -497,39 +523,9 @@ static const Feld FELDER[] = {
 		{ "fristen_geprueft_am", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_am) },
 		{ "fristen_geprueft_zeit", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_zeit) },
 		{ "fristen_geprueft_von", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_von) },
+		{ "ergebnis", G_STRUCT_OFFSET(SondDokument, ergebnis) },
 		{ "verschoben", G_STRUCT_OFFSET(SondDokument, verschoben) },
 		{ "von_name", G_STRUCT_OFFSET(SondDokument, von_name) } };
-
-static const Feld VERFUEGUNG[] = {
-		{ "kennung", G_STRUCT_OFFSET(SondVerfuegung, kennung) },
-		{ "art", G_STRUCT_OFFSET(SondVerfuegung, art) },
-		{ "text", G_STRUCT_OFFSET(SondVerfuegung, text) },
-		{ "fuer", G_STRUCT_OFFSET(SondVerfuegung, fuer) },
-		{ "faellig", G_STRUCT_OFFSET(SondVerfuegung, faellig) },
-		{ "stand", G_STRUCT_OFFSET(SondVerfuegung, stand) },
-		{ "ausgefuehrt_am", G_STRUCT_OFFSET(SondVerfuegung, ausgefuehrt_am) },
-		{ "ausgefuehrt_zeit", G_STRUCT_OFFSET(SondVerfuegung, ausgefuehrt_zeit) },
-		{ "ausgefuehrt_von", G_STRUCT_OFFSET(SondVerfuegung, ausgefuehrt_von) } };
-
-void sond_verfuegung_in_knoten(const SondVerfuegung *v, SondGraphNode *node) {
-	sond_graph_node_set_label(node, SOND_VERFUEGUNG_LABEL);
-	for (guint i = 0; i < G_N_ELEMENTS(VERFUEGUNG); i++) {
-		const gchar *wert = *feld(v, &VERFUEGUNG[i]);
-
-		if (wert && wert[0])
-			sond_graph_node_set_property_string(node, VERFUEGUNG[i].name, wert);
-	}
-}
-
-SondVerfuegung* sond_verfuegung_aus_knoten(SondGraphNode *node) {
-	SondVerfuegung *v = g_new0(SondVerfuegung, 1);
-
-	v->id = sond_graph_node_get_id(node);
-	for (guint i = 0; i < G_N_ELEMENTS(VERFUEGUNG); i++)
-		*feld(v, &VERFUEGUNG[i]) = sond_graph_node_get_property_string(node, VERFUEGUNG[i].name);
-
-	return v;
-}
 
 void sond_dokument_in_knoten(const SondDokument *d, SondGraphNode *node) {
 	sond_graph_node_set_label(node, SOND_DOKUMENT_LABEL);

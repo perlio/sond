@@ -40,8 +40,6 @@ G_BEGIN_DECLS
 #define SOND_DOKUMENT_KANTE_VON "Von"          /* Eingang -> Absender */
 #define SOND_DOKUMENT_ZU_VERFUEGEN "verfuegen" /* korb eines neuen Eingangs */
 
-#define SOND_VERFUEGUNG_LABEL "Verfuegung"
-#define SOND_VERFUEGUNG_KANTE "Verfuegung"     /* Dokument -> Verfuegung */
 #define SOND_VERFUEGUNG_SEKRETARIAT "Sekretariat"  /* gemeinsamer Empfänger */
 #define SOND_VERFUEGUNG_OFFEN "offen"
 #define SOND_VERFUEGUNG_AUSGEFUEHRT "ausgefuehrt"
@@ -96,6 +94,7 @@ typedef struct {
 	gchar *fristen_geprueft_am;    /* "JJJJ-MM-TT", NULL = nicht vermerkt */
 	gchar *fristen_geprueft_zeit;  /* "HH:MM" */
 	gchar *fristen_geprueft_von;
+	gchar *ergebnis;        /* SOND_VERFUEGUNG_SCHRANK oder NULL */
 	gchar *verschoben;      /* je Umzug aus einer anderen Akte eine Zeile */
 	gint64 von_id;          /* Absender, 0 = kein Kontakt */
 	gchar *von_name;
@@ -105,7 +104,7 @@ typedef struct {
 	GPtrArray *empfaenger;  /* SondEmpfaenger von den Kanten, NULL = nicht geladen */
 } SondDokument;
 
-/* ein Punkt einer Verfügung */
+/* ein Punkt für die Anzeige: Aufgabe oder Termin zu einem Dokument; kein eigener Knoten */
 typedef struct {
 	gint64 id;              /* Knoten, 0 = noch nicht gespeichert */
 	gchar *kennung;
@@ -175,8 +174,8 @@ gchar* sond_dokument_offen_text(const SondDokument *d, const GPtrArray *punkte,
  * Benutzername -> Kürzel (g_free) */
 gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 		GHashTable *kuerzel);
-void sond_verfuegung_in_knoten(const SondVerfuegung *v, SondGraphNode *node);
-SondVerfuegung* sond_verfuegung_aus_knoten(SondGraphNode *node);
+/* Frist bzw. Wiedervorlage, die der Eingang ausgelöst hat */
+SondVerfuegung* sond_verfuegung_aus_termin(SondGraphNode *node);
 
 /* Felder des Knotens; Empfänger und Absender stehen (auch) an Kanten */
 void sond_dokument_in_knoten(const SondDokument *d, SondGraphNode *node);

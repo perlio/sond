@@ -68,11 +68,11 @@ static void test_diktat_gruende(void) {
     SondAufgabe *b = NULL;
     g_autofree gchar *satz = NULL;
 
+    /* die Fristen stehen als Kanten, nicht am Knoten */
     a->gruende = g_strsplit("17,23", ",", -1);
     sond_aufgabe_in_knoten(a, node);
     b = sond_aufgabe_aus_knoten(node);
-    g_assert_cmpuint(g_strv_length(b->gruende), ==, 2);
-    g_assert_cmpstr(b->gruende[1], ==, "23");
+    g_assert_null(b->gruende);
 
     sond_graph_node_set_property_string(frist, "typ", "Frist");
     sond_graph_node_set_property_string(frist, "ende", "2026-12-30T23:59");
@@ -84,6 +84,19 @@ static void test_diktat_gruende(void) {
     g_object_unref(frist);
     sond_aufgabe_free(a);
     sond_aufgabe_free(b);
+}
+
+/* weitergegeben oder zurückgegeben ist nicht mehr offen, aber nicht erledigt */
+static void test_abschliessen(void) {
+    SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_SCHREIBEN, "Sekretariat");
+
+    g_assert_true(sond_aufgabe_offen(a));
+    g_assert_true(sond_aufgabe_abschliessen(a, SOND_AUFGABE_WEITERGEGEBEN, "2026-12-27", "10:00",
+            "x"));
+    g_assert_false(sond_aufgabe_offen(a));
+    g_assert_cmpstr(a->stand, ==, SOND_AUFGABE_WEITERGEGEBEN);
+    g_assert_false(sond_aufgabe_erledigen(a, "2026-12-27", "10:01", "y"));
+    sond_aufgabe_free(a);
 }
 
 static SondAufgabe* aufgabe(const gchar *text, const gchar *angelegt, const gchar *faellig) {
@@ -189,6 +202,7 @@ void test_sond_aufgabe_register(void) {
     g_test_add_func("/sond_aufgabe/tonziel", test_tonziel);
     g_test_add_func("/sond_aufgabe/stapel_rueckkehr", test_stapel_rueckkehr);
     g_test_add_func("/sond_aufgabe/diktat_gruende", test_diktat_gruende);
+    g_test_add_func("/sond_aufgabe/abschliessen", test_abschliessen);
     g_test_add_func("/sond_aufgabe/stapel_faellig", test_stapel_faellig);
     g_test_add_func("/sond_aufgabe/stapel_ordnen", test_stapel_ordnen);
     g_test_add_func("/sond_aufgabe/erledigen", test_erledigen);

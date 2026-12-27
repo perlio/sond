@@ -50,7 +50,7 @@ GHashTable* sond_schriftverkehr_verfuegungen(SondClient *client, GPtrArray *doku
  * @aufgaben (SondAufgabe, mit akte_id) werden angelegt. Alles oder nichts; scheitert, wenn schon
  * verfügt. @d wird nachgeführt. */
 gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
-		GPtrArray *verfuegungen, GPtrArray *aufgaben, GError **error);
+		GPtrArray *aufgaben, GError **error);
 
 /* Eingang an eine andere Akte hängen; die Dateien sind schon kopiert, @dateien sind ihre Pfade
  * dort. Er ist neu zu verfügen: offene Punkte entfallen, ausgeführte bleiben. @vermerk kommt in
@@ -95,6 +95,10 @@ void sond_korb_eintrag_free(SondKorbEintrag *e);
 
 /* (element-type SondKorbEintrag), älteste zuerst */
 GPtrArray* sond_schriftverkehr_zu_verfuegen(SondClient *client, GError **error);
+
+/* die Frist oder Wiedervorlage @termin_id hat das Dokument ausgelöst */
+gboolean sond_schriftverkehr_anlass(SondClient *client, gint64 dokument_id, gint64 termin_id,
+		GError **error);
 
 G_END_DECLS
 

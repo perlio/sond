@@ -65,6 +65,8 @@ typedef struct {
 #define ART_CHOICES (sond_eingang_arten())
 
 struct _ImportPriv {
+    GArray *fristen;            /* gint64: angelegte, noch keinem Eingang zugeordnete Fristen */
+    gint64 fristen_akte;
     SondClient *client;
 
     GtkWidget *window;
@@ -165,6 +167,7 @@ static void import_priv_free(gpointer data) {
     g_ptr_array_unref(priv->sources);
     g_ptr_array_unref(priv->absender);
     g_free(priv->library_name);
+    g_clear_pointer(&priv->fristen, g_array_unref);
     g_free(priv);
 }
 
@@ -655,8 +658,14 @@ static void on_files_clicked(GtkButton *button, gpointer user_data) {
 static void on_frist_clicked(GtkButton *button, gpointer user_data) {
     ImportPriv *priv = user_data;
 
-    kalender_wvfrist_dialog(GTK_WINDOW(priv->window), priv->client, 0, TRUE,
-            priv->akte_id, NULL, NULL);
+    /* der Eingang entsteht erst beim Import, bis dahin merken */
+    if (!priv->fristen || priv->fristen_akte != priv->akte_id) {
+        g_clear_pointer(&priv->fristen, g_array_unref);
+        priv->fristen = g_array_new(FALSE, FALSE, sizeof(gint64));
+        priv->fristen_akte = priv->akte_id;
+    }
+    kalender_wvfrist_dialog_anlass(GTK_WINDOW(priv->window), priv->client, TRUE,
+            priv->akte_id, 0, priv->fristen, NULL, NULL);
 }
 
 static void on_clear_clicked(GtkButton *button, gpointer user_data) {
@@ -772,6 +781,15 @@ static void eingaenge_eintragen(ImportPriv *priv, ImportJob *job, GString *s) {
 
         if (sond_schriftverkehr_eintragen(priv->client, priv->akte_id, d, &error)) {
             ok++;
+            /* bei mehreren Eingängen bleibt offen, welcher die Frist ausgelöst hat */
+            for (guint f = 0; job->result->entries->len == 1 && priv->fristen
+                    && priv->fristen_akte == priv->akte_id && f < priv->fristen->len; f++)
+                if (!sond_schriftverkehr_anlass(priv->client, d->id,
+                        g_array_index(priv->fristen, gint64, f), &error)) {
+                    g_string_append_printf(s, "Frist nicht mit \"%s\" verknüpft: %s\n",
+                            entry->rel, error ? error->message : "unbekannt");
+                    g_clear_error(&error);
+                }
         } else
             g_string_append_printf(s, "ACHTUNG: \"%s\" steht nicht in der "
                     "E-Akte: %s\n", entry->rel,
@@ -779,6 +797,7 @@ static void eingaenge_eintragen(ImportPriv *priv, ImportJob *job, GString *s) {
         g_clear_error(&error);
         sond_dokument_free(d);
     }
+    g_clear_pointer(&priv->fristen, g_array_unref);
     g_string_append_printf(s, "%u Eingang/Eingänge in der E-Akte%s.\n", ok,
             job->korb ? ", zu verfügen" : "");
 }

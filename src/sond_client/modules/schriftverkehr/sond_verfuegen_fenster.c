@@ -80,15 +80,15 @@ static void on_frist_fertig(gpointer user_data) {
 static void on_wiedervorlage(GtkButton *button, gpointer user_data) {
 	Fenster *f = user_data;
 
-	kalender_wvfrist_dialog(GTK_WINDOW(f->fenster), f->client, 0, FALSE, f->akte_id,
-			on_wiedervorlage_fertig, f);
+	kalender_wvfrist_dialog_anlass(GTK_WINDOW(f->fenster), f->client, FALSE, f->akte_id, f->d->id,
+			NULL, on_wiedervorlage_fertig, f);
 }
 
 static void on_frist(GtkButton *button, gpointer user_data) {
 	Fenster *f = user_data;
 
-	kalender_wvfrist_dialog(GTK_WINDOW(f->fenster), f->client, 0, TRUE, f->akte_id,
-			on_frist_fertig, f);
+	kalender_wvfrist_dialog_anlass(GTK_WINDOW(f->fenster), f->client, TRUE, f->akte_id, f->d->id,
+			NULL, on_frist_fertig, f);
 }
 
 /* das Kürzel bzw. "Sekretariat" der Auswahl @dd */
@@ -103,11 +103,12 @@ static gboolean an(GtkWidget *check) {
 }
 
 /* die Eingaben als Punkte und Aufgaben; bei ungültiger Eingabe FALSE (dann ist gemeldet) */
-static gboolean sammeln(Fenster *f, GPtrArray *punkte, GPtrArray *aufgaben) {
+static gboolean sammeln(Fenster *f, GPtrArray *aufgaben) {
 	const gchar *fehler = NULL;
 
+	g_clear_pointer(&f->d->ergebnis, g_free);
 	if (an(f->schrank))
-		g_ptr_array_add(punkte, sond_verfuegung_new(SOND_VERFUEGUNG_SCHRANK, NULL));
+		f->d->ergebnis = g_strdup(SOND_VERFUEGUNG_SCHRANK);
 	else {
 		SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_VORLAGE, person(f, f->vorlegen_an));
 		const gchar *text = gtk_editable_get_text(GTK_EDITABLE(f->stichworte));
@@ -117,10 +118,6 @@ static gboolean sammeln(Fenster *f, GPtrArray *punkte, GPtrArray *aufgaben) {
 		g_ptr_array_add(aufgaben, a);
 	}
 	sond_auftrag_maske_sammeln(f->auftraege, aufgaben, &fehler);
-	if (an(f->wiedervorlage))
-		g_ptr_array_add(punkte, sond_verfuegung_new(SOND_VERFUEGUNG_WIEDERVORLAGE, NULL));
-	if (an(f->frist))
-		g_ptr_array_add(punkte, sond_verfuegung_new(SOND_VERFUEGUNG_FRIST, NULL));
 	if (fehler)
 		meldung(GTK_WINDOW(f->fenster), fehler, NULL);
 
@@ -129,16 +126,14 @@ static gboolean sammeln(Fenster *f, GPtrArray *punkte, GPtrArray *aufgaben) {
 
 static void on_verfuegen(GtkButton *button, gpointer user_data) {
 	Fenster *f = user_data;
-	g_autoptr(GPtrArray) punkte = g_ptr_array_new_with_free_func(
-			(GDestroyNotify) sond_verfuegung_free);
 	g_autoptr(GPtrArray) aufgaben = g_ptr_array_new_with_free_func(
 			(GDestroyNotify) sond_aufgabe_free);
 	GError *error = NULL;
 
-	if (!sammeln(f, punkte, aufgaben))
+	if (!sammeln(f, aufgaben))
 		return;
 	if (!sond_auftrag_maske_ablegen(f->auftraege, aufgaben, &error)
-			|| !sond_schriftverkehr_verfuegen(f->client, f->d, punkte, aufgaben, &error)) {
+			|| !sond_schriftverkehr_verfuegen(f->client, f->d, aufgaben, &error)) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
 
 		meldung(GTK_WINDOW(f->fenster), "Nicht verfügt", grund);

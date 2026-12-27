@@ -21,6 +21,7 @@
  * in die Datenbank, wird die Datei wieder entfernt. {{datum}} bleibt bis zum Ausfertigen stehen.
  */
 
+#include "../vorrat/sond_aufgabe_server.h"
 #include "sond_schreiben_fenster.h"
 
 #include <string.h>
@@ -42,6 +43,7 @@
 typedef struct {
 	SondClient *client;
 	gint64 akte_id;
+	gint64 aufgabe_id;          /* Auftrag, dessen Ergebnis das Schreiben ist, 0 = keiner */
 	SondSchreibenFertig fertig;
 	gpointer user_data;
 	GDestroyNotify frei;
@@ -255,6 +257,10 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 	Werte werte = { anschrift, anrede, zeilen, f->zeichen, f->akte, NULL, NULL };
 
 	ziel = anlegen(f, d, vorlage, &werte, &error);
+	if (ziel && f->aufgabe_id > 0
+			&& !sond_aufgabe_server_ergebnis(f->client, f->aufgabe_id, d->id, &error))
+		fehler_melden(f, "Das Schreiben ist angelegt, aber nicht am Auftrag vermerkt", &error);
+	g_clear_error(&error);
 	sond_dokument_free(d);
 	if (!ziel) {
 		fehler_melden(f, "Schreiben nicht angelegt", &error);
@@ -439,6 +445,13 @@ static void vorwaehlen(Fenster *f, gint64 an_id, const gchar *rolle) {
 
 void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_id,
 		gint64 an_id, const gchar *rolle, SondSchreibenFertig fertig, gpointer user_data, GDestroyNotify frei) {
+	sond_schreiben_fenster_zur_aufgabe(parent, client, akte_id, an_id, rolle, 0, fertig,
+			user_data, frei);
+}
+
+void sond_schreiben_fenster_zur_aufgabe(GtkWindow *parent, SondClient *client, gint64 akte_id,
+		gint64 an_id, const gchar *rolle, gint64 aufgabe_id, SondSchreibenFertig fertig,
+		gpointer user_data, GDestroyNotify frei) {
 	Fenster *f = g_new0(Fenster, 1);
 	GtkStringList *namen = gtk_string_list_new(NULL);
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -452,6 +465,7 @@ void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64
 
 	f->client = g_object_ref(client);
 	f->akte_id = akte_id;
+	f->aufgabe_id = aufgabe_id;
 	f->fertig = fertig;
 	f->user_data = user_data;
 	f->frei = frei;

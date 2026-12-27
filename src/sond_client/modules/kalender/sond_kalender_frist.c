@@ -55,6 +55,8 @@ typedef struct {
 
     KalenderTerminFertig fertig;
     gpointer fertig_data;
+    gint64 anlass_id;           /* Dokument, das einen neuen Termin ausgelöst hat, sonst 0 */
+    GArray *neue;               /* gint64: hier die Knoten-ID eines neuen Termins anhängen */
 } Dlg;
 
 static void meldung(Dlg *d, const gchar *text, gboolean fehler) {
@@ -86,6 +88,8 @@ static void on_destroy(GtkWidget *w, gpointer user_data) {
     g_free(d->beginn_alt);
     if (d->sb_namen)
         g_ptr_array_unref(d->sb_namen);
+    if (d->neue)
+        g_array_unref(d->neue);
     g_free(d->akte_sb);
     g_free(d);
 }
@@ -141,6 +145,14 @@ static gboolean kante_anlegen(Dlg *d, GError **error) {
     if (ok)
         d->edge_id = sond_graph_edge_get_id(kante);
     g_object_unref(kante);
+    if (ok && d->anlass_id > 0) {
+        kante = sond_graph_edge_new();
+        sond_graph_edge_set_label(kante, "Anlass");
+        sond_graph_edge_set_source_id(kante, d->anlass_id);
+        sond_graph_edge_set_target_id(kante, d->id);
+        ok = sond_client_save_edge(d->client, kante, error);
+        g_object_unref(kante);
+    }
 
     return ok;
 }
@@ -250,6 +262,8 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
             d->id = sond_graph_node_get_id(node);
             d->gesperrt = TRUE;
             ok = kante_anlegen(d, &error);
+            if (ok && d->neue)
+                g_array_append_val(d->neue, d->id);
             if (!ok) {
                 /* Ohne Akte bliebe ein Eintrag zurück, den niemand findet: wieder entfernen */
                 GError *e2 = NULL;
@@ -486,8 +500,9 @@ static void fehler_zeigen(GtkWindow *parent, const gchar *text) {
     g_object_unref(dialog);
 }
 
-void kalender_wvfrist_dialog(GtkWindow *parent, SondClient *client, gint64 termin_id, gboolean frist,
-        gint64 akte_id, KalenderTerminFertig fertig, gpointer user_data) {
+static void dialog_zeigen(GtkWindow *parent, SondClient *client, gint64 termin_id, gboolean frist,
+        gint64 akte_id, gint64 anlass_id, GArray *neue, KalenderTerminFertig fertig,
+        gpointer user_data) {
     Dlg *d = g_new0(Dlg, 1);
     GError *error = NULL;
     SondGraphNode *akte = NULL;
@@ -497,6 +512,7 @@ void kalender_wvfrist_dialog(GtkWindow *parent, SondClient *client, gint64 termi
     d->frist = frist;
     d->fertig = fertig;
     d->fertig_data = user_data;
+    d->anlass_id = anlass_id;
 
     if (termin_id > 0) {
         /* Vorhandenen Eintrag sperren, frisch laden und seine Akte suchen */
@@ -551,6 +567,7 @@ void kalender_wvfrist_dialog(GtkWindow *parent, SondClient *client, gint64 termi
         }
     }
 
+    d->neue = neue ? g_array_ref(neue) : NULL;
     d->fenster = gtk_window_new();
     gtk_window_set_title(GTK_WINDOW(d->fenster), d->frist ? (termin_id > 0 ? "Frist" : "Neue Frist")
             : (termin_id > 0 ? "Wiedervorlage" : "Neue Wiedervorlage"));
@@ -699,4 +716,15 @@ void kalender_wvfrist_dialog(GtkWindow *parent, SondClient *client, gint64 termi
     g_free(eigenes);
 
     gtk_window_present(GTK_WINDOW(d->fenster));
+}
+
+void kalender_wvfrist_dialog(GtkWindow *parent, SondClient *client, gint64 termin_id, gboolean frist,
+        gint64 akte_id, KalenderTerminFertig fertig, gpointer user_data) {
+    dialog_zeigen(parent, client, termin_id, frist, akte_id, 0, NULL, fertig, user_data);
+}
+
+void kalender_wvfrist_dialog_anlass(GtkWindow *parent, SondClient *client, gboolean frist,
+        gint64 akte_id, gint64 dokument_id, GArray *neue, KalenderTerminFertig fertig,
+        gpointer user_data) {
+    dialog_zeigen(parent, client, 0, frist, akte_id, dokument_id, neue, fertig, user_data);
 }

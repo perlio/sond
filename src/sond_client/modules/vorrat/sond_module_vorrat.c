@@ -60,6 +60,7 @@ typedef struct {
 	gchar *art;             /* Aufgabe: SOND_AUFGABE_..., Termin: NULL */
 	gboolean termin, frist;
 	gchar *datei;           /* aus dem Anlass */
+	gboolean entwurf;       /* der Anlass ist kein Eingang, sondern ein eigener Entwurf */
 	gchar *frist_bis;       /* nur Frist im Stapel: "Klagefrist bis 30.12.2026" */
 	gchar *satz;            /* nur Stapel: der Grund, wie er in der Zeile steht */
 	gchar *datum;           /* nur Stapel: "JJJJ-MM-TT" */
@@ -290,7 +291,9 @@ static gchar* eingang_hinweis(const SondDokument *d) {
 	if (!d)
 		return g_strdup("");
 
-	return g_strdup_printf(" [Eingang '%s']", name ? name : d->betreff ? d->betreff : "?");
+	return g_strdup_printf(" [%s '%s']",
+			g_strcmp0(d->richtung, "eingang") == 0 ? "Eingang" : "Entwurf",
+			name ? name : d->betreff ? d->betreff : "?");
 }
 
 /* eine Akte im Stapel: ein Eintrag der Liste, ihre Gründe nur zum Lesen */
@@ -367,6 +370,7 @@ static void punkt_anhaengen(Vorrat *v, Block *block, const SondStapelPunkt *p, c
 	z->frist = p->art == SOND_STAPEL_FRIST;
 	z->art = z->termin ? NULL : g_strdup(SOND_AUFGABE_VORLAGE);
 	z->datei = g_strdup(d && d->dateien ? d->dateien[0] : NULL);
+	z->entwurf = d && g_strcmp0(d->richtung, "eingang") != 0;
 	if (z->frist)
 		z->frist_bis = g_strdup_printf("%s bis %s",
 				p->text && p->text[0] ? p->text : "Frist", datum);
@@ -649,8 +653,10 @@ static void schreiben(Vorrat *v, const Zeile *z) {
 		an = kontakt_hinter(v, z->id, SOND_AUFGABE_KANTE_AN);
 	else if (z->dokument_id > 0)
 		an = kontakt_hinter(v, z->dokument_id, SOND_DOKUMENT_KANTE_VON);
-	sond_schreiben_fenster_zeigen(fenster_von(v), v->client, z->akte_id, an,
-			durchschrift ? "Mandant" : NULL, NULL, NULL, NULL);
+	/* bei einem Schreiben-Auftrag wird das Ergebnis an ihm vermerkt */
+	sond_schreiben_fenster_zur_aufgabe(fenster_von(v), v->client, z->akte_id, an,
+			durchschrift ? "Mandant" : NULL,
+			g_strcmp0(z->art, SOND_AUFGABE_SCHREIBEN) == 0 ? z->id : 0, NULL, NULL, NULL);
 }
 
 /* die nächste Frist, die die Akte im Stapel hält (g_free), NULL = keine */
@@ -785,18 +791,13 @@ static void vorlage_knopf(Vorlage *w, GtkWidget *leiste, const gchar *text, Hand
 
 /* der Auftrag ist ausgeführt: er und die Fristen, die er wahren sollte, sind erledigt */
 static void ausfuehren(Vorrat *v, const Zeile *z) {
-	SondGraphNode *node = NULL;
 	SondAufgabe *a = NULL;
 	GError *error = NULL;
 	gboolean ok = FALSE;
 	g_autofree gchar *meldung = NULL;
 
-	node = sond_client_load_node(v->client, z->id, &error);
-	if (node) {
-		a = sond_aufgabe_aus_knoten(node);
-		g_object_unref(node);
-		ok = sond_aufgabe_server_ausfuehren(v->client, a, &error);
-	}
+	a = sond_aufgabe_server_laden(v->client, z->id, &error);
+	ok = a && sond_aufgabe_server_ausfuehren(v->client, a, &error);
 	if (!ok) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
 
@@ -809,11 +810,51 @@ static void ausfuehren(Vorrat *v, const Zeile *z) {
 		gtk_label_set_text(GTK_LABEL(v->hinweis), meldung);
 }
 
+/* der Entwurf geht an den, der den Auftrag erteilt hat: die Akte liegt wieder in seinem Stapel */
+static void durchsicht(Vorrat *v, const Zeile *z) {
+	g_autofree gchar *meldung = NULL;
+	GHashTable *konten = NULL;
+	SondAufgabe *auftrag = NULL;
+	const gchar *kuerzel = NULL;
+	GError *error = NULL;
+	gboolean ok = FALSE;
+
+	auftrag = sond_aufgabe_server_laden(v->client, z->id, &error);
+	konten = kal_sb_konten_laden(v->client);
+	if (auftrag && auftrag->angelegt_von)
+		kuerzel = g_hash_table_lookup(konten, auftrag->angelegt_von);
+	if (auftrag && !kuerzel)
+		meldung = g_strdup("Wer den Auftrag erteilt hat, hat kein Kürzel als Sachbearbeiter.");
+	else if (auftrag) {
+		SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_VORLAGE, kuerzel);
+
+		a->text = g_strconcat("Entwurf zur Durchsicht", auftrag->text ? ": " : "",
+				auftrag->text ? auftrag->text : "", NULL);
+		a->akte_id = auftrag->akte_id;
+		a->dokument_id = auftrag->ergebnis_id;
+		a->gruende = g_strdupv(auftrag->gruende);
+		ok = sond_aufgabe_server_weitergeben(v->client, z->id, SOND_AUFGABE_WEITERGEGEBEN, a,
+				&error);
+		sond_aufgabe_free(a);
+	}
+	if (!ok && !meldung) {
+		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
+
+		meldung = g_strdup_printf("Nicht weitergegeben: %s", grund);
+	}
+	g_clear_error(&error);
+	g_hash_table_destroy(konten);
+	sond_aufgabe_free(auftrag);
+	laden(v);
+	if (meldung)
+		gtk_label_set_text(GTK_LABEL(v->hinweis), meldung);
+}
+
 /* der Auftrag wird zur Vorlage an mich, die Akte liegt wieder im Stapel */
 static void zurueckholen(Vorrat *v, const Zeile *z) {
 	g_autofree gchar *eigenes = NULL;
 	g_autofree gchar *meldung = NULL;
-	SondGraphNode *node = NULL;
+	SondAufgabe *auftrag = NULL;
 	GError *error = NULL;
 	gboolean ok = FALSE;
 
@@ -824,19 +865,18 @@ static void zurueckholen(Vorrat *v, const Zeile *z) {
 
 		return;
 	}
-	node = sond_client_load_node(v->client, z->id, &error);
-	if (node) {
-		SondAufgabe *auftrag = sond_aufgabe_aus_knoten(node);
+	auftrag = sond_aufgabe_server_laden(v->client, z->id, &error);
+	if (auftrag) {
 		SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_VORLAGE, eigenes);
 
 		a->text = g_strdup(auftrag->text);
-		a->akte_id = z->akte_id;
-		a->dokument_id = z->dokument_id;
-		ok = sond_aufgabe_anlegen(v->client, a, &error)
-				&& sond_aufgabe_server_loeschen(v->client, z->id, &error);
+		a->akte_id = auftrag->akte_id;
+		a->dokument_id = auftrag->dokument_id;
+		a->gruende = g_strdupv(auftrag->gruende);
+		ok = sond_aufgabe_server_weitergeben(v->client, z->id, SOND_AUFGABE_ZURUECKGEGEBEN, a,
+				&error);
 		sond_aufgabe_free(a);
 		sond_aufgabe_free(auftrag);
-		g_object_unref(node);
 	}
 	if (!ok) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
@@ -851,15 +891,14 @@ static void zurueckholen(Vorrat *v, const Zeile *z) {
 
 static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 	GError *error = NULL;
-	SondGraphNode *node = sond_client_load_node(v->client, z->id, &error);
-	SondAufgabe *a = NULL;
+	SondAufgabe *a = sond_aufgabe_server_laden(v->client, z->id, &error);
 	SondDokument *d = NULL;
 	GHashTable *kuerzel = NULL;
 	Vorlage *w = NULL;
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 
-	if (!node) {
+	if (!a) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
 		g_autofree gchar *text = g_strdup_printf("Nicht geladen: %s", grund);
 
@@ -872,8 +911,6 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 
 		return;
 	}
-	a = sond_aufgabe_aus_knoten(node);
-	g_object_unref(node);
 	d = anlass_laden(v, z->dokument_id);
 	kuerzel = kal_sb_konten_laden(v->client);
 
@@ -946,9 +983,23 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 		g_signal_connect(button, "clicked", G_CALLBACK(on_abspielen), w);
 		gtk_box_append(GTK_BOX(leiste), button);
 	}
-	if (g_strcmp0(a->art, SOND_AUFGABE_SCHREIBEN) == 0)
-		vorlage_knopf(w, leiste, "Neues Schreiben …", schreiben, z->akte_id > 0);
-	if (d)
+	if (g_strcmp0(a->art, SOND_AUFGABE_SCHREIBEN) == 0) {
+		SondDokument *entwurf = anlass_laden(v, a->ergebnis_id);
+
+		if (entwurf && entwurf->dateien) {
+			GtkWidget *button = gtk_button_new_with_label("Entwurf öffnen");
+
+			g_object_set_data_full(G_OBJECT(button), "datei", g_strdup(entwurf->dateien[0]),
+					g_free);
+			gtk_widget_set_sensitive(button, z->akte_id > 0);
+			g_signal_connect(button, "clicked", G_CALLBACK(on_abspielen), w);
+			gtk_box_append(GTK_BOX(leiste), button);
+			vorlage_knopf(w, leiste, "Zur Durchsicht", durchsicht, z->akte_id > 0);
+		} else
+			vorlage_knopf(w, leiste, "Neues Schreiben …", schreiben, z->akte_id > 0);
+		sond_dokument_free(entwurf);
+	}
+	if (d && g_strcmp0(d->richtung, "eingang") == 0)
 		vorlage_knopf(w, leiste, "In andere Akte …", verschieben, z->akte_id > 0);
 	if (g_strcmp0(a->art, SOND_AUFGABE_VORLAGE) != 0) {
 		if (g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) != 0)
@@ -1065,8 +1116,9 @@ static void gruende_fuellen(AktenFenster *w) {
 					z->id);
 
 			g_object_set_data_full(G_OBJECT(button), "datei", g_strdup(z->datei), g_free);
-			grund_knopf(w, zeile, "In andere Akte …", G_CALLBACK(on_grund_verschieben),
-					z->dokument_id);
+			if (!z->entwurf)
+				grund_knopf(w, zeile, "In andere Akte …", G_CALLBACK(on_grund_verschieben),
+						z->dokument_id);
 		}
 		gtk_box_append(GTK_BOX(w->gruende), zeile);
 	}
@@ -1144,7 +1196,7 @@ static void akte_zeigen(Vorrat *v, const Block *b) {
 
 		if (z->frist)
 			sond_auftrag_maske_frist(w->maske, z->id, z->satz);
-		if (z->dokument_id > 0 && z->datei) {
+		if (z->dokument_id > 0 && z->datei && !z->entwurf) {
 			g_autofree gchar *name = g_path_get_basename(z->datei);
 
 			sond_auftrag_maske_eingang(w->maske, z->dokument_id, name);

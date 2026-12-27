@@ -41,6 +41,12 @@ G_BEGIN_DECLS
 void kalender_wvfrist_dialog(GtkWindow *parent, SondClient *client, gint64 termin_id, gboolean frist,
         gint64 akte_id, KalenderTerminFertig fertig, gpointer user_data);
 
+/* neuer Termin: @dokument_id > 0 ist der Eingang, der ihn ausgelöst hat; in @neue (gint64,
+ * nullable) kommt seine Knoten-ID */
+void kalender_wvfrist_dialog_anlass(GtkWindow *parent, SondClient *client, gboolean frist,
+        gint64 akte_id, gint64 dokument_id, GArray *neue, KalenderTerminFertig fertig,
+        gpointer user_data);
+
 G_END_DECLS
 
 #endif /* SOND_KALENDER_FRIST_H */

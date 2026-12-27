@@ -54,6 +54,18 @@ GPtrArray* sond_aufgabe_offene(SondClient *client, GError **error);
 /* alle einer Akte, auch erledigte, dringendste zuerst */
 GPtrArray* sond_aufgabe_der_akte(SondClient *client, gint64 akte_id, GError **error);
 
+/* die Aufgabe @id samt Akte, Anlass, Fristen und Ergebnis, NULL bei Fehler */
+SondAufgabe* sond_aufgabe_server_laden(SondClient *client, gint64 id, GError **error);
+
+/* schließt die Aufgabe @id mit @stand ab und legt, wenn @folge nicht NULL ist, diese als
+ * Nachfolgerin an */
+gboolean sond_aufgabe_server_weitergeben(SondClient *client, gint64 id, const gchar *stand,
+		SondAufgabe *folge, GError **error);
+
+/* das Schreiben @dokument_id als Ergebnis der Aufgabe @id vermerken */
+gboolean sond_aufgabe_server_ergebnis(SondClient *client, gint64 id, gint64 dokument_id,
+		GError **error);
+
 G_END_DECLS
 
 #endif

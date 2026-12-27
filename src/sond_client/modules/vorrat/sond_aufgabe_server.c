@@ -70,6 +70,9 @@ gboolean sond_aufgabe_anlegen(SondClient *client, SondAufgabe *a, GError **error
 					a->dokument_id, a->id, error))
 			&& (a->an_id <= 0 || kante(client, SOND_AUFGABE_KANTE_AN, a->id, a->an_id,
 					error));
+	for (guint i = 0; ok && a->gruende && a->gruende[i]; i++)
+		ok = kante(client, SOND_AUFGABE_KANTE_WAHRT, a->id,
+				g_ascii_strtoll(a->gruende[i], NULL, 10), error);
 	if (ok)
 		sond_client_unlock_node(client, a->id, NULL);
 	else {
@@ -242,6 +245,58 @@ static gboolean quellen_zuordnen(SondClient *client, GPtrArray *aufgaben, const 
 	return ok;
 }
 
+/* Fristen und Ergebnis aus den ausgehenden Kanten */
+static gboolean ziele_zuordnen(SondClient *client, GPtrArray *aufgaben, GError **error) {
+	static const gchar *const LABELS[] = { SOND_AUFGABE_KANTE_WAHRT, SOND_AUFGABE_KANTE_ERGEBNIS };
+	GHashTable *nach_id = g_hash_table_new(g_int64_hash, g_int64_equal);
+	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+	gboolean ok = TRUE;
+
+	for (guint i = 0; i < aufgaben->len; i++) {
+		SondAufgabe *a = g_ptr_array_index(aufgaben, i);
+
+		g_hash_table_insert(nach_id, &a->id, a);
+		g_array_append_val(ids, a->id);
+	}
+	for (guint l = 0; ok && l < G_N_ELEMENTS(LABELS); l++)
+		for (guint i = 0; ok && i < ids->len; i += JE_ANFRAGE) {
+			GPtrArray *kanten = sond_client_load_edges_multi(client,
+					&g_array_index(ids, gint64, i), MIN(JE_ANFRAGE, ids->len - i), LABELS[l],
+					FALSE, error);
+
+			if (!kanten) {
+				ok = FALSE;
+				break;
+			}
+			for (guint k = 0; k < kanten->len; k++) {
+				SondClientEdgeNode *en = g_ptr_array_index(kanten, k);
+				gint64 von = sond_graph_edge_get_source_id(en->edge);
+				gint64 nach = sond_graph_edge_get_target_id(en->edge);
+				SondAufgabe *a = g_hash_table_lookup(nach_id, &von);
+
+				if (!a)
+					continue;
+				if (l == 0) {
+					GStrvBuilder *b = g_strv_builder_new();
+					g_autofree gchar *id = g_strdup_printf("%" G_GINT64_FORMAT, nach);
+
+					for (guint g = 0; a->gruende && a->gruende[g]; g++)
+						g_strv_builder_add(b, a->gruende[g]);
+					g_strv_builder_add(b, id);
+					g_strfreev(a->gruende);
+					a->gruende = g_strv_builder_end(b);
+					g_strv_builder_unref(b);
+				} else
+					a->ergebnis_id = nach;
+			}
+			g_ptr_array_unref(kanten);
+		}
+	g_hash_table_destroy(nach_id);
+	g_array_unref(ids);
+
+	return ok;
+}
+
 GPtrArray* sond_aufgabe_offene(SondClient *client, GError **error) {
 	SondGraphNodeSearchCriteria *criteria = sond_graph_node_search_criteria_new();
 	GPtrArray *liste = NULL;
@@ -266,7 +321,8 @@ GPtrArray* sond_aufgabe_offene(SondClient *client, GError **error) {
 	if (!quellen_zuordnen(client, liste, SOND_AUFGABE_KANTE_AKTE,
 					G_STRUCT_OFFSET(SondAufgabe, akte_id), error)
 			|| !quellen_zuordnen(client, liste, SOND_AUFGABE_KANTE_ANLASS,
-					G_STRUCT_OFFSET(SondAufgabe, dokument_id), error)) {
+					G_STRUCT_OFFSET(SondAufgabe, dokument_id), error)
+			|| !ziele_zuordnen(client, liste, error)) {
 		g_ptr_array_unref(liste);
 
 		return NULL;
@@ -293,7 +349,8 @@ GPtrArray* sond_aufgabe_der_akte(SondClient *client, gint64 akte_id, GError **er
 	}
 	g_ptr_array_unref(kanten);
 	if (!quellen_zuordnen(client, liste, SOND_AUFGABE_KANTE_ANLASS,
-			G_STRUCT_OFFSET(SondAufgabe, dokument_id), error)) {
+			G_STRUCT_OFFSET(SondAufgabe, dokument_id), error)
+			|| !ziele_zuordnen(client, liste, error)) {
 		g_ptr_array_unref(liste);
 
 		return NULL;
@@ -301,4 +358,73 @@ GPtrArray* sond_aufgabe_der_akte(SondClient *client, gint64 akte_id, GError **er
 	g_ptr_array_sort(liste, sond_aufgabe_vergleich);
 
 	return liste;
+}
+
+SondAufgabe* sond_aufgabe_server_laden(SondClient *client, gint64 id, GError **error) {
+	SondGraphNode *node = sond_client_load_node(client, id, error);
+	GPtrArray *liste = NULL;
+	SondAufgabe *a = NULL;
+
+	if (!node)
+		return NULL;
+	liste = g_ptr_array_new_with_free_func((GDestroyNotify) sond_aufgabe_free);
+	g_ptr_array_add(liste, sond_aufgabe_aus_knoten(node));
+	g_object_unref(node);
+	if (quellen_zuordnen(client, liste, SOND_AUFGABE_KANTE_AKTE,
+					G_STRUCT_OFFSET(SondAufgabe, akte_id), error)
+			&& quellen_zuordnen(client, liste, SOND_AUFGABE_KANTE_ANLASS,
+					G_STRUCT_OFFSET(SondAufgabe, dokument_id), error)
+			&& ziele_zuordnen(client, liste, error))
+		a = g_ptr_array_steal_index(liste, 0);
+	g_ptr_array_unref(liste);
+
+	return a;
+}
+
+gboolean sond_aufgabe_server_weitergeben(SondClient *client, gint64 id, const gchar *stand,
+		SondAufgabe *folge, GError **error) {
+	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+	g_autofree gchar *tag = g_date_time_format(jetzt, "%Y-%m-%d");
+	g_autofree gchar *uhr = g_date_time_format(jetzt, "%H:%M");
+	SondGraphNode *node = NULL;
+	SondAufgabe *alt = NULL;
+	gboolean angelegt = FALSE, ok = FALSE;
+
+	if (!sond_client_lock_node(client, id, "Weitergeben", error))
+		return FALSE;
+	node = sond_client_load_node(client, id, error);
+	if (node) {
+		alt = sond_aufgabe_aus_knoten(node);
+		if (!sond_aufgabe_abschliessen(alt, stand, tag, uhr, sond_client_get_user_id(client)))
+			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+					"Die Aufgabe ist nicht mehr offen.");
+		else {
+			angelegt = folge && sond_aufgabe_anlegen(client, folge, error);
+			ok = !folge || (angelegt
+					&& kante(client, SOND_AUFGABE_KANTE_FOLGE, id, folge->id, error));
+			if (ok) {
+				sond_aufgabe_in_knoten(alt, node);
+				ok = sond_client_save_node(client, node, error);
+			}
+		}
+	}
+	if (!ok && angelegt)
+		sond_aufgabe_server_loeschen(client, folge->id, NULL);
+	sond_aufgabe_free(alt);
+	g_clear_object(&node);
+	sond_client_unlock_node(client, id, NULL);
+
+	return ok;
+}
+
+gboolean sond_aufgabe_server_ergebnis(SondClient *client, gint64 id, gint64 dokument_id,
+		GError **error) {
+	gboolean ok = FALSE;
+
+	if (!sond_client_lock_node(client, id, "Ergebnis", error))
+		return FALSE;
+	ok = kante(client, SOND_AUFGABE_KANTE_ERGEBNIS, id, dokument_id, error);
+	sond_client_unlock_node(client, id, NULL);
+
+	return ok;
 }

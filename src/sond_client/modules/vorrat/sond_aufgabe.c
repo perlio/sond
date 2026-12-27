@@ -65,15 +65,15 @@ void sond_aufgabe_free(SondAufgabe *a) {
 }
 
 gboolean sond_aufgabe_offen(const SondAufgabe *a) {
-	return g_strcmp0(a->stand, SOND_AUFGABE_ERLEDIGT) != 0;
+	return g_strcmp0(a->stand, SOND_AUFGABE_OFFEN) == 0;
 }
 
-gboolean sond_aufgabe_erledigen(SondAufgabe *a, const gchar *datum, const gchar *zeit,
-		const gchar *von) {
+gboolean sond_aufgabe_abschliessen(SondAufgabe *a, const gchar *stand, const gchar *datum,
+		const gchar *zeit, const gchar *von) {
 	if (!sond_aufgabe_offen(a))
 		return FALSE;
 	g_free(a->stand);
-	a->stand = g_strdup(SOND_AUFGABE_ERLEDIGT);
+	a->stand = g_strdup(stand);
 	g_free(a->erledigt_am);
 	a->erledigt_am = g_strdup(datum);
 	g_free(a->erledigt_zeit);
@@ -84,6 +84,11 @@ gboolean sond_aufgabe_erledigen(SondAufgabe *a, const gchar *datum, const gchar 
 	return TRUE;
 }
 
+gboolean sond_aufgabe_erledigen(SondAufgabe *a, const gchar *datum, const gchar *zeit,
+		const gchar *von) {
+	return sond_aufgabe_abschliessen(a, SOND_AUFGABE_ERLEDIGT, datum, zeit, von);
+}
+
 void sond_aufgabe_in_knoten(const SondAufgabe *a, SondGraphNode *node) {
 	sond_graph_node_set_label(node, SOND_AUFGABE_LABEL);
 	for (guint i = 0; i < G_N_ELEMENTS(FELDER); i++) {
@@ -92,9 +97,6 @@ void sond_aufgabe_in_knoten(const SondAufgabe *a, SondGraphNode *node) {
 		if (wert && wert[0])
 			sond_graph_node_set_property_string(node, FELDER[i].name, wert);
 	}
-	if (a->gruende && a->gruende[0])
-		sond_graph_node_set_property(node, "gruende", (const gchar**) a->gruende,
-				g_strv_length(a->gruende));
 }
 
 SondAufgabe* sond_aufgabe_aus_knoten(SondGraphNode *node) {
@@ -103,18 +105,6 @@ SondAufgabe* sond_aufgabe_aus_knoten(SondGraphNode *node) {
 	a->id = sond_graph_node_get_id(node);
 	for (guint i = 0; i < G_N_ELEMENTS(FELDER); i++)
 		*feld(a, i) = sond_graph_node_get_property_string(node, FELDER[i].name);
-	{
-		GPtrArray *werte = sond_graph_node_get_property(node, "gruende");
-
-		if (werte && werte->len) {
-			a->gruende = g_new0(gchar*, werte->len + 1);
-			for (guint i = 0; i < werte->len; i++)
-				a->gruende[i] = g_strdup(g_ptr_array_index(werte, i));
-		}
-		if (werte)
-			g_ptr_array_unref(werte);
-	}
-
 	return a;
 }
 

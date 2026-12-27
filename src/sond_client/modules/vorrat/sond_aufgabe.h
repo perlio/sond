@@ -34,6 +34,9 @@ G_BEGIN_DECLS
 #define SOND_AUFGABE_KANTE_AKTE "Aufgabe"       /* Akte -> Aufgabe */
 #define SOND_AUFGABE_KANTE_ANLASS "Anlass"      /* Dokument -> Aufgabe */
 #define SOND_AUFGABE_KANTE_AN "An"              /* Aufgabe -> Kontakt, bei Durchschrift */
+#define SOND_AUFGABE_KANTE_WAHRT "wahrt"        /* Aufgabe -> Frist, die sie wahren soll */
+#define SOND_AUFGABE_KANTE_FOLGE "Folge"        /* Aufgabe -> die, die an ihre Stelle tritt */
+#define SOND_AUFGABE_KANTE_ERGEBNIS "Ergebnis"  /* Aufgabe -> entstandenes Schreiben */
 
 #define SOND_AUFGABE_VORLAGE "Vorlage"          /* Akte auf den Stapel */
 #define SOND_AUFGABE_AUFTRAG "Auftrag"          /* Sonstiges */
@@ -43,6 +46,10 @@ G_BEGIN_DECLS
 
 #define SOND_AUFGABE_OFFEN "offen"
 #define SOND_AUFGABE_ERLEDIGT "erledigt"
+/* auch abgeschlossen, nichts wird gelöscht */
+#define SOND_AUFGABE_WEITERGEGEBEN "weitergegeben"  /* der Entwurf liegt zur Durchsicht vor */
+#define SOND_AUFGABE_ZURUECKGEGEBEN "zurückgegeben"
+#define SOND_AUFGABE_AUFGEHOBEN "aufgehoben"        /* der Eingang ist verschoben */
 
 typedef struct {
 	gint64 id;              /* Knoten, 0 = noch nicht gespeichert */
@@ -60,8 +67,9 @@ typedef struct {
 	gchar *erledigt_von;
 	gchar *tondatei;        /* Pfad in der Library der Akte, darf fehlen */
 	gchar *tonquelle;       /* gewählte Datei vor dem Kopieren, wird nicht gespeichert */
-	gchar **gruende;        /* Auftrag: Knoten-IDs der Fristen, die er wahren soll */
 	/* nicht am Knoten, sondern Kanten */
+	gchar **gruende;        /* Knoten-IDs der Fristen, die sie wahren soll */
+	gint64 ergebnis_id;     /* entstandenes Schreiben, 0 = keines */
 	gint64 akte_id;
 	gint64 dokument_id;     /* 0 = ohne Anlass */
 	gint64 an_id;           /* 0 = keiner; wird nur beim Anlegen gesetzt */
@@ -72,7 +80,10 @@ SondAufgabe* sond_aufgabe_new(const gchar *art, const gchar *fuer);
 void sond_aufgabe_free(SondAufgabe *a);
 
 gboolean sond_aufgabe_offen(const SondAufgabe *a);
-/* vermerkt wer und wann; FALSE, wenn schon erledigt */
+/* schließt mit @stand ab und vermerkt wer und wann; FALSE, wenn nicht offen */
+gboolean sond_aufgabe_abschliessen(SondAufgabe *a, const gchar *stand, const gchar *datum,
+		const gchar *zeit, const gchar *von);
+/* dasselbe mit SOND_AUFGABE_ERLEDIGT */
 gboolean sond_aufgabe_erledigen(SondAufgabe *a, const gchar *datum, const gchar *zeit,
 		const gchar *von);
 

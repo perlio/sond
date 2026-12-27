@@ -113,16 +113,20 @@ static void test_eingang(void) {
     g_assert_cmpstr(((SondVerfuegung*) punkte->pdata[0])->stand, ==, SOND_VERFUEGUNG_AUSGEFUEHRT);
     g_assert_cmpstr(v->stand, ==, SOND_VERFUEGUNG_OFFEN);
 
+    /* eine Frist, die der Eingang ausgelöst hat */
     punkt = sond_graph_node_new();
-    sond_verfuegung_in_knoten(v, punkt);
-    gelesen = sond_verfuegung_aus_knoten(punkt);
-    g_assert_cmpstr(gelesen->fuer, ==, "Sekretariat");
-    g_assert_cmpstr(gelesen->text, ==, "mit Bitte um Stellungnahme");
+    sond_graph_node_set_property_string(punkt, "typ", "Frist");
+    sond_graph_node_set_property_string(punkt, "ende", "2026-12-30T23:59");
+    sond_graph_node_set_property_string(punkt, "grund", "Berufung");
+    gelesen = sond_verfuegung_aus_termin(punkt);
+    g_assert_cmpstr(gelesen->stand, ==, SOND_VERFUEGUNG_OFFEN);
     {
         g_autofree gchar *zeile = sond_verfuegung_text(gelesen);
+        g_autofree gchar *durch = sond_verfuegung_text(v);
         g_autofree gchar *akten = sond_verfuegung_text(g_ptr_array_index(punkte, 0));
 
-        g_assert_cmpstr(zeile, ==,
+        g_assert_cmpstr(zeile, ==, "Frist: Berufung, bis 30.12.2026");
+        g_assert_cmpstr(durch, ==,
                 "Durchschrift an Mandant: mit Bitte um Stellungnahme, Sekretariat (offen)");
         g_assert_cmpstr(akten, ==, "zu den Akten");
     }
