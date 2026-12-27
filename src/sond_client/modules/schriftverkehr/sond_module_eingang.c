@@ -16,6 +16,7 @@
  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sond_verschieben_fenster.h"
 #include "sond_module_eingang.h"
 
 #include "sond_schriftverkehr_server.h"
@@ -29,15 +30,20 @@ typedef struct {
 	SondClient *client;
 	GtkWidget *seite;
 	GtkWidget *liste;
-	GtkWidget *meine, *alle;
-	GtkWidget *btn_verfuegen;
+	/* "Neu": Eingänge der Akten welchen Anwalts */
+	GtkWidget *sb_box;      /* die Haken */
+	GtkWidget *sb_alle;
+	GPtrArray *sb_haken;    /* je Anwalt ein GtkCheckButton, Label = Kürzel */
+	gboolean sb_fest;       /* Vorgabe ist gesetzt */
+	gboolean sb_setzt;      /* Haken werden gerade gesetzt */
+	GtkWidget *btn_verfuegen, *btn_verschieben;
 	/* "Auszuführen" */
 	GtkWidget *aufgaben;
 	GtkWidget *dd_fuer;
 	GtkStringList *fuer;    /* "Alle", "Sekretariat", Kürzel */
 	gboolean fuer_fest;     /* Vorgabe ist gesetzt */
 	guint fuer_beide;       /* Stelle von "Ich und Sekretariat", 0 = gibt es nicht */
-	GtkWidget *btn_oeffnen, *btn_schreiben, *btn_erledigt;
+	GtkWidget *btn_oeffnen, *btn_schreiben, *btn_erledigt, *btn_aufgabe_verschieben;
 	GtkWidget *hinweis;
 	gboolean laedt;
 } Eingang;
@@ -67,6 +73,7 @@ static void eingang_free(gpointer data) {
 	Eingang *e = data;
 
 	g_clear_object(&e->client);
+	g_ptr_array_unref(e->sb_haken);
 	g_free(e);
 }
 
@@ -82,13 +89,21 @@ static GtkWidget* spalte(const gchar *text, gint zeichen, gboolean dehnen) {
 	return label;
 }
 
-/* Bin ich Sachbearbeiter der Akte? Ohne Akte oder ohne Sachbearbeiter: geht jeden an */
-static gboolean meine_akte(SondGraphNode *akte, const gchar *eigenes) {
+/* Ist einer der angehakten Anwälte Sachbearbeiter der Akte? Ohne Akte oder ohne Sachbearbeiter:
+ * geht jeden an */
+static gboolean angehakt(Eingang *e, SondGraphNode *akte) {
 	GPtrArray *sb = akte ? sond_graph_node_get_property(akte, "sb") : NULL;
-	gboolean ja = !sb || !sb->len || !eigenes;
+	gboolean ja = !sb || !sb->len
+			|| gtk_check_button_get_active(GTK_CHECK_BUTTON(e->sb_alle));
 
 	for (guint i = 0; !ja && i < sb->len; i++)
-		ja = g_strcmp0(g_ptr_array_index(sb, i), eigenes) == 0;
+		for (guint k = 0; !ja && k < e->sb_haken->len; k++) {
+			GtkCheckButton *haken = g_ptr_array_index(e->sb_haken, k);
+
+			ja = gtk_check_button_get_active(haken)
+					&& g_strcmp0(g_ptr_array_index(sb, i),
+							gtk_check_button_get_label(haken)) == 0;
+		}
 	if (sb)
 		g_ptr_array_unref(sb);
 
@@ -218,6 +233,63 @@ static void fuer_fuellen(Eingang *e, GPtrArray *kuerzel, const gchar *eigenes,
 	e->fuer_fest = TRUE;
 }
 
+static void laden(Eingang *e);
+
+/* "Alle" setzt oder löscht alle Haken, ein einzelner führt "Alle" nach */
+static void on_haken(GtkCheckButton *haken, gpointer user_data) {
+	Eingang *e = user_data;
+	gboolean alle = TRUE;
+
+	if (e->sb_setzt)
+		return;
+	e->sb_setzt = TRUE;
+	if (GTK_WIDGET(haken) == e->sb_alle) {
+		alle = gtk_check_button_get_active(haken);
+		for (guint i = 0; i < e->sb_haken->len; i++)
+			gtk_check_button_set_active(g_ptr_array_index(e->sb_haken, i), alle);
+	} else {
+		for (guint i = 0; alle && i < e->sb_haken->len; i++)
+			alle = gtk_check_button_get_active(g_ptr_array_index(e->sb_haken, i));
+		gtk_check_button_set_active(GTK_CHECK_BUTTON(e->sb_alle), alle);
+	}
+	e->sb_setzt = FALSE;
+	if (gtk_widget_get_mapped(e->seite))
+		laden(e);
+}
+
+/* Haken je Anwalt; beim ersten Mal der eigene, wenn man Anwalt ist, sonst alle */
+static void sb_fuellen(Eingang *e) {
+	g_autofree gchar *eigenes = NULL;
+	GPtrArray *anwaelte = NULL;
+	gboolean ich = FALSE;
+
+	if (e->sb_fest)
+		return;
+	anwaelte = kal_sb_laden(e->client, &eigenes, NULL, TRUE);
+	if (!anwaelte->len) {   /* nicht geladen: beim nächsten Mal wieder */
+		g_ptr_array_unref(anwaelte);
+
+		return;
+	}
+	for (guint i = 0; i < anwaelte->len; i++)
+		ich = ich || g_strcmp0(g_ptr_array_index(anwaelte, i), eigenes) == 0;
+	e->sb_setzt = TRUE;
+	for (guint i = 0; i < anwaelte->len; i++) {
+		const gchar *kuerzel = g_ptr_array_index(anwaelte, i);
+		GtkWidget *haken = gtk_check_button_new_with_label(kuerzel);
+
+		gtk_check_button_set_active(GTK_CHECK_BUTTON(haken),
+				!ich || g_strcmp0(kuerzel, eigenes) == 0);
+		g_signal_connect(haken, "toggled", G_CALLBACK(on_haken), e);
+		g_ptr_array_add(e->sb_haken, haken);
+		gtk_box_append(GTK_BOX(e->sb_box), haken);
+	}
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(e->sb_alle), !ich || anwaelte->len == 1);
+	e->sb_setzt = FALSE;
+	e->sb_fest = TRUE;
+	g_ptr_array_unref(anwaelte);
+}
+
 /* Aufgaben mit Fälligkeit zuerst nach dieser, die übrigen nach der Verfügung */
 static gint aufgaben_vergleich(gconstpointer a, gconstpointer b) {
 	const SondKorbEintrag *x = *(SondKorbEintrag* const*) a;
@@ -236,7 +308,6 @@ static void laden_jetzt(Eingang *e) {
 	g_autofree gchar *eigenes = NULL;
 	GPtrArray *eintraege = NULL, *aufgaben = NULL, *kuerzel = NULL;
 	GHashTable *akten = NULL;
-	gboolean nur_meine = gtk_check_button_get_active(GTK_CHECK_BUTTON(e->meine));
 	const gchar *fuer = NULL;
 	guint wahl = 0;
 	gboolean sekretariat = FALSE, beide = FALSE;
@@ -272,11 +343,13 @@ static void laden_jetzt(Eingang *e) {
 	kuerzel = kal_sb_laden(e->client, &eigenes, &sekretariat, FALSE);
 	fuer_fuellen(e, kuerzel, eigenes, sekretariat);
 
+	sb_fuellen(e);
+
 	for (guint i = 0; i < eintraege->len; i++) {
 		SondKorbEintrag *k = g_ptr_array_index(eintraege, i);
 		SondGraphNode *akte = g_hash_table_lookup(akten, &k->akte_id);
 
-		if (!nur_meine || meine_akte(akte, eigenes))
+		if (angehakt(e, akte))
 			eingang_anhaengen(e, k, akte);
 	}
 
@@ -299,7 +372,7 @@ static void laden_jetzt(Eingang *e) {
 	}
 
 	if (!gtk_list_box_get_row_at_index(GTK_LIST_BOX(e->liste), 0))
-		gtk_label_set_text(GTK_LABEL(e->hinweis), "Nichts zu verfügen");
+		gtk_label_set_text(GTK_LABEL(e->hinweis), "Nichts Neues");
 
 	g_ptr_array_unref(kuerzel);
 	g_hash_table_destroy(akten);
@@ -330,6 +403,7 @@ static void on_aufgabe_auswahl(GtkListBox *liste, gpointer user_data) {
 			&& (g_strcmp0(z->punkt_art, SOND_VERFUEGUNG_DURCHSCHRIFT) == 0
 					|| g_strcmp0(z->punkt_art, SOND_VERFUEGUNG_ANTWORT) == 0));
 	gtk_widget_set_sensitive(e->btn_erledigt, z != NULL);
+	gtk_widget_set_sensitive(e->btn_aufgabe_verschieben, z && z->akte_id > 0);
 }
 
 static void on_oeffnen(GtkButton *button, gpointer user_data) {
@@ -436,6 +510,27 @@ static void on_verfuegen(GtkButton *button, gpointer user_data) {
 	verfuegen(e, gtk_list_box_get_selected_row(GTK_LIST_BOX(e->liste)));
 }
 
+/* den Eingang der markierten Zeile in eine andere Akte */
+static void verschieben(Eingang *e, const Zeile *z) {
+	GtkRoot *root = gtk_widget_get_root(e->seite);
+
+	if (z && z->akte_id > 0)
+		sond_verschieben_fenster(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, e->client,
+				z->id, z->akte_id, z->lfd_nr, z->year, verfuegt, e, NULL);
+}
+
+static void on_verschieben(GtkButton *button, gpointer user_data) {
+	Eingang *e = user_data;
+	GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(e->liste));
+
+	verschieben(e, row ?
+			g_object_get_data(G_OBJECT(gtk_list_box_row_get_child(row)), "zeile") : NULL);
+}
+
+static void on_aufgabe_verschieben(GtkButton *button, gpointer user_data) {
+	verschieben(user_data, aufgabe_gewaehlt(user_data));
+}
+
 static void on_aktiviert(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) {
 	verfuegen(user_data, row);
 }
@@ -444,6 +539,8 @@ static void on_auswahl(GtkListBox *liste, gpointer user_data) {
 	Eingang *e = user_data;
 
 	gtk_widget_set_sensitive(e->btn_verfuegen,
+			gtk_list_box_get_selected_row(liste) != NULL);
+	gtk_widget_set_sensitive(e->btn_verschieben,
 			gtk_list_box_get_selected_row(liste) != NULL);
 }
 
@@ -455,13 +552,6 @@ static void on_fuer(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	Eingang *e = user_data;
 
 	/* laden() setzt die Vorgabe selbst und sperrt dabei */
-	if (gtk_widget_get_mapped(e->seite))
-		laden(e);
-}
-
-static void on_ansicht(GtkCheckButton *check, gpointer user_data) {
-	Eingang *e = user_data;
-
 	if (gtk_widget_get_mapped(e->seite))
 		laden(e);
 }
@@ -486,7 +576,7 @@ GtkWidget* sond_module_eingang_new(SondClient *client) {
 	GtkWidget *kopf = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
 	GtkWidget *scroll = gtk_scrolled_window_new();
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	GtkWidget *titel = gtk_label_new("Zu verfügen");
+	GtkWidget *titel = gtk_label_new("Neu");
 	GtkWidget *neu_laden = gtk_button_new_with_label("Aktualisieren");
 
 	e->client = g_object_ref(client);
@@ -498,14 +588,15 @@ GtkWidget* sond_module_eingang_new(SondClient *client) {
 
 	gtk_widget_add_css_class(titel, "heading");
 	gtk_box_append(GTK_BOX(kopf), titel);
-	e->meine = gtk_check_button_new_with_label("Meine");
-	e->alle = gtk_check_button_new_with_label("Alle");
-	gtk_check_button_set_group(GTK_CHECK_BUTTON(e->alle), GTK_CHECK_BUTTON(e->meine));
-	gtk_check_button_set_active(GTK_CHECK_BUTTON(e->meine), TRUE);
-	gtk_widget_set_tooltip_text(e->meine,
-			"Akten, in denen ich Sachbearbeiter bin, und solche ohne Sachbearbeiter");
-	gtk_box_append(GTK_BOX(kopf), e->meine);
-	gtk_box_append(GTK_BOX(kopf), e->alle);
+	e->sb_haken = g_ptr_array_new();
+	e->sb_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	gtk_widget_set_tooltip_text(e->sb_box,
+			"Akten dieser Sachbearbeiter; solche ohne Sachbearbeiter erscheinen immer");
+	e->sb_alle = gtk_check_button_new_with_label("Alle");
+	g_signal_connect(e->sb_alle, "toggled", G_CALLBACK(on_haken), e);
+	gtk_box_append(GTK_BOX(e->sb_box), e->sb_alle);
+	gtk_box_append(GTK_BOX(kopf), gtk_label_new("für"));
+	gtk_box_append(GTK_BOX(kopf), e->sb_box);
 	gtk_box_append(GTK_BOX(e->seite), kopf);
 
 	e->liste = gtk_list_box_new();
@@ -521,6 +612,10 @@ GtkWidget* sond_module_eingang_new(SondClient *client) {
 	e->btn_verfuegen = gtk_button_new_with_label("Verfügen …");
 	gtk_widget_set_sensitive(e->btn_verfuegen, FALSE);
 	gtk_box_append(GTK_BOX(leiste), e->btn_verfuegen);
+	e->btn_verschieben = gtk_button_new_with_label("In andere Akte …");
+	gtk_widget_set_sensitive(e->btn_verschieben, FALSE);
+	g_signal_connect(e->btn_verschieben, "clicked", G_CALLBACK(on_verschieben), e);
+	gtk_box_append(GTK_BOX(leiste), e->btn_verschieben);
 	gtk_box_append(GTK_BOX(leiste), neu_laden);
 	e->hinweis = gtk_label_new("");
 	gtk_widget_add_css_class(e->hinweis, "dim-label");
@@ -559,6 +654,11 @@ GtkWidget* sond_module_eingang_new(SondClient *client) {
 	gtk_box_append(GTK_BOX(leiste2), e->btn_oeffnen);
 	gtk_box_append(GTK_BOX(leiste2), e->btn_schreiben);
 	gtk_box_append(GTK_BOX(leiste2), e->btn_erledigt);
+	e->btn_aufgabe_verschieben = gtk_button_new_with_label("In andere Akte …");
+	gtk_widget_set_sensitive(e->btn_aufgabe_verschieben, FALSE);
+	g_signal_connect(e->btn_aufgabe_verschieben, "clicked",
+			G_CALLBACK(on_aufgabe_verschieben), e);
+	gtk_box_append(GTK_BOX(leiste2), e->btn_aufgabe_verschieben);
 	gtk_box_append(GTK_BOX(e->seite), leiste2);
 	gtk_widget_set_sensitive(e->btn_oeffnen, FALSE);
 	gtk_widget_set_sensitive(e->btn_schreiben, FALSE);
@@ -575,7 +675,6 @@ GtkWidget* sond_module_eingang_new(SondClient *client) {
 	g_signal_connect(e->liste, "row-activated", G_CALLBACK(on_aktiviert), e);
 	g_signal_connect(e->btn_verfuegen, "clicked", G_CALLBACK(on_verfuegen), e);
 	g_signal_connect(neu_laden, "clicked", G_CALLBACK(on_laden), e);
-	g_signal_connect(e->meine, "toggled", G_CALLBACK(on_ansicht), e);
 	g_signal_connect(e->seite, "map", G_CALLBACK(on_map), e);
 	g_object_set_data_full(G_OBJECT(e->seite), "eingang", e, eingang_free);
 

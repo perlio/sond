@@ -51,6 +51,12 @@ GHashTable* sond_schriftverkehr_verfuegungen(SondClient *client, GPtrArray *doku
 gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 		GPtrArray *verfuegungen, GError **error);
 
+/* Eingang an eine andere Akte hängen; die Dateien sind schon kopiert, @dateien sind ihre Pfade
+ * dort. Er ist neu zu verfügen: offene Punkte entfallen, ausgeführte bleiben. @vermerk kommt in
+ * den Verlauf. */
+gboolean sond_schriftverkehr_verschieben(SondClient *client, gint64 dokument_id, gint64 alte_akte,
+		gint64 neue_akte, const gchar *const *dateien, const gchar *vermerk, GError **error);
+
 /* offenen Punkt als ausgeführt kennzeichnen; @v wird nachgeführt */
 gboolean sond_schriftverkehr_ausgefuehrt(SondClient *client, SondVerfuegung *v, GError **error);
 

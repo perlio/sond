@@ -180,6 +180,7 @@ SRCS += $(SRC_DIRS)/tests/test_main.c \
 	$(SRC_DIRS)/tests/test_sond_dokument.c \
 	$(SRC_DIRS)/sond_client/modules/schriftverkehr/sond_dokument.c \
 	$(SRC_DIRS)/sond_client/modules/schriftverkehr/sond_ausfertigen.c \
+	$(SRC_DIRS)/sond_client/modules/schriftverkehr/sond_umzug.c \
 	$(SRC_DIRS)/tests/test_sond_mail.c \
 	$(SRC_DIRS)/sond_mail.c \
 	$(SRC_DIRS)/sond_client/modules/sond_odt.c \

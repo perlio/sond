@@ -24,6 +24,7 @@
 #include "../sond_client/modules/schriftverkehr/sond_dokument.h"
 #include "../sond_client/modules/schriftverkehr/sond_ausfertigen.h"
 #include "../sond_client/modules/sond_odt.h"
+#include "../sond_client/modules/schriftverkehr/sond_umzug.h"
 
 static gchar* kein_wert(const gchar *name, gpointer data) {
     return NULL;
@@ -320,6 +321,39 @@ static void test_ausfertigen(void) {
     g_rmdir(dir);
 }
 
+static void test_umzug(void) {
+    g_autofree gchar *tmp = g_dir_make_tmp("sond-umzug-XXXXXX", NULL);
+    g_autofree gchar *von = g_build_filename(tmp, "von", NULL);
+    g_autofree gchar *nach = g_build_filename(tmp, "nach", NULL);
+    g_autofree gchar *ordner = g_build_filename(von, "Eingang", "cd", "unten", NULL);
+    g_autofree gchar *datei = g_build_filename(ordner, "a.txt", NULL);
+    g_autofree gchar *quelle = g_build_filename(von, "Eingang", "cd", NULL);
+    g_autofree gchar *kopie = NULL, *neu = NULL, *zweite = NULL;
+    GError *error = NULL;
+
+    g_assert_cmpint(g_mkdir_with_parents(ordner, 0700), ==, 0);
+    g_assert_true(g_file_set_contents(datei, "Inhalt", -1, NULL));
+
+    g_assert_true(sond_umzug_kopieren(von, nach, "Eingang/cd", &neu, &error));
+    g_assert_no_error(error);
+    g_assert_cmpstr(neu, ==, "Eingang/cd");
+    kopie = g_build_filename(nach, "Eingang", "cd", "unten", "a.txt", NULL);
+    g_assert_true(g_file_test(kopie, G_FILE_TEST_EXISTS));
+    /* belegt: mit Zähler */
+    g_assert_true(sond_umzug_kopieren(von, nach, "Eingang/cd", &zweite, &error));
+    g_assert_cmpstr(zweite, ==, "Eingang/cd (2)");
+
+    g_assert_true(sond_umzug_loeschen(von, "Eingang/cd", &error));
+    g_assert_false(g_file_test(quelle, G_FILE_TEST_EXISTS));
+    g_assert_false(sond_umzug_kopieren(von, nach, "Eingang/cd", &zweite, &error));
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+    g_clear_error(&error);
+
+    sond_umzug_loeschen(tmp, "nach", NULL);
+    sond_umzug_loeschen(tmp, "von", NULL);
+    g_rmdir(tmp);
+}
+
 static void test_versandwege(void) {
     static const struct {
         const gchar *zeile;
@@ -359,4 +393,5 @@ void test_sond_dokument_register(void) {
     g_test_add_func("/sond_dokument/knoten", test_knoten);
     g_test_add_func("/sond_dokument/versand", test_versand);
     g_test_add_func("/sond_dokument/versandwege", test_versandwege);
+    g_test_add_func("/sond_dokument/umzug", test_umzug);
 }

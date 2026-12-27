@@ -91,6 +91,7 @@ typedef struct {
 	gchar *verfuegt_am;     /* "JJJJ-MM-TT" */
 	gchar *verfuegt_zeit;   /* "HH:MM" */
 	gchar *verfuegt_von;
+	gchar *verschoben;      /* je Umzug aus einer anderen Akte eine Zeile */
 	gint64 von_id;          /* Absender, 0 = kein Kontakt */
 	gchar *von_name;
 	gint64 an_id;           /* Empfänger */

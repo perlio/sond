@@ -57,6 +57,7 @@ void sond_dokument_free(SondDokument *d) {
 	g_free(d->verfuegt_am);
 	g_free(d->verfuegt_zeit);
 	g_free(d->verfuegt_von);
+	g_free(d->verschoben);
 	g_free(d->von_name);
 	g_free(d->an_name);
 	g_free(d->anschrift);
@@ -393,6 +394,8 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 		g_string_append_printf(s, "\nAusgefertigt %s%s%s", tag, wer ? " von " : "",
 				wer ? wer : "");
 	}
+	if (d->verschoben)
+		g_string_append_printf(s, "\n%s", d->verschoben);
 	for (guint i = 0; d->empfaenger && i < d->empfaenger->len; i++) {
 		const SondEmpfaenger *e = g_ptr_array_index(d->empfaenger, i);
 
@@ -451,6 +454,7 @@ static const Feld FELDER[] = {
 		{ "verfuegt_am", G_STRUCT_OFFSET(SondDokument, verfuegt_am) },
 		{ "verfuegt_zeit", G_STRUCT_OFFSET(SondDokument, verfuegt_zeit) },
 		{ "verfuegt_von", G_STRUCT_OFFSET(SondDokument, verfuegt_von) },
+		{ "verschoben", G_STRUCT_OFFSET(SondDokument, verschoben) },
 		{ "von_name", G_STRUCT_OFFSET(SondDokument, von_name) } };
 
 static const Feld VERFUEGUNG[] = {

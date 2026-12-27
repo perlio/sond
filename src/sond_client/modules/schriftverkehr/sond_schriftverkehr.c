@@ -27,6 +27,7 @@
 #include "../sond_akten.h"
 #include "../sond_import.h"
 #include "../kalender/sond_kalender_hilfen.h"
+#include "sond_verschieben_fenster.h"
 #include "../../../sond_file_helper.h"
 
 /* Zustand an der Seite */
@@ -37,7 +38,7 @@ typedef struct {
 	gint64 akte_id;
 	gboolean aenderbar;
 	GtkWidget *btn_neu, *btn_oeffnen;
-	GtkWidget *btn_ausfertigen, *btn_versenden, *btn_zurueck;
+	GtkWidget *btn_ausfertigen, *btn_versenden, *btn_zurueck, *btn_verschieben;
 	GPtrArray *dokumente;   /* die angezeigten */
 } Stand;
 
@@ -67,6 +68,8 @@ static void knoepfe_aktualisieren(Stand *s) {
 
 	gtk_widget_set_sensitive(s->btn_neu, s->aenderbar && s->akte_id > 0);
 	gtk_widget_set_sensitive(s->btn_oeffnen, d != NULL);
+	gtk_widget_set_sensitive(s->btn_verschieben,
+			s->aenderbar && d && g_strcmp0(d->richtung, "eingang") == 0);
 	gtk_widget_set_sensitive(s->btn_ausfertigen, entwurf && sond_dokument_entwurf(d));
 	gtk_widget_set_sensitive(s->btn_versenden,
 			fertig || (aus && g_strcmp0(d->stand, SOND_DOKUMENT_VERSANDT) == 0));
@@ -399,6 +402,16 @@ static void on_zurueck(GtkButton *button, gpointer user_data) {
 	aktion(user_data, AKTION_ZURUECK);
 }
 
+static void on_verschieben(GtkButton *button, gpointer user_data) {
+	Stand *s = user_data;
+	SondDokument *d = gewaehlt(s);
+	guint lfd_nr = 0, year = 0;
+
+	if (d && sond_client_get_current_akte(s->client, &lfd_nr, &year))
+		sond_verschieben_fenster(fenster_von(s), s->client, d->id, s->akte_id, lfd_nr, year,
+				nachladen, nachladen_neu(s), nachladen_free);
+}
+
 /* beim Anzeigen neu laden: im Bereich "Eingang" kann verfügt worden sein */
 static void on_map(GtkWidget *seite, gpointer user_data) {
 	Stand *s = user_data;
@@ -441,6 +454,9 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	gtk_box_append(GTK_BOX(leiste), s->btn_ausfertigen);
 	gtk_box_append(GTK_BOX(leiste), s->btn_versenden);
 	gtk_box_append(GTK_BOX(leiste), s->btn_zurueck);
+	s->btn_verschieben = gtk_button_new_with_label("In andere Akte …");
+	g_signal_connect(s->btn_verschieben, "clicked", G_CALLBACK(on_verschieben), s);
+	gtk_box_append(GTK_BOX(leiste), s->btn_verschieben);
 	gtk_box_append(GTK_BOX(s->seite), leiste);
 
 	g_object_set_data_full(G_OBJECT(s->seite), "stand", s, stand_free);

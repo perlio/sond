@@ -182,6 +182,13 @@ schlägt die Briefanrede vor; Postfach vor Straße (abwählbar), "Herrn" in eige
 Organisationen Ansprechpartner je Akte als Text ("z. Hd.", zweite Anredezeile). Gemeinsames Anschreiben mehrerer Personen erst
 beim Erstellen eines Schreibens.
 
+- In andere Akte verschieben (27.12.2026, gebaut, noch nicht ausprobiert): Knopf in der E-Akte und
+  unter "Eingang". Dateien kopieren, Eintrag umhängen, alte löschen, Eingangsstempel umsetzen. Der
+  Eingang ist danach neu zu verfügen, offene Punkte entfallen. Warnung, wenn die Datei in zond
+  angebunden ist. In Seafile bleibt die Datei im Verlauf der alten Bibliothek.
+- Eingang (27.12.2026, gebaut): obere Liste heißt "Neu" mit Haken "für" (Alle und je Anwalt,
+  statt "Meine"/"Alle"); "In andere Akte" auch unter "Auszuführen".
+
 ### #299 Benachrichtigung per WebSocket und Messenger (Client)
 
 Status: Konzept (24.12.2026, mit Nutzer besprochen), nichts gebaut.

@@ -368,6 +368,95 @@ ende:
 	return ok;
 }
 
+/* die Kante Akte -> Dokument auf die neue Akte umhängen */
+static gboolean akte_umhaengen(SondClient *client, gint64 dokument_id, gint64 alte_akte,
+		gint64 neue_akte, GError **error) {
+	GPtrArray *kanten = sond_client_load_edges(client, dokument_id, SOND_DOKUMENT_KANTE_AKTE,
+			TRUE, error);
+	gboolean ok = FALSE;
+
+	if (!kanten)
+		return FALSE;
+	ok = kante(client, SOND_DOKUMENT_KANTE_AKTE, neue_akte, dokument_id, NULL, NULL, error);
+	for (guint i = 0; ok && i < kanten->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+
+		if (sond_graph_node_get_id(en->node) == alte_akte)
+			ok = sond_client_delete_edge(client, sond_graph_edge_get_id(en->edge), error);
+	}
+	g_ptr_array_unref(kanten);
+
+	return ok;
+}
+
+/* offene Punkte eines Dokuments löschen */
+static gboolean offene_loeschen(SondClient *client, gint64 dokument_id, GError **error) {
+	GPtrArray *kanten = sond_client_load_edges(client, dokument_id, SOND_VERFUEGUNG_KANTE,
+			FALSE, error);
+	gboolean ok = TRUE;
+
+	if (!kanten)
+		return FALSE;
+	for (guint i = 0; ok && i < kanten->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+		SondVerfuegung *v = sond_verfuegung_aus_knoten(en->node);
+
+		if (g_strcmp0(v->stand, SOND_VERFUEGUNG_AUSGEFUEHRT) != 0) {
+			gint64 id = sond_graph_node_get_id(en->node);
+
+			ok = sond_client_lock_node(client, id, "Verschieben", error)
+					&& sond_client_delete_node(client, en->node, error);
+		}
+		sond_verfuegung_free(v);
+	}
+	g_ptr_array_unref(kanten);
+
+	return ok;
+}
+
+gboolean sond_schriftverkehr_verschieben(SondClient *client, gint64 dokument_id, gint64 alte_akte,
+		gint64 neue_akte, const gchar *const *dateien, const gchar *vermerk, GError **error) {
+	SondGraphNode *node = NULL;
+	SondDokument *d = NULL;
+	gboolean ok = FALSE;
+
+	if (!sond_client_lock_node(client, dokument_id, "Verschieben", error))
+		return FALSE;
+	node = sond_client_load_node(client, dokument_id, error);
+	if (node && akte_umhaengen(client, dokument_id, alte_akte, neue_akte, error)) {
+		d = sond_dokument_aus_knoten(node);
+		g_strfreev(d->dateien);
+		d->dateien = g_strdupv((gchar**) dateien);
+		g_free(d->korb);
+		d->korb = g_strdup(SOND_DOKUMENT_ZU_VERFUEGEN);
+		g_clear_pointer(&d->verfuegt_am, g_free);
+		g_clear_pointer(&d->verfuegt_zeit, g_free);
+		g_clear_pointer(&d->verfuegt_von, g_free);
+		gchar *verlauf = d->verschoben ?
+				g_strconcat(d->verschoben, "\n", vermerk, NULL) : g_strdup(vermerk);
+
+		g_free(d->verschoben);
+		d->verschoben = verlauf;
+		sond_graph_node_remove_property(node, "korb");
+		sond_graph_node_remove_property(node, "verfuegt_am");
+		sond_graph_node_remove_property(node, "verfuegt_zeit");
+		sond_graph_node_remove_property(node, "verfuegt_von");
+		sond_dokument_in_knoten(d, node);
+		ok = sond_client_save_node(client, node, error);
+		if (!ok)    /* zurück, die Dateien bleiben in der alten Akte */
+			akte_umhaengen(client, dokument_id, neue_akte, alte_akte, NULL);
+	}
+	/* der Eintrag ist umgezogen; bleibt ein alter Punkt stehen, schadet das weniger als ein
+	 * halber Umzug */
+	if (ok)
+		offene_loeschen(client, dokument_id, NULL);
+	sond_dokument_free(d);
+	g_clear_object(&node);
+	sond_client_unlock_node(client, dokument_id, NULL);
+
+	return ok;
+}
+
 gboolean sond_schriftverkehr_ausgefuehrt(SondClient *client, SondVerfuegung *v, GError **error) {
 	SondGraphNode *node = NULL;
 	g_autofree gchar *tag = heute();
