@@ -2,11 +2,11 @@
 
 Offene Punkte für zond. Erledigtes steht in [HISTORY.md](HISTORY.md), Hinweise zum Bauen in [BUILD.md](BUILD.md).
 
-Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #302.
+Neue Einträge werden ab #200 nummeriert, die nächste freie Nummer ist #304.
 
 ## Inhalt
 
-Offen: #298, #299, #300, #301, #302
+Offen: #298, #299, #300, #301, #302, #303
 Zurückgestellt: #202, #220, #234, #236, #238, #239, #240, #241, #245, #247, #251, #252, #253, #259, #260, #289, #283, #284, #285, #286, #276, #262
 Ideen: #167, #169, #205, #232, #233
 
@@ -272,6 +272,41 @@ es bis "Ok" oder "Abbrechen". "Bearbeiten" entfällt.
   Beteiligten, Terminen und E-Akte nicht zurück (die sind sofort gespeichert).
 Anlass: Beteiligte speichern scheiterte ohne "Bearbeiten" an der fehlenden Sperre.
 ```
+
+### #303 Aktenkonto und Journal (Client, Server, zu #301)
+
+Status: Konzept (27.12.2026, Nutzer), noch nichts gebaut
+
+Die Seite "Abrechnung" der Akte wird zur Seite "Aktenkonto"; die Abrechnung gehört dorthin.
+Gebucht werden die Zahlungsflüsse (z. B. Versicherung zahlt, Fremdgeld wird ausgekehrt,
+Mandant zahlt Gerichtskostenvorschuss zur Weiterleitung).
+
+Journal: eigene Tabelle auf dem Server, die einzige Ausnahme vom Graphen (steuerlich sauber).
+- Spalten: ID, Unter-ID, Datum, Konto, Gegenkonto (je vierstellig), Betrag, Akte (darf NULL
+  sein), Text; dazu Erfasst am und Erfasst von, vom Server gesetzt.
+- Konto = Bank, Kasse, "Umbuchungen"; Gegenkonto = Sachkonto. Vorzeichen aus Sicht des Kontos:
+  500 abgebucht = -500.
+- Unter-ID: mehrere Zeilen eines Belegs (Aufteilung einer Zahlung; Verrechnung Fremdgeld mit
+  Honorar als zwei Zeilen auf "Umbuchungen").
+- Nur Geldbewegungen und Umbuchungen, keine Rechnungen (Ist-Versteuerung).
+- Nur neue Zeilen, kein Ändern oder Löschen. Storno ist eine Gegenbuchung (automatisch erzeugt,
+  der Text nennt die ID).
+- Keine Spalten für Rechnungsnummer oder "Storno von"; eine Zahlung auf eine bestimmte Rechnung
+  steht im Text.
+
+Im Graphen:
+- Rechnung: Knoten (Nummer, Datum, Netto, USt, Brutto, Datei), Kante zur Akte, angelegt bei der
+  Vergabe der Nummer; wird nicht geändert, sondern storniert. Heute gibt es Rechnungen nur als
+  Dateien (ODT und JSON in der Bibliothek) und den Knoten "Rechnungszaehler".
+- Konten: Knoten (Nummer, Name, Spalte im Aktenkonto: Honorar/Auslagen/Fremdgeld/keine,
+  Steuersatz).
+
+Aktenkonto: Rechnungen der Akte und ihre Journalzeilen nach Datum, Spalten Honorar, Auslagen,
+Fremdgeld, je Spalte ein Saldo. Rechnungen mit Minus in Honorar; negativer Saldo = uns steht
+etwas zu, positiver = liegt bei uns.
+
+Vor dem ersten echten Einsatz mit dem Steuerberater klären: GoBD samt Verfahrensdokumentation.
+Offen: Hinweis/Liste zu nicht weitergeleitetem Fremdgeld (Vorschlag).
 
 ## Zurückgestellt
 
