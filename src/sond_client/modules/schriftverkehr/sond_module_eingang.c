@@ -398,6 +398,9 @@ static void on_aufgabe_auswahl(GtkListBox *liste, gpointer user_data) {
 	Eingang *e = user_data;
 	Zeile *z = aufgabe_gewaehlt(e);
 
+	if (gtk_widget_get_root(GTK_WIDGET(liste)) == NULL)
+		return;
+
 	gtk_widget_set_sensitive(e->btn_oeffnen, z && z->akte_id > 0 && z->datei);
 	gtk_widget_set_sensitive(e->btn_schreiben, z && z->akte_id > 0
 			&& (g_strcmp0(z->punkt_art, SOND_VERFUEGUNG_DURCHSCHRIFT) == 0
@@ -537,6 +540,10 @@ static void on_aktiviert(GtkListBox *liste, GtkListBoxRow *row, gpointer user_da
 
 static void on_auswahl(GtkListBox *liste, gpointer user_data) {
 	Eingang *e = user_data;
+
+	/* beim Schließen meldet die Liste noch eine Änderung, die Knöpfe sind dann schon weg */
+	if (gtk_widget_get_root(GTK_WIDGET(liste)) == NULL)
+		return;
 
 	gtk_widget_set_sensitive(e->btn_verfuegen,
 			gtk_list_box_get_selected_row(liste) != NULL);

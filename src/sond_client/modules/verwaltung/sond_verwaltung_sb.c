@@ -725,6 +725,9 @@ static void on_zeile_aktiviert(GtkListBox *box, GtkListBoxRow *row, gpointer use
 }
 
 static void on_auswahl(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
+    /* beim Schließen meldet die Liste noch eine Änderung, die Knöpfe sind dann schon weg */
+    if (gtk_widget_get_root(GTK_WIDGET(box)) == NULL)
+        return;
     knoepfe_pruefen(user_data);
 }
 

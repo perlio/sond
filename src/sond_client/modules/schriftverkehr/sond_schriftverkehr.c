@@ -78,6 +78,9 @@ static void knoepfe_aktualisieren(Stand *s) {
 }
 
 static void on_auswahl(GtkListBox *liste, gpointer user_data) {
+	/* beim Schließen meldet die Liste noch eine Änderung, die Knöpfe sind dann schon weg */
+	if (gtk_widget_get_root(GTK_WIDGET(liste)) == NULL)
+		return;
 	knoepfe_aktualisieren(user_data);
 }
 

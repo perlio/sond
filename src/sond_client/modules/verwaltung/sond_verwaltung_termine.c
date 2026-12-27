@@ -636,6 +636,9 @@ static void on_runter_clicked(GtkButton *button, gpointer user_data) {
 }
 
 static void on_auswahl(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
+    /* beim Schließen meldet die Liste noch eine Änderung, die Knöpfe sind dann schon weg */
+    if (gtk_widget_get_root(GTK_WIDGET(box)) == NULL)
+        return;
     knoepfe_pruefen(user_data);
 }
 
@@ -645,6 +648,8 @@ static void on_zeile_aktiviert(GtkListBox *box, GtkListBoxRow *row, gpointer use
 }
 
 static void on_kategorie_gewaehlt(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
+    if (gtk_widget_get_root(GTK_WIDGET(box)) == NULL)
+        return;
     liste_aufbauen(user_data, 0);
 }
 
