@@ -404,7 +404,9 @@ static void on_aufgabe_auswahl(GtkListBox *liste, gpointer user_data) {
 	gtk_widget_set_sensitive(e->btn_oeffnen, z && z->akte_id > 0 && z->datei);
 	gtk_widget_set_sensitive(e->btn_schreiben, z && z->akte_id > 0
 			&& (g_strcmp0(z->punkt_art, SOND_VERFUEGUNG_DURCHSCHRIFT) == 0
-					|| g_strcmp0(z->punkt_art, SOND_VERFUEGUNG_ANTWORT) == 0));
+					|| g_strcmp0(z->punkt_art, SOND_VERFUEGUNG_ANTWORT) == 0
+					|| g_strcmp0(z->punkt_art, SOND_AUFGABE_DURCHSCHRIFT) == 0
+					|| g_strcmp0(z->punkt_art, SOND_AUFGABE_VORLAGE) == 0));
 	gtk_widget_set_sensitive(e->btn_erledigt, z != NULL);
 	gtk_widget_set_sensitive(e->btn_aufgabe_verschieben, z && z->akte_id > 0);
 }
@@ -436,16 +438,36 @@ static gint64 absender(Eingang *e, gint64 dokument_id) {
 	return id;
 }
 
+/* an wen die Durchschrift @aufgabe_id geht, 0 = nicht festgehalten */
+static gint64 durchschrift_an(Eingang *e, gint64 aufgabe_id) {
+	GPtrArray *kanten = sond_client_load_edges(e->client, aufgabe_id, SOND_AUFGABE_KANTE_AN,
+			FALSE, NULL);
+	gint64 id = 0;
+
+	if (kanten && kanten->len)
+		id = sond_graph_node_get_id(((SondClientEdgeNode*) g_ptr_array_index(kanten, 0))->node);
+	if (kanten)
+		g_ptr_array_unref(kanten);
+
+	return id;
+}
+
 static void on_schreiben(GtkButton *button, gpointer user_data) {
 	Eingang *e = user_data;
 	Zeile *z = aufgabe_gewaehlt(e);
 	gboolean antwort = FALSE;
+	gint64 an = 0;
 
 	if (!z || z->akte_id <= 0)
 		return;
-	antwort = g_strcmp0(z->punkt_art, SOND_VERFUEGUNG_ANTWORT) == 0;
-	sond_schreiben_fenster_zeigen(fenster_von(e), e->client, z->akte_id,
-			antwort ? absender(e, z->id) : 0, antwort ? NULL : "Mandant", NULL, NULL, NULL);
+	antwort = g_strcmp0(z->punkt_art, SOND_VERFUEGUNG_ANTWORT) == 0
+			|| g_strcmp0(z->punkt_art, SOND_AUFGABE_VORLAGE) == 0;
+	if (antwort)
+		an = absender(e, z->id);
+	else if (g_strcmp0(z->punkt_art, SOND_AUFGABE_DURCHSCHRIFT) == 0)
+		an = durchschrift_an(e, z->punkt_id);
+	sond_schreiben_fenster_zeigen(fenster_von(e), e->client, z->akte_id, an,
+			antwort ? NULL : "Mandant", NULL, NULL, NULL);
 }
 
 static void on_erledigt(GtkButton *button, gpointer user_data) {

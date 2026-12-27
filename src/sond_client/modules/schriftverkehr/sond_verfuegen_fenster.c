@@ -23,15 +23,17 @@
 #include "sond_schriftverkehr.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../kalender/sond_kalender_frist.h"
+#include "../kontakt/sond_kontakt_daten.h"
+#include "../vorrat/sond_aufgabe.h"
 
-/* ankreuzbare Punkte mit Empfänger */
+/* ankreuzbare Aufgaben mit Empfänger */
 typedef enum {
-	P_VORLAGE, P_DURCHSCHRIFT, P_ANTWORT, P_AUFGABE, P_ANZAHL
+	P_VORLAGE, P_AUFTRAG, P_DURCHSCHRIFT, P_ANZAHL
 } Punkt;
 
 typedef struct {
 	GtkWidget *check;
-	GtkWidget *an;          /* Empfänger */
+	GtkWidget *an;          /* wer es zu erledigen hat */
 } Zeile;
 
 typedef struct {
@@ -44,11 +46,14 @@ typedef struct {
 	gpointer fertig_data;
 
 	GPtrArray *personen;    /* Kürzel, dann Sekretariat */
-	GtkWidget *zu_den_akten;
+	GtkWidget *abheften;
 	GtkWidget *wiedervorlage, *frist;   /* von den Kalenderfenstern angehakt */
 	Zeile zeile[P_ANZAHL];
 	GtkWidget *faellig;     /* zur Vorlage */
-	GtkWidget *aufgabe;     /* Freitext */
+	GtkWidget *auftrag;     /* was zu tun ist */
+	GtkWidget *beteiligter; /* an wen die Durchschrift */
+	GArray *kontakte;       /* ihre IDs, in der Reihenfolge der Auswahl */
+	GtkWidget *geprueft;    /* auf Fristen geprüft */
 } Fenster;
 
 static void fenster_free(gpointer data) {
@@ -57,6 +62,7 @@ static void fenster_free(gpointer data) {
 	g_clear_object(&f->client);
 	sond_dokument_free(f->d);
 	g_ptr_array_unref(f->personen);
+	g_array_unref(f->kontakte);
 	g_free(f);
 }
 
@@ -108,66 +114,86 @@ static gboolean an(GtkWidget *check) {
 	return gtk_check_button_get_active(GTK_CHECK_BUTTON(check));
 }
 
-/* die angekreuzten Punkte; NULL bei ungültiger Eingabe (dann ist gemeldet) */
-static GPtrArray* punkte_sammeln(Fenster *f) {
-	static const gchar *const art[P_ANZAHL] = { SOND_VERFUEGUNG_VORLAGE,
-			SOND_VERFUEGUNG_DURCHSCHRIFT, SOND_VERFUEGUNG_ANTWORT, SOND_VERFUEGUNG_FREITEXT };
-	GPtrArray *punkte = g_ptr_array_new_with_free_func((GDestroyNotify) sond_verfuegung_free);
-	const gchar *fehler = NULL;
-	const gchar *text = gtk_editable_get_text(GTK_EDITABLE(f->aufgabe));
-	const gchar *datum = gtk_editable_get_text(GTK_EDITABLE(f->faellig));
-	g_autofree gchar *faellig = datum[0] ? kal_datum_zu_iso(datum) : NULL;
+/* die angekreuzte Aufgabe der Zeile @p */
+static SondAufgabe* aufgabe_neu(Fenster *f, Punkt p, const gchar *art) {
+	SondAufgabe *a = sond_aufgabe_new(art, empfaenger(f, p));
 
-	if (an(f->zu_den_akten))
+	a->akte_id = f->akte_id;
+
+	return a;
+}
+
+/* die Eingaben als Punkte und Aufgaben; bei ungültiger Eingabe FALSE (dann ist gemeldet) */
+static gboolean sammeln(Fenster *f, GPtrArray *punkte, GPtrArray *aufgaben) {
+	const gchar *fehler = NULL;
+	const gchar *text = gtk_editable_get_text(GTK_EDITABLE(f->auftrag));
+	const gchar *datum = gtk_editable_get_text(GTK_EDITABLE(f->faellig));
+
+	if (an(f->abheften))
 		g_ptr_array_add(punkte, sond_verfuegung_new(SOND_VERFUEGUNG_ZU_DEN_AKTEN, NULL));
 	if (an(f->wiedervorlage))
 		g_ptr_array_add(punkte, sond_verfuegung_new(SOND_VERFUEGUNG_WIEDERVORLAGE, NULL));
 	if (an(f->frist))
 		g_ptr_array_add(punkte, sond_verfuegung_new(SOND_VERFUEGUNG_FRIST, NULL));
-	for (Punkt p = 0; p < P_ANZAHL; p++) {
-		SondVerfuegung *v = NULL;
+	if (an(f->zeile[P_VORLAGE].check)) {
+		SondAufgabe *a = aufgabe_neu(f, P_VORLAGE, SOND_AUFGABE_VORLAGE);
 
-		if (!an(f->zeile[p].check))
-			continue;
-		v = sond_verfuegung_new(art[p], empfaenger(f, p));
-		if (p == P_VORLAGE) {
-			if (datum[0] && !faellig)
+		if (datum[0]) {
+			a->faellig = kal_datum_zu_iso(datum);
+			if (!a->faellig)
 				fehler = "Das Datum der Vorlage ist ungültig (TT.MM.JJJJ).";
-			v->faellig = g_strdup(faellig);
-		} else if (p == P_AUFGABE) {
-			if (!text[0])
-				fehler = "Was ist zu tun? Der Text der Aufgabe fehlt.";
-			v->text = g_strdup(text);
 		}
-		g_ptr_array_add(punkte, v);
+		g_ptr_array_add(aufgaben, a);
 	}
-	if (!fehler && !punkte->len)
-		fehler = "Bitte mindestens einen Punkt ankreuzen.";
-	if (fehler) {
-		meldung(GTK_WINDOW(f->fenster), fehler, NULL);
-		g_clear_pointer(&punkte, g_ptr_array_unref);
-	}
+	if (an(f->zeile[P_AUFTRAG].check)) {
+		SondAufgabe *a = aufgabe_neu(f, P_AUFTRAG, SOND_AUFGABE_AUFTRAG);
 
-	return punkte;
+		if (!text[0])
+			fehler = "Was ist zu tun? Der Text des Auftrags fehlt.";
+		a->text = g_strdup(text);
+		g_ptr_array_add(aufgaben, a);
+	}
+	if (an(f->zeile[P_DURCHSCHRIFT].check)) {
+		SondAufgabe *a = aufgabe_neu(f, P_DURCHSCHRIFT, SOND_AUFGABE_DURCHSCHRIFT);
+		guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(f->beteiligter));
+
+		if (i < f->kontakte->len) {
+			GtkStringObject *name = gtk_drop_down_get_selected_item(
+					GTK_DROP_DOWN(f->beteiligter));
+
+			a->an_id = g_array_index(f->kontakte, gint64, i);
+			a->text = g_strdup(gtk_string_object_get_string(name));
+		} else
+			fehler = "An wen geht die Durchschrift? Die Akte hat keine Beteiligten.";
+		g_ptr_array_add(aufgaben, a);
+	}
+	if (!fehler && !punkte->len && !aufgaben->len)
+		fehler = "Bitte mindestens einen Punkt ankreuzen.";
+	if (fehler)
+		meldung(GTK_WINDOW(f->fenster), fehler, NULL);
+
+	return !fehler;
 }
 
 static void on_verfuegen(GtkButton *button, gpointer user_data) {
 	Fenster *f = user_data;
-	GPtrArray *punkte = punkte_sammeln(f);
+	g_autoptr(GPtrArray) punkte = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_verfuegung_free);
+	g_autoptr(GPtrArray) aufgaben = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_aufgabe_free);
 	GError *error = NULL;
 
-	if (!punkte)
+	if (!sammeln(f, punkte, aufgaben))
 		return;
-	if (!sond_schriftverkehr_verfuegen(f->client, f->d, punkte, &error)) {
+	if (!sond_schriftverkehr_verfuegen(f->client, f->d, punkte, aufgaben, an(f->geprueft),
+			&error)) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
 
 		meldung(GTK_WINDOW(f->fenster), "Nicht verfügt", grund);
 		g_clear_error(&error);
-		g_ptr_array_unref(punkte);
 
 		return;
 	}
-	g_ptr_array_unref(punkte);
 	if (f->fertig)
 		f->fertig(f->fertig_data);
 	gtk_window_destroy(GTK_WINDOW(f->fenster));
@@ -186,7 +212,7 @@ static GtkWidget* text_links(const gchar *text) {
 	return label;
 }
 
-/* Haken und "an wen"; @vorgabe: Kürzel oder "Sekretariat" */
+/* Haken und "wer"; @vorgabe: Kürzel oder "Sekretariat". Aufgaben gibt es nur an einer Akte */
 static void zeile_bauen(Fenster *f, GtkWidget *grid, gint reihe, Punkt p, const gchar *titel,
 		const gchar *vorgabe, GtkStringList *namen) {
 	guint wahl = 0;
@@ -197,8 +223,39 @@ static void zeile_bauen(Fenster *f, GtkWidget *grid, gint reihe, Punkt p, const 
 	f->zeile[p].check = gtk_check_button_new_with_label(titel);
 	f->zeile[p].an = gtk_drop_down_new(G_LIST_MODEL(g_object_ref(namen)), NULL);
 	gtk_drop_down_set_selected(GTK_DROP_DOWN(f->zeile[p].an), wahl);
+	gtk_widget_set_sensitive(f->zeile[p].check, f->akte_id > 0);
 	gtk_grid_attach(GTK_GRID(grid), f->zeile[p].check, 0, reihe, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), f->zeile[p].an, 1, reihe, 1, 1);
+}
+
+/* Auswahl der Beteiligten, vorgewählt der Mandant */
+static GtkWidget* beteiligte_auswahl(Fenster *f) {
+	GtkStringList *namen = gtk_string_list_new(NULL);
+	GPtrArray *kanten = f->akte_id > 0 ? sond_client_load_edges(f->client, f->akte_id,
+			"Beteiligter", FALSE, NULL) : NULL;
+	GtkWidget *auswahl = NULL;
+	guint mandant = GTK_INVALID_LIST_POSITION;
+
+	for (guint i = 0; kanten && i < kanten->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+		g_autofree gchar *rolle = kontakt_kante_wert(en->edge, "rolle");
+		g_autofree gchar *name = kontakt_wert(en->node, "name");
+		g_autofree gchar *vorname = kontakt_wert(en->node, "vorname");
+		g_autofree gchar *eintrag = g_strconcat(vorname, vorname[0] ? " " : "", name, NULL);
+		gint64 id = sond_graph_node_get_id(en->node);
+
+		if (mandant == GTK_INVALID_LIST_POSITION && g_str_has_prefix(rolle, "Mandant"))
+			mandant = i;
+		g_array_append_val(f->kontakte, id);
+		gtk_string_list_append(namen, eintrag);
+	}
+	if (kanten)
+		g_ptr_array_unref(kanten);
+	auswahl = gtk_drop_down_new(G_LIST_MODEL(namen), NULL);
+	if (mandant != GTK_INVALID_LIST_POSITION)
+		gtk_drop_down_set_selected(GTK_DROP_DOWN(auswahl), mandant);
+
+	return auswahl;
 }
 
 /* Haken, den das Kalenderfenster setzt, und der Knopf dorthin */
@@ -230,6 +287,7 @@ void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDo
 	gint r = 0;
 
 	f->client = g_object_ref(client);
+	f->kontakte = g_array_new(FALSE, FALSE, sizeof(gint64));
 	f->d = d;
 	f->akte_id = akte_id;
 	f->lfd_nr = lfd_nr;
@@ -276,24 +334,33 @@ void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDo
 
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
-	f->zu_den_akten = gtk_check_button_new_with_label("zu den Akten");
-	gtk_grid_attach(GTK_GRID(grid), f->zu_den_akten, 0, r++, 1, 1);
+	f->abheften = gtk_check_button_new_with_label("Abheften (zu den Akten)");
+	gtk_grid_attach(GTK_GRID(grid), f->abheften, 0, r++, 2, 1);
+
+	zeile_bauen(f, grid, r++, P_VORLAGE, "Akte vorlegen an", eigenes, namen);
+	f->faellig = gtk_entry_new();
+	gtk_entry_set_placeholder_text(GTK_ENTRY(f->faellig), "TT.MM.JJJJ, leer = sobald Zeit ist");
+	gtk_grid_attach(GTK_GRID(grid), text_links("      bis"), 0, r, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), f->faellig, 1, r++, 1, 1);
+
+	zeile_bauen(f, grid, r++, P_AUFTRAG, "Auftrag an", SOND_VERFUEGUNG_SEKRETARIAT, namen);
+	f->auftrag = gtk_entry_new();
+	gtk_entry_set_placeholder_text(GTK_ENTRY(f->auftrag), "z. B. Mandant anrufen");
+	gtk_widget_set_hexpand(f->auftrag, TRUE);
+	gtk_grid_attach(GTK_GRID(grid), f->auftrag, 0, r++, 2, 1);
+
+	zeile_bauen(f, grid, r++, P_DURCHSCHRIFT, "Durchschrift durch",
+			SOND_VERFUEGUNG_SEKRETARIAT, namen);
+	f->beteiligter = beteiligte_auswahl(f);
+	gtk_grid_attach(GTK_GRID(grid), text_links("      an"), 0, r, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), f->beteiligter, 1, r++, 1, 1);
+
+	gtk_grid_attach(GTK_GRID(grid), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), 0, r++, 2, 1);
 	f->wiedervorlage = kalender_zeile(f, grid, r++, "Wiedervorlage", "Anlegen …",
 			G_CALLBACK(on_wiedervorlage));
 	f->frist = kalender_zeile(f, grid, r++, "Frist", "Anlegen …", G_CALLBACK(on_frist));
-	zeile_bauen(f, grid, r++, P_VORLAGE, "Vorlage mit Akte an", eigenes, namen);
-	f->faellig = gtk_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(f->faellig), "heute");
-	gtk_grid_attach(GTK_GRID(grid), text_links("      zum"), 0, r, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), f->faellig, 1, r++, 1, 1);
-	zeile_bauen(f, grid, r++, P_DURCHSCHRIFT, "Durchschrift an Mandant durch",
-			SOND_VERFUEGUNG_SEKRETARIAT, namen);
-	zeile_bauen(f, grid, r++, P_ANTWORT, "Antwort durch", eigenes, namen);
-	zeile_bauen(f, grid, r++, P_AUFGABE, "Aufgabe an", SOND_VERFUEGUNG_SEKRETARIAT, namen);
-	f->aufgabe = gtk_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(f->aufgabe), "z. B. Mandant anrufen");
-	gtk_widget_set_hexpand(f->aufgabe, TRUE);
-	gtk_grid_attach(GTK_GRID(grid), f->aufgabe, 0, r++, 2, 1);
+	f->geprueft = gtk_check_button_new_with_label("auf Fristen geprüft");
+	gtk_grid_attach(GTK_GRID(grid), f->geprueft, 0, r++, 2, 1);
 	gtk_box_append(GTK_BOX(box), grid);
 	g_object_unref(namen);
 

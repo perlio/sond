@@ -46,10 +46,12 @@ GPtrArray* sond_schriftverkehr_liste(SondClient *client, gint64 akte_id, GError 
 GHashTable* sond_schriftverkehr_verfuegungen(SondClient *client, GPtrArray *dokumente,
 		GError **error);
 
-/* Eingang verfügen: Punkte anlegen und ihn aus dem Korb nehmen. Scheitert, wenn er schon verfügt
- * ist. @d bekommt verfuegt_am/von. */
+/* den Eingang @d verfügen: @verfuegungen (SondVerfuegung) hält fest, was nichts auszuführen hat,
+ * @aufgaben (SondAufgabe, mit akte_id) werden angelegt; @fristen_geprueft wird vermerkt. Alles oder
+ * nichts; scheitert, wenn schon verfügt. @d wird nachgeführt. */
 gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
-		GPtrArray *verfuegungen, GError **error);
+		GPtrArray *verfuegungen, GPtrArray *aufgaben, gboolean fristen_geprueft,
+		GError **error);
 
 /* Eingang an eine andere Akte hängen; die Dateien sind schon kopiert, @dateien sind ihre Pfade
  * dort. Er ist neu zu verfügen: offene Punkte entfallen, ausgeführte bleiben. @vermerk kommt in

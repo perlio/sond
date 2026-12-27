@@ -331,7 +331,7 @@ Vom Nutzer:
   Fristen (etwa eine Woche vorher) gehören dazu.
 - Eine erledigte Frist wird als erledigt vermerkt (am, von), nicht gelöscht.
 
-Vorschlag (noch nicht bestätigt):
+Aufbau (27.12.2026, mit Nutzer abgestimmt):
 - Arten nach dem, was passieren muss: Abheften (sofort erledigt), Auftrag (kurz, wird
   abgehakt; Durchschrift mit Knopf fürs Anschreiben), Vorlage (Stapel des Anwalts).
   "Wiedervorlage" und "Frist" kommen beim Verfügen in einen Kalenderabschnitt statt als Art,
@@ -342,6 +342,14 @@ Vorschlag (noch nicht bestätigt):
 - Stapel: Ansicht ohne Kopien, je Akte einmal: offene Vorlagen, fällige Wiedervorlagen, Fristen
   bis 7 Tage vor Ablauf; geordnet nach dem frühesten Datum.
 - Modul "Arbeitsvorrat" ("Mein Stapel", "Aufträge"), zwischen "Eingang" und "Ausgang".
+
+Bauschritte: 1 Datenschicht (gebaut: modules/vorrat/sond_aufgabe*); 2 Verfügen-Fenster
+(gebaut, nicht ausprobiert: Abheften, Akte vorlegen, Auftrag, Durchschrift an Beteiligten,
+Wiedervorlage/Frist, "auf Fristen geprüft" mit Name und Zeit am Dokument; Vorlage, Auftrag und
+Durchschrift werden Aufgaben, die bis Schritt 3 weiter unter "Auszuführen" und in der E-Akte
+erscheinen; Verschieben löscht die offenen Aufgaben wie bisher die offenen Punkte); 3 Modul
+"Arbeitsvorrat", "Auszuführen" entfällt; 4 Akte ("Vorlegen" ohne Eingang, Anzeige in der E-Akte,
+Verschieben nimmt die Aufgaben mit).
 
 Heute: Fristen und Wiedervorlagen sind Knoten "Termin" (typ, beginn, ende, grund, ausloeser, sb)
 an der Akte, "Löschen" erledigt sie; Verfügungen hängen am Dokument.

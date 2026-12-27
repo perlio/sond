@@ -57,6 +57,9 @@ void sond_dokument_free(SondDokument *d) {
 	g_free(d->verfuegt_am);
 	g_free(d->verfuegt_zeit);
 	g_free(d->verfuegt_von);
+	g_free(d->fristen_geprueft_am);
+	g_free(d->fristen_geprueft_zeit);
+	g_free(d->fristen_geprueft_von);
 	g_free(d->verschoben);
 	g_free(d->von_name);
 	g_free(d->an_name);
@@ -219,6 +222,24 @@ void sond_verfuegung_free(SondVerfuegung *v) {
 	g_free(v->ausgefuehrt_zeit);
 	g_free(v->ausgefuehrt_von);
 	g_free(v);
+}
+
+SondVerfuegung* sond_verfuegung_aus_aufgabe(const SondAufgabe *a) {
+	SondVerfuegung *v = g_new0(SondVerfuegung, 1);
+
+	v->id = a->id;
+	v->kennung = g_strdup(a->kennung);
+	v->art = g_strdup(a->art);
+	v->text = g_strdup(a->text);
+	v->fuer = g_strdup(a->fuer);
+	v->faellig = g_strdup(a->faellig);
+	v->stand = g_strdup(sond_aufgabe_offen(a) ?
+			SOND_VERFUEGUNG_OFFEN : SOND_VERFUEGUNG_AUSGEFUEHRT);
+	v->ausgefuehrt_am = g_strdup(a->erledigt_am);
+	v->ausgefuehrt_zeit = g_strdup(a->erledigt_zeit);
+	v->ausgefuehrt_von = g_strdup(a->erledigt_von);
+
+	return v;
 }
 
 /* "JJJJ-MM-TT" -> "TT.MM.JJJJ"; sonst unverändert */
@@ -416,6 +437,14 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 		g_string_append_printf(s, "\nVerfügt %s%s%s:", tag, wer ? " von " : "",
 				wer ? wer : "");
 	}
+	if (d->fristen_geprueft_am) {
+		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->fristen_geprueft_am,
+				d->fristen_geprueft_zeit);
+		const gchar *wer = kuerzel_fuer(kuerzel, d->fristen_geprueft_von);
+
+		g_string_append_printf(s, "\nAuf Fristen geprüft %s%s%s", tag, wer ? " von " : "",
+				wer ? wer : "");
+	}
 	for (guint i = 0; punkte && i < punkte->len; i++) {
 		SondVerfuegung v = *(SondVerfuegung*) g_ptr_array_index(punkte, i);
 		g_autofree gchar *zeile = NULL;
@@ -454,6 +483,9 @@ static const Feld FELDER[] = {
 		{ "verfuegt_am", G_STRUCT_OFFSET(SondDokument, verfuegt_am) },
 		{ "verfuegt_zeit", G_STRUCT_OFFSET(SondDokument, verfuegt_zeit) },
 		{ "verfuegt_von", G_STRUCT_OFFSET(SondDokument, verfuegt_von) },
+		{ "fristen_geprueft_am", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_am) },
+		{ "fristen_geprueft_zeit", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_zeit) },
+		{ "fristen_geprueft_von", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_von) },
 		{ "verschoben", G_STRUCT_OFFSET(SondDokument, verschoben) },
 		{ "von_name", G_STRUCT_OFFSET(SondDokument, von_name) } };
 

@@ -270,6 +270,27 @@ static void test_offen_und_verlauf(void) {
     /* die Kopie für die Anzeige hat den Punkt nicht geändert */
     g_assert_cmpstr(v->ausgefuehrt_von, ==, "name@example.org");
 
+    /* Aufgaben erscheinen wie Punkte, dazu der Vermerk zu den Fristen */
+    d->fristen_geprueft_am = g_strdup("2026-12-21");
+    d->fristen_geprueft_von = g_strdup("name@example.org");
+    {
+        SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_DURCHSCHRIFT, "Sekretariat");
+
+        a->text = g_strdup("Max Muster");
+        g_ptr_array_add(punkte, sond_verfuegung_aus_aufgabe(a));
+        sond_aufgabe_erledigen(a, "2026-12-23", "08:00", "name@example.org");
+        g_ptr_array_add(punkte, sond_verfuegung_aus_aufgabe(a));
+        sond_aufgabe_free(a);
+    }
+    {
+        g_autofree gchar *t = sond_dokument_verlauf(d, punkte, kuerzel);
+
+        g_assert_nonnull(strstr(t, "\nAuf Fristen geprüft 21.12.2026 von KR"));
+        g_assert_nonnull(strstr(t, "Durchschrift: Max Muster, Sekretariat (offen)"));
+        g_assert_nonnull(strstr(t,
+                "Durchschrift: Max Muster, Sekretariat (ausgeführt 23.12.2026 08:00 von KR)"));
+    }
+
     g_hash_table_destroy(kuerzel);
     g_ptr_array_unref(punkte);
     sond_dokument_free(d);

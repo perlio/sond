@@ -1,0 +1,48 @@
+/*
+ sond (sond_aufgabe_server.h) - Akten, Beweisstücke, Unterlagen
+ Copyright (C) 2026  pelo america
+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU Affero General Public License as
+ published by the Free Software Foundation, either version 3 of the
+ License, or (at your option) any later version.
+
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU Affero General Public License for more details.
+
+ You should have received a copy of the GNU Affero General Public License
+ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/* Aufgaben im Graph. Ohne GTK. */
+
+#ifndef SOND_AUFGABE_SERVER_H
+#define SOND_AUFGABE_SERVER_H
+
+#include "../../sond_client.h"
+#include "sond_aufgabe.h"
+
+G_BEGIN_DECLS
+
+/* Knoten mit den Kanten von Akte und ggf. Dokument anlegen; alles oder nichts. Akte, Art und
+ * Empfänger sind Pflicht. @a bekommt id und angelegt_am/zeit/von. */
+gboolean sond_aufgabe_anlegen(SondClient *client, SondAufgabe *a, GError **error);
+
+/* als erledigt vermerken, sie bleibt erhalten; scheitert, wenn schon erledigt. @a wird
+ * nachgeführt. */
+gboolean sond_aufgabe_server_erledigen(SondClient *client, SondAufgabe *a, GError **error);
+
+/* Aufgabe samt Kanten löschen, nur zum Zurücknehmen */
+gboolean sond_aufgabe_server_loeschen(SondClient *client, gint64 id, GError **error);
+
+/* alle offenen mit Akte und Anlass, dringendste zuerst (element-type SondAufgabe) */
+GPtrArray* sond_aufgabe_offene(SondClient *client, GError **error);
+
+/* alle einer Akte, auch erledigte, dringendste zuerst */
+GPtrArray* sond_aufgabe_der_akte(SondClient *client, gint64 akte_id, GError **error);
+
+G_END_DECLS
+
+#endif

@@ -27,6 +27,7 @@
 
 #include "../../../sond_graph/sond_graph_node.h"
 #include "../../../sond_graph/sond_graph_edge.h"
+#include "../vorrat/sond_aufgabe.h"
 
 G_BEGIN_DECLS
 
@@ -91,6 +92,9 @@ typedef struct {
 	gchar *verfuegt_am;     /* "JJJJ-MM-TT" */
 	gchar *verfuegt_zeit;   /* "HH:MM" */
 	gchar *verfuegt_von;
+	gchar *fristen_geprueft_am;    /* "JJJJ-MM-TT", NULL = nicht vermerkt */
+	gchar *fristen_geprueft_zeit;  /* "HH:MM" */
+	gchar *fristen_geprueft_von;
 	gchar *verschoben;      /* je Umzug aus einer anderen Akte eine Zeile */
 	gint64 von_id;          /* Absender, 0 = kein Kontakt */
 	gchar *von_name;
@@ -157,6 +161,8 @@ gchar* sond_zeitpunkt_anzeige(const gchar *datum, const gchar *zeit);
 /* ohne Empfänger gilt der Punkt sofort als ausgeführt */
 SondVerfuegung* sond_verfuegung_new(const gchar *art, const gchar *fuer);
 void sond_verfuegung_free(SondVerfuegung *v);
+/* eine Aufgabe für die Anzeige als Punkt der Verfügung */
+SondVerfuegung* sond_verfuegung_aus_aufgabe(const SondAufgabe *a);
 /* eine Zeile für die Anzeige, z. B. "Vorlage mit Akte, ab, bis 31.12.2026 (offen)" (g_free) */
 gchar* sond_verfuegung_text(const SondVerfuegung *v);
 /* was an dem Dokument noch zu tun ist: "zu verfügen", "Entwurf", "zu versenden" oder die offenen

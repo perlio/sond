@@ -572,7 +572,7 @@ static void versand_abschliessen(gpointer user_data) {
 	gtk_window_destroy(GTK_WINDOW(v->fenster));
 }
 
-/* offene "Antwort" und "Durchschrift an Mandant" der Akte; Fehler: ohne Angebot */
+/* offene Vorlagen und Durchschriften der Akte; Fehler: ohne Angebot */
 static void on_versenden(GtkButton *button, gpointer user_data) {
 	Versand *v = user_data;
 	g_autofree gchar *iso = NULL, *zeit = NULL;
@@ -633,7 +633,9 @@ static void aufgaben_laden(Versand *v, GtkWidget *box) {
 
 			if (g_strcmp0(p->stand, SOND_VERFUEGUNG_OFFEN) != 0
 					|| (g_strcmp0(p->art, SOND_VERFUEGUNG_ANTWORT) != 0
-							&& g_strcmp0(p->art, SOND_VERFUEGUNG_DURCHSCHRIFT) != 0))
+							&& g_strcmp0(p->art, SOND_VERFUEGUNG_DURCHSCHRIFT) != 0
+							&& g_strcmp0(p->art, SOND_AUFGABE_VORLAGE) != 0
+							&& g_strcmp0(p->art, SOND_AUFGABE_DURCHSCHRIFT) != 0))
 				continue;
 			if (!v->aufgaben->len)
 				gtk_box_append(GTK_BOX(box), text_label("Damit ausgeführt:"));
