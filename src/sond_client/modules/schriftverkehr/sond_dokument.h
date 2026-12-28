@@ -37,8 +37,7 @@ G_BEGIN_DECLS
 #define SOND_DOKUMENT_ENTWURF "entwurf"        /* Stände eines Ausgangs */
 #define SOND_DOKUMENT_AUSGEFERTIGT "ausgefertigt"
 #define SOND_DOKUMENT_VERSANDT "versandt"
-#define SOND_DOKUMENT_KANTE_VON "Von"          /* Eingang -> Absender */
-#define SOND_DOKUMENT_ZU_VERFUEGEN "verfuegen" /* korb eines neuen Eingangs */
+#define SOND_DOKUMENT_NEU "true"               /* neu: Eingang, noch zu verfügen */
 
 #define SOND_VERFUEGUNG_SEKRETARIAT "Sekretariat"  /* gemeinsamer Empfänger */
 #define SOND_VERFUEGUNG_OFFEN "offen"
@@ -46,7 +45,6 @@ G_BEGIN_DECLS
 
 /* übliche Arten; andere Texte sind erlaubt */
 #define SOND_VERFUEGUNG_ZU_DEN_AKTEN "zu den Akten"
-#define SOND_VERFUEGUNG_SCHRANK "in den Schrank"
 #define SOND_VERFUEGUNG_WIEDERVORLAGE "Wiedervorlage"
 #define SOND_VERFUEGUNG_FRIST "Frist"
 #define SOND_VERFUEGUNG_VORLAGE "Vorlage mit Akte"
@@ -62,8 +60,7 @@ typedef struct {
 	gchar *name;
 	gchar *anschrift;
 	gchar *weg;             /* "Post", "beA", ... */
-	gchar *datum;           /* "JJJJ-MM-TT", NULL = noch nicht versandt */
-	gchar *zeit;            /* "HH:MM", darf fehlen */
+	gchar *datum;           /* Zeitpunkt, NULL = noch nicht versandt */
 	gchar *von;             /* Benutzer */
 	gchar *ausfertigungen;  /* nur Papier */
 	gchar *abschriften;
@@ -73,31 +70,24 @@ typedef struct {
 	gint64 id;              /* Knoten, 0 = noch nicht gespeichert */
 	gchar *kennung;         /* UUID */
 	gchar *richtung;        /* "ausgang", "eingang" */
-	gchar *art;             /* "Schreiben" */
-	gchar *datum;           /* "JJJJ-MM-TT" */
-	gchar *zeit;            /* "HH:MM" zum Datum, darf fehlen */
-	gchar *betreff;
+	gchar *datum;           /* Zeitpunkt, siehe sond_zeitpunkt */
+	gchar *betreff;         /* nur Ausgang */
 	gchar *anlage;          /* Datei, die dem Schreiben beizufügen ist */
 	gchar *stand;           /* nur Ausgang: SOND_DOKUMENT_ENTWURF, ... */
-	gchar *ausgefertigt_am; /* "JJJJ-MM-TT" */
-	gchar *ausgefertigt_zeit;  /* "HH:MM" */
+	gchar *ausgefertigt_am; /* Zeitpunkt */
 	gchar *ausgefertigt_von;
 	/* relativ zur Aktenbibliothek, '/' als Trenner; nur die oberste Ebene (Ordner oder Datei),
 	 * NULL-terminiert */
 	gchar **dateien;
 	/* nur Eingang; datum ist der Eingangstag */
 	gchar *weg;             /* "Post", "beA", ... */
-	gchar *korb;            /* SOND_DOKUMENT_ZU_VERFUEGEN oder NULL */
-	gchar *verfuegt_am;     /* "JJJJ-MM-TT" */
-	gchar *verfuegt_zeit;   /* "HH:MM" */
+	gchar *neu;             /* SOND_DOKUMENT_NEU oder NULL */
+	gchar *verfuegt_am;     /* Zeitpunkt */
 	gchar *verfuegt_von;
-	gchar *fristen_geprueft_am;    /* "JJJJ-MM-TT", NULL = nicht vermerkt */
-	gchar *fristen_geprueft_zeit;  /* "HH:MM" */
+	gchar *fristen_geprueft_am;    /* Zeitpunkt, NULL = nicht vermerkt */
 	gchar *fristen_geprueft_von;
-	gchar *ergebnis;        /* SOND_VERFUEGUNG_SCHRANK oder NULL */
 	gchar *verschoben;      /* je Umzug aus einer anderen Akte eine Zeile */
-	gint64 von_id;          /* Absender, 0 = kein Kontakt */
-	gchar *von_name;
+	gchar *von_name;        /* Absender, freier Vermerk */
 	gint64 an_id;           /* Empfänger */
 	gchar *an_name;
 	gchar *anschrift;       /* Anschriftfeld, mehrzeilig */
@@ -114,7 +104,6 @@ typedef struct {
 	gchar *faellig;         /* "JJJJ-MM-TT" */
 	gchar *stand;
 	gchar *ausgefuehrt_am;
-	gchar *ausgefuehrt_zeit;
 	gchar *ausgefuehrt_von;
 } SondVerfuegung;
 
@@ -152,11 +141,14 @@ guint sond_versandwege(const gchar *anschrift);
 /* der Vermerk selbst (g_free), NULL, wenn die erste Zeile keiner ist */
 gchar* sond_versandvermerk(const gchar *anschrift);
 
-gint sond_zeitpunkt_vergleich(const gchar *datum_a, const gchar *zeit_a, const gchar *datum_b,
-		const gchar *zeit_b);
-
+/* Zeitpunkte sind Texte "JJJJ-MM-TTTHH:MM", ohne Uhrzeit "JJJJ-MM-TT"; sie ordnen sich als Text.
+ * NULL ohne @datum, @zeit darf fehlen (g_free) */
+gchar* sond_zeitpunkt(const gchar *datum, const gchar *zeit);
+gchar* sond_zeitpunkt_jetzt(void);
+/* nur das Datum (g_free), NULL bei NULL */
+gchar* sond_zeitpunkt_tag(const gchar *zeitpunkt);
 /* "TT.MM.JJJJ HH:MM", ohne Uhrzeit nur das Datum (g_free) */
-gchar* sond_zeitpunkt_anzeige(const gchar *datum, const gchar *zeit);
+gchar* sond_zeitpunkt_anzeige(const gchar *zeitpunkt);
 
 /* ohne Empfänger gilt der Punkt sofort als ausgeführt */
 SondVerfuegung* sond_verfuegung_new(const gchar *art, const gchar *fuer);
@@ -177,9 +169,13 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 /* Frist bzw. Wiedervorlage, die der Eingang ausgelöst hat */
 SondVerfuegung* sond_verfuegung_aus_termin(SondGraphNode *node);
 
-/* Felder des Knotens; Empfänger und Absender stehen (auch) an Kanten */
+/* Felder des Knotens; Empfänger stehen (auch) an Kanten */
 void sond_dokument_in_knoten(const SondDokument *d, SondGraphNode *node);
 SondDokument* sond_dokument_aus_knoten(SondGraphNode *node);
+
+/* wie das Dokument in Listen heißt: der Betreff, sonst der Name der ersten Datei; nie NULL.
+ * Zeigt in @d hinein. */
+const gchar* sond_dokument_titel(const SondDokument *d);
 
 /* "2026-12-25 Name - Betreff.odt", als Dateiname zulässig und gekürzt */
 gchar* sond_dokument_dateiname(const gchar *datum, const gchar *name, const gchar *betreff);

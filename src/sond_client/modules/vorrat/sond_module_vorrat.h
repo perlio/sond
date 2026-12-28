@@ -28,6 +28,9 @@ G_BEGIN_DECLS
 /* Bereich "Schreibtisch": "Stapel" und "Aufträge"; lädt beim Anzeigen */
 GtkWidget* sond_module_vorrat_new(SondClient *client);
 
+/* die Seite "Aufträge" zum Widget von oben; beide gehören zusammen */
+GtkWidget* sond_module_vorrat_auftraege(GtkWidget *seite);
+
 G_END_DECLS
 
 #endif

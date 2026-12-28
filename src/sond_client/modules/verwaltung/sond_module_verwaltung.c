@@ -17,6 +17,7 @@
  */
 
 #include "sond_module_verwaltung.h"
+#include "sond_verwaltung_arbeitsplatz.h"
 #include "sond_verwaltung_sb.h"
 #include "sond_verwaltung_termine.h"
 #include "../rvg/sond_rvg_rechnung.h"
@@ -933,6 +934,8 @@ GtkWidget* sond_module_verwaltung_new(SondClient *client) {
             gtk_label_new("Rechnungen"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), sond_schriftverkehr_einstellungen_seite_new(client),
             gtk_label_new("Schriftverkehr"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), sond_verwaltung_arbeitsplatz_seite_new(),
+            gtk_label_new("Arbeitsplatz"));
     sond_module_set_abort(notebook, verwaltung_modul_abort_cb, archiv);
 
     return notebook;

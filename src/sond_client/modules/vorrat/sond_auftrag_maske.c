@@ -29,7 +29,7 @@
 
 /* Durchschrift zuletzt: ohne Eingang fehlt sie in der Auswahl */
 typedef enum {
-	ART_SCHREIBEN, ART_SONSTIGES, ART_DURCHSCHRIFT
+	ART_DIKTAT, ART_SONSTIGES, ART_DURCHSCHRIFT
 } MaskenArt;
 
 typedef struct {
@@ -161,8 +161,8 @@ static void on_art(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	gtk_widget_set_visible(z->ton, art != ART_DURCHSCHRIFT);
 	gtk_widget_set_visible(z->text, art != ART_DURCHSCHRIFT);
 	gtk_entry_set_placeholder_text(GTK_ENTRY(z->text),
-			art == ART_SCHREIBEN ? "Stichwort, z. B. Klageerwiderung" : "z. B. Mandant anrufen");
-	gtk_widget_set_visible(z->fristen, art == ART_SCHREIBEN);
+			art == ART_DIKTAT ? "Stichwort, z. B. Klageerwiderung" : "z. B. Mandant anrufen");
+	gtk_widget_set_visible(z->fristen, art == ART_DIKTAT);
 	gtk_widget_set_visible(z->beteiligter, art == ART_DURCHSCHRIFT);
 	if (z->dokument)
 		gtk_widget_set_visible(z->dokument, art == ART_DURCHSCHRIFT);
@@ -187,8 +187,8 @@ static GtkWidget* auswahl(GtkStringList *liste, guint vorwahl) {
 
 static void on_mehr(GtkButton *button, gpointer user_data) {
 	SondAuftragMaske *m = user_data;
-	static const gchar *const mit[] = { "Schreiben", "Sonstiges", "Durchschrift", NULL };
-	static const gchar *const ohne[] = { "Schreiben", "Sonstiges", NULL };
+	static const gchar *const mit[] = { "Diktat", "Sonstiges", "Durchschrift", NULL };
+	static const gchar *const ohne[] = { "Diktat", "Sonstiges", NULL };
 	Zeile *z = g_new0(Zeile, 1);
 	GtkWidget *oben = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *weg = gtk_button_new_with_label("✕");
@@ -320,7 +320,7 @@ gboolean sond_auftrag_maske_sammeln(SondAuftragMaske *m, GPtrArray *aufgaben,
 		const Zeile *z = g_ptr_array_index(m->zeilen, i);
 		guint art = gtk_drop_down_get_selected(GTK_DROP_DOWN(z->art));
 		GtkStringObject *durch = gtk_drop_down_get_selected_item(GTK_DROP_DOWN(z->durch));
-		SondAufgabe *a = sond_aufgabe_new(art == ART_SCHREIBEN ? SOND_AUFGABE_SCHREIBEN :
+		SondAufgabe *a = sond_aufgabe_new(art == ART_DIKTAT ? SOND_AUFGABE_DIKTAT :
 				art == ART_DURCHSCHRIFT ? SOND_AUFGABE_DURCHSCHRIFT : SOND_AUFGABE_AUFTRAG,
 				durch ? gtk_string_object_get_string(durch) : KAL_ROLLE_SEKRETARIAT);
 
@@ -361,7 +361,7 @@ gboolean sond_auftrag_maske_sammeln(SondAuftragMaske *m, GPtrArray *aufgaben,
 			a->text = text[0] ? g_strdup(text) : NULL;
 			a->tonquelle = g_strdup(pfad);
 		}
-		if (art == ART_SCHREIBEN) {
+		if (art == ART_DIKTAT) {
 			g_autoptr(GStrvBuilder) fristen = g_strv_builder_new();
 
 			for (guint k = 0; k < z->haken->len; k++) {

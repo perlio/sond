@@ -33,7 +33,6 @@ static gchar* kein_wert(const gchar *name, gpointer data) {
 static SondDokument* beispiel(void) {
     SondDokument *d = sond_dokument_new();
 
-    d->art = g_strdup("Schreiben");
     d->datum = g_strdup("2026-12-25");
     d->betreff = g_strdup("Klage wegen Miete");
     sond_dokument_datei_anhaengen(d, "Schriftverkehr/2026-12-25 Amtsgericht.odt");
@@ -73,9 +72,18 @@ static void test_knoten(void) {
     g_assert_cmpstr(e->richtung, ==, "ausgang");
     g_assert_cmpstr(e->stand, ==, "entwurf");
     g_assert_cmpstr(e->betreff, ==, d->betreff);
+    g_assert_cmpstr(sond_dokument_titel(e), ==, "Klage wegen Miete");
+    {
+        /* ohne Betreff, wie beim Eingang, heißt es wie die erste Datei */
+        SondDokument *eingang = sond_dokument_eingang_new();
+
+        sond_dokument_datei_anhaengen(eingang, "Eingang/2026-12-28/Urteil.pdf");
+        g_assert_cmpstr(sond_dokument_titel(eingang), ==, "Urteil.pdf");
+        sond_dokument_free(eingang);
+    }
     g_assert_cmpstr(e->dateien[0], ==, d->dateien[0]);
     g_assert_null(e->dateien[1]);
-    g_assert_null(e->korb);
+    g_assert_null(e->neu);
 
     sond_dokument_free(e);
     sond_dokument_free(d);
@@ -100,7 +108,7 @@ static void test_eingang(void) {
     sond_dokument_in_knoten(d, node);
     e = sond_dokument_aus_knoten(node);
     g_assert_cmpstr(e->richtung, ==, "eingang");
-    g_assert_cmpstr(e->korb, ==, SOND_DOKUMENT_ZU_VERFUEGEN);
+    g_assert_cmpstr(e->neu, ==, SOND_DOKUMENT_NEU);
     g_assert_cmpstr(e->von_name, ==, d->von_name);
     g_assert_cmpuint(g_strv_length(e->dateien), ==, 2);
     g_assert_cmpstr(e->dateien[1], ==, "Ermittlungsakte.zip");
@@ -155,8 +163,7 @@ static void test_versand(void) {
 
     g_free(d->stand);
     d->stand = g_strdup(SOND_DOKUMENT_AUSGEFERTIGT);
-    d->ausgefertigt_am = g_strdup("2026-12-26");
-    d->ausgefertigt_zeit = g_strdup("11:00");
+    d->ausgefertigt_am = g_strdup("2026-12-26T11:00");
     d->ausgefertigt_von = g_strdup("kr");
     {
         g_autofree gchar *t = sond_dokument_offen_text(d, NULL, NULL, NULL);
@@ -191,23 +198,29 @@ static void test_versand(void) {
     g_assert_cmpstr(sond_dokument_entwurf(d), ==, d->dateien[0]);
     g_assert_cmpstr(sond_dokument_pdf(d), ==, "Ausgang/2026-12-25 Amtsgericht.pdf");
 
-    e->zeit = g_strdup("14:05");
+    g_free(e->datum);
+    e->datum = g_strdup("2026-12-27T14:05");
     {
         g_autofree gchar *t = sond_dokument_verlauf(d, NULL, NULL);
 
         g_assert_nonnull(strstr(t, "am 27.12.2026 14:05 (kr)"));
     }
 
-    g_assert_cmpint(sond_zeitpunkt_vergleich("2026-12-26", "09:00", "2026-12-26", "14:05"), <, 0);
-    g_assert_cmpint(sond_zeitpunkt_vergleich("2026-12-27", "09:00", "2026-12-26", "14:05"), >, 0);
-    g_assert_cmpint(sond_zeitpunkt_vergleich("2026-12-26", NULL, "2026-12-26", "00:00"), <, 0);
-
     {
-        g_autofree gchar *mit = sond_zeitpunkt_anzeige("2026-12-27", "14:05");
-        g_autofree gchar *ohne = sond_zeitpunkt_anzeige("2026-12-27", NULL);
+        g_autofree gchar *mit = sond_zeitpunkt("2026-12-27", "14:05");
+        g_autofree gchar *ohne = sond_zeitpunkt("2026-12-27", NULL);
+        g_autofree gchar *tag = sond_zeitpunkt_tag(mit);
+        g_autofree gchar *a = sond_zeitpunkt_anzeige(mit);
+        g_autofree gchar *b = sond_zeitpunkt_anzeige(ohne);
 
-        g_assert_cmpstr(mit, ==, "27.12.2026 14:05");
-        g_assert_cmpstr(ohne, ==, "27.12.2026");
+        g_assert_cmpstr(mit, ==, "2026-12-27T14:05");
+        g_assert_cmpstr(ohne, ==, "2026-12-27");
+        g_assert_cmpstr(tag, ==, "2026-12-27");
+        g_assert_cmpstr(a, ==, "27.12.2026 14:05");
+        g_assert_cmpstr(b, ==, "27.12.2026");
+        g_assert_null(sond_zeitpunkt(NULL, "14:05"));
+        /* als Text geordnet: ohne Uhrzeit zuerst */
+        g_assert_cmpint(g_strcmp0(ohne, "2026-12-27T00:00"), <, 0);
     }
 
     sond_empfaenger_free(f);
@@ -231,7 +244,7 @@ static void test_offen_und_verlauf(void) {
         g_assert_false(ueber);
     }
 
-    g_clear_pointer(&d->korb, g_free);
+    g_clear_pointer(&d->neu, g_free);
     g_assert_null(sond_dokument_offen_text(d, NULL, NULL, NULL));
 
     d->verfuegt_am = g_strdup("2026-12-21");
@@ -263,8 +276,10 @@ static void test_offen_und_verlauf(void) {
                 "  zu den Akten\n"
                 "  Durchschrift an Mandant, Sekretariat, bis 23.12.2026 (ausgeführt 22.12.2026 von KR)");
     }
-    d->verfuegt_zeit = g_strdup("10:05");
-    v->ausgefuehrt_zeit = g_strdup("09:30");
+    g_free(d->verfuegt_am);
+    d->verfuegt_am = g_strdup("2026-12-21T10:05");
+    g_free(v->ausgefuehrt_am);
+    v->ausgefuehrt_am = g_strdup("2026-12-22T09:30");
     {
         g_autofree gchar *t = sond_dokument_verlauf(d, punkte, kuerzel);
 

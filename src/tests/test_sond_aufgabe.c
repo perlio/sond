@@ -88,7 +88,7 @@ static void test_diktat_gruende(void) {
 
 /* weitergegeben oder zurückgegeben ist nicht mehr offen, aber nicht erledigt */
 static void test_abschliessen(void) {
-    SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_SCHREIBEN, "Sekretariat");
+    SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_DIKTAT, "Sekretariat");
 
     g_assert_true(sond_aufgabe_offen(a));
     g_assert_true(sond_aufgabe_abschliessen(a, SOND_AUFGABE_WEITERGEGEBEN, "2026-12-27", "10:00",

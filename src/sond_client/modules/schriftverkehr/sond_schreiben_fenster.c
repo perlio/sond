@@ -207,10 +207,12 @@ static gchar* anlegen(Fenster *f, SondDokument *d, const gchar *vorlage, Werte *
 	if (!sond_import_ordner_anlegen(f->akte_dir, error)
 			|| !sond_mkdir_with_parents(ordner, error))
 		return NULL;
-	d->art = g_strdup("Schreiben");
-	d->datum = g_date_time_format(jetzt, "%Y-%m-%d");
-	d->zeit = g_date_time_format(jetzt, "%H:%M");
-	dateiname = sond_dokument_dateiname(d->datum, d->an_name, NULL);
+	d->datum = g_date_time_format(jetzt, "%Y-%m-%dT%H:%M");
+	{
+		g_autofree gchar *tag = sond_zeitpunkt_tag(d->datum);
+
+		dateiname = sond_dokument_dateiname(tag, d->an_name, NULL);
+	}
 	ziel = ziel_bilden(f, dateiname, &relativ);
 	sond_dokument_datei_anhaengen(d, relativ);
 
@@ -584,9 +586,11 @@ gchar* sond_schreiben_durchschrift(SondClient *client, gint64 akte_id, gint64 an
 		goto ende;
 
 	zeilen = betreffzeilen(en->edge);
-	vom = sond_zeitpunkt_anzeige(original->datum, NULL);
+	vom = sond_zeitpunkt_anzeige(original->datum);
+	if (strlen(vom) > 10)      /* im Betreff ohne Uhrzeit */
+		vom[10] = '\0';
 	d = sond_dokument_new();
-	d->betreff = g_strconcat("Durchschrift: ", original->betreff ? original->betreff : "", NULL);
+	d->betreff = g_strconcat("Durchschrift: ", sond_dokument_titel(original), NULL);
 	d->an_id = an_id;
 	d->an_name = g_strdup(f->an_name);
 	d->anschrift = g_strdup(block);

@@ -136,7 +136,7 @@ static gchar* datum_in_tagen(gint tage) {
  * Speichern
  * ======================================================================== */
 
-/* die Kanten eines neuen Termins: zur Akte und, wenn es einen gibt, zum auslösenden Dokument */
+/* die Kanten eines neuen Termins: von der Akte und, wenn es eines gibt, zum auslösenden Dokument */
 static gboolean kanten_anlegen(SondClient *client, gint64 id, gint64 akte_id, gint64 anlass_id,
         gint64 *edge_id, GError **error) {
     SondGraphEdge *kante = sond_graph_edge_new();
@@ -152,8 +152,8 @@ static gboolean kanten_anlegen(SondClient *client, gint64 id, gint64 akte_id, gi
     if (ok && anlass_id > 0) {
         kante = sond_graph_edge_new();
         sond_graph_edge_set_label(kante, "Anlass");
-        sond_graph_edge_set_source_id(kante, anlass_id);
-        sond_graph_edge_set_target_id(kante, id);
+        sond_graph_edge_set_source_id(kante, id);
+        sond_graph_edge_set_target_id(kante, anlass_id);
         ok = sond_client_save_edge(client, kante, error);
         g_object_unref(kante);
     }
@@ -259,15 +259,12 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
     /* der Vermerk bleibt an der Frist, sie wird nicht gelöscht */
     if (erledigen > 0) {
         g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
-        g_autofree gchar *tag = g_date_time_format(jetzt, "%Y-%m-%d");
-        g_autofree gchar *uhr = g_date_time_format(jetzt, "%H:%M");
+        g_autofree gchar *wann = g_date_time_format(jetzt, "%Y-%m-%dT%H:%M");
 
-        kal_eigenschaft_setzen(node, "erledigt_am", tag);
-        kal_eigenschaft_setzen(node, "erledigt_zeit", uhr);
+        kal_eigenschaft_setzen(node, "erledigt_am", wann);
         kal_eigenschaft_setzen(node, "erledigt_von", sond_client_get_user_id(d->client));
     } else if (erledigen < 0) {
         sond_graph_node_remove_property(node, "erledigt_am");
-        sond_graph_node_remove_property(node, "erledigt_zeit");
         sond_graph_node_remove_property(node, "erledigt_von");
     }
 

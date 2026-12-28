@@ -42,24 +42,18 @@ void sond_dokument_free(SondDokument *d) {
 		return;
 	g_free(d->kennung);
 	g_free(d->richtung);
-	g_free(d->art);
 	g_free(d->datum);
-	g_free(d->zeit);
 	g_free(d->betreff);
 	g_free(d->anlage);
 	g_free(d->stand);
 	g_free(d->ausgefertigt_am);
-	g_free(d->ausgefertigt_zeit);
 	g_free(d->ausgefertigt_von);
 	g_strfreev(d->dateien);
 	g_free(d->weg);
-	g_free(d->korb);
+	g_free(d->neu);
 	g_free(d->verfuegt_am);
-	g_free(d->verfuegt_zeit);
 	g_free(d->verfuegt_von);
-	g_free(d->ergebnis);
 	g_free(d->fristen_geprueft_am);
-	g_free(d->fristen_geprueft_zeit);
 	g_free(d->fristen_geprueft_von);
 	g_free(d->verschoben);
 	g_free(d->von_name);
@@ -75,9 +69,21 @@ SondDokument* sond_dokument_eingang_new(void) {
 
 	d->kennung = g_uuid_string_random();
 	d->richtung = g_strdup("eingang");
-	d->korb = g_strdup(SOND_DOKUMENT_ZU_VERFUEGEN);
+	d->neu = g_strdup(SOND_DOKUMENT_NEU);
 
 	return d;
+}
+
+const gchar* sond_dokument_titel(const SondDokument *d) {
+	const gchar *strich = NULL;
+
+	if (d->betreff && d->betreff[0])
+		return d->betreff;
+	if (!d->dateien || !d->dateien[0])
+		return "";
+	strich = strrchr(d->dateien[0], '/');
+
+	return strich ? strich + 1 : d->dateien[0];
 }
 
 void sond_dokument_datei_anhaengen(SondDokument *d, const gchar *pfad) {
@@ -99,7 +105,6 @@ static const Feld EMPFAENGER[] = {
 		{ "anschrift", G_STRUCT_OFFSET(SondEmpfaenger, anschrift) },
 		{ "weg", G_STRUCT_OFFSET(SondEmpfaenger, weg) },
 		{ "datum", G_STRUCT_OFFSET(SondEmpfaenger, datum) },
-		{ "zeit", G_STRUCT_OFFSET(SondEmpfaenger, zeit) },
 		{ "von", G_STRUCT_OFFSET(SondEmpfaenger, von) },
 		{ "ausfertigungen", G_STRUCT_OFFSET(SondEmpfaenger, ausfertigungen) },
 		{ "abschriften", G_STRUCT_OFFSET(SondEmpfaenger, abschriften) } };
@@ -192,11 +197,21 @@ const gchar* sond_dokument_pdf(const SondDokument *d) {
 	return datei_mit_endung(d, ".pdf");
 }
 
-gint sond_zeitpunkt_vergleich(const gchar *datum_a, const gchar *zeit_a, const gchar *datum_b,
-		const gchar *zeit_b) {
-	gint cmp = g_strcmp0(datum_a, datum_b);
+gchar* sond_zeitpunkt(const gchar *datum, const gchar *zeit) {
+	if (!datum)
+		return NULL;
 
-	return cmp ? cmp : g_strcmp0(zeit_a, zeit_b);
+	return (zeit && zeit[0]) ? g_strconcat(datum, "T", zeit, NULL) : g_strdup(datum);
+}
+
+gchar* sond_zeitpunkt_jetzt(void) {
+	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+
+	return g_date_time_format(jetzt, "%Y-%m-%dT%H:%M");
+}
+
+gchar* sond_zeitpunkt_tag(const gchar *zeitpunkt) {
+	return zeitpunkt ? g_strndup(zeitpunkt, 10) : NULL;
 }
 
 SondVerfuegung* sond_verfuegung_new(const gchar *art, const gchar *fuer) {
@@ -220,7 +235,6 @@ void sond_verfuegung_free(SondVerfuegung *v) {
 	g_free(v->faellig);
 	g_free(v->stand);
 	g_free(v->ausgefuehrt_am);
-	g_free(v->ausgefuehrt_zeit);
 	g_free(v->ausgefuehrt_von);
 	g_free(v);
 }
@@ -237,8 +251,7 @@ SondVerfuegung* sond_verfuegung_aus_aufgabe(const SondAufgabe *a) {
 	v->stand = g_strdup(sond_aufgabe_offen(a) ? SOND_VERFUEGUNG_OFFEN :
 			g_strcmp0(a->stand, SOND_AUFGABE_ERLEDIGT) == 0 ?
 					SOND_VERFUEGUNG_AUSGEFUEHRT : a->stand);
-	v->ausgefuehrt_am = g_strdup(a->erledigt_am);
-	v->ausgefuehrt_zeit = g_strdup(a->erledigt_zeit);
+	v->ausgefuehrt_am = sond_zeitpunkt(a->erledigt_am, a->erledigt_zeit);
 	v->ausgefuehrt_von = g_strdup(a->erledigt_von);
 
 	return v;
@@ -342,10 +355,11 @@ guint sond_versandwege(const gchar *anschrift) {
 	return wege;
 }
 
-gchar* sond_zeitpunkt_anzeige(const gchar *datum, const gchar *zeit) {
-	g_autofree gchar *tag = datum_deutsch(datum);
+gchar* sond_zeitpunkt_anzeige(const gchar *zeitpunkt) {
+	g_autofree gchar *tag = datum_deutsch(zeitpunkt);
+	gboolean mit_zeit = zeitpunkt && strlen(zeitpunkt) >= 16 && zeitpunkt[10] == 'T';
 
-	return g_strconcat(tag, zeit ? " " : "", zeit ? zeit : "", NULL);
+	return mit_zeit ? g_strdup_printf("%s %.5s", tag, zeitpunkt + 11) : g_strdup(tag);
 }
 
 gchar* sond_verfuegung_text(const SondVerfuegung *v) {
@@ -378,8 +392,7 @@ gchar* sond_verfuegung_text(const SondVerfuegung *v) {
 	}
 	if (v->fuer) {
 		if (g_strcmp0(v->stand, SOND_VERFUEGUNG_AUSGEFUEHRT) == 0) {
-			g_autofree gchar *tag = sond_zeitpunkt_anzeige(v->ausgefuehrt_am,
-					v->ausgefuehrt_zeit);
+			g_autofree gchar *tag = sond_zeitpunkt_anzeige(v->ausgefuehrt_am);
 
 			g_string_append_printf(s, " (ausgeführt %s%s%s)", tag,
 					v->ausgefuehrt_von ? " von " : "",
@@ -399,7 +412,7 @@ gchar* sond_dokument_offen_text(const SondDokument *d, const GPtrArray *punkte,
 
 	if (ueberfaellig)
 		*ueberfaellig = FALSE;
-	if (d->korb)
+	if (d->neu)
 		return g_strdup("zu verfügen");
 	if (g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0)
 		return g_strdup("Entwurf");
@@ -440,13 +453,15 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 	GString *s = g_string_new(NULL);
 	g_autofree gchar *datum = datum_deutsch(d->datum);
 
-	if (g_strcmp0(d->richtung, "eingang") == 0)
-		g_string_append_printf(s, "Eingegangen %s%s%s%s%s", datum, d->zeit ? " " : "",
-				d->zeit ? d->zeit : "", d->weg ? " per " : "", d->weg ? d->weg : "");
-	else
-		g_string_append_printf(s, "%s vom %s", d->art ? d->art : "Schreiben", datum);
+	if (g_strcmp0(d->richtung, "eingang") == 0) {
+		g_autofree gchar *wann = sond_zeitpunkt_anzeige(d->datum);
+
+		g_string_append_printf(s, "Eingegangen %s%s%s", wann, d->weg ? " per " : "",
+				d->weg ? d->weg : "");
+	} else
+		g_string_append_printf(s, "Schreiben vom %s", datum);
 	if (d->ausgefertigt_am) {
-		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->ausgefertigt_am, d->ausgefertigt_zeit);
+		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->ausgefertigt_am);
 		const gchar *wer = kuerzel_fuer(kuerzel, d->ausgefertigt_von);
 
 		g_string_append_printf(s, "\nAusgefertigt %s%s%s", tag, wer ? " von " : "",
@@ -459,28 +474,27 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 
 		if (!e->datum)
 			continue;
-		g_autofree gchar *tag = datum_deutsch(e->datum);
+		g_autofree gchar *tag = sond_zeitpunkt_anzeige(e->datum);
 		const gchar *wer = kuerzel_fuer(kuerzel, e->von);
 
-		g_string_append_printf(s, "\nVersandt an %s%s%s am %s%s%s%s%s%s",
+		g_string_append_printf(s, "\nVersandt an %s%s%s am %s%s%s%s",
 				e->name ? e->name : "?", e->weg ? " per " : "", e->weg ? e->weg : "", tag,
-				e->zeit ? " " : "", e->zeit ? e->zeit : "",
 				wer ? " (" : "", wer ? wer : "", wer ? ")" : "");
 	}
-	if (d->verfuegt_am) {
-		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->verfuegt_am, d->verfuegt_zeit);
-		const gchar *wer = kuerzel_fuer(kuerzel, d->verfuegt_von);
-
-		g_string_append_printf(s, "\nVerfügt %s%s%s:%s%s", tag, wer ? " von " : "",
-				wer ? wer : "", d->ergebnis ? " " : "", d->ergebnis ? d->ergebnis : "");
-	}
 	if (d->fristen_geprueft_am) {
-		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->fristen_geprueft_am,
-				d->fristen_geprueft_zeit);
+		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->fristen_geprueft_am);
 		const gchar *wer = kuerzel_fuer(kuerzel, d->fristen_geprueft_von);
 
 		g_string_append_printf(s, "\nAuf Fristen geprüft %s%s%s", tag, wer ? " von " : "",
 				wer ? wer : "");
+	}
+	if (d->verfuegt_am) {
+		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->verfuegt_am);
+		const gchar *wer = kuerzel_fuer(kuerzel, d->verfuegt_von);
+
+		/* die Punkte folgen darunter */
+		g_string_append_printf(s, "\nVerfügt %s%s%s%s", tag, wer ? " von " : "",
+				wer ? wer : "", punkte && punkte->len ? ":" : "");
 	}
 	for (guint i = 0; punkte && i < punkte->len; i++) {
 		SondVerfuegung v = *(SondVerfuegung*) g_ptr_array_index(punkte, i);
@@ -506,24 +520,18 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 static const Feld FELDER[] = {
 		{ "kennung", G_STRUCT_OFFSET(SondDokument, kennung) },
 		{ "richtung", G_STRUCT_OFFSET(SondDokument, richtung) },
-		{ "art", G_STRUCT_OFFSET(SondDokument, art) },
 		{ "datum", G_STRUCT_OFFSET(SondDokument, datum) },
-		{ "zeit", G_STRUCT_OFFSET(SondDokument, zeit) },
 		{ "betreff", G_STRUCT_OFFSET(SondDokument, betreff) },
 		{ "anlage", G_STRUCT_OFFSET(SondDokument, anlage) },
 		{ "stand", G_STRUCT_OFFSET(SondDokument, stand) },
 		{ "ausgefertigt_am", G_STRUCT_OFFSET(SondDokument, ausgefertigt_am) },
-		{ "ausgefertigt_zeit", G_STRUCT_OFFSET(SondDokument, ausgefertigt_zeit) },
 		{ "ausgefertigt_von", G_STRUCT_OFFSET(SondDokument, ausgefertigt_von) },
 		{ "weg", G_STRUCT_OFFSET(SondDokument, weg) },
-		{ "korb", G_STRUCT_OFFSET(SondDokument, korb) },
+		{ "neu", G_STRUCT_OFFSET(SondDokument, neu) },
 		{ "verfuegt_am", G_STRUCT_OFFSET(SondDokument, verfuegt_am) },
-		{ "verfuegt_zeit", G_STRUCT_OFFSET(SondDokument, verfuegt_zeit) },
 		{ "verfuegt_von", G_STRUCT_OFFSET(SondDokument, verfuegt_von) },
 		{ "fristen_geprueft_am", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_am) },
-		{ "fristen_geprueft_zeit", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_zeit) },
 		{ "fristen_geprueft_von", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_von) },
-		{ "ergebnis", G_STRUCT_OFFSET(SondDokument, ergebnis) },
 		{ "verschoben", G_STRUCT_OFFSET(SondDokument, verschoben) },
 		{ "von_name", G_STRUCT_OFFSET(SondDokument, von_name) } };
 

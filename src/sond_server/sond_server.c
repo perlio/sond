@@ -1909,12 +1909,6 @@ static gboolean sond_server_prepare(SondServer*server,
                            handle_node_unlock, server, NULL);
     soup_server_add_handler(server->soup_server, "/mail/send",
                            sond_server_mail_handle, server, NULL);
-    soup_server_add_handler(server->soup_server, "/mail/inbox",
-                           sond_server_mail_post_handle, server, NULL);
-    soup_server_add_handler(server->soup_server, "/mail/message",
-                           sond_server_mail_post_handle, server, NULL);
-    soup_server_add_handler(server->soup_server, "/mail/delete",
-                           sond_server_mail_post_handle, server, NULL);
     soup_server_add_handler(server->soup_server, "/edge/save",
                            handle_edge_save, server, NULL);
     soup_server_add_handler(server->soup_server, "/edge/delete",

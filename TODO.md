@@ -62,7 +62,6 @@ entfallen (26.12.2026).
 
 ```text
 richtung      eingang, ausgang, intern
-art           Schreiben, Rechnung, Notiz, Nachricht
 datum         Eingangsdatum bzw. Datum des Schreibens
 betreff
 stand         nur Ausgang: entwurf, ausgefertigt, versandt
@@ -84,7 +83,17 @@ Schreiben mit Anlagen, lose Dateien je eines, zusammenfassbar). Umbenannte oder 
 über die Prüfsumme wiederfinden und den Pfad berichtigen (nicht bei Entwürfen).
 
 Abfragen: E-Akte = Kanten "Dokument" der Akte; Eingangskorb = korb "offen" ("Meine" über
-Sachbearbeiter.konto); Rechnungen = art "Rechnung".
+Sachbearbeiter.konto).
+"betreff" gibt es nur beim Ausgang; ein Eingang heißt wie seine erste Datei (28.12.2026).
+"art" ist entfallen (28.12.2026), sie war immer "Schreiben". Kommen Rechnung oder Notiz als
+Dokument dazu, braucht es wieder ein Unterscheidungsmerkmal.
+Die Kante "Von" ist entfallen (28.12.2026): von_name ist ein freier Vermerk, ein Kontakt ist
+nicht nötig. Datum und Uhrzeit stehen als ein Zeitpunkt in einer Property
+("JJJJ-MM-TTTHH:MM", ohne Uhrzeit nur das Datum): datum, ausgefertigt_am, verfuegt_am,
+fristen_geprueft_am, datum an der Kante "An", erledigt_am am Termin. Alte Testeinträge werden
+nicht umgewandelt. Die Aufgaben folgen mit ihrer Überarbeitung.
+Statt "korb" hat ein neuer, noch nicht verfügter Eingang "neu" = "true" (28.12.2026).
+Die Kante "Anlass" geht immer zum Dokument, von der Aufgabe wie vom Termin (28.12.2026).
 
 Eingangsstempel bleiben, datum ist eine Kopie. Gestempelte Dateien ohne Knoten zeigt die E-Akte als
 "noch nicht erfasst" mit Nachtragen.
@@ -318,7 +327,7 @@ Offen: Hinweis/Liste zu nicht weitergeleitetem Fremdgeld (Vorschlag).
 ### #304 Arbeitsvorrat: Verfügungen, Stapel, Fristen (Client, zu #298)
 
 Status: Konzept (27.12.2026); gebaut ist nur der Erledigt-Vermerk für Fristen (nicht ausprobiert):
-Knopf "Erledigt" bzw. "Wieder öffnen" im Fristfenster, Vermerk erledigt_am/_zeit/_von am Termin;
+Knopf "Erledigt" bzw. "Wieder öffnen" im Fristfenster, Vermerk erledigt_am (Zeitpunkt) und erledigt_von am Termin;
 im Kalender mit Haken, gedämpft, in der Akte "erledigt am".
 
 Vom Nutzer:
@@ -389,6 +398,11 @@ Fenster mit allen nicht erledigten Fristen, die bis heute ablaufen, für alle An
 Akten-Fenster (nicht ausprobiert; ersetzt "Vom Stapel"/"Auftrag" in der Überschrift): Im Stapel
 ist jede Akte ein Eintrag. Ein Klick öffnet ein Fenster mit den Gründen, den Aufträgen und
 "+ Wiedervorlage"; "Ok" legt die Aufträge an und nimmt die Akte vom Stapel, auch ohne Auftrag.
+Seit 28.12.2026 statt "Ok": "Vom Stapel nehmen" und "Auf dem Stapel lassen" (Aufträge anlegen,
+Vorlage bleibt offen).
+Die Aufgabenart "Schreiben" heißt seit 28.12.2026 "Diktat": beliebig viele Schreiben ("Ergebnis"),
+auch keines; "Zur Durchsicht" legt je Entwurf eine Vorlage an. Arten: Vorlage, Durchschrift,
+Auftrag (Freitext), Diktat.
 Auftragsarten: Schreiben (Tondatei, Stichwort, wahrt Fristen), Durchschrift (nur mit Eingang: welcher, an wen),
 Sonstiges; dieselbe Maske beim Verfügen. Tondateien werden in die Library nach "Diktate" kopiert
 und bleiben dort; der Ordner, aus dem gewählt wurde, wird je Arbeitsplatz gemerkt.
@@ -402,9 +416,9 @@ Heute: Fristen und Wiedervorlagen sind Knoten "Termin" (typ, beginn, ende, grund
 an der Akte, "Löschen" erledigt sie; Verfügungen hängen am Dokument.
 
 Vereinheitlichtes Modell (27.12.2026, nicht ausprobiert; ersetzt die Knoten "Verfuegung"):
-- Alles Zutuende ist eine Aufgabe, am Dokument steht nur, dass verfügt wurde (dazu "ergebnis" =
-  in den Schrank).
-- Verbindungen: Dokument "Anlass" -> Aufgabe bzw. Termin; Aufgabe "wahrt" -> Frist, "Folge" ->
+- Alles Zutuende ist eine Aufgabe, am Dokument steht nur, dass verfügt wurde. "ergebnis" ist
+  entfallen (28.12.2026): "in den Schrank" ist keine Eigenschaft des Schriftstücks.
+- Verbindungen: Aufgabe bzw. Termin "Anlass" -> Dokument; Aufgabe "wahrt" -> Frist, "Folge" ->
   Nachfolgerin, "Ergebnis" -> entstandenes Schreiben.
 - Nichts wird gelöscht: Stand "weitergegeben", "zurückgegeben", "aufgehoben". Beim Verschieben
   werden offene Aufgaben aufgehoben, offene Fristen und Wiedervorlagen ziehen mit.
@@ -426,11 +440,21 @@ wandert nach "importiert". Der Import aus der Akte bleibt (auch ohne Verbindung)
 Vorschläge für Akte und Absender aus .eml und beA-ZIP (dafür Beispielexport nötig),
 Empfangsbekenntnis, mehrere Dateien zu einem Eingang zusammenfassen.
 
-Kanzleipostfach (28.12.2026, nicht ausprobiert): ganzer Posteingang im Posteingang-Feld, der
-Server liest per IMAP (sond-server.conf [imap]: host, port 993 immer TLS, user, password_file,
-trash). Lesen lässt ungelesen. Importiert -> Papierkorb. Ausblenden je Arbeitsplatz. Vorschlag
-für die Akte aus Aktenzeichen im Betreff, sonst aus der Absenderadresse. Jeder angemeldete
-Benutzer sieht das Postfach. Offen: beA-ZIP (Beispiel nötig), Empfangsbekenntnis.
+Umbau (28.12.2026, nicht ausprobiert): Seiten Dateien, E-Mail, Eingangskorb. Die Listen zeigen
+nur die Eingänge, Doppelklick öffnet das Eingangsfenster; "Importieren und weiter" schlägt die
+gewählte Akte für den nächsten vor. Das Postfach liest der Client selbst (IMAP, TLS 993), Zugang samt Passwort in [imap] der
+SondClient.conf jedes Arbeitsplatzes (host, user, password, port, trash).
+Importiert -> Papierkorb, Ausblenden
+je Arbeitsplatz. Aktenvorschlag beim Öffnen: Aktenzeichen im Betreff, sonst Absenderadresse.
+Offen: beA als weitere Seite (ZIP-Beispiel nötig), Empfangsbekenntnis.
+
+Modul "Büro" (28.12.2026, nicht ausprobiert): Register Import (Dateien oben, E-Mail unten),
+Eingangskorb, Schreibtisch, Aufträge, Ausgang; das zuletzt benutzte Register wird je Arbeitsplatz gemerkt.
+
+Von anderswo (28.12.2026, nicht ausprobiert): "Dateien/Ordner importieren …" öffnet gleich das
+Eingangsfenster. "Importieren und weiter" gibt es dort wie in den Listen, solange noch Eingänge
+übrig sind.
+Den Posteingangsordner legt man in der Verwaltung, Register "Arbeitsplatz", fest.
 
 ### #305 Player für Diktate (DSS/DS2) (Client, zu #304)
 

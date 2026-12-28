@@ -23,10 +23,8 @@
 #include "modules/projekt/sond_module_projekt.h"
 #include "modules/kalender/sond_module_kalender.h"
 #include "modules/kontakt/sond_module_kontakte.h"
-#include "modules/schriftverkehr/sond_module_eingang.h"
-#include "modules/vorrat/sond_module_vorrat.h"
+#include "modules/sond_module_buero.h"
 #include "modules/vorrat/sond_fristwarnung.h"
-#include "modules/schriftverkehr/sond_module_ausgang.h"
 #include "../sond_log_and_error.h"
 
 struct _SondClientWindow {
@@ -43,9 +41,7 @@ struct _SondClientWindow {
     GtkWidget *module_projekt;
     GtkWidget *module_kalender;
     GtkWidget *module_kontakte;
-    GtkWidget *module_eingang;
-    GtkWidget *module_vorrat;
-    GtkWidget *module_ausgang;
+    GtkWidget *module_buero;
 };
 
 G_DEFINE_TYPE(SondClientWindow, sond_client_window, GTK_TYPE_APPLICATION_WINDOW)
@@ -117,18 +113,9 @@ SondClientWindow* sond_client_window_new(GtkApplication *app, SondClient *client
     
     window->client = g_object_ref(client);
     
-    /* Eingangskorb */
-    window->module_eingang = sond_module_eingang_new(client);
-    gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_eingang, "eingang", "Eingang");
-
-    /* Stapel und Aufträge */
-    window->module_vorrat = sond_module_vorrat_new(client);
-    gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_vorrat, "vorrat",
-            "Schreibtisch");
-
-    /* Ausgang und Ausgangsbuch */
-    window->module_ausgang = sond_module_ausgang_new(client);
-    gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_ausgang, "ausgang", "Ausgang");
+    /* Büro: Import, Eingangskorb, Schreibtisch, Ausgang */
+    window->module_buero = sond_module_buero_new(client);
+    gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_buero, "buero", "Büro");
 
     /* Akte-Modul erstellen */
     window->module_akte = sond_module_akte_new(client);

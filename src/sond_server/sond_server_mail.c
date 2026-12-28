@@ -5,7 +5,6 @@
 #include <json-glib/json-glib.h>
 
 #include "../sond_mail.h"
-#include "../sond_imap.h"
 #include "../sond_log_and_error.h"
 
 #define MAIL_MAX (50 * 1024 * 1024)
@@ -13,12 +12,6 @@
 /* einmal beim Start gelesen, danach nur noch gelesen (auch aus den Sende-Threads) */
 static SondSmtp smtp = { 0 };
 static gchar *password_file = NULL;
-static SondImap imap = { 0 };
-static gchar *imap_password_file = NULL;
-
-/* so viele der neuesten Mails zeigt der Posteingang */
-#define INBOX_MAX 200
-
 void sond_server_mail_config(GKeyFile *keyfile) {
 	smtp.host = g_key_file_get_string(keyfile, "smtp", "host", NULL);
 	smtp.port = g_key_file_get_integer(keyfile, "smtp", "port", NULL);
@@ -30,15 +23,6 @@ void sond_server_mail_config(GKeyFile *keyfile) {
 		smtp.security = g_strdup("starttls");
 	if (!smtp.port)
 		smtp.port = g_strcmp0(smtp.security, "tls") == 0 ? 465 : 587;
-
-	imap.host = g_key_file_get_string(keyfile, "imap", "host", NULL);
-	imap.port = g_key_file_get_integer(keyfile, "imap", "port", NULL);
-	imap.user = g_key_file_get_string(keyfile, "imap", "user", NULL);
-	imap.trash = g_key_file_get_string(keyfile, "imap", "trash", NULL);
-	imap_password_file = g_key_file_get_string(keyfile, "imap", "password_file", NULL);
-	imap.tls = TRUE;
-	if (!imap.port)
-		imap.port = 993;
 }
 
 static void antwort(SoupServerMessage *msg, guint status, const gchar *key,
@@ -225,197 +209,5 @@ void sond_server_mail_handle(SoupServer *soup_server, SoupServerMessage *msg,
 	task = g_task_new(NULL, NULL, gesendet, NULL);
 	g_task_set_task_data(task, a, auftrag_free);
 	g_task_run_in_thread(task, senden);
-	g_object_unref(task);
-}
-
-/* ---- Posteingang ------------------------------------------------------------------------- */
-
-typedef enum { POST_LISTE, POST_HOLEN, POST_ENTFERNEN } PostArt;
-
-typedef struct {
-	SoupServer *server;
-	SoupServerMessage *msg;
-	PostArt art;
-	guint32 uidvalidity, uid;
-	gchar *username;
-} Post;
-
-static void post_free(gpointer data) {
-	Post *p = data;
-
-	g_object_unref(p->server);
-	g_object_unref(p->msg);
-	g_free(p->username);
-	g_free(p);
-}
-
-static JsonNode* mail_liste(SondImapVerbindung *v, GError **error) {
-	GPtrArray *mails = sond_imap_liste(v, INBOX_MAX, error);
-	JsonObject *obj = NULL;
-	JsonArray *liste = NULL;
-	JsonNode *wert = NULL;
-
-	if (!mails)
-		return NULL;
-	obj = json_object_new();
-	liste = json_array_new();
-	for (guint i = 0; i < mails->len; i++) {
-		SondImapMail *m = g_ptr_array_index(mails, i);
-		JsonObject *mail = json_object_new();
-		g_autofree gchar *name = NULL, *adresse = NULL, *betreff = NULL, *datum = NULL;
-
-		sond_mail_kopf(m->kopf, &name, &adresse, &betreff, &datum);
-		json_object_set_int_member(mail, "uid", m->uid);
-		json_object_set_string_member(mail, "name", name ? name : "");
-		json_object_set_string_member(mail, "address", adresse ? adresse : "");
-		json_object_set_string_member(mail, "subject", betreff ? betreff : "");
-		json_object_set_string_member(mail, "date", datum ? datum : "");
-		json_array_add_object_element(liste, mail);
-	}
-	g_ptr_array_unref(mails);
-	json_object_set_int_member(obj, "uidvalidity", sond_imap_uidvalidity(v));
-	json_object_set_array_member(obj, "mails", liste);
-	wert = json_node_new(JSON_NODE_OBJECT);
-	json_node_take_object(wert, obj);
-
-	return wert;
-}
-
-static JsonNode* mail_ausfuehren(SondImapVerbindung *v, const Post *p, GError **error) {
-	JsonObject *obj = NULL;
-	JsonNode *wert = NULL;
-
-	if (p->art == POST_LISTE)
-		return mail_liste(v, error);
-	/* die UID gilt nur zu ihrer UIDVALIDITY */
-	if (p->uidvalidity != sond_imap_uidvalidity(v)) {
-		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-				"Das Postfach hat sich geändert, bitte neu abrufen.");
-
-		return NULL;
-	}
-	obj = json_object_new();
-	if (p->art == POST_HOLEN) {
-		GBytes *mail = sond_imap_holen(v, p->uid, error);
-		g_autofree gchar *kodiert = NULL;
-		gsize laenge = 0;
-		const guchar *daten = NULL;
-
-		if (!mail) {
-			json_object_unref(obj);
-
-			return NULL;
-		}
-		daten = g_bytes_get_data(mail, &laenge);
-		kodiert = g_base64_encode(daten, laenge);
-		json_object_set_string_member(obj, "message", kodiert);
-		g_bytes_unref(mail);
-	} else if (!sond_imap_entfernen(v, p->uid, error)) {
-		json_object_unref(obj);
-
-		return NULL;
-	}
-	wert = json_node_new(JSON_NODE_OBJECT);
-	json_node_take_object(wert, obj);
-
-	return wert;
-}
-
-static void post_thread(GTask *task, gpointer source, gpointer data, GCancellable *cancel) {
-	Post *p = data;
-	SondImap konto = imap;
-	SondImapVerbindung *v = NULL;
-	gchar *password = NULL;
-	JsonNode *wert = NULL;
-	GError *error = NULL;
-
-	if (imap_password_file) {
-		if (!g_file_get_contents(imap_password_file, &password, NULL, &error)) {
-			g_task_return_error(task, error);
-			return;
-		}
-		g_strchomp(password);
-		konto.password = password;
-	}
-	v = sond_imap_oeffnen(&konto, &error);
-	if (v)
-		wert = mail_ausfuehren(v, p, &error);
-	sond_imap_schliessen(v);
-	g_free(password);
-	if (wert)
-		g_task_return_pointer(task, wert, (GDestroyNotify) json_node_unref);
-	else
-		g_task_return_error(task, error);
-}
-
-static void post_fertig(GObject *source, GAsyncResult *result, gpointer user_data) {
-	Post *p = g_task_get_task_data(G_TASK(result));
-	GError *error = NULL;
-	JsonNode *wert = g_task_propagate_pointer(G_TASK(result), &error);
-
-	if (wert) {
-		if (p->art == POST_ENTFERNEN)
-			LOG_INFO("'%s' hat die Mail %u in den Papierkorb gelegt\n", p->username, p->uid);
-		antwort(p->msg, SOUP_STATUS_OK, "data", wert);
-	} else {
-		LOG_ERROR("Posteingang für '%s': %s\n", p->username, error->message);
-		fehler(p->msg, SOUP_STATUS_BAD_GATEWAY, error->message);
-		g_error_free(error);
-	}
-#if SOUP_CHECK_VERSION(3, 2, 0)
-	soup_server_message_unpause(p->msg);
-#else
-	soup_server_unpause_message(p->server, p->msg);
-#endif
-}
-
-/* GET /mail/inbox, GET /mail/message?uidvalidity=&uid=, POST /mail/delete?uidvalidity=&uid= */
-void sond_server_mail_post_handle(SoupServer *soup_server, SoupServerMessage *msg,
-		const char *path, GHashTable *query, gpointer user_data) {
-	SondServer *server = SOND_SERVER(user_data);
-	const gchar *username = NULL;
-	const gchar *methode = soup_server_message_get_method(msg);
-	const gchar *uid = query ? g_hash_table_lookup(query, "uid") : NULL;
-	const gchar *gueltig = query ? g_hash_table_lookup(query, "uidvalidity") : NULL;
-	Post *p = NULL;
-	PostArt art;
-	GTask *task = NULL;
-
-	if (!g_strcmp0(path, "/mail/inbox"))
-		art = POST_LISTE;
-	else if (!g_strcmp0(path, "/mail/message"))
-		art = POST_HOLEN;
-	else
-		art = POST_ENTFERNEN;
-	if (strcmp(methode, art == POST_ENTFERNEN ? "POST" : "GET") != 0) {
-		fehler(msg, SOUP_STATUS_METHOD_NOT_ALLOWED, "Falsche Methode");
-		return;
-	}
-	if (!sond_server_check_authorization(server, msg, &username))
-		return;
-	if (!imap.host || !imap.user) {
-		fehler(msg, SOUP_STATUS_SERVICE_UNAVAILABLE,
-				"Das Postfach ist nicht eingerichtet (Abschnitt [imap] der Server-Konfiguration)");
-		return;
-	}
-	if (art != POST_LISTE && (!uid || !gueltig)) {
-		fehler(msg, SOUP_STATUS_BAD_REQUEST, "uid und uidvalidity fehlen");
-		return;
-	}
-	p = g_new0(Post, 1);
-	p->art = art;
-	p->uid = uid ? (guint32) g_ascii_strtoull(uid, NULL, 10) : 0;
-	p->uidvalidity = gueltig ? (guint32) g_ascii_strtoull(gueltig, NULL, 10) : 0;
-	p->server = g_object_ref(soup_server);
-	p->msg = g_object_ref(msg);
-	p->username = g_strdup(username);
-#if SOUP_CHECK_VERSION(3, 2, 0)
-	soup_server_message_pause(msg);
-#else
-	soup_server_pause_message(soup_server, msg);
-#endif
-	task = g_task_new(NULL, NULL, post_fertig, NULL);
-	g_task_set_task_data(task, p, post_free);
-	g_task_run_in_thread(task, post_thread);
 	g_object_unref(task);
 }

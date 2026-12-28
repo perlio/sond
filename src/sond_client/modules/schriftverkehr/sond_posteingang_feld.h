@@ -24,10 +24,15 @@
 
 G_BEGIN_DECLS
 
-/* Posteingang: die noch nicht verteilte Post, je Zeile ein Eingang mit seiner Akte.
- * @importiert wird nach jedem Lauf gerufen, der Einträge in die E-Akte gebracht hat. */
-GtkWidget* sond_posteingang_feld_new(SondClient *client, void (*importiert)(gpointer),
-		gpointer user_data);
+typedef enum {
+	SOND_POST_DATEIEN,          /* Posteingangsordner und von Hand Hinzugefügtes */
+	SOND_POST_MAIL              /* Kanzleipostfach */
+} SondPostArt;
+
+/* Die noch nicht verteilte Post einer Quelle; ein Doppelklick öffnet das Eingangsfenster.
+ * @importiert wird nach jedem Import gerufen. */
+GtkWidget* sond_posteingang_feld_new(SondClient *client, SondPostArt art,
+		void (*importiert)(gpointer), gpointer user_data);
 
 G_END_DECLS
 

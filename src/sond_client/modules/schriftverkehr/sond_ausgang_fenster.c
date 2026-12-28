@@ -414,9 +414,9 @@ static void adressat_zeigen(Versand *v, GtkWidget *box) {
 
 		if (!e->datum)
 			continue;
-		tag = kal_datum_anzeige(e->datum);
-		text = g_strdup_printf("Schon versandt%s%s am %s %s", e->weg ? " per " : "",
-				e->weg ? e->weg : "", tag, e->zeit ? e->zeit : "");
+		tag = sond_zeitpunkt_anzeige(e->datum);
+		text = g_strdup_printf("Schon versandt%s%s am %s", e->weg ? " per " : "",
+				e->weg ? e->weg : "", tag);
 		gtk_box_append(GTK_BOX(box), text_label(text));
 	}
 }
@@ -454,9 +454,7 @@ static GPtrArray* vermerke(Versand *v, const gchar *iso, const gchar *zeit, cons
 			g_free(e->weg);
 			e->weg = g_strdup(WEGE[w]);
 			g_free(e->datum);
-			e->datum = g_strdup(iso);
-			g_free(e->zeit);
-			e->zeit = g_strdup(zeit);
+			e->datum = sond_zeitpunkt(iso, zeit);
 			g_free(e->ausfertigungen);
 			e->ausfertigungen = ausf[0] ? g_strdup(ausf) : NULL;
 			g_free(e->abschriften);
@@ -647,7 +645,7 @@ static void diktate_laden(Versand *v, GtkWidget *box) {
 		GtkWidget *haken = NULL;
 
 		if ((g_strcmp0(a->art, SOND_AUFGABE_AUFTRAG) != 0
-				&& g_strcmp0(a->art, SOND_AUFGABE_SCHREIBEN) != 0)
+				&& g_strcmp0(a->art, SOND_AUFGABE_DIKTAT) != 0)
 				|| !sond_aufgabe_offen(a))
 			continue;
 		text = g_string_new(NULL);
@@ -696,7 +694,7 @@ static void aufgaben_laden(Versand *v, GtkWidget *box) {
 				continue;
 			if (!v->aufgaben->len)
 				gtk_box_append(GTK_BOX(box), text_label("Damit ausgeführt:"));
-			tag = sond_zeitpunkt_anzeige(d->datum, d->zeit);
+			tag = sond_zeitpunkt_anzeige(d->datum);
 			text = g_strdup_printf("%s (Eingang %s%s%s)", p->art, tag,
 					d->von_name ? " von " : "", d->von_name ? d->von_name : "");
 			haken = gtk_check_button_new_with_label(text);

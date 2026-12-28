@@ -47,6 +47,7 @@ typedef struct {
 	guint fuer_beide;       /* Stelle von "Ich und Sekretariat", 0 = gibt es nicht */
 	GtkWidget *btn_a_bearbeiten;
 	GtkWidget *hinweis;
+	GtkWidget *auftragsseite, *hinweis2;
 	GtkWidget *akte_fenster;        /* das offene, sonst NULL */
 	gboolean laedt;
 } Vorrat;
@@ -86,6 +87,11 @@ static void vorrat_free(gpointer data) {
 
 static void laden(Vorrat *v);
 
+static void melden(Vorrat *v, const gchar *text) {
+	gtk_label_set_text(GTK_LABEL(v->hinweis), text);
+	gtk_label_set_text(GTK_LABEL(v->hinweis2), text);
+}
+
 /* eine Zeile als lesbarer Satz; vorn der Pfeil, wenn ein Eingang dahinter steht. Liefert die
  * Box und in @label (nullable) den Satz */
 static GtkWidget* satz_zeile(const gchar *satz, const SondDokument *d, GtkWidget **label) {
@@ -102,10 +108,10 @@ static GtkWidget* satz_zeile(const gchar *satz, const SondDokument *d, GtkWidget
 	gtk_box_append(GTK_BOX(box), platz);
 	gtk_box_append(GTK_BOX(box), text);
 	if (d) {
-		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->datum, d->zeit);
+		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->datum);
 
 		eingang = g_strdup_printf("%s\nMit Eingang %s: %s", satz, tag,
-				d->betreff ? d->betreff : "");
+				sond_dokument_titel(d));
 	}
 	gtk_widget_set_tooltip_text(box, eingang ? eingang : satz);
 	if (label)
@@ -293,7 +299,7 @@ static gchar* eingang_hinweis(const SondDokument *d) {
 
 	return g_strdup_printf(" [%s '%s']",
 			g_strcmp0(d->richtung, "eingang") == 0 ? "Eingang" : "Entwurf",
-			name ? name : d->betreff ? d->betreff : "?");
+			name ? name : "?");
 }
 
 /* eine Akte im Stapel: ein Eintrag der Liste, ihre Gründe nur zum Lesen */
@@ -407,7 +413,7 @@ static void auftrag_anhaengen(Vorrat *v, const SondAufgabe *a, const Akte *akte,
 	g_autofree gchar *angelegt = kal_datum_anzeige(a->angelegt_am);
 	g_autofree gchar *was = g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) == 0 ?
 			g_strdup_printf("Durchschrift an %s", a->text ? a->text : "?") :
-			g_strcmp0(a->art, SOND_AUFGABE_SCHREIBEN) == 0 ?
+			g_strcmp0(a->art, SOND_AUFGABE_DIKTAT) == 0 ?
 					g_strdup_printf("Schreiben%s%s%s", a->text ? ": " : "",
 							a->text ? a->text : "", a->tondatei ? " (Diktat)" : "") :
 					g_strdup_printf("%s%s", a->text ? a->text : a->art,
@@ -510,10 +516,10 @@ static void laden_jetzt(Vorrat *v) {
 	gtk_list_box_remove_all(GTK_LIST_BOX(v->stapel));
 	gtk_list_box_remove_all(GTK_LIST_BOX(v->auftraege));
 	on_auswahl_auftraege(GTK_LIST_BOX(v->auftraege), v);
-	gtk_label_set_text(GTK_LABEL(v->hinweis), "");
+	melden(v, "");
 	/* öffnet bei Bedarf den Anmeldedialog */
 	if (!sond_client_login(v->client, NULL)) {
-		gtk_label_set_text(GTK_LABEL(v->hinweis), "Nicht angemeldet");
+		melden(v, "Nicht angemeldet");
 
 		return;
 	}
@@ -530,7 +536,7 @@ static void laden_jetzt(Vorrat *v) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
 		g_autofree gchar *text = g_strdup_printf("Nicht geladen: %s", grund);
 
-		gtk_label_set_text(GTK_LABEL(v->hinweis), text);
+		melden(v, text);
 		g_clear_error(&error);
 		if (aufgaben)
 			g_ptr_array_unref(aufgaben);
@@ -593,7 +599,7 @@ static void laden_jetzt(Vorrat *v) {
 	g_hash_table_destroy(im_stapel);
 	g_hash_table_destroy(konten);
 	if (akte_vorher == -1)
-		gtk_label_set_text(GTK_LABEL(v->hinweis), "Der Stapel ist leer");
+		melden(v, "Der Stapel ist leer");
 
 	g_hash_table_destroy(akten);
 	g_ptr_array_unref(aufgaben);
@@ -641,7 +647,7 @@ static void oeffnen(Vorrat *v, const Zeile *z) {
 				z->datei);
 }
 
-/* Vorlage: Antwort an den Absender; Durchschrift: an den festgehaltenen Beteiligten */
+/* Durchschrift: an den festgehaltenen Beteiligten */
 static void schreiben(Vorrat *v, const Zeile *z) {
 	gboolean durchschrift = FALSE;
 	gint64 an = 0;
@@ -651,12 +657,10 @@ static void schreiben(Vorrat *v, const Zeile *z) {
 	durchschrift = g_strcmp0(z->art, SOND_AUFGABE_DURCHSCHRIFT) == 0;
 	if (durchschrift)
 		an = kontakt_hinter(v, z->id, SOND_AUFGABE_KANTE_AN);
-	else if (z->dokument_id > 0)
-		an = kontakt_hinter(v, z->dokument_id, SOND_DOKUMENT_KANTE_VON);
 	/* bei einem Schreiben-Auftrag wird das Ergebnis an ihm vermerkt */
 	sond_schreiben_fenster_zur_aufgabe(fenster_von(v), v->client, z->akte_id, an,
 			durchschrift ? "Mandant" : NULL,
-			g_strcmp0(z->art, SOND_AUFGABE_SCHREIBEN) == 0 ? z->id : 0, NULL, NULL, NULL);
+			g_strcmp0(z->art, SOND_AUFGABE_DIKTAT) == 0 ? z->id : 0, NULL, NULL, NULL);
 }
 
 /* die nächste Frist, die die Akte im Stapel hält (g_free), NULL = keine */
@@ -714,7 +718,7 @@ static void vom_stapel(Vorrat *v, gint64 akte_id) {
 			meldung = g_strdup_printf("Akte bleibt im Stapel: %s", frist);
 	}
 	if (meldung)
-		gtk_label_set_text(GTK_LABEL(v->hinweis), meldung);
+		melden(v, meldung);
 }
 
 /* nur mit Anlass: der Eingang zieht um und wird neu verfügt */
@@ -807,7 +811,7 @@ static void ausfuehren(Vorrat *v, const Zeile *z) {
 	sond_aufgabe_free(a);
 	laden(v);
 	if (meldung)
-		gtk_label_set_text(GTK_LABEL(v->hinweis), meldung);
+		melden(v, meldung);
 }
 
 /* der Entwurf geht an den, der den Auftrag erteilt hat: die Akte liegt wieder in seinem Stapel */
@@ -826,16 +830,23 @@ static void durchsicht(Vorrat *v, const Zeile *z) {
 	if (auftrag && !kuerzel)
 		meldung = g_strdup("Wer den Auftrag erteilt hat, hat kein Kürzel als Sachbearbeiter.");
 	else if (auftrag) {
-		SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_VORLAGE, kuerzel);
+		/* je Entwurf eine Vorlage; die erste löst den Auftrag ab */
+		for (guint i = 0; auftrag->ergebnisse && auftrag->ergebnisse[i]; i++) {
+			SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_VORLAGE, kuerzel);
 
-		a->text = g_strconcat("Entwurf zur Durchsicht", auftrag->text ? ": " : "",
-				auftrag->text ? auftrag->text : "", NULL);
-		a->akte_id = auftrag->akte_id;
-		a->dokument_id = auftrag->ergebnis_id;
-		a->gruende = g_strdupv(auftrag->gruende);
-		ok = sond_aufgabe_server_weitergeben(v->client, z->id, SOND_AUFGABE_WEITERGEGEBEN, a,
-				&error);
-		sond_aufgabe_free(a);
+			a->text = g_strconcat("Entwurf zur Durchsicht", auftrag->text ? ": " : "",
+					auftrag->text ? auftrag->text : "", NULL);
+			a->akte_id = auftrag->akte_id;
+			a->dokument_id = g_ascii_strtoll(auftrag->ergebnisse[i], NULL, 10);
+			a->gruende = g_strdupv(auftrag->gruende);
+			ok = i == 0 ?
+					sond_aufgabe_server_weitergeben(v->client, z->id,
+							SOND_AUFGABE_WEITERGEGEBEN, a, &error) :
+					sond_aufgabe_anlegen(v->client, a, &error);
+			sond_aufgabe_free(a);
+			if (!ok)
+				break;
+		}
 	}
 	if (!ok && !meldung) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
@@ -847,7 +858,7 @@ static void durchsicht(Vorrat *v, const Zeile *z) {
 	sond_aufgabe_free(auftrag);
 	laden(v);
 	if (meldung)
-		gtk_label_set_text(GTK_LABEL(v->hinweis), meldung);
+		melden(v, meldung);
 }
 
 /* der Auftrag wird zur Vorlage an mich, die Akte liegt wieder im Stapel */
@@ -860,8 +871,7 @@ static void zurueckholen(Vorrat *v, const Zeile *z) {
 
 	g_ptr_array_unref(kal_sb_kuerzel_laden(v->client, &eigenes));
 	if (!eigenes) {
-		gtk_label_set_text(GTK_LABEL(v->hinweis),
-				"Zurückholen kann nur, wer ein Kürzel als Sachbearbeiter hat.");
+		melden(v, "Zurückholen kann nur, wer ein Kürzel als Sachbearbeiter hat.");
 
 		return;
 	}
@@ -886,7 +896,7 @@ static void zurueckholen(Vorrat *v, const Zeile *z) {
 	g_clear_error(&error);
 	laden(v);
 	if (meldung)
-		gtk_label_set_text(GTK_LABEL(v->hinweis), meldung);
+		melden(v, meldung);
 }
 
 static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
@@ -902,7 +912,7 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
 		g_autofree gchar *text = g_strdup_printf("Nicht geladen: %s", grund);
 
-		gtk_label_set_text(GTK_LABEL(v->hinweis), text);
+		melden(v, text);
 		g_clear_error(&error);
 		g_object_ref_sink(box);
 		g_object_unref(box);
@@ -938,7 +948,8 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 	{
 		const gchar *von = a->angelegt_von ?
 				g_hash_table_lookup(kuerzel, a->angelegt_von) : NULL;
-		g_autofree gchar *wann = sond_zeitpunkt_anzeige(a->angelegt_am, a->angelegt_zeit);
+		g_autofree gchar *angelegt = sond_zeitpunkt(a->angelegt_am, a->angelegt_zeit);
+		g_autofree gchar *wann = sond_zeitpunkt_anzeige(angelegt);
 		gboolean vorlage = g_strcmp0(a->art, SOND_AUFGABE_VORLAGE) == 0;
 		g_autofree gchar *wer = g_strdup_printf("%s %s am %s%s%s",
 				vorlage ? "Vorlagewunsch für" : "Auftrag an", a->fuer ? a->fuer : "?", wann,
@@ -966,10 +977,10 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 		}
 	}
 	if (d) {
-		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->datum, d->zeit);
+		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->datum);
 		g_autofree gchar *eingang = g_strdup_printf("Eingang %s%s%s: %s", tag,
 				d->von_name ? " von " : "", d->von_name ? d->von_name : "",
-				d->betreff ? d->betreff : "");
+				sond_dokument_titel(d));
 
 		gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
 		text_anhaengen(box, eingang);
@@ -983,21 +994,31 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 		g_signal_connect(button, "clicked", G_CALLBACK(on_abspielen), w);
 		gtk_box_append(GTK_BOX(leiste), button);
 	}
-	if (g_strcmp0(a->art, SOND_AUFGABE_SCHREIBEN) == 0) {
-		SondDokument *entwurf = anlass_laden(v, a->ergebnis_id);
+	if (g_strcmp0(a->art, SOND_AUFGABE_DIKTAT) == 0) {
+		gboolean entwuerfe = FALSE;
 
-		if (entwurf && entwurf->dateien) {
-			GtkWidget *button = gtk_button_new_with_label("Entwurf öffnen");
+		for (guint i = 0; a->ergebnisse && a->ergebnisse[i]; i++) {
+			SondDokument *entwurf = anlass_laden(v,
+					g_ascii_strtoll(a->ergebnisse[i], NULL, 10));
 
-			g_object_set_data_full(G_OBJECT(button), "datei", g_strdup(entwurf->dateien[0]),
-					g_free);
-			gtk_widget_set_sensitive(button, z->akte_id > 0);
-			g_signal_connect(button, "clicked", G_CALLBACK(on_abspielen), w);
-			gtk_box_append(GTK_BOX(leiste), button);
+			if (entwurf && entwurf->dateien) {
+				g_autofree gchar *name = g_path_get_basename(entwurf->dateien[0]);
+				g_autofree gchar *titel = g_strdup_printf("Öffnen: %s", name);
+				GtkWidget *button = gtk_button_new_with_label(titel);
+
+				g_object_set_data_full(G_OBJECT(button), "datei",
+						g_strdup(entwurf->dateien[0]), g_free);
+				gtk_widget_set_halign(button, GTK_ALIGN_START);
+				gtk_widget_set_sensitive(button, z->akte_id > 0);
+				g_signal_connect(button, "clicked", G_CALLBACK(on_abspielen), w);
+				gtk_box_append(GTK_BOX(box), button);
+				entwuerfe = TRUE;
+			}
+			sond_dokument_free(entwurf);
+		}
+		vorlage_knopf(w, leiste, "Neues Schreiben …", schreiben, z->akte_id > 0);
+		if (entwuerfe)
 			vorlage_knopf(w, leiste, "Zur Durchsicht", durchsicht, z->akte_id > 0);
-		} else
-			vorlage_knopf(w, leiste, "Neues Schreiben …", schreiben, z->akte_id > 0);
-		sond_dokument_free(entwurf);
 	}
 	if (d && g_strcmp0(d->richtung, "eingang") == 0)
 		vorlage_knopf(w, leiste, "In andere Akte …", verschieben, z->akte_id > 0);
@@ -1132,6 +1153,7 @@ static void on_neue_wv(GtkButton *button, gpointer user_data) {
 }
 
 /* die Aufträge anlegen, dann die Akte vom Stapel nehmen */
+/* Aufträge anlegen und das Fenster schließen; je nach Knopf verlässt die Akte den Stapel */
 static void on_akte_ok(GtkButton *button, gpointer user_data) {
 	AktenFenster *w = user_data;
 	Vorrat *v = w->v;
@@ -1142,6 +1164,7 @@ static void on_akte_ok(GtkButton *button, gpointer user_data) {
 	GError *error = NULL;
 	gboolean ok = TRUE;
 	guint angelegt = 0;
+	gboolean lassen = g_object_get_data(G_OBJECT(button), "lassen") != NULL;
 
 	if (!sond_auftrag_maske_sammeln(w->maske, aufgaben, &fehler)) {
 		gtk_label_set_text(GTK_LABEL(w->status), fehler);
@@ -1155,7 +1178,7 @@ static void on_akte_ok(GtkButton *button, gpointer user_data) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
 		g_autofree gchar *text = g_strdup_printf("Nicht angelegt: %s", grund);
 
-		/* alles oder nichts, damit ein zweites Ok nichts doppelt anlegt */
+		/* alles oder nichts, damit ein zweiter Versuch nichts doppelt anlegt */
 		for (guint i = 0; i + 1 < angelegt; i++)
 			sond_aufgabe_server_loeschen(v->client,
 					((SondAufgabe*) g_ptr_array_index(aufgaben, i))->id, NULL);
@@ -1166,7 +1189,10 @@ static void on_akte_ok(GtkButton *button, gpointer user_data) {
 	}
 	g_object_ref(v->seite);
 	gtk_window_destroy(GTK_WINDOW(w->fenster));
-	vom_stapel(v, akte_id);
+	if (lassen)
+		laden(v);
+	else
+		vom_stapel(v, akte_id);
 	g_object_unref(v->seite);
 }
 
@@ -1241,9 +1267,14 @@ static void akte_zeigen(Vorrat *v, const Block *b) {
 	gtk_label_set_wrap(GTK_LABEL(w->status), TRUE);
 	gtk_box_append(GTK_BOX(box), w->status);
 
-	button = gtk_button_new_with_label("Ok");
+	button = gtk_button_new_with_label("Vom Stapel nehmen");
 	gtk_widget_set_tooltip_text(button, "Aufträge anlegen und die Akte vom Stapel nehmen");
 	gtk_widget_add_css_class(button, "suggested-action");
+	g_signal_connect(button, "clicked", G_CALLBACK(on_akte_ok), w);
+	gtk_box_append(GTK_BOX(leiste), button);
+	button = gtk_button_new_with_label("Auf dem Stapel lassen");
+	gtk_widget_set_tooltip_text(button, "Aufträge anlegen, die Akte bleibt liegen");
+	g_object_set_data(G_OBJECT(button), "lassen", GINT_TO_POINTER(1));
 	g_signal_connect(button, "clicked", G_CALLBACK(on_akte_ok), w);
 	gtk_box_append(GTK_BOX(leiste), button);
 	button = gtk_button_new_with_label("Abbrechen");
@@ -1289,7 +1320,7 @@ static void on_laden(GtkButton *button, gpointer user_data) {
 static void on_haken(gpointer user_data) {
 	Vorrat *v = user_data;
 
-	if (gtk_widget_get_mapped(v->seite))
+	if (gtk_widget_get_mapped(v->seite) || gtk_widget_get_mapped(v->auftragsseite))
 		laden(v);
 }
 
@@ -1315,7 +1346,7 @@ static void on_map(GtkWidget *seite, gpointer user_data) {
 
 /* ---- Aufbau ---------------------------------------------------------------------------------- */
 
-static GtkWidget* liste_bauen(Vorrat *v, GCallback auswahl, GCallback aktiviert) {
+static GtkWidget* liste_bauen(Vorrat *v, GtkWidget *seite, GCallback auswahl, GCallback aktiviert) {
 	GtkWidget *liste = gtk_list_box_new();
 	GtkWidget *scroll = gtk_scrolled_window_new();
 
@@ -1326,7 +1357,7 @@ static GtkWidget* liste_bauen(Vorrat *v, GCallback auswahl, GCallback aktiviert)
 	gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(scroll), TRUE);
 	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), liste);
 	gtk_widget_set_vexpand(scroll, TRUE);
-	gtk_box_append(GTK_BOX(v->seite), scroll);
+	gtk_box_append(GTK_BOX(seite), scroll);
 	if (auswahl)
 		g_signal_connect(liste, "selected-rows-changed", auswahl, v);
 	g_signal_connect(liste, "row-activated", aktiviert, v);
@@ -1344,14 +1375,14 @@ static GtkWidget* knopf(Vorrat *v, GtkWidget *leiste, const gchar *text, GCallba
 	return button;
 }
 
-static GtkWidget* kopfzeile(Vorrat *v, const gchar *titel) {
+static GtkWidget* kopfzeile(GtkWidget *seite, const gchar *titel) {
 	GtkWidget *kopf = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
 	GtkWidget *label = gtk_label_new(titel);
 
 	gtk_widget_add_css_class(label, "heading");
 	gtk_box_append(GTK_BOX(kopf), label);
 	gtk_box_append(GTK_BOX(kopf), gtk_label_new("für"));
-	gtk_box_append(GTK_BOX(v->seite), kopf);
+	gtk_box_append(GTK_BOX(seite), kopf);
 
 	return kopf;
 }
@@ -1371,13 +1402,13 @@ GtkWidget* sond_module_vorrat_new(SondClient *client) {
 	gtk_widget_set_margin_start(v->seite, 12);
 	gtk_widget_set_margin_end(v->seite, 12);
 
-	kopf = kopfzeile(v, "Stapel");
+	kopf = kopfzeile(v->seite, "Stapel");
 	v->sb = sond_sb_haken_new(on_haken, v);
 	gtk_widget_set_tooltip_text(v->sb, "Vorlagen an diese Anwälte; Wiedervorlagen und Fristen "
 			"ihrer Akten und der Akten ohne Sachbearbeiter");
 	gtk_box_append(GTK_BOX(kopf), v->sb);
 
-	v->stapel = liste_bauen(v, NULL, G_CALLBACK(on_aktiviert_stapel));
+	v->stapel = liste_bauen(v, v->seite, NULL, G_CALLBACK(on_aktiviert_stapel));
 	/* ein Klick auf die Akte öffnet sie */
 	gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(v->stapel), TRUE);
 	g_signal_connect(neu_laden, "clicked", G_CALLBACK(on_laden), v);
@@ -1387,20 +1418,39 @@ GtkWidget* sond_module_vorrat_new(SondClient *client) {
 	gtk_box_append(GTK_BOX(leiste), v->hinweis);
 	gtk_box_append(GTK_BOX(v->seite), leiste);
 
-	kopf = kopfzeile(v, "Aufträge");
-	gtk_widget_set_margin_top(kopf, 8);
+	v->auftragsseite = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_widget_set_margin_top(v->auftragsseite, 12);
+	gtk_widget_set_margin_bottom(v->auftragsseite, 12);
+	gtk_widget_set_margin_start(v->auftragsseite, 12);
+	gtk_widget_set_margin_end(v->auftragsseite, 12);
+	kopf = kopfzeile(v->auftragsseite, "Aufträge");
 	v->fuer = gtk_string_list_new(fest);
 	v->dd_fuer = gtk_drop_down_new(G_LIST_MODEL(v->fuer), NULL);
 	gtk_box_append(GTK_BOX(kopf), v->dd_fuer);
 
-	v->auftraege = liste_bauen(v, G_CALLBACK(on_auswahl_auftraege),
+	v->auftraege = liste_bauen(v, v->auftragsseite, G_CALLBACK(on_auswahl_auftraege),
 			G_CALLBACK(on_aktiviert_auftraege));
 	v->btn_a_bearbeiten = knopf(v, leiste2, "Bearbeiten …", G_CALLBACK(on_a_bearbeiten));
-	gtk_box_append(GTK_BOX(v->seite), leiste2);
+	neu_laden = gtk_button_new_with_label("Aktualisieren");
+	g_signal_connect(neu_laden, "clicked", G_CALLBACK(on_laden), v);
+	gtk_box_append(GTK_BOX(leiste2), neu_laden);
+	v->hinweis2 = gtk_label_new("");
+	gtk_widget_add_css_class(v->hinweis2, "dim-label");
+	gtk_box_append(GTK_BOX(leiste2), v->hinweis2);
+	gtk_box_append(GTK_BOX(v->auftragsseite), leiste2);
+	/* das zweite Register hält das erste und damit @v */
+	g_object_set_data(G_OBJECT(v->auftragsseite), "vorrat", v);
+	g_object_set_data_full(G_OBJECT(v->auftragsseite), "halter", g_object_ref_sink(v->seite),
+			g_object_unref);
+	g_signal_connect(v->auftragsseite, "map", G_CALLBACK(on_map), v);
 
 	g_signal_connect(v->dd_fuer, "notify::selected", G_CALLBACK(on_fuer), v);
 	g_signal_connect(v->seite, "map", G_CALLBACK(on_map), v);
 	g_object_set_data_full(G_OBJECT(v->seite), "vorrat", v, vorrat_free);
 
 	return v->seite;
+}
+
+GtkWidget* sond_module_vorrat_auftraege(GtkWidget *seite) {
+	return ((Vorrat*) g_object_get_data(G_OBJECT(seite), "vorrat"))->auftragsseite;
 }

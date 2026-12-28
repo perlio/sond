@@ -265,10 +265,8 @@ static gboolean an(GtkWidget *check) {
 static gboolean sammeln(Fenster *f, GPtrArray *aufgaben) {
 	const gchar *fehler = NULL;
 
-	g_clear_pointer(&f->d->ergebnis, g_free);
-	if (an(f->schrank))
-		f->d->ergebnis = g_strdup(SOND_VERFUEGUNG_SCHRANK);
-	else {
+	/* "in den Schrank" heißt nur: keine Vorlage */
+	if (!an(f->schrank)) {
 		SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_VORLAGE, person(f, f->vorlegen_an));
 		const gchar *text = gtk_editable_get_text(GTK_EDITABLE(f->stichworte));
 
@@ -340,8 +338,7 @@ static GtkWidget* person_auswahl(Fenster *f, const gchar *vorgabe) {
 
 /* was beim Import zu den Fristen vermerkt wurde */
 static GtkWidget* fristen_vermerk(const SondDokument *d) {
-	g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->fristen_geprueft_am,
-			d->fristen_geprueft_zeit);
+	g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->fristen_geprueft_am);
 	g_autofree gchar *text = d->fristen_geprueft_am ?
 			g_strdup_printf("Auf Fristen geprüft am %s", tag) :
 			g_strdup("Nicht auf Fristen geprüft");
@@ -392,7 +389,7 @@ void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDo
 	gtk_widget_set_margin_end(box, 12);
 	gtk_window_set_child(GTK_WINDOW(f->fenster), box);
 
-	datum = sond_zeitpunkt_anzeige(d->datum, d->zeit);
+	datum = sond_zeitpunkt_anzeige(d->datum);
 	kopfzeile = g_strdup_printf("%s\nEingang %s%s%s%s%s", akte_text ? akte_text : "ohne Akte",
 			datum, d->weg ? ", " : "", d->weg ? d->weg : "",
 			d->von_name ? ", von " : "", d->von_name ? d->von_name : "");

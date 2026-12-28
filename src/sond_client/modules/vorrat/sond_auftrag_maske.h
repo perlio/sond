@@ -39,7 +39,7 @@ void sond_auftrag_maske_free(SondAuftragMaske *m);
 /* die Zeilen samt "+ Auftrag"; gehört dem, der es einbaut */
 GtkWidget* sond_auftrag_maske_widget(SondAuftragMaske *m);
 
-/* Frist, die ein "Schreiben" wahren kann; vor der ersten Zeile anzugeben */
+/* Frist, die ein "Diktat" wahren kann; vor der ersten Zeile anzugeben */
 void sond_auftrag_maske_frist(SondAuftragMaske *m, gint64 id, const gchar *satz);
 
 /* Eingang, von dem eine Durchschrift gehen kann; vor der ersten Zeile anzugeben */

@@ -60,6 +60,7 @@ void sond_aufgabe_free(SondAufgabe *a) {
 	for (guint i = 0; i < G_N_ELEMENTS(FELDER); i++)
 		g_free(*feld(a, i));
 	g_strfreev(a->gruende);
+	g_strfreev(a->ergebnisse);
 	g_free(a->tonquelle);
 	g_free(a);
 }

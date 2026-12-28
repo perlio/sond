@@ -21,7 +21,6 @@
 
 #include "sond_schriftverkehr_server.h"
 #include "sond_verfuegen_fenster.h"
-#include "sond_posteingang_feld.h"
 #include "../vorrat/sond_sb_haken.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../../../sond_graph/sond_graph_node.h"
@@ -117,14 +116,14 @@ static void zeile_fertig(GtkWidget *liste, GtkWidget *box, Zeile *z) {
 static void eingang_anhaengen(Eingang *e, const SondKorbEintrag *k, SondGraphNode *akte) {
 	const SondDokument *d = k->dokument;
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->datum, d->zeit);
+	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->datum);
 	g_autofree gchar *von = d->von_name ? g_strconcat("von ", d->von_name, NULL) : NULL;
 	Zeile *z = zeile_neu(k, akte);
 
 	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(d->weg ? d->weg : "", 10, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(z->akte_text ? z->akte_text : "ohne Akte", 28, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(d->betreff ? d->betreff : "", 30, TRUE));
+	gtk_box_append(GTK_BOX(box), spalte(sond_dokument_titel(d), 30, TRUE));
 	gtk_box_append(GTK_BOX(box), spalte(von ? von : "", 24, FALSE));
 	GtkWidget *fristen = spalte(d->fristen_geprueft_am ? "" : "Fristen ungeprüft", 17, FALSE);
 
@@ -300,6 +299,10 @@ static void on_map(GtkWidget *seite, gpointer user_data) {
 			g_object_unref);
 }
 
+void sond_module_eingang_importiert(gpointer seite) {
+	verfuegt(g_object_get_data(G_OBJECT(seite), "eingang"));
+}
+
 GtkWidget* sond_module_eingang_new(SondClient *client) {
 	Eingang *e = g_new0(Eingang, 1);
 	GtkWidget *kopf = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
@@ -354,18 +357,5 @@ GtkWidget* sond_module_eingang_new(SondClient *client) {
 	g_signal_connect(e->seite, "map", G_CALLBACK(on_map), e);
 	g_object_set_data_full(G_OBJECT(e->seite), "eingang", e, eingang_free);
 
-	/* oben die noch nicht verteilte Post, darunter das Verfügen */
-	GtkWidget *teilung = gtk_paned_new(GTK_ORIENTATION_VERTICAL);
-	GtkWidget *post = sond_posteingang_feld_new(client, verfuegt, e);
-
-	gtk_widget_set_margin_top(post, 12);
-	gtk_widget_set_margin_start(post, 12);
-	gtk_widget_set_margin_end(post, 12);
-	gtk_paned_set_start_child(GTK_PANED(teilung), post);
-	gtk_paned_set_end_child(GTK_PANED(teilung), e->seite);
-	gtk_paned_set_shrink_start_child(GTK_PANED(teilung), FALSE);
-	gtk_paned_set_shrink_end_child(GTK_PANED(teilung), FALSE);
-	gtk_paned_set_position(GTK_PANED(teilung), 360);
-
-	return teilung;
+return e->seite;
 }

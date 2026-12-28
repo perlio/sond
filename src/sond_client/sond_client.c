@@ -38,6 +38,7 @@ struct _SondClient {
     gchar *client_id;      /* Instanz-ID (UUID pro Prozess) - Lock-Identitaet */
     gchar *seafile_url;    /* Seafile-Server URL */
     gchar *seadrive_root;  /* Konfiguration [seadrive] root (optional) */
+    SondImap imap;         /* Konfiguration [imap] (optional), Kanzleipostfach */
     gchar *zond_exe;       /* Konfiguration [zond] exe (optional) */
 
     /* Zuletzt verwendete RegNr (während Laufzeit) */
@@ -243,6 +244,10 @@ static void sond_client_finalize(GObject *object) {
     g_free(self->client_id);
     g_free(self->seafile_url);
     g_free(self->seadrive_root);
+    g_free(self->imap.host);
+    g_free(self->imap.user);
+    g_free(self->imap.password);
+    g_free(self->imap.trash);
     g_free(self->zond_exe);
 
     if (self->session) {
@@ -335,6 +340,16 @@ static gboolean sond_client_load_config(SondClient *client,
         g_free(client->zond_exe);
         client->zond_exe = NULL;
     }
+
+    /* Kanzleipostfach (optional); das Passwort unverändert, auch mit "\" */
+    client->imap.host = g_key_file_get_string(keyfile, "imap", "host", NULL);
+    client->imap.port = g_key_file_get_integer(keyfile, "imap", "port", NULL);
+    client->imap.user = g_key_file_get_string(keyfile, "imap", "user", NULL);
+    client->imap.password = g_key_file_get_value(keyfile, "imap", "password", NULL);
+    client->imap.trash = g_key_file_get_string(keyfile, "imap", "trash", NULL);
+    client->imap.tls = TRUE;
+    if (!client->imap.port)
+        client->imap.port = 993;
 
     g_key_file_free(keyfile);
     return TRUE;
@@ -1579,101 +1594,6 @@ gboolean sond_client_mail_senden(SondClient *client, const gchar *empfaenger,
     return TRUE;
 }
 
-/* ---- Kanzleipostfach ---------------------------------------------------- */
-
-/* "data" einer Antwort als eigene Kopie */
-static JsonObject* antwort_daten(GBytes *response, GError **error) {
-    g_autoptr(JsonParser) parser = json_parser_new();
-    gsize laenge = 0;
-    const gchar *text = g_bytes_get_data(response, &laenge);
-
-    if (json_parser_load_from_data(parser, text, laenge, NULL) &&
-            JSON_NODE_HOLDS_OBJECT(json_parser_get_root(parser))) {
-        JsonObject *obj = json_node_get_object(json_parser_get_root(parser));
-
-        if (json_object_has_member(obj, "data"))
-            return json_object_ref(json_object_get_object_member(obj, "data"));
-    }
-    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Ungültige Antwort des Servers");
-
-    return NULL;
-}
-
-static void mail_eingang_fertig(GObject *source, GAsyncResult *result, gpointer user_data) {
-    GTask *task = user_data;
-    SoupMessage *msg = g_task_get_task_data(task);
-    GError *error = NULL;
-    GBytes *response = soup_session_send_and_read_finish(SOUP_SESSION(source), result, &error);
-    JsonObject *data = NULL;
-
-    if (response && soup_message_get_status(msg) != 200)
-        set_write_error(soup_message_get_status(msg), response, &error);
-    else if (response)
-        data = antwort_daten(response, &error);
-    if (data)
-        g_task_return_pointer(task, data, (GDestroyNotify) json_object_unref);
-    else
-        g_task_return_error(task, error);
-    g_clear_pointer(&response, g_bytes_unref);
-    g_object_unref(task);
-}
-
-void sond_client_mail_eingang_async(SondClient *client, GAsyncReadyCallback callback,
-        gpointer user_data) {
-    GTask *task = g_task_new(client, NULL, callback, user_data);
-    g_autofree gchar *url = g_strdup_printf("%s/mail/inbox", client->server_url);
-    SoupMessage *msg = soup_message_new("GET", url);
-
-    add_auth_header(client, msg);
-    g_task_set_task_data(task, msg, g_object_unref);
-    soup_session_send_and_read_async(client->session, msg, G_PRIORITY_DEFAULT, NULL,
-            mail_eingang_fertig, task);
-}
-
-JsonObject* sond_client_mail_eingang_finish(SondClient *client, GAsyncResult *result,
-        GError **error) {
-    return g_task_propagate_pointer(G_TASK(result), error);
-}
-
-GBytes* sond_client_mail_holen(SondClient *client, guint32 uidvalidity, guint32 uid,
-        GError **error) {
-    g_autofree gchar *pfad = g_strdup_printf("/mail/message?uidvalidity=%u&uid=%u",
-            uidvalidity, uid);
-    guint alt = sond_client_set_io_timeout(client, 180);
-    GBytes *response = graph_anfrage(client, "GET", pfad, NULL, error);
-    JsonObject *data = NULL;
-    GBytes *mail = NULL;
-
-    sond_client_set_io_timeout(client, alt);
-    if (!response)
-        return NULL;
-    data = antwort_daten(response, error);
-    if (data && json_object_has_member(data, "message")) {
-        gsize n = 0;
-        guchar *roh = g_base64_decode(json_object_get_string_member(data, "message"), &n);
-
-        mail = g_bytes_new_take(roh, n);
-    } else if (data)
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Die Mail fehlt in der Antwort");
-    g_clear_pointer(&data, json_object_unref);
-    g_bytes_unref(response);
-
-    return mail;
-}
-
-gboolean sond_client_mail_entfernen(SondClient *client, guint32 uidvalidity, guint32 uid,
-        GError **error) {
-    g_autofree gchar *pfad = g_strdup_printf("/mail/delete?uidvalidity=%u&uid=%u",
-            uidvalidity, uid);
-    GBytes *response = graph_anfrage(client, "POST", pfad, NULL, error);
-
-    if (!response)
-        return FALSE;
-    g_bytes_unref(response);
-
-    return TRUE;
-}
-
 gboolean sond_client_save_edge(SondClient *client, gpointer edge_ptr, GError **error) {
     g_return_val_if_fail(SOND_IS_CLIENT(client), FALSE);
     g_return_val_if_fail(SOND_IS_GRAPH_EDGE(edge_ptr), FALSE);
@@ -2139,6 +2059,11 @@ gboolean sond_client_get_current_akte(SondClient *client, guint *lfd_nr, guint *
     if (lfd_nr) *lfd_nr = client->current_akte_lfd;
     if (year) *year = client->current_akte_year;
     return TRUE;
+}
+
+const SondImap* sond_client_get_imap(SondClient *client) {
+    return client->imap.host && client->imap.user && client->imap.password ?
+            &client->imap : NULL;
 }
 
 const gchar* sond_client_get_seadrive_root(SondClient *client) {

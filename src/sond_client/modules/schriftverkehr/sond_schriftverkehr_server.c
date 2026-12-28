@@ -141,9 +141,7 @@ gboolean sond_schriftverkehr_eintragen(SondClient *client, gint64 akte_id, SondD
 	d->id = sond_graph_node_get_id(node);
 	ok = kante(client, SOND_DOKUMENT_KANTE_AKTE, akte_id, d->id, NULL, NULL, error)
 			&& (d->an_id <= 0 || kante(client, SOND_DOKUMENT_KANTE_AN, d->id, d->an_id,
-					d->an_name, d->anschrift, error))
-			&& (d->von_id <= 0 || kante(client, SOND_DOKUMENT_KANTE_VON, d->id, d->von_id,
-					d->von_name, NULL, error));
+					d->an_name, d->anschrift, error));
 	if (ok)
 		sond_client_unlock_node(client, d->id, NULL);
 	else {
@@ -158,7 +156,7 @@ gboolean sond_schriftverkehr_eintragen(SondClient *client, gint64 akte_id, SondD
 static gint neueste_zuerst(gconstpointer a, gconstpointer b) {
 	const SondDokument *x = *(SondDokument* const*) a;
 	const SondDokument *y = *(SondDokument* const*) b;
-	gint cmp = sond_zeitpunkt_vergleich(y->datum, y->zeit, x->datum, x->zeit);
+	gint cmp = g_strcmp0(y->datum, x->datum);
 
 	return cmp ? cmp : (y->id > x->id) - (y->id < x->id);
 }
@@ -233,25 +231,25 @@ GPtrArray* sond_schriftverkehr_liste(SondClient *client, gint64 akte_id, GError 
 	return liste;
 }
 
-/* die Punkte hinter den Kanten @label je Dokument einsammeln */
+/* die Aufgaben und Termine einsammeln, die mit "Anlass" auf die Dokumente zeigen */
 static gboolean punkte_laden(SondClient *client, GArray *ids,
 		GHashTable *nach_id, GError **error) {
 	for (guint i = 0; i < ids->len; i += JE_ANFRAGE) {
 		GPtrArray *kanten = sond_client_load_edges_multi(client, &g_array_index(ids, gint64, i),
-				MIN(JE_ANFRAGE, ids->len - i), SOND_AUFGABE_KANTE_ANLASS, FALSE, error);
+				MIN(JE_ANFRAGE, ids->len - i), SOND_AUFGABE_KANTE_ANLASS, TRUE, error);
 
 		if (!kanten)
 			return FALSE;
 		for (guint k = 0; k < kanten->len; k++) {
 			SondClientEdgeNode *en = g_ptr_array_index(kanten, k);
-			gint64 von = sond_graph_edge_get_source_id(en->edge);
-			GPtrArray *punkte = g_hash_table_lookup(nach_id, &von);
+			gint64 dokument = sond_graph_edge_get_target_id(en->edge);
+			GPtrArray *punkte = g_hash_table_lookup(nach_id, &dokument);
 			SondVerfuegung *v = NULL;
 
 			if (!punkte) {
 				gint64 *key = g_new(gint64, 1);
 
-				*key = von;
+				*key = dokument;
 				punkte = g_ptr_array_new_with_free_func((GDestroyNotify) sond_verfuegung_free);
 				g_hash_table_insert(nach_id, key, punkte);
 			}
@@ -288,24 +286,11 @@ GHashTable* sond_schriftverkehr_verfuegungen(SondClient *client, GPtrArray *doku
 	return nach_id;
 }
 
-static gchar* heute(void) {
-	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
-
-	return g_date_time_format(jetzt, "%Y-%m-%d");
-}
-
-static gchar* uhrzeit(void) {
-	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
-
-	return g_date_time_format(jetzt, "%H:%M");
-}
-
 gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 		GPtrArray *aufgaben, GError **error) {
 	SondGraphNode *dokument = NULL;
-	g_autofree gchar *korb = NULL;
-	g_autofree gchar *tag = heute();
-	g_autofree gchar *uhr = uhrzeit();
+	g_autofree gchar *neu = NULL;
+	g_autofree gchar *jetzt = sond_zeitpunkt_jetzt();
 	gboolean ok = FALSE;
 	guint neue = 0;         /* angelegte Aufgaben */
 
@@ -315,8 +300,8 @@ gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 	dokument = sond_client_load_node(client, d->id, error);
 	if (!dokument)
 		goto ende;
-	korb = sond_graph_node_get_property_string(dokument, "korb");
-	if (g_strcmp0(korb, SOND_DOKUMENT_ZU_VERFUEGEN) != 0) {
+	neu = sond_graph_node_get_property_string(dokument, "neu");
+	if (g_strcmp0(neu, SOND_DOKUMENT_NEU) != 0) {
 		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				"Der Eingang ist schon verfügt.");
 		goto ende;
@@ -328,11 +313,8 @@ gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 		if (!sond_aufgabe_anlegen(client, a, error))
 			goto ende;
 	}
-	sond_graph_node_remove_property(dokument, "korb");
-	if (d->ergebnis)
-		sond_graph_node_set_property_string(dokument, "ergebnis", d->ergebnis);
-	sond_graph_node_set_property_string(dokument, "verfuegt_am", tag);
-	sond_graph_node_set_property_string(dokument, "verfuegt_zeit", uhr);
+	sond_graph_node_remove_property(dokument, "neu");
+	sond_graph_node_set_property_string(dokument, "verfuegt_am", jetzt);
 	sond_graph_node_set_property_string(dokument, "verfuegt_von", sond_client_get_user_id(client));
 	ok = sond_client_save_node(client, dokument, error);
 
@@ -344,11 +326,9 @@ ende:
 		a->id = 0;
 	}
 	if (ok) {
-		g_clear_pointer(&d->korb, g_free);
+		g_clear_pointer(&d->neu, g_free);
 		g_free(d->verfuegt_am);
-		d->verfuegt_am = g_strdup(tag);
-		g_free(d->verfuegt_zeit);
-		d->verfuegt_zeit = g_strdup(uhr);
+		d->verfuegt_am = g_strdup(jetzt);
 		g_free(d->verfuegt_von);
 		d->verfuegt_von = g_strdup(sond_client_get_user_id(client));
 	}
@@ -384,7 +364,7 @@ static gboolean akte_umhaengen(SondClient *client, gint64 dokument_id, gint64 al
 static void anlass_umziehen(SondClient *client, gint64 dokument_id, gint64 alte_akte,
 		gint64 neue_akte) {
 	GPtrArray *kanten = sond_client_load_edges(client, dokument_id, SOND_AUFGABE_KANTE_ANLASS,
-			FALSE, NULL);
+			TRUE, NULL);
 
 	for (guint i = 0; kanten && i < kanten->len; i++) {
 		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
@@ -429,22 +409,18 @@ gboolean sond_schriftverkehr_verschieben(SondClient *client, gint64 dokument_id,
 		d = sond_dokument_aus_knoten(node);
 		g_strfreev(d->dateien);
 		d->dateien = g_strdupv((gchar**) dateien);
-		g_free(d->korb);
-		d->korb = g_strdup(SOND_DOKUMENT_ZU_VERFUEGEN);
+		g_free(d->neu);
+		d->neu = g_strdup(SOND_DOKUMENT_NEU);
 		g_clear_pointer(&d->verfuegt_am, g_free);
-		g_clear_pointer(&d->verfuegt_zeit, g_free);
 		g_clear_pointer(&d->verfuegt_von, g_free);
 		gchar *verlauf = d->verschoben ?
 				g_strconcat(d->verschoben, "\n", vermerk, NULL) : g_strdup(vermerk);
 
 		g_free(d->verschoben);
 		d->verschoben = verlauf;
-		sond_graph_node_remove_property(node, "korb");
+		sond_graph_node_remove_property(node, "neu");
 		sond_graph_node_remove_property(node, "verfuegt_am");
-		sond_graph_node_remove_property(node, "verfuegt_zeit");
 		sond_graph_node_remove_property(node, "verfuegt_von");
-		g_clear_pointer(&d->ergebnis, g_free);
-		sond_graph_node_remove_property(node, "ergebnis");
 		sond_dokument_in_knoten(d, node);
 		ok = sond_client_save_node(client, node, error);
 		if (!ok)    /* zurück, die Dateien bleiben in der alten Akte */
@@ -559,14 +535,13 @@ static gboolean akten_zuordnen(SondClient *client, GPtrArray *liste, GError **er
 static gint aelteste_zuerst(gconstpointer a, gconstpointer b) {
 	const SondKorbEintrag *x = *(SondKorbEintrag* const*) a;
 	const SondKorbEintrag *y = *(SondKorbEintrag* const*) b;
-	gint cmp = sond_zeitpunkt_vergleich(x->dokument->datum, x->dokument->zeit,
-			y->dokument->datum, y->dokument->zeit);
+	gint cmp = g_strcmp0(x->dokument->datum, y->dokument->datum);
 
 	return cmp ? cmp : (x->dokument->id > y->dokument->id) - (x->dokument->id < y->dokument->id);
 }
 
 GPtrArray* sond_schriftverkehr_zu_verfuegen(SondClient *client, GError **error) {
-	GPtrArray *knoten = suchen(client, SOND_DOKUMENT_LABEL, "korb", SOND_DOKUMENT_ZU_VERFUEGEN,
+	GPtrArray *knoten = suchen(client, SOND_DOKUMENT_LABEL, "neu", SOND_DOKUMENT_NEU,
 			error);
 	GPtrArray *liste = NULL;
 
@@ -609,8 +584,7 @@ SondDokument* sond_schriftverkehr_laden_dokument(SondClient *client, gint64 id, 
 /* Stand, Dateien und Ausfertigung von @neu in den Knoten und nach @d */
 static gboolean stand_speichern(SondClient *client, SondGraphNode *node, SondDokument *d,
 		SondDokument *neu, GError **error) {
-	static const gchar *weg[] = { "datei", "ausgefertigt_am", "ausgefertigt_zeit",
-			"ausgefertigt_von" };
+	static const gchar *weg[] = { "datei", "ausgefertigt_am", "ausgefertigt_von" };
 
 	for (guint i = 0; i < G_N_ELEMENTS(weg); i++)
 		sond_graph_node_remove_property(node, weg[i]);
@@ -621,12 +595,8 @@ static gboolean stand_speichern(SondClient *client, SondGraphNode *node, SondDok
 	d->stand = g_strdup(neu->stand);
 	g_free(d->datum);
 	d->datum = g_strdup(neu->datum);
-	g_free(d->zeit);
-	d->zeit = g_strdup(neu->zeit);
 	g_free(d->ausgefertigt_am);
 	d->ausgefertigt_am = g_strdup(neu->ausgefertigt_am);
-	g_free(d->ausgefertigt_zeit);
-	d->ausgefertigt_zeit = g_strdup(neu->ausgefertigt_zeit);
 	g_free(d->ausgefertigt_von);
 	d->ausgefertigt_von = g_strdup(neu->ausgefertigt_von);
 	g_strfreev(d->dateien);
@@ -659,7 +629,6 @@ gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, co
 		const gchar *datum, GError **error) {
 	SondGraphNode *node = gesperrt_laden(client, d->id, "Ausfertigen", error);
 	SondDokument *neu = NULL;
-	g_autofree gchar *tag = heute();
 	const gchar *entwurf = NULL;
 	gboolean ok = FALSE;
 
@@ -680,17 +649,12 @@ gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, co
 		g_free(neu->stand);
 		neu->stand = g_strdup(SOND_DOKUMENT_AUSGEFERTIGT);
 		g_free(neu->datum);
-		neu->datum = g_strdup(datum);
-		{
-			g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+		/* Briefdatum mit der Uhrzeit von jetzt */
+		g_autofree gchar *jetzt = sond_zeitpunkt_jetzt();
 
-			g_free(neu->zeit);
-			neu->zeit = g_date_time_format(jetzt, "%H:%M");
-		}
+		neu->datum = sond_zeitpunkt(datum, jetzt + 11);
 		g_free(neu->ausgefertigt_am);
-		neu->ausgefertigt_am = g_strdup(tag);
-		g_free(neu->ausgefertigt_zeit);
-		neu->ausgefertigt_zeit = uhrzeit();
+		neu->ausgefertigt_am = g_strdup(jetzt);
 		g_free(neu->ausgefertigt_von);
 		neu->ausgefertigt_von = g_strdup(sond_client_get_user_id(client));
 		ok = stand_speichern(client, node, d, neu, error);
@@ -729,7 +693,6 @@ gboolean sond_schriftverkehr_zuruecknehmen(SondClient *client, SondDokument *d, 
 	g_free(neu->stand);
 	neu->stand = g_strdup(SOND_DOKUMENT_ENTWURF);
 	g_clear_pointer(&neu->ausgefertigt_am, g_free);
-	g_clear_pointer(&neu->ausgefertigt_zeit, g_free);
 	g_clear_pointer(&neu->ausgefertigt_von, g_free);
 	ok = stand_speichern(client, node, d, neu, error);
 
@@ -826,8 +789,7 @@ static gboolean ausgang_ergaenzen(SondClient *client, GPtrArray *liste, GError *
 static gint ausfertigung_aelteste_zuerst(gconstpointer a, gconstpointer b) {
 	const SondDokument *x = (*(SondKorbEintrag* const*) a)->dokument;
 	const SondDokument *y = (*(SondKorbEintrag* const*) b)->dokument;
-	gint cmp = sond_zeitpunkt_vergleich(x->ausgefertigt_am, x->ausgefertigt_zeit,
-			y->ausgefertigt_am, y->ausgefertigt_zeit);
+	gint cmp = g_strcmp0(x->ausgefertigt_am, y->ausgefertigt_am);
 
 	return cmp ? cmp : (x->id > y->id) - (x->id < y->id);
 }
@@ -849,8 +811,7 @@ GPtrArray* sond_schriftverkehr_zu_versenden(SondClient *client, GError **error) 
 static gint versand_neueste_zuerst(gconstpointer a, gconstpointer b) {
 	const SondKorbEintrag *x = *(SondKorbEintrag* const*) a;
 	const SondKorbEintrag *y = *(SondKorbEintrag* const*) b;
-	gint cmp = sond_zeitpunkt_vergleich(y->empfaenger->datum, y->empfaenger->zeit,
-			x->empfaenger->datum, x->empfaenger->zeit);
+	gint cmp = g_strcmp0(y->empfaenger->datum, x->empfaenger->datum);
 
 	return cmp ? cmp : (y->dokument->id > x->dokument->id) - (y->dokument->id < x->dokument->id);
 }
@@ -875,7 +836,9 @@ GPtrArray* sond_schriftverkehr_ausgangsbuch(SondClient *client, const gchar *von
 		for (guint k = 0; e->dokument->empfaenger && k < e->dokument->empfaenger->len; k++) {
 			SondEmpfaenger *an = g_ptr_array_index(e->dokument->empfaenger, k);
 
-			if (!an->datum || g_strcmp0(an->datum, von) < 0 || g_strcmp0(an->datum, bis) > 0)
+			g_autofree gchar *am = sond_zeitpunkt_tag(an->datum);
+
+			if (!am || g_strcmp0(am, von) < 0 || g_strcmp0(am, bis) > 0)
 				continue;
 
 			SondKorbEintrag *neu = g_new0(SondKorbEintrag, 1);
@@ -905,7 +868,7 @@ gboolean sond_schriftverkehr_anlass(SondClient *client, gint64 dokument_id, gint
 
 	if (!sond_client_lock_node(client, dokument_id, "Anlass", error))
 		return FALSE;
-	ok = kante(client, SOND_AUFGABE_KANTE_ANLASS, dokument_id, termin_id, NULL, NULL, error);
+	ok = kante(client, SOND_AUFGABE_KANTE_ANLASS, termin_id, dokument_id, NULL, NULL, error);
 	sond_client_unlock_node(client, dokument_id, NULL);
 
 	return ok;

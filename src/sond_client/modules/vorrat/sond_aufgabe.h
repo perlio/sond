@@ -32,7 +32,7 @@ G_BEGIN_DECLS
 
 #define SOND_AUFGABE_LABEL "Aufgabe"
 #define SOND_AUFGABE_KANTE_AKTE "Aufgabe"       /* Akte -> Aufgabe */
-#define SOND_AUFGABE_KANTE_ANLASS "Anlass"      /* Dokument -> Aufgabe */
+#define SOND_AUFGABE_KANTE_ANLASS "Anlass"      /* Aufgabe bzw. Termin -> Dokument */
 #define SOND_AUFGABE_KANTE_AN "An"              /* Aufgabe -> Kontakt, bei Durchschrift */
 #define SOND_AUFGABE_KANTE_WAHRT "wahrt"        /* Aufgabe -> Frist, die sie wahren soll */
 #define SOND_AUFGABE_KANTE_FOLGE "Folge"        /* Aufgabe -> die, die an ihre Stelle tritt */
@@ -40,7 +40,7 @@ G_BEGIN_DECLS
 
 #define SOND_AUFGABE_VORLAGE "Vorlage"          /* Akte auf den Stapel */
 #define SOND_AUFGABE_AUFTRAG "Auftrag"          /* Sonstiges */
-#define SOND_AUFGABE_SCHREIBEN "Schreiben"      /* Diktat bzw. zu fertigendes Schreiben */
+#define SOND_AUFGABE_DIKTAT "Diktat"            /* kann mehrere Schreiben ergeben, oder keines */
 #define SOND_AUFGABE_DIKTATE "Diktate"          /* Ordner der Tondateien in der Library */
 #define SOND_AUFGABE_DURCHSCHRIFT "Durchschrift"
 
@@ -69,7 +69,7 @@ typedef struct {
 	gchar *tonquelle;       /* gewählte Datei vor dem Kopieren, wird nicht gespeichert */
 	/* nicht am Knoten, sondern Kanten */
 	gchar **gruende;        /* Knoten-IDs der Fristen, die sie wahren soll */
-	gint64 ergebnis_id;     /* entstandenes Schreiben, 0 = keines */
+	gchar **ergebnisse;     /* Knoten-IDs der entstandenen Schreiben */
 	gint64 akte_id;
 	gint64 dokument_id;     /* 0 = ohne Anlass */
 	gint64 an_id;           /* 0 = keiner; wird nur beim Anlegen gesetzt */

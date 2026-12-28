@@ -78,7 +78,7 @@ SRCS += $(shell find $(SRC_DIRS)/sond_server -name '*.c') $(SRC_DIRS)/sond_log_a
 	$(SRC_DIRS)/sond_process_file.c $(SRC_DIRS)/sond_index.c $(SRC_DIRS)/sond_index_nodes.c $(SRC_DIRS)/sond_text_extract.c \
 	$(SRC_DIRS)/sond_fileparts.c $(SRC_DIRS)/sond_mime.c \
 	$(SRC_DIRS)/sond_password.c $(SRC_DIRS)/sond_tmpfiles.c $(SRC_DIRS)/sond_zond_schema.c \
-	$(SRC_DIRS)/sond_akte_name.c $(SRC_DIRS)/sond_mail.c $(SRC_DIRS)/sond_imap.c
+	$(SRC_DIRS)/sond_akte_name.c $(SRC_DIRS)/sond_mail.c
 CFLAGS += $(shell pkg-config --cflags gobject-2.0 glib-2.0 gio-2.0 gmime-3.0 libmariadb \
 	libsoup-3.0 json-glib-1.0 libxml-2.0 pango sqlite3) -I/usr/local/include/mupdf
 LDFLAGS += $(shell pkg-config --libs gmime-3.0 gio-2.0 libmagic libmariadb libsoup-3.0 json-glib-1.0 \
@@ -105,7 +105,7 @@ SRCS += $(shell find $(SRC_DIRS)/sond_client -name '*.c') \
 	$(SRC_DIRS)/sond_eingang_cache.c $(SRC_DIRS)/sond_eingang_pflege.c \
 	$(SRC_DIRS)/gtk4/sond_eingang_dialog.c $(SRC_DIRS)/gtk4/sond_datum_feld.c \
 	$(SRC_DIRS)/sond_renderer.c $(SRC_DIRS)/sond_render_doc.c $(SRC_DIRS)/sond_gtk_compat.c \
-	$(SRC_DIRS)/sond_mail.c
+	$(SRC_DIRS)/sond_mail.c $(SRC_DIRS)/sond_imap.c
 CFLAGS += $(shell pkg-config --cflags gtk4 libsoup-3.0 json-glib-1.0 libmariadb gmime-3.0 libmagic libxml-2.0 libzip) \
 	-DCONFIG_$(CONFIG)
 LDFLAGS += $(shell pkg-config --libs gtk4 libsoup-3.0 json-glib-1.0 libmariadb libmagic libxml-2.0 sqlite3 libcurl tesseract libzip gmime-3.0 mupdf zlib)

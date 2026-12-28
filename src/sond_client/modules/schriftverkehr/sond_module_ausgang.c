@@ -106,14 +106,13 @@ static void zeile_fertig(GtkWidget *liste, GtkWidget *box, Zeile *z) {
 static void offen_anhaengen(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akte) {
 	const SondDokument *d = k->dokument;
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->ausgefertigt_am,
-			d->ausgefertigt_zeit);
+	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->ausgefertigt_am);
 	g_autofree gchar *akte_text = akte ? kal_akte_text(akte) : g_strdup("ohne Akte");
 	g_autofree gchar *an = d->an_name ? g_strconcat("an ", d->an_name, NULL) : NULL;
 
 	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(akte_text, 28, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(d->betreff ? d->betreff : "", 30, TRUE));
+	gtk_box_append(GTK_BOX(box), spalte(sond_dokument_titel(d), 30, TRUE));
 	gtk_box_append(GTK_BOX(box), spalte(an ? an : "", 28, FALSE));
 	gtk_widget_set_tooltip_text(box, "Zeitpunkt der Ausfertigung");
 	zeile_fertig(a->offen, box, zeile_neu(k, akte));
@@ -124,7 +123,7 @@ static void buch_anhaengen(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *
 	const SondDokument *d = k->dokument;
 	const SondEmpfaenger *e = k->empfaenger;
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	g_autofree gchar *datum = sond_zeitpunkt_anzeige(e->datum, e->zeit);
+	g_autofree gchar *datum = sond_zeitpunkt_anzeige(e->datum);
 	g_autofree gchar *akte_text = akte ? kal_akte_text(akte) : g_strdup("ohne Akte");
 	const gchar *wer = e->von ? g_hash_table_lookup(kuerzel, e->von) : NULL;
 
@@ -132,7 +131,7 @@ static void buch_anhaengen(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *
 	gtk_box_append(GTK_BOX(box), spalte(e->weg ? e->weg : "", 8, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(e->name ? e->name : "", 28, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(akte_text, 24, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(d->betreff ? d->betreff : "", 28, TRUE));
+	gtk_box_append(GTK_BOX(box), spalte(sond_dokument_titel(d), 28, TRUE));
 	gtk_box_append(GTK_BOX(box), spalte(wer ? wer : (e->von ? e->von : ""), 6, FALSE));
 	zeile_fertig(a->buch, box, zeile_neu(k, akte));
 }

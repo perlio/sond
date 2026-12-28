@@ -50,7 +50,6 @@ typedef struct {
     GtkWidget *drop_art;
     GtkWidget *von_box;      /* Absender, nur mit Eintrag in der E-Akte */
     GtkWidget *entry_von;
-    gint64 von_id;           /* gewählter Beteiligter, 0 = freier Text */
     gint cal_year;           /* zuletzt gezeigter Monat im Kalender */
     gint cal_month;
 } SourceRow;
@@ -102,7 +101,6 @@ typedef struct {
     gchar *zeit;             /* "HH:MM" (nullable) */
     gchar *art;              /* (nullable) */
     gchar *von_name;         /* (nullable) */
-    gint64 von_id;
 } JobSource;
 
 /* Ein Importlauf. Gehört dem Worker-Thread, bis done_idle() ihn freigibt;
@@ -277,16 +275,11 @@ static void on_popover_map(GtkWidget *popover, gpointer user_data) {
 
 /* ---- Absender ---------------------------------------------------------- */
 
-static void on_von_changed(GtkEditable *editable, gpointer user_data) {
-    ((SourceRow*) user_data)->von_id = 0;
-}
-
 static void on_absender_clicked(GtkButton *button, gpointer user_data) {
     SourceRow *row = user_data;
     Absender *a = g_object_get_data(G_OBJECT(button), "absender");
 
     gtk_editable_set_text(GTK_EDITABLE(row->entry_von), a->name);
-    row->von_id = a->id;    //nach dem Setzen: "changed" löscht sie
     gtk_popover_popdown(GTK_POPOVER(gtk_widget_get_ancestor(GTK_WIDGET(button),
             GTK_TYPE_POPOVER)));
 }
@@ -298,7 +291,6 @@ static GtkWidget* von_feld(SourceRow *row) {
 
     row->entry_von = gtk_entry_new();
     gtk_editable_set_width_chars(GTK_EDITABLE(row->entry_von), 18);
-    g_signal_connect(row->entry_von, "changed", G_CALLBACK(on_von_changed), row);
     gtk_box_append(GTK_BOX(box), row->entry_von);
 
     if (priv->absender->len > 0) {
@@ -496,7 +488,6 @@ static void add_source(ImportPriv *priv, const gchar *path) {
     if (prev) {
         gtk_editable_set_text(GTK_EDITABLE(row->entry_von),
                 gtk_editable_get_text(GTK_EDITABLE(prev->entry_von)));
-        row->von_id = prev->von_id;
     }
     gtk_widget_set_sensitive(row->von_box, priv->akte_id > 0);
     gtk_box_append(GTK_BOX(row->stamp_box), row->von_box);
@@ -763,19 +754,13 @@ static void eingaenge_eintragen(ImportPriv *priv, ImportJob *job, GString *s) {
 
         d = sond_dokument_eingang_new();
         if (!job->korb)
-            g_clear_pointer(&d->korb, g_free);
-        d->datum = g_strdup(js->eingang);
-        d->zeit = g_strdup(js->zeit);
+            g_clear_pointer(&d->neu, g_free);
+        d->datum = sond_zeitpunkt(js->eingang, js->zeit);
         d->weg = g_strdup(js->art);
-        d->betreff = g_path_get_basename(entry->rel);
-        d->von_id = js->von_id;
         d->von_name = g_strdup(js->von_name);
         sond_dokument_datei_anhaengen(d, entry->rel);
         if (job->geprueft) {
-            g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
-
-            d->fristen_geprueft_am = g_date_time_format(jetzt, "%Y-%m-%d");
-            d->fristen_geprueft_zeit = g_date_time_format(jetzt, "%H:%M");
+            d->fristen_geprueft_am = sond_zeitpunkt_jetzt();
             d->fristen_geprueft_von = g_strdup(job->user);
         }
 
@@ -1001,7 +986,6 @@ static void on_import_clicked(GtkButton *button, gpointer user_data) {
 
             if (*von) {
                 js->von_name = von;
-                js->von_id = row->von_id;
             } else
                 g_free(von);
         }

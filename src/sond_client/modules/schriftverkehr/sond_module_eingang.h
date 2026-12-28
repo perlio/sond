@@ -28,6 +28,9 @@ G_BEGIN_DECLS
 /* Bereich "Eingang": was neu und zu verfügen ist; lädt beim Anzeigen */
 GtkWidget* sond_module_eingang_new(SondClient *client);
 
+/* nach einem Import: die Liste neu laden; @seite ist das Widget von oben */
+void sond_module_eingang_importiert(gpointer seite);
+
 G_END_DECLS
 
 #endif

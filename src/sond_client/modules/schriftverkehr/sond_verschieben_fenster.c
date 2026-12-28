@@ -118,9 +118,11 @@ static gboolean stempel(Umzug *u, const gchar *neu_dir, const gchar *const *neu)
 		g_autofree gchar *pfad = g_build_filename(neu_dir, neu[i], NULL);
 
 		sond_eingang_zettel_add_entfernen(weg, u->d->dateien[i]);
-		if (u->d->datum)
+		g_autofree gchar *tag = sond_zeitpunkt_tag(u->d->datum);
+
+		if (tag)
 			sond_eingang_zettel_add(hin, neu[i], g_file_test(pfad, G_FILE_TEST_IS_DIR),
-					u->d->datum, u->d->weg, NULL, 0);
+					tag, u->d->weg, NULL, 0);
 	}
 	name_weg = sond_eingang_zettel_write(weg, u->alt_dir, NULL);
 	name_hin = sond_eingang_zettel_write(hin, neu_dir, NULL);
@@ -251,7 +253,7 @@ void sond_verschieben_fenster(GtkWindow *parent, SondClient *client, gint64 doku
 	gtk_widget_set_margin_top(box, 12);
 	gtk_widget_set_margin_bottom(box, 12);
 	was = g_strdup_printf("Eingang \"%s\" aus Akte %u/%02u verschieben. Er ist danach neu zu "
-			"verfügen.", u->d->betreff ? u->d->betreff : "", lfd_nr, year % 100);
+			"verfügen.", sond_dokument_titel(u->d), lfd_nr, year % 100);
 	zeile(box, was);
 	if (angebunden(u))
 		zeile(box, "Achtung: Die Datei ist in zond angebunden. Die Anbindungen der alten Akte "
