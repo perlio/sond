@@ -47,6 +47,19 @@ void kalender_wvfrist_dialog_anlass(GtkWindow *parent, SondClient *client, gbool
         gint64 akte_id, gint64 dokument_id, GArray *neue, KalenderTerminFertig fertig,
         gpointer user_data);
 
+/* bekommt den eingegebenen, noch nicht gespeicherten Termin (samt Referenz) */
+typedef void (*KalenderTerminUebergabe)(SondGraphNode *node, gpointer user_data);
+
+/* wie oben für eine neue, aber ohne zu speichern; @vorlage (nullable): schon übergebener Termin,
+ * der geändert wird */
+void kalender_wvfrist_dialog_neu(GtkWindow *parent, SondClient *client, gboolean frist,
+        gint64 akte_id, SondGraphNode *vorlage, KalenderTerminUebergabe uebergabe,
+        gpointer user_data);
+
+/* speichert einen übergebenen Termin; bei Erfolg ist er noch gesperrt */
+gboolean kalender_wvfrist_anlegen(SondClient *client, SondGraphNode *node, gint64 akte_id,
+        gint64 anlass_id, GError **error);
+
 G_END_DECLS
 
 #endif /* SOND_KALENDER_FRIST_H */

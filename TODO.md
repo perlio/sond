@@ -415,6 +415,10 @@ Vereinheitlichtes Modell (27.12.2026, nicht ausprobiert; ersetzt die Knoten "Ver
   für die Antwort auf eine Durchsicht (freigeben, mit Anmerkung zurück) gibt es keine eigenen
   Knöpfe.
 
+Verfügen-Fenster, Termine (28.12.2026, nicht ausprobiert): Liste der offenen Fristen und
+Wiedervorlagen der Akte; beliebig viele neue, die erst mit "Verfügen" gespeichert werden.
+"Ändern …" an gespeicherten wirkt sofort.
+
 ### #305 Player für Diktate (DSS/DS2) (Client, zu #304)
 
 Status: zurückgestellt (27.12.2026), nichts gebaut oder ausprobiert. Bisher öffnet "Diktat

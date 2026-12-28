@@ -39,7 +39,10 @@ typedef struct {
 	GtkWidget *schrank, *vorlegen;
 	GtkWidget *vorlegen_an, *stichworte;
 	SondAuftragMaske *auftraege;
-	GtkWidget *wiedervorlage, *frist;   /* von den Kalenderfenstern angehakt */
+	GtkWidget *termine;     /* Fristen und Wiedervorlagen der Akte, dann die neuen */
+	GtkWidget *rollen;      /* um die Liste */
+	GPtrArray *neue;        /* SondGraphNode, noch nicht gespeichert */
+	gint ersetzt;           /* Index des neuen Termins, der gerade geändert wird, sonst -1 */
 } Fenster;
 
 static void fenster_free(gpointer data) {
@@ -50,6 +53,7 @@ static void fenster_free(gpointer data) {
 	g_ptr_array_unref(f->personen);
 	sond_auftrag_maske_free(f->auftraege);
 	g_clear_object(&f->namen);
+	g_ptr_array_unref(f->neue);
 	g_free(f);
 }
 
@@ -69,26 +73,181 @@ static void on_datei(GtkButton *button, gpointer user_data) {
 			g_object_get_data(G_OBJECT(button), "datei"));
 }
 
-static void on_wiedervorlage_fertig(gpointer user_data) {
-	gtk_check_button_set_active(GTK_CHECK_BUTTON(((Fenster*) user_data)->wiedervorlage), TRUE);
+static void termine_zeigen(Fenster *f);
+static GtkWidget* text_links(const gchar *text);
+
+static gchar* eigenschaft(SondGraphNode *node, const gchar *name) {
+	return sond_graph_node_get_property_string(node, name);
 }
 
-static void on_frist_fertig(gpointer user_data) {
-	gtk_check_button_set_active(GTK_CHECK_BUTTON(((Fenster*) user_data)->frist), TRUE);
+/* "Frist  30.12.2026  Berufungsbegründung" */
+static gchar* termin_text(SondGraphNode *node) {
+	g_autofree gchar *typ = eigenschaft(node, "typ");
+	g_autofree gchar *ende = eigenschaft(node, "ende");
+	g_autofree gchar *grund = eigenschaft(node, "grund");
+	g_autofree gchar *titel = eigenschaft(node, "titel");
+	g_autofree gchar *tag = kal_datum_anzeige(ende);
+
+	return g_strdup_printf("%s  %s  %s", g_strcmp0(typ, "Frist") == 0 ? "Frist" : "WV",
+			tag ? tag : "", grund && *grund ? grund : titel && g_strcmp0(titel, typ) ? titel : "");
 }
 
-static void on_wiedervorlage(GtkButton *button, gpointer user_data) {
+static gint nach_ende(gconstpointer a, gconstpointer b) {
+	g_autofree gchar *x = eigenschaft(*(SondGraphNode* const*) a, "ende");
+	g_autofree gchar *y = eigenschaft(*(SondGraphNode* const*) b, "ende");
+
+	return g_strcmp0(x, y);
+}
+
+/* offene Fristen und Wiedervorlagen der Akte; NULL = nicht lesbar */
+static GPtrArray* termine_laden(Fenster *f) {
+	GPtrArray *kanten = sond_client_load_edges(f->client, f->akte_id, "Termin", FALSE, NULL);
+	GPtrArray *termine = NULL;
+
+	if (!kanten)
+		return NULL;
+	termine = g_ptr_array_new_with_free_func(g_object_unref);
+	for (guint i = 0; i < kanten->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+		g_autofree gchar *typ = eigenschaft(en->node, "typ");
+		g_autofree gchar *erledigt = eigenschaft(en->node, "erledigt_am");
+
+		if (!erledigt && (g_strcmp0(typ, "Frist") == 0 || g_strcmp0(typ, "Wiedervorlage") == 0))
+			g_ptr_array_add(termine, g_object_ref(en->node));
+	}
+	g_ptr_array_unref(kanten);
+	g_ptr_array_sort(termine, nach_ende);
+
+	return termine;
+}
+
+static void on_termin_geaendert(gpointer user_data) {
+	termine_zeigen(user_data);
+}
+
+static void on_neuer_termin(SondGraphNode *node, gpointer user_data) {
 	Fenster *f = user_data;
 
-	kalender_wvfrist_dialog_anlass(GTK_WINDOW(f->fenster), f->client, FALSE, f->akte_id, f->d->id,
-			NULL, on_wiedervorlage_fertig, f);
+	if (f->ersetzt >= 0 && (guint) f->ersetzt < f->neue->len) {
+		g_object_unref(f->neue->pdata[f->ersetzt]);
+		f->neue->pdata[f->ersetzt] = node;
+	} else
+		g_ptr_array_add(f->neue, node);
+	termine_zeigen(f);
 }
 
-static void on_frist(GtkButton *button, gpointer user_data) {
+static void on_termin_neu(GtkButton *button, gpointer user_data) {
 	Fenster *f = user_data;
 
-	kalender_wvfrist_dialog_anlass(GTK_WINDOW(f->fenster), f->client, TRUE, f->akte_id, f->d->id,
-			NULL, on_frist_fertig, f);
+	f->ersetzt = -1;
+	kalender_wvfrist_dialog_neu(GTK_WINDOW(f->fenster), f->client,
+			g_object_get_data(G_OBJECT(button), "frist") != NULL, f->akte_id, NULL,
+			on_neuer_termin, f);
+}
+
+static void on_neuen_aendern(GtkButton *button, gpointer user_data) {
+	Fenster *f = user_data;
+
+	f->ersetzt = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "index"));
+	kalender_wvfrist_dialog_neu(GTK_WINDOW(f->fenster), f->client, FALSE, f->akte_id,
+			g_ptr_array_index(f->neue, f->ersetzt), on_neuer_termin, f);
+}
+
+static void on_neuen_entfernen(GtkButton *button, gpointer user_data) {
+	Fenster *f = user_data;
+
+	g_ptr_array_remove_index(f->neue,
+			GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "index")));
+	termine_zeigen(f);
+}
+
+/* gespeicherte Termine werden im Terminfenster sofort geändert */
+static void on_aendern(GtkButton *button, gpointer user_data) {
+	Fenster *f = user_data;
+	gint64 *id = g_object_get_data(G_OBJECT(button), "id");
+
+	kalender_wvfrist_dialog(GTK_WINDOW(f->fenster), f->client, *id, FALSE, 0,
+			on_termin_geaendert, f);
+}
+
+static GtkWidget* termin_zeile(Fenster *f, const gchar *text) {
+	GtkWidget *zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	GtkWidget *label = text_links(text);
+
+	gtk_widget_set_hexpand(label, TRUE);
+	gtk_box_append(GTK_BOX(zeile), label);
+	gtk_box_append(GTK_BOX(f->termine), zeile);
+
+	return zeile;
+}
+
+static GtkWidget* zeilen_knopf(Fenster *f, GtkWidget *zeile, const gchar *text, GCallback cb) {
+	GtkWidget *button = gtk_button_new_with_label(text);
+
+	g_signal_connect(button, "clicked", cb, f);
+	gtk_box_append(GTK_BOX(zeile), button);
+
+	return button;
+}
+
+static void termine_zeigen(Fenster *f) {
+	GtkWidget *kind = NULL;
+	g_autoptr(GPtrArray) termine = f->akte_id > 0 ? termine_laden(f) : NULL;
+
+	while ((kind = gtk_widget_get_first_child(f->termine)))
+		gtk_box_remove(GTK_BOX(f->termine), kind);
+
+	if (f->akte_id > 0 && !termine)
+		termin_zeile(f, "Die gespeicherten Termine sind nicht lesbar.");
+	else if ((!termine || !termine->len) && !f->neue->len)
+		termin_zeile(f, "keine");
+	for (guint i = 0; i < f->neue->len; i++) {
+		g_autofree gchar *text = termin_text(g_ptr_array_index(f->neue, i));
+		g_autofree gchar *neu = g_strconcat("neu: ", text, NULL);
+		GtkWidget *zeile = termin_zeile(f, neu);
+
+		g_object_set_data(G_OBJECT(zeilen_knopf(f, zeile, "Ändern …",
+				G_CALLBACK(on_neuen_aendern))), "index", GINT_TO_POINTER(i));
+		g_object_set_data(G_OBJECT(zeilen_knopf(f, zeile, "Entfernen",
+				G_CALLBACK(on_neuen_entfernen))), "index", GINT_TO_POINTER(i));
+	}
+	for (guint i = 0; termine && i < termine->len; i++) {
+		SondGraphNode *node = g_ptr_array_index(termine, i);
+		g_autofree gchar *text = termin_text(node);
+		gint64 *id = g_new(gint64, 1);
+
+		*id = sond_graph_node_get_id(node);
+		g_object_set_data_full(G_OBJECT(zeilen_knopf(f, termin_zeile(f, text), "Ändern …",
+				G_CALLBACK(on_aendern))), "id", id, g_free);
+	}
+
+	/* die Liste wächst bis zur Höchsthöhe mit; ohne Mindesthöhe bliebe sie so hoch wie beim Öffnen */
+	guint zeilen = f->neue->len + (termine ? termine->len : 0);
+
+	gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(f->rollen),
+			MIN(MAX(zeilen, 1) * 38, 220));
+}
+
+static void termine_verwerfen(Fenster *f, guint anzahl) {
+	for (guint i = 0; i < anzahl; i++) {
+		SondGraphNode *node = g_ptr_array_index(f->neue, i);
+
+		sond_client_delete_node(f->client, node, NULL);
+		sond_graph_node_set_id(node, 0);
+	}
+}
+
+/* die neuen Termine speichern, sie bleiben gesperrt; FALSE: keiner ist gespeichert */
+static gboolean termine_speichern(Fenster *f, GError **error) {
+	for (guint i = 0; i < f->neue->len; i++)
+		if (!kalender_wvfrist_anlegen(f->client, g_ptr_array_index(f->neue, i), f->akte_id,
+				f->d->id, error)) {
+			termine_verwerfen(f, i);
+
+			return FALSE;
+		}
+
+	return TRUE;
 }
 
 /* das Kürzel bzw. "Sekretariat" der Auswahl @dd */
@@ -129,11 +288,20 @@ static void on_verfuegen(GtkButton *button, gpointer user_data) {
 	g_autoptr(GPtrArray) aufgaben = g_ptr_array_new_with_free_func(
 			(GDestroyNotify) sond_aufgabe_free);
 	GError *error = NULL;
+	gboolean ok = FALSE;
 
 	if (!sammeln(f, aufgaben))
 		return;
-	if (!sond_auftrag_maske_ablegen(f->auftraege, aufgaben, &error)
-			|| !sond_schriftverkehr_verfuegen(f->client, f->d, aufgaben, &error)) {
+	if (sond_auftrag_maske_ablegen(f->auftraege, aufgaben, &error)
+			&& termine_speichern(f, &error)) {
+		ok = sond_schriftverkehr_verfuegen(f->client, f->d, aufgaben, &error);
+		if (!ok)
+			termine_verwerfen(f, f->neue->len);
+		for (guint i = 0; ok && i < f->neue->len; i++)
+			sond_client_unlock_node(f->client,
+					sond_graph_node_get_id(g_ptr_array_index(f->neue, i)), NULL);
+	}
+	if (!ok) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
 
 		meldung(GTK_WINDOW(f->fenster), "Nicht verfügt", grund);
@@ -185,21 +353,6 @@ static GtkWidget* fristen_vermerk(const SondDokument *d) {
 	return label;
 }
 
-/* Haken, den das Kalenderfenster setzt, und der Knopf dorthin */
-static GtkWidget* kalender_zeile(Fenster *f, GtkWidget *grid, gint reihe, const gchar *titel,
-		const gchar *knopf, GCallback cb) {
-	GtkWidget *check = gtk_check_button_new_with_label(titel);
-	GtkWidget *button = gtk_button_new_with_label(knopf);
-
-	gtk_widget_set_sensitive(check, FALSE);
-	gtk_widget_set_sensitive(button, f->akte_id > 0);
-	g_signal_connect(button, "clicked", cb, f);
-	gtk_grid_attach(GTK_GRID(grid), check, 0, reihe, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), button, 1, reihe, 1, 1);
-
-	return check;
-}
-
 void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
 		gint64 akte_id, guint lfd_nr, guint year, const gchar *akte_text,
 		SondVerfuegenFertig fertig, gpointer user_data) {
@@ -208,10 +361,7 @@ void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDo
 	g_autofree gchar *kopfzeile = NULL;
 	g_autofree gchar *datum = NULL;
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-	GtkWidget *grid = gtk_grid_new();
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	gint r = 0;
-
 	f->client = g_object_ref(client);
 	f->d = d;
 	f->akte_id = akte_id;
@@ -219,6 +369,8 @@ void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDo
 	f->year = year;
 	f->fertig = fertig;
 	f->fertig_data = user_data;
+	f->neue = g_ptr_array_new_with_free_func(g_object_unref);
+	f->ersetzt = -1;
 	f->personen = kal_sb_kuerzel_laden(client, &eigenes);
 	g_ptr_array_add(f->personen, g_strdup(SOND_VERFUEGUNG_SEKRETARIAT));
 	f->namen = gtk_string_list_new(NULL);
@@ -260,11 +412,36 @@ void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDo
 
 	gtk_box_append(GTK_BOX(box), fristen_vermerk(d));
 
+	GtkWidget *ueberschrift = text_links("Fristen und Wiedervorlagen der Akte");
+	GtkWidget *anlegen = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+
+	gtk_widget_add_css_class(ueberschrift, "heading");
+	f->termine = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	GtkWidget *rollen = f->rollen = gtk_scrolled_window_new();
+
+	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(rollen), f->termine);
+	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(rollen), TRUE);
+	gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(rollen), 220);
+	for (gint frist = 1; frist >= 0; frist--) {
+		GtkWidget *button = gtk_button_new_with_label(frist ? "Neue Frist …" :
+				"Neue Wiedervorlage …");
+
+		if (frist)
+			g_object_set_data(G_OBJECT(button), "frist", GINT_TO_POINTER(1));
+		gtk_widget_set_sensitive(button, akte_id > 0);
+		g_signal_connect(button, "clicked", G_CALLBACK(on_termin_neu), f);
+		gtk_box_append(GTK_BOX(anlegen), button);
+	}
+	gtk_box_append(GTK_BOX(box), ueberschrift);
+	gtk_box_append(GTK_BOX(box), rollen);
+	gtk_box_append(GTK_BOX(box), anlegen);
+	gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+
 	/* wohin die Akte geht */
 	GtkWidget *wohin = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 
 	f->schrank = gtk_check_button_new_with_label("in den Schrank");
-	f->vorlegen = gtk_check_button_new_with_label("vorlegen an");
+	f->vorlegen = gtk_check_button_new_with_label("sofort vorlegen an");
 	gtk_check_button_set_group(GTK_CHECK_BUTTON(f->vorlegen), GTK_CHECK_BUTTON(f->schrank));
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(f->schrank), TRUE);
 	gtk_widget_set_sensitive(f->vorlegen, akte_id > 0);
@@ -284,13 +461,6 @@ void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDo
 	gtk_box_append(GTK_BOX(box), sond_auftrag_maske_widget(f->auftraege));
 	gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
 
-	gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
-	gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
-	f->wiedervorlage = kalender_zeile(f, grid, r++, "Wiedervorlage", "Anlegen …",
-			G_CALLBACK(on_wiedervorlage));
-	f->frist = kalender_zeile(f, grid, r++, "Frist", "Anlegen …", G_CALLBACK(on_frist));
-	gtk_box_append(GTK_BOX(box), grid);
-
 	GtkWidget *ok = gtk_button_new_with_label("Verfügen");
 	GtkWidget *abbrechen = gtk_button_new_with_label("Abbrechen");
 
@@ -301,5 +471,6 @@ void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDo
 	gtk_box_append(GTK_BOX(leiste), abbrechen);
 	gtk_box_append(GTK_BOX(box), leiste);
 
+	termine_zeigen(f);
 	gtk_window_present(GTK_WINDOW(f->fenster));
 }
