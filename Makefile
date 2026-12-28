@@ -78,7 +78,7 @@ SRCS += $(shell find $(SRC_DIRS)/sond_server -name '*.c') $(SRC_DIRS)/sond_log_a
 	$(SRC_DIRS)/sond_process_file.c $(SRC_DIRS)/sond_index.c $(SRC_DIRS)/sond_index_nodes.c $(SRC_DIRS)/sond_text_extract.c \
 	$(SRC_DIRS)/sond_fileparts.c $(SRC_DIRS)/sond_mime.c \
 	$(SRC_DIRS)/sond_password.c $(SRC_DIRS)/sond_tmpfiles.c $(SRC_DIRS)/sond_zond_schema.c \
-	$(SRC_DIRS)/sond_akte_name.c $(SRC_DIRS)/sond_mail.c
+	$(SRC_DIRS)/sond_akte_name.c $(SRC_DIRS)/sond_mail.c $(SRC_DIRS)/sond_imap.c
 CFLAGS += $(shell pkg-config --cflags gobject-2.0 glib-2.0 gio-2.0 gmime-3.0 libmariadb \
 	libsoup-3.0 json-glib-1.0 libxml-2.0 pango sqlite3) -I/usr/local/include/mupdf
 LDFLAGS += $(shell pkg-config --libs gmime-3.0 gio-2.0 libmagic libmariadb libsoup-3.0 json-glib-1.0 \
@@ -181,6 +181,10 @@ SRCS += $(SRC_DIRS)/tests/test_main.c \
 	$(SRC_DIRS)/sond_client/modules/schriftverkehr/sond_dokument.c \
 	$(SRC_DIRS)/sond_client/modules/schriftverkehr/sond_ausfertigen.c \
 	$(SRC_DIRS)/sond_client/modules/schriftverkehr/sond_umzug.c \
+	$(SRC_DIRS)/tests/test_sond_imap.c \
+	$(SRC_DIRS)/sond_imap.c \
+	$(SRC_DIRS)/tests/test_sond_posteingang.c \
+	$(SRC_DIRS)/sond_client/modules/sond_posteingang.c \
 	$(SRC_DIRS)/tests/test_sond_aufgabe.c \
 	$(SRC_DIRS)/sond_client/modules/vorrat/sond_aufgabe.c \
 	$(SRC_DIRS)/sond_client/modules/vorrat/sond_stapel.c \

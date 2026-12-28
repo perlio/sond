@@ -19,6 +19,7 @@
 #ifndef SOND_CLIENT_H
 #define SOND_CLIENT_H
 
+#include <json-glib/json-glib.h>
 #include <glib-object.h>
 #include <gio/gio.h>
 
@@ -659,6 +660,17 @@ gboolean sond_client_login(SondClient *client, GError **error);
 /* E-Mail über den Server senden; @nachricht ohne Absender. @gesendet: die fertige Nachricht */
 gboolean sond_client_mail_senden(SondClient *client, const gchar *empfaenger,
         GBytes *nachricht, GBytes **gesendet, GError **error);
+
+/* Kanzleipostfach: die Liste kommt asynchron ({uidvalidity, mails: [uid, name, address,
+ * subject, date]}), Holen und Entfernen blockieren */
+void sond_client_mail_eingang_async(SondClient *client, GAsyncReadyCallback callback,
+        gpointer user_data);
+JsonObject* sond_client_mail_eingang_finish(SondClient *client, GAsyncResult *result,
+        GError **error);
+GBytes* sond_client_mail_holen(SondClient *client, guint32 uidvalidity, guint32 uid,
+        GError **error);
+gboolean sond_client_mail_entfernen(SondClient *client, guint32 uidvalidity, guint32 uid,
+        GError **error);
 
 /**
  * sond_client_set_last_regnr:

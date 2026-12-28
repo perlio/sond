@@ -31,6 +31,11 @@ GBytes* sond_mail_absender(GBytes *nachricht, const gchar *from, GError **error)
 gboolean sond_mail_senden(const SondSmtp *smtp, const gchar *const *empfaenger,
 		GBytes *nachricht, GError **error);
 
+/* Absender, Betreff und Datum aus den Kopfzeilen einer Mail; alle Ausgaben nullable,
+ * @datum als Ortszeit "JJJJ-MM-TTTHH:MM" */
+void sond_mail_kopf(GBytes *kopf, gchar **name, gchar **adresse, gchar **betreff,
+		gchar **datum);
+
 G_END_DECLS
 
 #endif

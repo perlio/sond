@@ -232,3 +232,40 @@ gboolean sond_mail_senden(const SondSmtp *smtp, const gchar *const *empfaenger,
 
 	return code == CURLE_OK;
 }
+
+void sond_mail_kopf(GBytes *kopf, gchar **name, gchar **adresse, gchar **betreff,
+		gchar **datum) {
+	gsize laenge = 0;
+	const gchar *daten = g_bytes_get_data(kopf, &laenge);
+	GMimeStream *stream = NULL;
+	GMimeParser *parser = NULL;
+	GMimeMessage *message = NULL;
+
+	gmime_bereit();
+	*name = *adresse = *betreff = *datum = NULL;
+	stream = g_mime_stream_mem_new_with_buffer(daten, laenge);
+	parser = g_mime_parser_new_with_stream(stream);
+	message = g_mime_parser_construct_message(parser, NULL);
+	if (message) {
+		InternetAddressList *von = g_mime_message_get_from(message);
+		GDateTime *zeit = g_mime_message_get_date(message);
+		InternetAddress *a = internet_address_list_length(von) > 0 ?
+				internet_address_list_get_address(von, 0) : NULL;
+
+		if (a) {
+			*name = g_strdup(internet_address_get_name(a));
+			if (INTERNET_ADDRESS_IS_MAILBOX(a))
+				*adresse = g_strdup(internet_address_mailbox_get_addr(
+						INTERNET_ADDRESS_MAILBOX(a)));
+		}
+		*betreff = g_strdup(g_mime_message_get_subject(message));
+		if (zeit) {
+			g_autoptr(GDateTime) lokal = g_date_time_to_local(zeit);
+
+			*datum = g_date_time_format(lokal, "%Y-%m-%dT%H:%M");
+		}
+		g_object_unref(message);
+	}
+	g_object_unref(parser);
+	g_object_unref(stream);
+}

@@ -21,6 +21,7 @@
 
 #include "sond_schriftverkehr_server.h"
 #include "sond_verfuegen_fenster.h"
+#include "sond_posteingang_feld.h"
 #include "../vorrat/sond_sb_haken.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../../../sond_graph/sond_graph_node.h"
@@ -353,5 +354,18 @@ GtkWidget* sond_module_eingang_new(SondClient *client) {
 	g_signal_connect(e->seite, "map", G_CALLBACK(on_map), e);
 	g_object_set_data_full(G_OBJECT(e->seite), "eingang", e, eingang_free);
 
-	return e->seite;
+	/* oben die noch nicht verteilte Post, darunter das Verfügen */
+	GtkWidget *teilung = gtk_paned_new(GTK_ORIENTATION_VERTICAL);
+	GtkWidget *post = sond_posteingang_feld_new(client, verfuegt, e);
+
+	gtk_widget_set_margin_top(post, 12);
+	gtk_widget_set_margin_start(post, 12);
+	gtk_widget_set_margin_end(post, 12);
+	gtk_paned_set_start_child(GTK_PANED(teilung), post);
+	gtk_paned_set_end_child(GTK_PANED(teilung), e->seite);
+	gtk_paned_set_shrink_start_child(GTK_PANED(teilung), FALSE);
+	gtk_paned_set_shrink_end_child(GTK_PANED(teilung), FALSE);
+	gtk_paned_set_position(GTK_PANED(teilung), 360);
+
+	return teilung;
 }

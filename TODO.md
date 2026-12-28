@@ -419,6 +419,19 @@ Verfügen-Fenster, Termine (28.12.2026, nicht ausprobiert): Liste der offenen Fr
 Wiedervorlagen der Akte; beliebig viele neue, die erst mit "Verfügen" gespeichert werden.
 "Ändern …" an gespeicherten wirkt sofort.
 
+Posteingang (28.12.2026, nicht ausprobiert): obere Hälfte des Moduls "Eingang". Je Datei oder
+Ordner des Posteingangsordners (je Arbeitsplatz) und je hinzugefügter Quelle eine Zeile = ein
+Eingang mit eigener Akte; ZIP (beA) und .eml bleiben, wie sie sind. Aus dem Ordner Importiertes
+wandert nach "importiert". Der Import aus der Akte bleibt (auch ohne Verbindung). Offen:
+Vorschläge für Akte und Absender aus .eml und beA-ZIP (dafür Beispielexport nötig),
+Empfangsbekenntnis, mehrere Dateien zu einem Eingang zusammenfassen.
+
+Kanzleipostfach (28.12.2026, nicht ausprobiert): ganzer Posteingang im Posteingang-Feld, der
+Server liest per IMAP (sond-server.conf [imap]: host, port 993 immer TLS, user, password_file,
+trash). Lesen lässt ungelesen. Importiert -> Papierkorb. Ausblenden je Arbeitsplatz. Vorschlag
+für die Akte aus Aktenzeichen im Betreff, sonst aus der Absenderadresse. Jeder angemeldete
+Benutzer sieht das Postfach. Offen: beA-ZIP (Beispiel nötig), Empfangsbekenntnis.
+
 ### #305 Player für Diktate (DSS/DS2) (Client, zu #304)
 
 Status: zurückgestellt (27.12.2026), nichts gebaut oder ausprobiert. Bisher öffnet "Diktat
