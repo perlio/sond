@@ -39,7 +39,7 @@ SondStapelPunkt* sond_stapel_punkt_aus_vorlage(const SondAufgabe *a) {
 	p->id = a->id;
 	p->akte_id = a->akte_id;
 	p->dokument_id = a->dokument_id;
-	p->datum = g_strdup(a->angelegt_am);
+	p->datum = g_strndup(a->angelegt_am, 10);   /* nur der Tag */
 	p->text = g_strdup(a->text);
 	p->fuer = g_strdup(a->fuer);
 	p->von = g_strdup(a->angelegt_von);

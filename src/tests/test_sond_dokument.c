@@ -297,7 +297,7 @@ static void test_offen_und_verlauf(void) {
 
         a->text = g_strdup("Max Muster");
         g_ptr_array_add(punkte, sond_verfuegung_aus_aufgabe(a));
-        sond_aufgabe_erledigen(a, "2026-12-23", "08:00", "name@example.org");
+        sond_aufgabe_erledigen(a, "2026-12-23T08:00", "name@example.org");
         g_ptr_array_add(punkte, sond_verfuegung_aus_aufgabe(a));
         sond_aufgabe_free(a);
     }

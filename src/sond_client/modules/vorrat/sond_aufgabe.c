@@ -32,10 +32,8 @@ static const struct {
 		{ "faellig", G_STRUCT_OFFSET(SondAufgabe, faellig) },
 		{ "stand", G_STRUCT_OFFSET(SondAufgabe, stand) },
 		{ "angelegt_am", G_STRUCT_OFFSET(SondAufgabe, angelegt_am) },
-		{ "angelegt_zeit", G_STRUCT_OFFSET(SondAufgabe, angelegt_zeit) },
 		{ "angelegt_von", G_STRUCT_OFFSET(SondAufgabe, angelegt_von) },
 		{ "erledigt_am", G_STRUCT_OFFSET(SondAufgabe, erledigt_am) },
-		{ "erledigt_zeit", G_STRUCT_OFFSET(SondAufgabe, erledigt_zeit) },
 		{ "erledigt_von", G_STRUCT_OFFSET(SondAufgabe, erledigt_von) },
 		{ "tondatei", G_STRUCT_OFFSET(SondAufgabe, tondatei) } };
 
@@ -69,25 +67,22 @@ gboolean sond_aufgabe_offen(const SondAufgabe *a) {
 	return g_strcmp0(a->stand, SOND_AUFGABE_OFFEN) == 0;
 }
 
-gboolean sond_aufgabe_abschliessen(SondAufgabe *a, const gchar *stand, const gchar *datum,
-		const gchar *zeit, const gchar *von) {
+gboolean sond_aufgabe_abschliessen(SondAufgabe *a, const gchar *stand, const gchar *zeitpunkt,
+		const gchar *von) {
 	if (!sond_aufgabe_offen(a))
 		return FALSE;
 	g_free(a->stand);
 	a->stand = g_strdup(stand);
 	g_free(a->erledigt_am);
-	a->erledigt_am = g_strdup(datum);
-	g_free(a->erledigt_zeit);
-	a->erledigt_zeit = g_strdup(zeit);
+	a->erledigt_am = g_strdup(zeitpunkt);
 	g_free(a->erledigt_von);
 	a->erledigt_von = g_strdup(von);
 
 	return TRUE;
 }
 
-gboolean sond_aufgabe_erledigen(SondAufgabe *a, const gchar *datum, const gchar *zeit,
-		const gchar *von) {
-	return sond_aufgabe_abschliessen(a, SOND_AUFGABE_ERLEDIGT, datum, zeit, von);
+gboolean sond_aufgabe_erledigen(SondAufgabe *a, const gchar *zeitpunkt, const gchar *von) {
+	return sond_aufgabe_abschliessen(a, SOND_AUFGABE_ERLEDIGT, zeitpunkt, von);
 }
 
 void sond_aufgabe_in_knoten(const SondAufgabe *a, SondGraphNode *node) {
@@ -164,13 +159,13 @@ gchar* sond_aufgabe_tonziel(const gchar *library, const gchar *quelle) {
 gint sond_aufgabe_vergleich(gconstpointer a, gconstpointer b) {
 	const SondAufgabe *x = *(SondAufgabe* const*) a;
 	const SondAufgabe *y = *(SondAufgabe* const*) b;
-	gint cmp = g_strcmp0(x->faellig ? x->faellig : x->angelegt_am,
-			y->faellig ? y->faellig : y->angelegt_am);
+	/* nach dem Tag: Fälligkeit, sonst Anlage; dann nach dem Zeitpunkt der Anlage */
+	const gchar *tx = x->faellig ? x->faellig : x->angelegt_am;
+	const gchar *ty = y->faellig ? y->faellig : y->angelegt_am;
+	gint cmp = tx && ty ? strncmp(tx, ty, 10) : g_strcmp0(tx, ty);
 
 	if (!cmp)
 		cmp = g_strcmp0(x->angelegt_am, y->angelegt_am);
-	if (!cmp)
-		cmp = g_strcmp0(x->angelegt_zeit, y->angelegt_zeit);
 
 	return cmp ? cmp : (x->id > y->id) - (x->id < y->id);
 }

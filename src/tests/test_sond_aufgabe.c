@@ -25,13 +25,13 @@ static void test_erledigen(void) {
     SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_VORLAGE, "AB");
 
     g_assert_true(sond_aufgabe_offen(a));
-    g_assert_true(sond_aufgabe_erledigen(a, "2026-12-27", "11:30", "nutzer"));
+    g_assert_true(sond_aufgabe_erledigen(a, "2026-12-27T11:30", "nutzer"));
     g_assert_false(sond_aufgabe_offen(a));
-    g_assert_cmpstr(a->erledigt_am, ==, "2026-12-27");
+    g_assert_cmpstr(a->erledigt_am, ==, "2026-12-27T11:30");
     g_assert_cmpstr(a->erledigt_von, ==, "nutzer");
     /* ein zweites Mal ändert den Vermerk nicht */
-    g_assert_false(sond_aufgabe_erledigen(a, "2027-01-01", "09:00", "anderer"));
-    g_assert_cmpstr(a->erledigt_am, ==, "2026-12-27");
+    g_assert_false(sond_aufgabe_erledigen(a, "2027-01-01T09:00", "anderer"));
+    g_assert_cmpstr(a->erledigt_am, ==, "2026-12-27T11:30");
 
     sond_aufgabe_free(a);
 }
@@ -91,11 +91,11 @@ static void test_abschliessen(void) {
     SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_DIKTAT, "Sekretariat");
 
     g_assert_true(sond_aufgabe_offen(a));
-    g_assert_true(sond_aufgabe_abschliessen(a, SOND_AUFGABE_WEITERGEGEBEN, "2026-12-27", "10:00",
+    g_assert_true(sond_aufgabe_abschliessen(a, SOND_AUFGABE_WEITERGEGEBEN, "2026-12-27T10:00",
             "x"));
     g_assert_false(sond_aufgabe_offen(a));
     g_assert_cmpstr(a->stand, ==, SOND_AUFGABE_WEITERGEGEBEN);
-    g_assert_false(sond_aufgabe_erledigen(a, "2026-12-27", "10:01", "y"));
+    g_assert_false(sond_aufgabe_erledigen(a, "2026-12-27T10:01", "y"));
     sond_aufgabe_free(a);
 }
 

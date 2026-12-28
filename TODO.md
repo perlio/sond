@@ -91,7 +91,7 @@ Die Kante "Von" ist entfallen (28.12.2026): von_name ist ein freier Vermerk, ein
 nicht nötig. Datum und Uhrzeit stehen als ein Zeitpunkt in einer Property
 ("JJJJ-MM-TTTHH:MM", ohne Uhrzeit nur das Datum): datum, ausgefertigt_am, verfuegt_am,
 fristen_geprueft_am, datum an der Kante "An", erledigt_am am Termin. Alte Testeinträge werden
-nicht umgewandelt. Die Aufgaben folgen mit ihrer Überarbeitung.
+nicht umgewandelt. Ebenso bei den Aufgaben: angelegt_am und erledigt_am.
 Statt "korb" hat ein neuer, noch nicht verfügter Eingang "neu" = "true" (28.12.2026).
 Die Kante "Anlass" geht immer zum Dokument, von der Aufgabe wie vom Termin (28.12.2026).
 

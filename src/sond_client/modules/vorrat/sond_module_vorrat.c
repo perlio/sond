@@ -948,8 +948,7 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 	{
 		const gchar *von = a->angelegt_von ?
 				g_hash_table_lookup(kuerzel, a->angelegt_von) : NULL;
-		g_autofree gchar *angelegt = sond_zeitpunkt(a->angelegt_am, a->angelegt_zeit);
-		g_autofree gchar *wann = sond_zeitpunkt_anzeige(angelegt);
+		g_autofree gchar *wann = sond_zeitpunkt_anzeige(a->angelegt_am);
 		gboolean vorlage = g_strcmp0(a->art, SOND_AUFGABE_VORLAGE) == 0;
 		g_autofree gchar *wer = g_strdup_printf("%s %s am %s%s%s",
 				vorlage ? "Vorlagewunsch für" : "Auftrag an", a->fuer ? a->fuer : "?", wann,

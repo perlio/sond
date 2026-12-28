@@ -59,11 +59,9 @@ typedef struct {
 	gchar *fuer;            /* Kürzel oder "Sekretariat" */
 	gchar *faellig;         /* "JJJJ-MM-TT", darf fehlen */
 	gchar *stand;
-	gchar *angelegt_am;     /* "JJJJ-MM-TT" */
-	gchar *angelegt_zeit;   /* "HH:MM" */
+	gchar *angelegt_am;     /* "JJJJ-MM-TTTHH:MM" */
 	gchar *angelegt_von;
 	gchar *erledigt_am;
-	gchar *erledigt_zeit;
 	gchar *erledigt_von;
 	gchar *tondatei;        /* Pfad in der Library der Akte, darf fehlen */
 	gchar *tonquelle;       /* gewählte Datei vor dem Kopieren, wird nicht gespeichert */
@@ -81,11 +79,10 @@ void sond_aufgabe_free(SondAufgabe *a);
 
 gboolean sond_aufgabe_offen(const SondAufgabe *a);
 /* schließt mit @stand ab und vermerkt wer und wann; FALSE, wenn nicht offen */
-gboolean sond_aufgabe_abschliessen(SondAufgabe *a, const gchar *stand, const gchar *datum,
-		const gchar *zeit, const gchar *von);
-/* dasselbe mit SOND_AUFGABE_ERLEDIGT */
-gboolean sond_aufgabe_erledigen(SondAufgabe *a, const gchar *datum, const gchar *zeit,
+gboolean sond_aufgabe_abschliessen(SondAufgabe *a, const gchar *stand, const gchar *zeitpunkt,
 		const gchar *von);
+/* dasselbe mit SOND_AUFGABE_ERLEDIGT */
+gboolean sond_aufgabe_erledigen(SondAufgabe *a, const gchar *zeitpunkt, const gchar *von);
 
 void sond_aufgabe_in_knoten(const SondAufgabe *a, SondGraphNode *node);
 SondAufgabe* sond_aufgabe_aus_knoten(SondGraphNode *node);

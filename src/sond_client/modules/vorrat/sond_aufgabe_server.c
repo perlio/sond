@@ -51,9 +51,7 @@ gboolean sond_aufgabe_anlegen(SondClient *client, SondAufgabe *a, GError **error
 		return FALSE;
 	}
 	g_free(a->angelegt_am);
-	a->angelegt_am = g_date_time_format(jetzt, "%Y-%m-%d");
-	g_free(a->angelegt_zeit);
-	a->angelegt_zeit = g_date_time_format(jetzt, "%H:%M");
+	a->angelegt_am = g_date_time_format(jetzt, "%Y-%m-%dT%H:%M");
 	g_free(a->angelegt_von);
 	a->angelegt_von = g_strdup(sond_client_get_user_id(client));
 
@@ -101,8 +99,7 @@ gboolean sond_aufgabe_server_loeschen(SondClient *client, gint64 id, GError **er
 
 gboolean sond_aufgabe_server_erledigen(SondClient *client, SondAufgabe *a, GError **error) {
 	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
-	g_autofree gchar *tag = g_date_time_format(jetzt, "%Y-%m-%d");
-	g_autofree gchar *uhr = g_date_time_format(jetzt, "%H:%M");
+	g_autofree gchar *wann = g_date_time_format(jetzt, "%Y-%m-%dT%H:%M");
 	SondGraphNode *node = NULL;
 	SondAufgabe *stand = NULL;
 	gboolean ok = FALSE;
@@ -112,7 +109,7 @@ gboolean sond_aufgabe_server_erledigen(SondClient *client, SondAufgabe *a, GErro
 	node = sond_client_load_node(client, a->id, error);
 	if (node) {
 		stand = sond_aufgabe_aus_knoten(node);
-		if (!sond_aufgabe_erledigen(stand, tag, uhr, sond_client_get_user_id(client)))
+		if (!sond_aufgabe_erledigen(stand, wann, sond_client_get_user_id(client)))
 			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
 					"Die Aufgabe ist schon erledigt.");
 		else {
@@ -121,7 +118,7 @@ gboolean sond_aufgabe_server_erledigen(SondClient *client, SondAufgabe *a, GErro
 		}
 	}
 	if (ok)
-		sond_aufgabe_erledigen(a, tag, uhr, stand->erledigt_von);
+		sond_aufgabe_erledigen(a, wann, stand->erledigt_von);
 	sond_aufgabe_free(stand);
 	g_clear_object(&node);
 	sond_client_unlock_node(client, a->id, NULL);
@@ -131,8 +128,7 @@ gboolean sond_aufgabe_server_erledigen(SondClient *client, SondAufgabe *a, GErro
 
 gboolean sond_aufgabe_server_grund_erledigen(SondClient *client, gint64 id, GError **error) {
 	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
-	g_autofree gchar *tag = g_date_time_format(jetzt, "%Y-%m-%d");
-	g_autofree gchar *uhr = g_date_time_format(jetzt, "%H:%M");
+	g_autofree gchar *wann = g_date_time_format(jetzt, "%Y-%m-%dT%H:%M");
 	GError *local = NULL;
 	SondGraphNode *node = sond_client_load_node(client, id, &local);
 	gboolean ok = TRUE;
@@ -154,14 +150,13 @@ gboolean sond_aufgabe_server_grund_erledigen(SondClient *client, gint64 id, GErr
 
 		if (!am) {
 			if (typ) {
-				sond_graph_node_set_property_string(node, "erledigt_am", tag);
-				sond_graph_node_set_property_string(node, "erledigt_zeit", uhr);
+				sond_graph_node_set_property_string(node, "erledigt_am", wann);
 				sond_graph_node_set_property_string(node, "erledigt_von",
 						sond_client_get_user_id(client));
 			} else {
 				SondAufgabe *grund = sond_aufgabe_aus_knoten(node);
 
-				sond_aufgabe_erledigen(grund, tag, uhr, sond_client_get_user_id(client));
+				sond_aufgabe_erledigen(grund, wann, sond_client_get_user_id(client));
 				sond_aufgabe_in_knoten(grund, node);
 				sond_aufgabe_free(grund);
 			}
@@ -379,8 +374,7 @@ SondAufgabe* sond_aufgabe_server_laden(SondClient *client, gint64 id, GError **e
 gboolean sond_aufgabe_server_weitergeben(SondClient *client, gint64 id, const gchar *stand,
 		SondAufgabe *folge, GError **error) {
 	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
-	g_autofree gchar *tag = g_date_time_format(jetzt, "%Y-%m-%d");
-	g_autofree gchar *uhr = g_date_time_format(jetzt, "%H:%M");
+	g_autofree gchar *wann = g_date_time_format(jetzt, "%Y-%m-%dT%H:%M");
 	SondGraphNode *node = NULL;
 	SondAufgabe *alt = NULL;
 	gboolean angelegt = FALSE, ok = FALSE;
@@ -390,7 +384,7 @@ gboolean sond_aufgabe_server_weitergeben(SondClient *client, gint64 id, const gc
 	node = sond_client_load_node(client, id, error);
 	if (node) {
 		alt = sond_aufgabe_aus_knoten(node);
-		if (!sond_aufgabe_abschliessen(alt, stand, tag, uhr, sond_client_get_user_id(client)))
+		if (!sond_aufgabe_abschliessen(alt, stand, wann, sond_client_get_user_id(client)))
 			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
 					"Die Aufgabe ist nicht mehr offen.");
 		else {

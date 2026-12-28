@@ -27,7 +27,7 @@
 G_BEGIN_DECLS
 
 /* Knoten mit den Kanten von Akte und ggf. Dokument anlegen; alles oder nichts. Akte, Art und
- * Empfänger sind Pflicht. @a bekommt id und angelegt_am/zeit/von. */
+ * Empfänger sind Pflicht. @a bekommt id und angelegt_am/von. */
 gboolean sond_aufgabe_anlegen(SondClient *client, SondAufgabe *a, GError **error);
 
 /* als erledigt vermerken, sie bleibt erhalten; scheitert, wenn schon erledigt. @a wird

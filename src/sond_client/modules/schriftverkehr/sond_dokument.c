@@ -251,7 +251,7 @@ SondVerfuegung* sond_verfuegung_aus_aufgabe(const SondAufgabe *a) {
 	v->stand = g_strdup(sond_aufgabe_offen(a) ? SOND_VERFUEGUNG_OFFEN :
 			g_strcmp0(a->stand, SOND_AUFGABE_ERLEDIGT) == 0 ?
 					SOND_VERFUEGUNG_AUSGEFUEHRT : a->stand);
-	v->ausgefuehrt_am = sond_zeitpunkt(a->erledigt_am, a->erledigt_zeit);
+	v->ausgefuehrt_am = g_strdup(a->erledigt_am);
 	v->ausgefuehrt_von = g_strdup(a->erledigt_von);
 
 	return v;
