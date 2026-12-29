@@ -24,6 +24,7 @@
 #include "sond_dokument.h"
 #include "sond_drucken.h"
 #include "sond_mail_fenster.h"
+#include "sond_ausgang_fenster.h"
 #include "sond_schreiben_fenster.h"
 #include "sond_schriftverkehr_server.h"
 #include "../vorrat/sond_aufgabe_server.h"
@@ -190,43 +191,87 @@ static gchar* mail_text(Durchschrift *d) {
 	return g_string_free(text, FALSE);
 }
 
-/* die gesendete Mail ist das ausgehende Dokument */
-static void on_gesendet(const gchar *eml, gpointer user_data) {
+static void on_versandt(gpointer user_data) {
+	abschliessen(user_data);
+}
+
+/* "Jetzt senden?" für die erzeugte E-Mail @id; übernimmt nichts */
+static void mail_senden_fragen(Durchschrift *d, gint64 id) {
+	GError *error = NULL;
+	SondDokument *mail = sond_schriftverkehr_laden_dokument(d->client, id, &error);
+
+	if (!mail) {
+		fehler(d, "E-Mail nicht geladen", &error);
+
+		return;
+	}
+	status(d, "Die E-Mail ist erzeugt. Sie bleibt im Ausgang, bis sie gesendet ist.");
+	sond_versand_fenster_zeigen(GTK_WINDOW(d->fenster), d->client, mail, d->akte_id, d->an_id,
+			"E-Mail", on_versandt, d, NULL);
+}
+
+/* die erzeugte Mail ablegen und als ausgehendes Dokument eintragen */
+static void on_erzeugt(GBytes *nachricht, gpointer user_data) {
 	Durchschrift *d = user_data;
-	SondDokument *mail = sond_dokument_new();
-	g_autoptr(GPtrArray) versand = g_ptr_array_new_with_free_func(
-			(GDestroyNotify) sond_empfaenger_free);
+	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+	g_autofree gchar *tag = g_date_time_format(jetzt, "%Y-%m-%d");
+	g_autofree gchar *name = g_strdup_printf("%s Durchschrift", tag);
+	g_autofree gchar *eml = NULL;
 	g_autoptr(SondGraphNode) kontakt = NULL;
-	SondEmpfaenger *e = g_new0(SondEmpfaenger, 1);
+	SondDokument *mail = NULL;
+	SondEmpfaenger *e = NULL;
 	GError *error = NULL;
 
+	if (!nachricht)
+		return;
+	if (!sond_mail_ablegen(d->akte_dir, name, nachricht, &eml, &error)) {
+		fehler(d, "E-Mail nicht abgelegt", &error);
+
+		return;
+	}
+	mail = sond_dokument_new();
 	mail->betreff = g_strconcat("Durchschrift: ", sond_dokument_titel(d->original), NULL);
 	g_free(mail->stand);
 	mail->stand = g_strdup(SOND_DOKUMENT_AUSGEFERTIGT);
 	mail->datum = sond_zeitpunkt_jetzt();
 	mail->ausgefertigt_am = sond_zeitpunkt_jetzt();
 	mail->ausgefertigt_von = g_strdup(sond_client_get_user_id(d->client));
-	if (eml)
-		sond_dokument_datei_anhaengen(mail, eml);
-
+	sond_dokument_datei_anhaengen(mail, eml);
+	mail->empfaenger = g_ptr_array_new_with_free_func((GDestroyNotify) sond_empfaenger_free);
+	e = g_new0(SondEmpfaenger, 1);
 	e->an_id = d->an_id;
 	kontakt = sond_client_load_node(d->client, d->an_id, NULL);
 	e->name = kontakt ? sond_graph_node_get_property_string(kontakt, "name") : NULL;
 	e->weg = g_strdup("E-Mail");
-	e->datum = sond_zeitpunkt_jetzt();
-	g_ptr_array_add(versand, e);
+	g_ptr_array_add(mail->empfaenger, e);
 
 	if (!sond_schriftverkehr_eintragen(d->client, d->akte_id, mail, &error)
-			|| !sond_aufgabe_server_ergebnis(d->client, d->aufgabe_id, mail->id, &error)
-			|| !sond_schriftverkehr_versenden(d->client, mail, versand, &error)) {
-		fehler(d, "Die E-Mail ist gesendet, aber nicht (vollständig) vermerkt", &error);
-		gtk_widget_set_sensitive(d->weiter, FALSE);
+			|| !sond_aufgabe_server_ergebnis(d->client, d->aufgabe_id, mail->id, &error)) {
+		fehler(d, "Die E-Mail ist nicht (vollständig) vermerkt", &error);
 		sond_dokument_free(mail);
 
 		return;
 	}
+	mail_senden_fragen(d, mail->id);
 	sond_dokument_free(mail);
-	abschliessen(d);
+}
+
+/* eine schon erzeugte, noch nicht gesendete E-Mail zum Auftrag, 0 = keine */
+static gint64 wartende_mail(Durchschrift *d) {
+	SondAufgabe *a = sond_aufgabe_server_laden(d->client, d->aufgabe_id, NULL);
+	gint64 id = 0;
+
+	for (guint i = 0; a && !id && a->ergebnisse && a->ergebnisse[i]; i++) {
+		SondDokument *mail = sond_schriftverkehr_laden_dokument(d->client,
+				g_ascii_strtoll(a->ergebnisse[i], NULL, 10), NULL);
+
+		if (mail && sond_dokument_mail_offen(mail) && !sond_dokument_entwurf(mail))
+			id = mail->id;
+		sond_dokument_free(mail);
+	}
+	sond_aufgabe_free(a);
+
+	return id;
 }
 
 static void per_mail(Durchschrift *d) {
@@ -235,21 +280,28 @@ static void per_mail(Durchschrift *d) {
 	g_autofree gchar *text = mail_text(d);
 	g_autofree gchar *anhang = g_build_filename(d->akte_dir, sond_dokument_pdf(d->original),
 			NULL);
-	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
-	g_autofree gchar *tag = g_date_time_format(jetzt, "%Y-%m-%d");
-	g_autofree gchar *name = g_strdup_printf("%s Durchschrift", tag);
-	GError *error = NULL;
+	const gchar *dateien[] = { anhang, NULL };
+	gint64 wartet = wartende_mail(d);
 
-	if (!sond_import_ordner_anlegen(d->akte_dir, &error)) {
-		fehler(d, "Ordner nicht angelegt", &error);
-
-		return;
-	}
-	sond_mail_fenster_durchschrift(GTK_WINDOW(d->fenster), d->client, d->akte_dir, name,
-			d->email, betreff, text, anhang, on_gesendet, d);
+	if (wartet)
+		mail_senden_fragen(d, wartet);
+	else
+		sond_mail_fenster(GTK_WINDOW(d->fenster), d->email, betreff, text, dateien,
+				on_erzeugt, d);
 }
 
 /* ---- per Post -------------------------------------------------------------------------------- */
+
+static SondEmpfaenger* post_offen(const SondDokument *brief) {
+	for (guint i = 0; brief->empfaenger && i < brief->empfaenger->len; i++) {
+		SondEmpfaenger *e = g_ptr_array_index(brief->empfaenger, i);
+
+		if (sond_empfaenger_offen(e) && g_strcmp0(e->weg, "Post") == 0)
+			return e;
+	}
+
+	return NULL;
+}
 
 static void on_gedruckt_antwort(GObject *source, GAsyncResult *result, gpointer user_data) {
 	Durchschrift *d = user_data;
@@ -269,10 +321,12 @@ static void on_gedruckt_antwort(GObject *source, GAsyncResult *result, gpointer 
 
 		return;
 	}
-	e = g_ptr_array_index(d->brief->empfaenger, 0);
-	g_free(e->weg);
-	e->weg = g_strdup("Post");
-	g_free(e->datum);
+	e = post_offen(d->brief);
+	if (!e) {
+		status(d, "Am Anschreiben ist kein Versand per Post offen.");
+
+		return;
+	}
 	e->datum = sond_zeitpunkt_jetzt();
 	g_ptr_array_add(versand, e);
 	if (!sond_schriftverkehr_versenden(d->client, d->brief, versand, &error)) {
@@ -361,7 +415,8 @@ static void on_umgewandelt(GObject *source, GAsyncResult *result, gpointer user_
 
 		return;
 	}
-	if (!sond_schriftverkehr_ausfertigen(d->client, d->brief, d->pdf_relativ, d->iso, &error)) {
+	if (!sond_schriftverkehr_ausfertigen(d->client, d->brief, d->pdf_relativ, NULL, d->iso,
+			SOND_WEG_POST, &error)) {
 		sond_remove(d->pdf, NULL);
 		fehler(d, "Nicht ausgefertigt", &error);
 
@@ -449,7 +504,8 @@ static gboolean brief_holen(Durchschrift *d, GError **error) {
 		gint64 id = g_ascii_strtoll(a->ergebnisse[i], NULL, 10);
 		SondDokument *brief = sond_schriftverkehr_laden_dokument(d->client, id, NULL);
 
-		if (brief && (g_strcmp0(brief->stand, SOND_DOKUMENT_ENTWURF) == 0
+		if (brief && sond_dokument_entwurf(brief)    /* keine E-Mail */
+				&& (g_strcmp0(brief->stand, SOND_DOKUMENT_ENTWURF) == 0
 				|| g_strcmp0(brief->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0)) {
 			sond_dokument_free(d->brief);
 			d->brief = brief;
@@ -476,10 +532,19 @@ static void per_post(Durchschrift *d) {
 
 		return;
 	}
-	if (g_strcmp0(d->brief->stand, SOND_DOKUMENT_ENTWURF) == 0)
+	if (g_strcmp0(d->brief->stand, SOND_DOKUMENT_ENTWURF) == 0) {
 		ausfertigen(d);     /* druckt danach */
-	else
-		drucken(d);
+
+		return;
+	}
+	/* anders ausgefertigt: der Weg Post fehlt noch */
+	if (!post_offen(d->brief)
+			&& !sond_schriftverkehr_wege(d->client, d->brief, SOND_WEG_POST, NULL, &error)) {
+		fehler(d, "Versandweg nicht gespeichert", &error);
+
+		return;
+	}
+	drucken(d);
 }
 
 /* ---- unversandtes Anschreiben verwerfen ------------------------------------------------------- */
@@ -511,8 +576,9 @@ static gboolean verwerfen(Verwerfen *v, GError **error) {
 
 	if (!sond_mail_verzeichnisse(v->client, v->akte_id, &akte_dir, &vorlagen_dir, error))
 		return FALSE;
-	odt = g_build_filename(akte_dir, sond_dokument_entwurf(v->brief), NULL);
-	if (sond_exists(odt) && sond_ausfertigen_offen(odt)) {
+	if (sond_dokument_entwurf(v->brief))
+		odt = g_build_filename(akte_dir, sond_dokument_entwurf(v->brief), NULL);
+	if (odt && sond_exists(odt) && sond_ausfertigen_offen(odt)) {
 		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_BUSY,
 				"Der Entwurf ist noch geöffnet.");
 
@@ -549,7 +615,7 @@ static void on_verwerfen_antwort(GObject *source, GAsyncResult *result, gpointer
 		knopf++;
 	if (knopf != 0) {
 		if (knopf == 2 && !verwerfen(v, &error))
-			melden(v->parent, "Anschreiben nicht (vollständig) verworfen", &error);
+			melden(v->parent, "Nicht (vollständig) verworfen", &error);
 		v->weiter(v->user_data);
 	}
 	verwerfen_ende(v);
@@ -586,7 +652,7 @@ void sond_durchschrift_aufraeumen(GtkWindow *parent, SondClient *client, gint64 
 
 		return;
 	}
-	frage = gtk_alert_dialog_new("Unversandtes Anschreiben verwerfen?");
+	frage = gtk_alert_dialog_new("Unversandte Durchschrift verwerfen?");
 	{
 		g_autofree gchar *text = g_strdup_printf("\"%s\" ist nicht versandt worden. Verwerfen "
 				"löscht das Dokument und seine Dateien.", sond_dokument_titel(v->brief));

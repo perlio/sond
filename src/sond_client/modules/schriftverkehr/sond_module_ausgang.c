@@ -49,12 +49,15 @@ typedef struct {
 	guint lfd_nr, year;
 	gchar *datei;
 	gboolean versandt;      /* wenigstens an einen */
+	gint64 an_id;           /* offener Weg der Zeile */
+	gchar *weg;             /* NULL: noch keiner festgelegt */
 } Zeile;
 
 static void zeile_free(gpointer data) {
 	Zeile *z = data;
 
 	g_free(z->datei);
+	g_free(z->weg);
 	g_free(z);
 }
 
@@ -106,19 +109,44 @@ static void zeile_fertig(GtkWidget *liste, GtkWidget *box, Zeile *z) {
 	gtk_list_box_append(GTK_LIST_BOX(liste), box);
 }
 
-static void offen_anhaengen(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akte) {
+/* je offenem Weg eine Zeile; ohne festgelegten Weg eine für das Schreiben */
+static void offen_zeile(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akte,
+		const SondEmpfaenger *e) {
 	const SondDokument *d = k->dokument;
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->ausgefertigt_am);
 	g_autofree gchar *akte_text = akte ? kal_akte_text(akte) : g_strdup("ohne Akte");
-	g_autofree gchar *an = d->an_name ? g_strconcat("an ", d->an_name, NULL) : NULL;
+	const gchar *name = e ? e->name : d->an_name;
+	g_autofree gchar *an = name ? g_strconcat("an ", name, NULL) : NULL;
+	Zeile *z = zeile_neu(k, akte);
 
+	if (e) {
+		z->an_id = e->an_id;
+		z->weg = g_strdup(e->weg);
+	}
 	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(akte_text, 28, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(sond_dokument_titel(d), 30, TRUE));
+	gtk_box_append(GTK_BOX(box), spalte(z->weg ? z->weg : "", 8, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(an ? an : "", 28, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(akte_text, 24, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(sond_dokument_titel(d), 28, TRUE));
 	gtk_widget_set_tooltip_text(box, "Zeitpunkt der Ausfertigung");
-	zeile_fertig(a->offen, box, zeile_neu(k, akte));
+	zeile_fertig(a->offen, box, z);
+}
+
+static void offen_anhaengen(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akte) {
+	const SondDokument *d = k->dokument;
+	gboolean offen = FALSE;
+
+	for (guint i = 0; d->empfaenger && i < d->empfaenger->len; i++) {
+		const SondEmpfaenger *e = g_ptr_array_index(d->empfaenger, i);
+
+		if (!sond_empfaenger_offen(e))
+			continue;
+		offen_zeile(a, k, akte, e);
+		offen = TRUE;
+	}
+	if (!offen)
+		offen_zeile(a, k, akte, NULL);
 }
 
 static void buch_anhaengen(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akte,
@@ -250,6 +278,8 @@ static void knoepfe(Ausgang *a) {
 	gtk_widget_set_sensitive(a->btn_oeffnen, o && o->akte_id > 0 && o->datei);
 	gtk_widget_set_sensitive(a->btn_drucken, o && o->akte_id > 0);
 	gtk_widget_set_sensitive(a->btn_versenden, o != NULL);
+	gtk_button_set_label(GTK_BUTTON(a->btn_versenden), o && g_strcmp0(o->weg, "E-Mail") == 0 ?
+			"Senden …" : "Versand vermerken …");
 	gtk_widget_set_sensitive(a->btn_zurueck, o && o->akte_id > 0 && !o->versandt);
 	gtk_widget_set_sensitive(a->btn_buch_oeffnen, b && b->akte_id > 0 && b->datei);
 }
@@ -358,8 +388,8 @@ static void on_versenden(GtkButton *button, gpointer user_data) {
 	SondDokument *d = z ? dokument_laden(a, z) : NULL;
 
 	if (d)
-		sond_versand_fenster_zeigen(fenster_von(a), a->client, d, z->akte_id, geaendert,
-				g_object_ref(a->seite), g_object_unref);
+		sond_versand_fenster_zeigen(fenster_von(a), a->client, d, z->akte_id, z->an_id, z->weg,
+				geaendert, g_object_ref(a->seite), g_object_unref);
 }
 
 static void on_zurueck(GtkButton *button, gpointer user_data) {
@@ -368,8 +398,8 @@ static void on_zurueck(GtkButton *button, gpointer user_data) {
 	SondDokument *d = z ? dokument_laden(a, z) : NULL;
 
 	if (d)
-		sond_ausgang_zuruecknehmen(fenster_von(a), a->client, d, z->lfd_nr, z->year,
-				geaendert, g_object_ref(a->seite), g_object_unref);
+		sond_ausgang_zuruecknehmen(fenster_von(a), a->client, d, z->akte_id, geaendert,
+				g_object_ref(a->seite), g_object_unref);
 }
 
 static void on_laden(GtkButton *button, gpointer user_data) {

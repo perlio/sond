@@ -431,6 +431,50 @@ static void test_unversandt(void) {
 	sond_dokument_free(d);
 }
 
+static void test_planen(void) {
+	SondDokument *d = sond_dokument_new();
+	SondEmpfaenger *e = g_new0(SondEmpfaenger, 1), *f = NULL;
+	g_autoptr(GPtrArray) erst = NULL;
+	g_autoptr(GPtrArray) nochmal = NULL;
+	g_autoptr(GPtrArray) spaeter = NULL;
+
+	d->empfaenger = g_ptr_array_new_with_free_func((GDestroyNotify) sond_empfaenger_free);
+	e->an_id = 42;
+	e->kante_id = 1;
+	e->name = g_strdup("Meier");
+	g_ptr_array_add(d->empfaenger, e);
+
+	/* die vorhandene Kante bekommt den ersten Weg, der zweite eine neue */
+	erst = sond_empfaenger_planen(d, SOND_WEG_POST | SOND_WEG_EMAIL);
+	g_assert_cmpuint(erst->len, ==, 2);
+	g_assert_cmpuint(d->empfaenger->len, ==, 2);
+	g_assert_true(g_ptr_array_index(erst, 0) == e);
+	g_assert_cmpstr(e->weg, ==, "Post");
+	f = g_ptr_array_index(erst, 1);
+	g_assert_cmpstr(f->weg, ==, "E-Mail");
+	g_assert_cmpint(f->an_id, ==, 42);
+	g_assert_cmpint(f->kante_id, ==, 0);
+	g_assert_true(sond_empfaenger_offen(f));
+
+	nochmal = sond_empfaenger_planen(d, SOND_WEG_POST);
+	g_assert_cmpuint(nochmal->len, ==, 0);
+
+	g_assert_false(sond_dokument_mail_offen(d));
+	sond_dokument_datei_anhaengen(d, "Ausgang/x.pdf");
+	sond_dokument_datei_anhaengen(d, "Ausgang/x.eml");
+	sond_dokument_datei_anhaengen(d, "Ausgang/x (2).eml");
+	g_assert_cmpstr(sond_dokument_mail(d), ==, "Ausgang/x (2).eml");
+	g_assert_true(sond_dokument_mail_offen(d));
+	g_assert_true(sond_dokument_unversandt(d));
+
+	/* ein versandter Weg darf noch einmal gewählt werden */
+	e->datum = g_strdup("2026-12-29T12:00");
+	spaeter = sond_empfaenger_planen(d, SOND_WEG_POST);
+	g_assert_cmpuint(spaeter->len, ==, 1);
+	g_assert_cmpuint(d->empfaenger->len, ==, 3);
+	sond_dokument_free(d);
+}
+
 static void test_versandwege(void) {
     static const struct {
         const gchar *zeile;
@@ -464,6 +508,7 @@ static void test_versandwege(void) {
 
 void test_sond_dokument_register(void) {
     g_test_add_func("/sond_dokument/ausfertigen", test_ausfertigen);
+    g_test_add_func("/sond_dokument/planen", test_planen);
     g_test_add_func("/sond_dokument/offen", test_offen_und_verlauf);
     g_test_add_func("/sond_dokument/eingang", test_eingang);
     g_test_add_func("/sond_dokument/dateiname", test_dateiname);

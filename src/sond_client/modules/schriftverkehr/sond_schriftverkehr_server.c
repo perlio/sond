@@ -127,6 +127,18 @@ static gboolean kante(SondClient *client, const gchar *label, gint64 von, gint64
 	return ok;
 }
 
+static gboolean empfaenger_speichern(SondClient *client, gint64 dokument_id, SondEmpfaenger *e,
+		GError **error) {
+	SondGraphEdge *edge = sond_empfaenger_in_kante(e, dokument_id);
+	gboolean ok = sond_client_save_edge(client, edge, error);
+
+	if (ok)
+		e->kante_id = sond_graph_edge_get_id(edge);
+	g_object_unref(edge);
+
+	return ok;
+}
+
 gboolean sond_schriftverkehr_eintragen(SondClient *client, gint64 akte_id, SondDokument *d,
 		GError **error) {
 	SondGraphNode *node = sond_graph_node_new();
@@ -139,9 +151,14 @@ gboolean sond_schriftverkehr_eintragen(SondClient *client, gint64 akte_id, SondD
 		return FALSE;
 	}
 	d->id = sond_graph_node_get_id(node);
-	ok = kante(client, SOND_DOKUMENT_KANTE_AKTE, akte_id, d->id, NULL, NULL, error)
-			&& (d->an_id <= 0 || kante(client, SOND_DOKUMENT_KANTE_AN, d->id, d->an_id,
-					d->an_name, d->anschrift, error));
+	ok = kante(client, SOND_DOKUMENT_KANTE_AKTE, akte_id, d->id, NULL, NULL, error);
+	if (ok && d->empfaenger && d->empfaenger->len)   /* mit Weg schon vorgesehen */
+		for (guint i = 0; ok && i < d->empfaenger->len; i++)
+			ok = empfaenger_speichern(client, d->id, g_ptr_array_index(d->empfaenger, i),
+					error);
+	else if (ok && d->an_id > 0)
+		ok = kante(client, SOND_DOKUMENT_KANTE_AN, d->id, d->an_id, d->an_name, d->anschrift,
+				error);
 	for (guint i = 0; ok && d->anlagen && i < d->anlagen->len; i++)
 		ok = kante(client, SOND_DOKUMENT_KANTE_ANLAGE, d->id,
 				((SondAnlage*) g_ptr_array_index(d->anlagen, i))->id, NULL, NULL, error);
@@ -699,8 +716,29 @@ static void freigeben(SondClient *client, SondGraphNode *node) {
 	g_object_unref(node);
 }
 
+/* Empfänger (frisch) mit den Wegen @wege speichern und nach @d übernehmen */
+static gboolean wege_speichern(SondClient *client, SondDokument *d, guint wege, GError **error) {
+	SondDokument *mit = sond_schriftverkehr_laden_dokument(client, d->id, error);
+	g_autoptr(GPtrArray) geplant = NULL;
+	gboolean ok = mit != NULL;
+
+	if (!mit)
+		return FALSE;
+	geplant = sond_empfaenger_planen(mit, wege);
+	for (guint i = 0; ok && i < geplant->len; i++)
+		ok = empfaenger_speichern(client, d->id, g_ptr_array_index(geplant, i), error);
+	if (ok) {
+		if (d->empfaenger)
+			g_ptr_array_unref(d->empfaenger);
+		d->empfaenger = g_steal_pointer(&mit->empfaenger);
+	}
+	sond_dokument_free(mit);
+
+	return ok;
+}
+
 gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, const gchar *pdf,
-		const gchar *datum, GError **error) {
+		const gchar *eml, const gchar *datum, guint wege, GError **error) {
 	SondGraphNode *node = gesperrt_laden(client, d->id, "Ausfertigen", error);
 	SondDokument *neu = NULL;
 	const gchar *entwurf = NULL;
@@ -714,10 +752,11 @@ gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, co
 		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				"Das Schreiben ist kein Entwurf mehr.");
 	else {
-		gchar **dateien = g_new0(gchar*, 3);
+		gchar **dateien = g_new0(gchar*, 4);
 
 		dateien[0] = g_strdup(pdf);
 		dateien[1] = g_strdup(entwurf);
+		dateien[2] = g_strdup(eml);
 		g_strfreev(neu->dateien);
 		neu->dateien = dateien;
 		g_free(neu->stand);
@@ -731,12 +770,63 @@ gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, co
 		neu->ausgefertigt_am = g_strdup(jetzt);
 		g_free(neu->ausgefertigt_von);
 		neu->ausgefertigt_von = g_strdup(sond_client_get_user_id(client));
-		ok = stand_speichern(client, node, d, neu, error);
+		/* erst die Wege: scheitert das, bleibt es ein Entwurf */
+		ok = wege_speichern(client, d, wege, error)
+				&& stand_speichern(client, node, d, neu, error);
 	}
 	sond_dokument_free(neu);
 	freigeben(client, node);
 
 	return ok;
+}
+
+gboolean sond_schriftverkehr_wege(SondClient *client, SondDokument *d, guint wege,
+		const gchar *eml, GError **error) {
+	SondGraphNode *node = gesperrt_laden(client, d->id, "Versandweg", error);
+	SondDokument *neu = NULL;
+	gboolean ok = FALSE;
+
+	if (!node)
+		return FALSE;
+	neu = sond_dokument_aus_knoten(node);
+	if (g_strcmp0(neu->stand, SOND_DOKUMENT_AUSGEFERTIGT) != 0
+			&& g_strcmp0(neu->stand, SOND_DOKUMENT_VERSANDT) != 0)
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+				"Das Schreiben ist nicht ausgefertigt.");
+	else {
+		if (eml)
+			sond_dokument_datei_anhaengen(neu, eml);
+		g_free(neu->stand);
+		neu->stand = g_strdup(SOND_DOKUMENT_AUSGEFERTIGT);
+		ok = wege_speichern(client, d, wege, error)
+				&& stand_speichern(client, node, d, neu, error);
+	}
+	sond_dokument_free(neu);
+	freigeben(client, node);
+
+	return ok;
+}
+
+/* je Adressat bleibt eine Kante ohne Weg */
+static gboolean wege_entfernen(SondClient *client, gint64 dokument_id, GPtrArray *empfaenger,
+		GError **error) {
+	for (guint i = 0; empfaenger && i < empfaenger->len; i++) {
+		SondEmpfaenger *e = g_ptr_array_index(empfaenger, i);
+		gboolean doppelt = FALSE;
+
+		for (guint k = 0; !doppelt && k < i; k++)
+			doppelt = ((SondEmpfaenger*) g_ptr_array_index(empfaenger, k))->an_id == e->an_id;
+		if (doppelt) {
+			if (!sond_client_delete_edge(client, e->kante_id, error))
+				return FALSE;
+		} else if (e->weg) {
+			g_clear_pointer(&e->weg, g_free);
+			if (!empfaenger_speichern(client, dokument_id, e, error))
+				return FALSE;
+		}
+	}
+
+	return TRUE;
 }
 
 gboolean sond_schriftverkehr_zuruecknehmen(SondClient *client, SondDokument *d, GError **error) {
@@ -768,7 +858,8 @@ gboolean sond_schriftverkehr_zuruecknehmen(SondClient *client, SondDokument *d, 
 	neu->stand = g_strdup(SOND_DOKUMENT_ENTWURF);
 	g_clear_pointer(&neu->ausgefertigt_am, g_free);
 	g_clear_pointer(&neu->ausgefertigt_von, g_free);
-	ok = stand_speichern(client, node, d, neu, error);
+	ok = wege_entfernen(client, d->id, mit->empfaenger, error)
+			&& stand_speichern(client, node, d, neu, error);
 
 ende:
 	sond_dokument_free(mit);
@@ -776,6 +867,21 @@ ende:
 	freigeben(client, node);
 
 	return ok;
+}
+
+gboolean sond_schriftverkehr_loeschen(SondClient *client, gint64 dokument_id, GError **error) {
+	SondGraphNode *node = gesperrt_laden(client, dokument_id, "Verwerfen", error);
+
+	if (!node)
+		return FALSE;
+	if (!sond_client_delete_node(client, node, error)) {
+		freigeben(client, node);
+
+		return FALSE;
+	}
+	g_object_unref(node);
+
+	return TRUE;
 }
 
 gboolean sond_schriftverkehr_versenden(SondClient *client, SondDokument *d, GPtrArray *versand,

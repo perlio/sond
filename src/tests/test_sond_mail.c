@@ -93,6 +93,13 @@ static void test_senden(void) {
     g_assert_no_error(error);
     fertig = sond_mail_absender(nachricht, "kanzlei@example.org", &error);
     g_assert_no_error(error);
+    {
+        g_autofree gchar *betreff = NULL;
+        g_autofree gchar *an = sond_mail_an(nachricht, &betreff);
+
+        g_assert_cmpstr(an, ==, "gericht@example.org");
+        g_assert_cmpstr(betreff, ==, "Müller ./. Meier");
+    }
 
     for (guint runde = 0; runde < 2; runde++) {
         FakeSmtp f = { g_socket_listener_new(), g_string_new(NULL), g_string_new(NULL) };

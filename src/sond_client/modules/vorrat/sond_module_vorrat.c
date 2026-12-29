@@ -416,7 +416,9 @@ static gchar* durchschrift_stand(Vorrat *v, const SondAufgabe *a) {
 		SondDokument *d = anlass_laden(v, g_ascii_strtoll(a->ergebnisse[i], NULL, 10));
 
 		if (d && g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0)
-			stand = " (Anschreiben ausgefertigt, noch nicht versandt)";
+			stand = sond_dokument_entwurf(d) ?
+					" (Anschreiben ausgefertigt, noch nicht versandt)" :
+					" (E-Mail erzeugt, noch nicht gesendet)";
 		else if (d && g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0)
 			stand = " (Anschreiben als Entwurf)";
 		sond_dokument_free(d);

@@ -61,13 +61,22 @@ gboolean sond_schriftverkehr_verschieben(SondClient *client, gint64 dokument_id,
 /* offenen Punkt als ausgeführt kennzeichnen; @v wird nachgeführt */
 gboolean sond_schriftverkehr_ausgefuehrt(SondClient *client, SondVerfuegung *v, GError **error);
 
-/* Entwurf -> ausgefertigt: @pdf (relativ zur Aktenbibliothek) wird erste Datei, @datum ist das
- * Briefdatum. @d wird nachgeführt. */
+/* Entwurf -> ausgefertigt: @pdf (relativ zur Aktenbibliothek) wird erste Datei, @eml (nullable)
+ * die wartende E-Mail, @datum ist das Briefdatum, @wege (Bits) werden offene Kanten "An".
+ * @d wird nachgeführt. */
 gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, const gchar *pdf,
-		const gchar *datum, GError **error);
+		const gchar *eml, const gchar *datum, guint wege, GError **error);
 
-/* wieder Entwurf; scheitert, wenn schon an jemanden versandt ist. Die PDF löscht der Aufrufer. */
+/* weitere Versandwege zu einem ausgefertigten oder versandten Schreiben; @eml wie oben */
+gboolean sond_schriftverkehr_wege(SondClient *client, SondDokument *d, guint wege,
+		const gchar *eml, GError **error);
+
+/* wieder Entwurf und ohne Wege; scheitert, wenn schon an jemanden versandt ist. PDF und E-Mail
+ * löscht der Aufrufer. */
 gboolean sond_schriftverkehr_zuruecknehmen(SondClient *client, SondDokument *d, GError **error);
+
+/* den Knoten samt Kanten löschen; die Dateien löscht der Aufrufer */
+gboolean sond_schriftverkehr_loeschen(SondClient *client, gint64 dokument_id, GError **error);
 
 /* Versand vermerken: @versand (SondEmpfaenger mit Weg und Datum), bei kante_id 0 ein neuer
  * Empfänger. Danach "versandt", wenn an alle versandt ist. @d wird nachgeführt. */

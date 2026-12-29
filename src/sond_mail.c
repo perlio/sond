@@ -233,6 +233,41 @@ gboolean sond_mail_senden(const SondSmtp *smtp, const gchar *const *empfaenger,
 	return code == CURLE_OK;
 }
 
+gchar* sond_mail_an(GBytes *nachricht, gchar **betreff) {
+	gsize laenge = 0;
+	const gchar *daten = g_bytes_get_data(nachricht, &laenge);
+	GMimeStream *stream = NULL;
+	GMimeParser *parser = NULL;
+	GMimeMessage *message = NULL;
+	GString *an = g_string_new(NULL);
+
+	gmime_bereit();
+	if (betreff)
+		*betreff = NULL;
+	stream = g_mime_stream_mem_new_with_buffer(daten, laenge);
+	parser = g_mime_parser_new_with_stream(stream);
+	message = g_mime_parser_construct_message(parser, NULL);
+	if (message) {
+		InternetAddressList *liste = g_mime_message_get_addresses(message,
+				GMIME_ADDRESS_TYPE_TO);
+
+		for (int i = 0; i < internet_address_list_length(liste); i++) {
+			InternetAddress *a = internet_address_list_get_address(liste, i);
+
+			if (INTERNET_ADDRESS_IS_MAILBOX(a))
+				g_string_append_printf(an, "%s%s", an->len ? ", " : "",
+						internet_address_mailbox_get_addr(INTERNET_ADDRESS_MAILBOX(a)));
+		}
+		if (betreff)
+			*betreff = g_strdup(g_mime_message_get_subject(message));
+		g_object_unref(message);
+	}
+	g_object_unref(parser);
+	g_object_unref(stream);
+
+	return g_string_free(an, !an->len);
+}
+
 void sond_mail_kopf(GBytes *kopf, gchar **name, gchar **adresse, gchar **betreff,
 		gchar **datum) {
 	gsize laenge = 0;

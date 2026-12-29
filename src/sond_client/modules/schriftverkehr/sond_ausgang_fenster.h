@@ -31,16 +31,20 @@ G_BEGIN_DECLS
 /* nach einer Änderung am Dokument */
 typedef void (*SondAusgangFertig)(gpointer user_data);
 
-/* Alle drei übernehmen @d. @lfd_nr/@year: Akte, deren Bibliothek die Dateien enthält.
+/* Alle drei übernehmen @d. @akte_id: Akte, deren Bibliothek die Dateien enthält.
  * @fertig (optional) nach Erfolg; @frei räumt @user_data ab, auch ohne Erfolg. */
+
+/* PDF erzeugen, Wege wählen, E-Mail erzeugen bzw. drucken; erst wenn alles geklappt hat, ist
+ * das Schreiben ausgefertigt */
 void sond_ausfertigen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
-		guint lfd_nr, guint year, SondAusgangFertig fertig, gpointer user_data,
-		GDestroyNotify frei);
-void sond_versand_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
 		gint64 akte_id, SondAusgangFertig fertig, gpointer user_data, GDestroyNotify frei);
+/* einen offenen Weg senden bzw. vermerken; @an_id (0) und @weg (NULL) wählen ihn vor. Ohne
+ * offenen Weg wird nach einem weiteren gefragt. */
+void sond_versand_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
+		gint64 akte_id, gint64 an_id, const gchar *weg, SondAusgangFertig fertig,
+		gpointer user_data, GDestroyNotify frei);
 void sond_ausgang_zuruecknehmen(GtkWindow *parent, SondClient *client, SondDokument *d,
-		guint lfd_nr, guint year, SondAusgangFertig fertig, gpointer user_data,
-		GDestroyNotify frei);
+		gint64 akte_id, SondAusgangFertig fertig, gpointer user_data, GDestroyNotify frei);
 
 G_END_DECLS
 

@@ -131,10 +131,9 @@ gboolean sond_empfaenger_versandt_an_einen(const GPtrArray *empfaenger);
 /* die NULL-terminierte Dateiliste eines ausgefertigten Schreibens: PDF, dann Entwurf */
 const gchar* sond_dokument_entwurf(const SondDokument *d);  /* .odt, NULL = keiner */
 const gchar* sond_dokument_pdf(const SondDokument *d);      /* .pdf, NULL = keines */
-/* ein eigenes Schreiben (mit Entwurf), das noch an niemanden versandt ist */
+/* ein eigenes Schreiben (mit Entwurf) oder eine wartende E-Mail, an niemanden versandt */
 gboolean sond_dokument_unversandt(const SondDokument *d);
 
-/* aufsteigend nach Datum, dann Uhrzeit; ohne Angabe zuerst */
 /* Versandwege als Bits */
 typedef enum {
 	SOND_WEG_BEA = 1 << 0,
@@ -143,6 +142,23 @@ typedef enum {
 	SOND_WEG_EMAIL = 1 << 3,
 	SOND_WEG_UEBERGABE = 1 << 4
 } SondVersandweg;
+
+/* Namen der Wege in der Reihenfolge der Bits, NULL-terminiert */
+extern const gchar *const sond_weg_namen[];
+#define SOND_WEGE 5
+#define SOND_WEGE_PAPIER (SOND_WEG_POST | SOND_WEG_FAX | SOND_WEG_UEBERGABE)
+
+/* Weg festgelegt, aber noch nicht versandt */
+gboolean sond_empfaenger_offen(const SondEmpfaenger *e);
+
+/* je Adressat und Weg in @wege eine offene Kante vorsehen: erst eine ohne Weg verwenden, sonst
+ * eine neue an @d->empfaenger anhängen. Zurück die zu speichernden (gehören @d). */
+GPtrArray* sond_empfaenger_planen(SondDokument *d, guint wege);
+
+/* die gespeicherte, noch nicht oder schon gesendete E-Mail: die letzte .eml, NULL = keine */
+const gchar* sond_dokument_mail(const SondDokument *d);
+/* eine erzeugte E-Mail wartet auf den Versand */
+gboolean sond_dokument_mail_offen(const SondDokument *d);
 
 /* Wege laut Versandvermerk in der ersten Zeile von @anschrift, z. B. "per beA/vorab per E-Mail";
  * ohne Vermerk Post */

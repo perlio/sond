@@ -413,6 +413,13 @@ Anschreiben (Knoten und Dateien) verworfen wird (nicht ausprobiert).
 "Ausgang": "Drucken …" druckt Schreiben samt Anlagen, für Post und Fax (nicht ausprobiert).
 Anlagen sind Kanten "Anlage" (Dokument -> Dokument) statt der Property "anlage"; Druck und Mail
 folgen ihnen. Eine eml braucht keine, ihre Anhänge stecken darin.
+Seit 29.12.2026 heißt ausgefertigt: alles für den Versand fertig (gebaut, nicht ausprobiert).
+"Ausfertigen" wählt die Wege: E-Mail wird verfasst und als eml unter Ausgang abgelegt, Post, Fax
+und Übergabe werden gedruckt, beA ist nur die PDF; bricht etwas ab, bleibt es Entwurf. Die Wege
+stehen ohne "datum" an den Kanten "An". "Ausgang": je offenem Weg eine Zeile; E-Mail "Senden"
+(sofort gefragt, sonst später, automatisch vermerkt), sonst "Versand vermerken". "Weiterer Weg"
+bereitet nach. "Zurücknehmen" löscht PDF und ungesendete eml. Der Text einer erzeugten eml ist
+nicht mehr änderbar (zurücknehmen, neu ausfertigen).
 Auftragsarten: Schreiben (Tondatei, Stichwort, wahrt Fristen), Durchschrift (nur mit Eingang: welcher, an wen),
 Sonstiges; dieselbe Maske beim Verfügen. Tondateien werden in die Library nach "Diktate" kopiert
 und bleiben dort; der Ordner, aus dem gewählt wurde, wird je Arbeitsplatz gemerkt.

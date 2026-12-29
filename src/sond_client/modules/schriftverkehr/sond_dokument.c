@@ -215,8 +215,95 @@ const gchar* sond_dokument_pdf(const SondDokument *d) {
 	return datei_mit_endung(d, ".pdf");
 }
 
+const gchar *const sond_weg_namen[] = { "beA", "Post", "Fax", "E-Mail", "Übergabe", NULL };
+
+gboolean sond_empfaenger_offen(const SondEmpfaenger *e) {
+	return e->weg && !e->datum;
+}
+
+GPtrArray* sond_empfaenger_planen(SondDokument *d, guint wege) {
+	GPtrArray *geplant = g_ptr_array_new();
+	g_autoptr(GArray) adressaten = g_array_new(FALSE, FALSE, sizeof(guint));
+	guint bisher = d->empfaenger ? d->empfaenger->len : 0;
+
+	/* je Adressat die erste seiner Kanten */
+	for (guint i = 0; i < bisher; i++) {
+		const SondEmpfaenger *e = g_ptr_array_index(d->empfaenger, i);
+		gboolean da = FALSE;
+
+		for (guint k = 0; !da && k < adressaten->len; k++)
+			da = ((SondEmpfaenger*) g_ptr_array_index(d->empfaenger,
+					g_array_index(adressaten, guint, k)))->an_id == e->an_id;
+		if (!da)
+			g_array_append_val(adressaten, i);
+	}
+	for (guint a = 0; a < adressaten->len; a++) {
+		SondEmpfaenger *adressat = g_ptr_array_index(d->empfaenger,
+				g_array_index(adressaten, guint, a));
+
+		for (guint w = 0; w < SOND_WEGE; w++) {
+			SondEmpfaenger *leer = NULL;
+			gboolean schon = FALSE;
+
+			if (!(wege & (1u << w)))
+				continue;
+			for (guint k = 0; k < d->empfaenger->len; k++) {
+				SondEmpfaenger *e = g_ptr_array_index(d->empfaenger, k);
+
+				if (e->an_id != adressat->an_id)
+					continue;
+				if (sond_empfaenger_offen(e)
+						&& g_strcmp0(e->weg, sond_weg_namen[w]) == 0)
+					schon = TRUE;
+				else if (!leer && !e->weg && !e->datum)
+					leer = e;
+			}
+			if (schon)
+				continue;
+			if (!leer) {
+				leer = g_new0(SondEmpfaenger, 1);
+				leer->an_id = adressat->an_id;
+				leer->name = g_strdup(adressat->name);
+				leer->anschrift = g_strdup(adressat->anschrift);
+				g_ptr_array_add(d->empfaenger, leer);
+			}
+			leer->weg = g_strdup(sond_weg_namen[w]);
+			g_ptr_array_add(geplant, leer);
+		}
+	}
+
+	return geplant;
+}
+
+const gchar* sond_dokument_mail(const SondDokument *d) {
+	const gchar *mail = NULL;
+
+	for (guint i = 0; d->dateien && d->dateien[i]; i++) {
+		g_autofree gchar *klein = g_ascii_strdown(d->dateien[i], -1);
+
+		if (g_str_has_suffix(klein, ".eml"))
+			mail = d->dateien[i];
+	}
+
+	return mail;
+}
+
+gboolean sond_dokument_mail_offen(const SondDokument *d) {
+	if (!sond_dokument_mail(d))
+		return FALSE;
+	for (guint i = 0; d->empfaenger && i < d->empfaenger->len; i++) {
+		const SondEmpfaenger *e = g_ptr_array_index(d->empfaenger, i);
+
+		if (sond_empfaenger_offen(e)
+				&& g_strcmp0(e->weg, sond_weg_namen[3]) == 0)
+			return TRUE;
+	}
+
+	return FALSE;
+}
+
 gboolean sond_dokument_unversandt(const SondDokument *d) {
-	return sond_dokument_entwurf(d)
+	return (sond_dokument_entwurf(d) || sond_dokument_mail_offen(d))
 			&& (g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0
 					|| g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0)
 			&& !sond_empfaenger_versandt_an_einen(d->empfaenger);

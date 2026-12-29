@@ -182,20 +182,27 @@ static void hinweis(Stand *s, const gchar *text) {
 typedef enum {
 	RICHTUNG_EINGANG,
 	RICHTUNG_AUSGANG,
-	RICHTUNG_HIER   /* noch nicht versandt */
+	RICHTUNG_HIER,  /* ausgefertigt, noch nicht versandt */
+	RICHTUNG_ENTWURF
 } Richtung;
 
-/* Pfeil nach links oder rechts bzw. Punkt; gezeichnet, weil Windows die Pfeilzeichen als
+/* Pfeil nach links oder rechts bzw. Punkt oder Ring; gezeichnet, weil Windows die Pfeilzeichen als
  * Emoji darstellt */
 static void zeichen_malen(GtkDrawingArea *area, cairo_t *cr, int breite, int hoehe,
 		gpointer user_data) {
 	Richtung richtung = GPOINTER_TO_INT(user_data);
 	double x = breite / 2.0, y = hoehe / 2.0;
 
-	if (richtung == RICHTUNG_HIER) {
+	if (richtung == RICHTUNG_HIER || richtung == RICHTUNG_ENTWURF) {
 		cairo_set_source_rgb(cr, 0.90, 0.38, 0.0);
-		cairo_arc(cr, x, y, 5.5, 0, 2 * G_PI);
-		cairo_fill(cr);
+		if (richtung == RICHTUNG_HIER) {
+			cairo_arc(cr, x, y, 5.5, 0, 2 * G_PI);
+			cairo_fill(cr);
+		} else {
+			cairo_set_line_width(cr, 2.0);
+			cairo_arc(cr, x, y, 4.5, 0, 2 * G_PI);
+			cairo_stroke(cr);
+		}
 
 		return;
 	}
@@ -231,7 +238,9 @@ static GtkWidget* zeichen_neu(Richtung richtung) {
 
 static GtkWidget* zeichen(const SondDokument *d) {
 	return zeichen_neu(g_strcmp0(d->richtung, "eingang") == 0 ? RICHTUNG_EINGANG :
-			g_strcmp0(d->stand, "versandt") == 0 ? RICHTUNG_AUSGANG : RICHTUNG_HIER);
+			g_strcmp0(d->stand, SOND_DOKUMENT_VERSANDT) == 0 ? RICHTUNG_AUSGANG :
+			g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0 ? RICHTUNG_ENTWURF :
+			RICHTUNG_HIER);
 }
 
 GtkWidget* sond_schriftverkehr_zeichen_eingang(void) {
@@ -262,7 +271,10 @@ static void zeile_anhaengen(Stand *s, SondDokument *d, GPtrArray *punkte,
 	g_autofree gchar *offen = sond_dokument_offen_text(d, punkte, heute, &ueberfaellig);
 	g_autofree gchar *verlauf = sond_dokument_verlauf(d, punkte, kuerzel);
 	/* bei Eingängen der Weg und der Absender */
-	const gchar *art = eingang ? d->weg : "Schreiben";
+	const gchar *art = eingang ? d->weg :
+			g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0 ? "Entwurf" :
+			g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0 ? "Ausfertigung" :
+			"Schreiben";
 	const gchar *wer = eingang ? d->von_name : d->an_name;
 	g_autofree gchar *mit = wer ? g_strconcat(eingang ? "von " : "an ", wer, NULL) : NULL;
 
@@ -408,10 +420,9 @@ typedef enum {
 /* die Fenster arbeiten mit einem frisch geladenen Dokument */
 static void aktion(Stand *s, Aktion was) {
 	SondDokument *alt = gewaehlt(s), *d = NULL;
-	guint lfd_nr = 0, year = 0;
 	GError *error = NULL;
 
-	if (!alt || !sond_client_get_current_akte(s->client, &lfd_nr, &year))
+	if (!alt || s->akte_id <= 0)
 		return;
 	d = sond_schriftverkehr_laden_dokument(s->client, alt->id, &error);
 	if (!d) {
@@ -425,13 +436,13 @@ static void aktion(Stand *s, Aktion was) {
 		return;
 	}
 	if (was == AKTION_AUSFERTIGEN)
-		sond_ausfertigen_fenster_zeigen(fenster_von(s), s->client, d, lfd_nr, year, nachladen,
+		sond_ausfertigen_fenster_zeigen(fenster_von(s), s->client, d, s->akte_id, nachladen,
 				nachladen_neu(s), nachladen_free);
 	else if (was == AKTION_VERSENDEN)
-		sond_versand_fenster_zeigen(fenster_von(s), s->client, d, s->akte_id, nachladen,
+		sond_versand_fenster_zeigen(fenster_von(s), s->client, d, s->akte_id, 0, NULL, nachladen,
 				nachladen_neu(s), nachladen_free);
 	else
-		sond_ausgang_zuruecknehmen(fenster_von(s), s->client, d, lfd_nr, year, nachladen,
+		sond_ausgang_zuruecknehmen(fenster_von(s), s->client, d, s->akte_id, nachladen,
 				nachladen_neu(s), nachladen_free);
 }
 
@@ -509,7 +520,7 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	gtk_box_append(GTK_BOX(leiste), s->btn_neu);
 	gtk_box_append(GTK_BOX(leiste), s->btn_oeffnen);
 	s->btn_ausfertigen = gtk_button_new_with_label("Ausfertigen …");
-	s->btn_versenden = gtk_button_new_with_label("Versand vermerken …");
+	s->btn_versenden = gtk_button_new_with_label("Versand …");
 	s->btn_zurueck = gtk_button_new_with_label("Zurücknehmen");
 	g_signal_connect(s->btn_ausfertigen, "clicked", G_CALLBACK(on_ausfertigen), s);
 	g_signal_connect(s->btn_versenden, "clicked", G_CALLBACK(on_versenden), s);
