@@ -443,6 +443,11 @@ Ausgang straffen (29.12.2026, Zielbild Ablauf_E-Akte_Ziel.svg): ein Ausgang ents
    ausprobiert). Im Aktenmodul sitzt "Import" in der E-Akte neben "Neu", die Akte ist dort fest. Eine Mehrfachauswahl über die Knöpfe wird ganz
    durchgenommen ("Importieren und weiter" oder "Abbrechen"). Bis zum Offline-Block (#300) geht damit kein Import ohne Server mehr.
 
+E-Mail-Liste (29.12.2026, nicht ausprobiert): zeigt die Eingangszeit des Postfachs
+(INTERNALDATE), neueste oben. "Ansehen" zeigt Mails im eigenen Renderer statt im Programm aus
+Windows; unter den Kopfzeilen stehen die Namen der Anhänge (auch in zond;
+öffnen kann man sie dort nicht).
+
 Festlegungen (29.12.2026, mit Nutzer, noch nicht gebaut):
 - Jeder Auftrag gehört zu einer Akte und hat höchstens ein Dokument; bei der Durchschrift ist es
   Pflicht.

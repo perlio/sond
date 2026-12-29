@@ -11,8 +11,13 @@
 #include <glib.h>
 
 typedef struct _SondFilePart SondFilePart;
+struct _GtkWindow;
 
 gint sond_render(GBytes*, SondFilePart*, gchar const*, GError**);
+
+/* eine E-Mail, die nicht als FilePart vorliegt; das Fenster liegt modal über @parent (nullable) */
+gint sond_render_mail(GBytes* mail, gchar const* title, struct _GtkWindow* parent,
+        GError** error);
 gint sond_render_with_term(GBytes*, SondFilePart*, gchar const* title,
         gchar const* term, gint char_pos_in_doc, GError**);
 

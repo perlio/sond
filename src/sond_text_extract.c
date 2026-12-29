@@ -1068,3 +1068,52 @@ GPtrArray* sond_text_extract_odt(guchar const *buf, gsize size, PangoAttrList **
             g_string_free(text, FALSE), -1, 0));
     return segs;
 }
+
+/* was die Darstellung nicht zeigt: als Anhang Gekennzeichnetes und alles außer Text und Bildern */
+static void anhang_sammeln(GMimeObject *parent, GMimeObject *part, gpointer user_data) {
+    GString *namen = user_data;
+    GMimeContentDisposition *disp = g_mime_object_get_content_disposition(part);
+    gboolean anhang = disp && g_mime_content_disposition_is_attachment(disp);
+    const char *name = NULL;
+
+    if (GMIME_IS_MESSAGE_PART(part)) {
+        GMimeMessage *mail = g_mime_message_part_get_message(GMIME_MESSAGE_PART(part));
+
+        name = g_mime_object_get_content_disposition_parameter(part, "filename");
+        if (!name && mail)
+            name = g_mime_message_get_subject(mail);
+    } else if (GMIME_IS_PART(part)) {
+        GMimeContentType *ct = g_mime_object_get_content_type(part);
+
+        if (!anhang && ct && (g_mime_content_type_is_type(ct, "text", "*") ||
+                g_mime_content_type_is_type(ct, "image", "*")))
+            return;
+        name = g_mime_part_get_filename(GMIME_PART(part));
+    } else
+        return;
+
+    g_string_append_printf(namen, "%s%s", namen->len ? ", " : "",
+            name && *name ? name : "ohne Namen");
+}
+
+/* "Anhänge: ..." zu einer E-Mail, NULL ohne Anhänge. Nur für die Anzeige: der Text für den
+ * Volltextindex bleibt, wie er ist. */
+gchar* sond_text_extract_gmessage_anhaenge(const guchar *data, gsize len) {
+    GMimeStream *stream = g_mime_stream_mem_new_with_buffer((const char*) data, len);
+    GMimeParser *parser = g_mime_parser_new_with_stream(stream);
+    GMimeMessage *mail = g_mime_parser_construct_message(parser, NULL);
+    GString *namen = g_string_new(NULL);
+    gchar *zeile = NULL;
+
+    if (mail) {
+        g_mime_message_foreach(mail, anhang_sammeln, namen);
+        g_object_unref(mail);
+    }
+    if (namen->len)
+        zeile = g_strdup_printf("Anhänge: %s", namen->str);
+    g_string_free(namen, TRUE);
+    g_object_unref(parser);
+    g_object_unref(stream);
+
+    return zeile;
+}

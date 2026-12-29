@@ -45,11 +45,12 @@ static gpointer server_thread(gpointer data) {
             senden(aus, "* SEARCH 12 5\r\n");
         else if (g_str_has_prefix(b, "UID FETCH") && strstr(b, "HEADER")) {
             g_autofree gchar *a = g_strdup_printf("* 1 FETCH (UID 5 RFC822.SIZE 100 "
-                    "BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {%" G_GSIZE_FORMAT "}\r\n%s)\r\n",
+                    "INTERNALDATE \" 7-Dec-2026 09:15:00 +0100\" BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {%" G_GSIZE_FORMAT "}\r\n%s)\r\n",
                     strlen(KOPF), KOPF);
             /* UID hinter dem Literal */
             g_autofree gchar *z = g_strdup_printf("* 2 FETCH (BODY[HEADER.FIELDS (FROM SUBJECT "
-                    "DATE)] {%" G_GSIZE_FORMAT "}\r\n%s UID 12 RFC822.SIZE 200)\r\n",
+                    "DATE)] {%" G_GSIZE_FORMAT "}\r\n%s UID 12 RFC822.SIZE 200 "
+                    "INTERNALDATE \"28-Dec-2026 17:30:05 +0000\")\r\n",
                     strlen(KOPF), KOPF);
 
             senden(aus, a);
@@ -91,6 +92,8 @@ static void durchlauf(gboolean move) {
     m = g_ptr_array_index(mails, 1);
     g_assert_cmpuint(m->uid, ==, 12);
     g_assert_cmpuint(m->groesse, ==, 200);
+    g_assert_cmpint(m->eingang, ==, 1798479005);
+    g_assert_cmpint(((SondImapMail*) g_ptr_array_index(mails, 0))->eingang, ==, 1796631300);
     g_assert_cmpuint(g_bytes_get_size(m->kopf), ==, strlen(KOPF));
     mail = sond_imap_holen(v, 5, NULL);
     g_assert_cmpmem(g_bytes_get_data(mail, &n), g_bytes_get_size(mail), "a\r\nb}\r\n", 7);

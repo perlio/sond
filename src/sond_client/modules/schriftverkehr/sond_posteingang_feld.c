@@ -290,13 +290,22 @@ static gboolean konto_holen(Feld *f) {
 	return TRUE;
 }
 
+static gint neueste_oben(GtkListBoxRow *a, GtkListBoxRow *b, gpointer user_data) {
+	gint64 x = posten_von(a)->mtime, y = posten_von(b)->mtime;
+
+	return x > y ? -1 : x < y;
+}
+
 static void mail_zeile(Feld *f, const SondPostMail *m, const gchar *schluessel) {
 	g_autoptr(GTimeZone) zone = g_time_zone_new_local();
-	g_autoptr(GDateTime) zeit = *m->datum ? g_date_time_new_from_iso8601(m->datum, zone) : NULL;
+	/* ohne Eingangszeit vom Server das Datum der Mail; GLib liest die Uhrzeit nur mit Sekunden */
+	g_autofree gchar *kopfzeit = *m->datum ? g_strconcat(m->datum, ":00", NULL) : NULL;
+	g_autoptr(GDateTime) zeit = kopfzeit ? g_date_time_new_from_iso8601(kopfzeit, zone) : NULL;
 	SondPosten *p = g_new0(SondPosten, 1);
 
 	p->schluessel = g_strdup(schluessel);
-	p->mtime = zeit ? g_date_time_to_unix(zeit) : g_get_real_time() / G_USEC_PER_SEC;
+	p->mtime = m->eingang ? m->eingang :
+			zeit ? g_date_time_to_unix(zeit) : g_get_real_time() / G_USEC_PER_SEC;
 	p->uid = m->uid;
 	p->uidvalidity = m->uidvalidity;
 	p->von = g_strdup(*m->name ? m->name : m->adresse);
@@ -427,6 +436,8 @@ GtkWidget* sond_posteingang_feld_new(SondClient *client, SondPostArt art,
 	gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(f->liste), FALSE);
 	gtk_list_box_set_placeholder(GTK_LIST_BOX(f->liste), gtk_label_new("Nichts zu verteilen"));
 	g_signal_connect(f->liste, "row-activated", G_CALLBACK(on_doppelklick), f);
+	if (art == SOND_POST_MAIL)
+		gtk_list_box_set_sort_func(GTK_LIST_BOX(f->liste), neueste_oben, NULL, NULL);
 	gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(scroll), TRUE);
 	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), f->liste);
 	gtk_widget_set_vexpand(scroll, TRUE);

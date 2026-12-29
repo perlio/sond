@@ -30,6 +30,7 @@ G_BEGIN_DECLS
 typedef struct {
 	guint32 uid, uidvalidity;
 	gchar *name, *adresse, *betreff, *datum;    /* datum: "JJJJ-MM-TTTHH:MM" oder leer */
+	gint64 eingang;                             /* im Postfach (Unix-Zeit), 0: unbekannt */
 } SondPostMail;
 
 /* kopiert @quelle samt Zeichenketten; leeren gibt sie frei */

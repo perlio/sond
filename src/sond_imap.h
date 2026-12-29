@@ -37,6 +37,7 @@ typedef struct {
 typedef struct {
 	guint32 uid;
 	guint64 groesse;
+	gint64 eingang;         /* im Postfach eingegangen (Unix-Zeit), 0: unbekannt */
 	GBytes *kopf;           /* die Kopfzeilen From, Subject, Date */
 } SondImapMail;
 

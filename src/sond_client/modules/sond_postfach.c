@@ -66,6 +66,7 @@ static void liste_thread(GTask *task, gpointer source, gpointer data, GCancellab
 			SondPostMail *mail = g_new0(SondPostMail, 1);
 
 			mail->uid = m->uid;
+			mail->eingang = m->eingang;
 			mail->uidvalidity = sond_imap_uidvalidity(v);
 			sond_mail_kopf(m->kopf, &mail->name, &mail->adresse, &mail->betreff, &mail->datum);
 			g_ptr_array_add(mails, mail);

@@ -47,7 +47,7 @@ typedef struct {
 	DocumentType type;
 } RenderedDocument;
 
-/* Rendert bytes; der Typ ergibt sich aus sfp. render_width: Breite in Pixeln (<= 0: Standardbreite),
+/* Rendert bytes; der Typ ergibt sich aus sfp, ohne sfp ist es eine E-Mail. render_width: Breite in Pixeln (<= 0: Standardbreite),
  * scale: Pixel je Dokumenteinheit (Schriftzoom, <= 0: 1). Text wird auf render_width umbrochen.
  * NULL bei Fehler. */
 RenderedDocument* sond_render_doc_new(GBytes *bytes, int render_width, double scale,

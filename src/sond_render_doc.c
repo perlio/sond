@@ -454,6 +454,21 @@ static RenderedDocument* render_gmessage(GBytes* bytes, int width, SondRenderCtx
             ? (guint)(sep_pos - full_text)
             : 0;
 
+    /* die Anhänge unter die Kopfzeilen; die Fundstelle dahinter rückt mit */
+    g_autofree gchar *anhaenge = sond_text_extract_gmessage_anhaenge(data, len);
+    g_autofree gchar *mit_anhaengen = NULL;
+
+    if (anhaenge && header_end > 0) {
+        int dazu = (int) strlen(anhaenge) + 1;
+
+        mit_anhaengen = g_strdup_printf("%.*s\n%s%s", (int) header_end, full_text, anhaenge,
+                full_text + header_end);
+        full_text = mit_anhaengen;
+        if (ctx && ctx->char_pos >= (int) header_end)
+            ctx->char_pos += dazu;
+        header_end += dazu;
+    }
+
     PangoAttrList* attrs = pango_attr_list_new();
     if (header_end > 0) {
         PangoAttribute* bold = pango_attr_weight_new(PANGO_WEIGHT_BOLD);
@@ -610,8 +625,8 @@ static RenderedDocument* render_dispatch(GBytes *bytes, int render_width,
         else
             type = DOC_TYPE_PLAIN; /* unbekannt → als Text darstellen */
     } else {
-        /* kein sfp — sollte nicht vorkommen, Fallback: Plain */
-        type = DOC_TYPE_PLAIN;
+        /* ohne sfp: eine E-Mail (sond_render_mail) */
+        type = DOC_TYPE_EML;
     }
 
     RenderedDocument *result = NULL;

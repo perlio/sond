@@ -24,6 +24,7 @@
  * <meta charset>-Erkennung, Script/Style-Ausschluss, Block-Element-Umbrueche.
  */
 
+#include <gmime/gmime.h>
 #include <glib.h>
 #include <string.h>
 #include "../sond_text_extract.h"
@@ -185,9 +186,29 @@ test_html_meta_charset_windows1252(void)
     g_ptr_array_unref(segs);
 }
 
+static void test_anhaenge(void) {
+    static const gchar *mail =
+            "From: a@x.de\r\nSubject: Test\r\n"
+            "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=g\r\n\r\n"
+            "--g\r\nContent-Type: text/plain\r\n\r\nHallo\r\n"
+            "--g\r\nContent-Type: application/pdf\r\n"
+            "Content-Disposition: attachment; filename=\"Klage.pdf\"\r\n\r\nx\r\n"
+            "--g\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\n"
+            "Subject: Weiter\r\n\r\ny\r\n--g--\r\n";
+    static const gchar *ohne = "From: a@x.de\r\nSubject: Test\r\n\r\nHallo\r\n";
+    gchar *zeile = NULL;
+
+    g_mime_init();
+    zeile = sond_text_extract_gmessage_anhaenge((const guchar*) mail, strlen(mail));
+    g_assert_cmpstr(zeile, ==, "Anhänge: Klage.pdf, Weiter");
+    g_free(zeile);
+    g_assert_null(sond_text_extract_gmessage_anhaenge((const guchar*) ohne, strlen(ohne)));
+}
+
 void
 test_sond_text_extract_register(void)
 {
+    g_test_add_func("/sond_text_extract/anhaenge", test_anhaenge);
     g_test_add_func("/sond_text_extract/plain_empty_input", test_plain_empty_input);
     g_test_add_func("/sond_text_extract/plain_crlf_normalized", test_plain_crlf_normalized);
     g_test_add_func("/sond_text_extract/plain_bare_lf_untouched", test_plain_bare_lf_untouched);

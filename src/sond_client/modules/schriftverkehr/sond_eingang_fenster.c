@@ -22,6 +22,7 @@
 
 #include "sond_schriftverkehr_server.h"
 #include "../../../sond_file_helper.h"
+#include "../../../sond_renderer.h"
 #include "../sond_posteingang.h"
 #include "../sond_postfach.h"
 #include "../sond_import.h"
@@ -189,28 +190,40 @@ static gchar* mail_holen(const SondImap *konto, guint32 uidvalidity, guint32 uid
 	return pfad;
 }
 
+/* Mails im eigenen Fenster, alles andere mit dem Programm des Systems */
 static void on_ansehen(GtkButton *button, gpointer user_data) {
 	Fenster *f = user_data;
 	SondPosten *p = f->posten;
-	g_autofree gchar *pfad = NULL;
+	g_autofree gchar *klein = p->uid ? NULL : g_ascii_strdown(p->schluessel, -1);
+	gboolean mail = p->uid || (!p->is_dir && g_str_has_suffix(klein, ".eml"));
+	g_autoptr(GBytes) bytes = NULL;
 	GError *error = NULL;
 
-	pfad = p->uid ? mail_holen(&f->konto, p->uidvalidity, p->uid, p->dateiname, &error) :
-			g_strdup(p->schluessel);
-	if (!pfad) {
-		g_autofree gchar *text = g_strdup_printf("Mail nicht geholt: %s",
+	if (!mail) {
+		g_autoptr(GFile) datei = g_file_new_for_path(p->schluessel);
+		g_autoptr(GtkFileLauncher) starter = gtk_file_launcher_new(datei);
+
+		gtk_file_launcher_launch(starter, GTK_WINDOW(f->win), NULL, on_geoeffnet, NULL);
+
+		return;
+	}
+	if (p->uid)
+		bytes = sond_postfach_holen(&f->konto, p->uidvalidity, p->uid, &error);
+	else {
+		gchar *inhalt = NULL;
+		gsize laenge = 0;
+
+		if (g_file_get_contents(p->schluessel, &inhalt, &laenge, &error))
+			bytes = g_bytes_new_take(inhalt, laenge);
+	}
+	if (!bytes || sond_render_mail(bytes, p->uid ? p->betreff : p->schluessel,
+			GTK_WINDOW(f->win), &error)) {
+		g_autofree gchar *text = g_strdup_printf("Mail nicht angezeigt: %s",
 				error ? error->message : "unbekannt");
 
 		melden(f, text);
 		g_clear_error(&error);
-
-		return;
 	}
-
-	g_autoptr(GFile) datei = g_file_new_for_path(pfad);
-	g_autoptr(GtkFileLauncher) starter = gtk_file_launcher_new(datei);
-
-	gtk_file_launcher_launch(starter, GTK_WINDOW(f->win), NULL, on_geoeffnet, NULL);
 }
 
 /* ---- Akte und Absender ----------------------------------------------------------------------- */

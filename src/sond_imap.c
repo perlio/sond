@@ -18,6 +18,8 @@
 
 #include "sond_imap.h"
 
+#include <stdio.h>
+
 #include <string.h>
 #include <gio/gio.h>
 
@@ -269,6 +271,29 @@ static guint64 wert(const gchar *text, const gchar *name) {
 	return s ? g_ascii_strtoull(s + strlen(name), NULL, 10) : 0;
 }
 
+/* INTERNALDATE "17-Jul-2026 02:44:25 +0200" als Unix-Zeit, 0 wenn nicht lesbar */
+static gint64 eingang(const gchar *text) {
+	static const gchar *const monate[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul",
+			"Aug", "Sep", "Oct", "Nov", "Dec" };
+	const gchar *s = strstr(text, "INTERNALDATE \"");
+	gint tag = 0, jahr = 0, stunde = 0, minute = 0, sekunde = 0;
+	gchar monat[4] = { 0 }, zone[6] = { 0 };
+
+	if (!s || sscanf(s + strlen("INTERNALDATE \""), "%d-%3s-%d %d:%d:%d %5[+0-9-]", &tag, monat,
+			&jahr, &stunde, &minute, &sekunde, zone) != 7)
+		return 0;
+	for (guint i = 0; i < G_N_ELEMENTS(monate); i++)
+		if (g_ascii_strcasecmp(monat, monate[i]) == 0) {
+			g_autoptr(GTimeZone) z = g_time_zone_new_identifier(zone);
+			g_autoptr(GDateTime) zeit = z ? g_date_time_new(z, jahr, i + 1, tag, stunde,
+					minute, sekunde) : NULL;
+
+			return zeit ? g_date_time_to_unix(zeit) : 0;
+		}
+
+	return 0;
+}
+
 static gint nach_uid(gconstpointer a, gconstpointer b) {
 	guint32 x = *(const guint32*) a, y = *(const guint32*) b;
 
@@ -307,7 +332,7 @@ GPtrArray* sond_imap_liste(SondImapVerbindung *v, guint max, GError **error) {
 	if (!menge->len)
 		return mails;
 
-	text = g_strdup_printf("UID FETCH %s (UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS "
+	text = g_strdup_printf("UID FETCH %s (UID RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER.FIELDS "
 			"(FROM SUBJECT DATE)])", menge->str);
 	if (!befehl(v, text, NULL, &antworten, error)) {
 		g_ptr_array_unref(mails);
@@ -324,6 +349,7 @@ GPtrArray* sond_imap_liste(SondImapVerbindung *v, guint max, GError **error) {
 		mail = g_new0(SondImapMail, 1);
 		mail->uid = uid;
 		mail->groesse = wert(a->text->str, "RFC822.SIZE ");
+		mail->eingang = eingang(a->text->str);
 		mail->kopf = g_bytes_ref(g_ptr_array_index(a->literale, 0));
 		g_ptr_array_add(mails, mail);
 	}

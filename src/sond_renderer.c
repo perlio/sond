@@ -21,6 +21,7 @@
 
 #include "sond_gtk_compat.h"
 #include "sond_render_doc.h"
+#include <gmime/gmime.h>
 #include "sond_log_and_error.h"
 #include "sond_fileparts.h"
 #include "sond_file_helper.h"
@@ -1038,7 +1039,8 @@ static GtkWidget* show_surface_viewer(cairo_surface_t *surface, int width, int h
 // === API ===
 
 static gint show_rendered(RenderedDocument *rd, SondFilePart *sfp, gchar const *title,
-        int highlight_y, GBytes *bytes, gchar const *term, gint char_pos, GError **error)
+        int highlight_y, GBytes *bytes, gchar const *term, gint char_pos, GtkWindow **window,
+        GError **error)
 {
     const char *window_title = title ? title
             : (sfp ? sond_file_part_get_path(sfp)
@@ -1056,6 +1058,9 @@ static gint show_rendered(RenderedDocument *rd, SondFilePart *sfp, gchar const *
                 "%s\nFenster konnte nicht erstellt werden", __func__);
         return -1;
     }
+
+    if (window)
+        *window = GTK_WINDOW(win);
 
     /* Zur Fundstelle scrollen, sobald das Layout steht; nach dem Neu-Rendern erneut, solange der
      * Nutzer nicht selbst gescrollt hat */
@@ -1100,12 +1105,35 @@ gint sond_render_with_term(GBytes *input, SondFilePart *sfp,
         return -1;
     }
 
-    return show_rendered(rd, sfp, title, highlight_y, input, term, char_pos_in_doc, error);
+    return show_rendered(rd, sfp, title, highlight_y, input, term, char_pos_in_doc, NULL, error);
 }
 
 gint sond_render(GBytes* input, SondFilePart* sfp, gchar const* title,
 		GError** error) {
 	return sond_render_with_term(input, sfp, title, NULL, -1, error);
+}
+
+gint sond_render_mail(GBytes* mail, gchar const* title, struct _GtkWindow* parent,
+        GError** error) {
+    RenderedDocument *rd = NULL;
+    GtkWindow *win = NULL;
+
+    g_mime_init();
+    rd = sond_render_doc_new(mail, TEXT_WINDOW_WIDTH - text_scrollbar_width(), 1.0, NULL);
+    if (!rd) {
+        if (error) *error = g_error_new(SOND_ERROR, 0,
+                "%s\nE-Mail konnte nicht dargestellt werden", __func__);
+        return -1;
+    }
+    if (show_rendered(rd, NULL, title, 0, mail, NULL, -1, &win, error))
+        return -1;
+    if (parent) {
+        gtk_window_set_transient_for(win, parent);
+        gtk_window_set_modal(win, TRUE);
+        gtk_window_set_destroy_with_parent(win, TRUE);
+    }
+
+    return 0;
 }
 
 /* Gibt es für sfp einen eigenen Viewer (Text außer CSV und HTML, Bild, ODT, DOCX, E-Mail)? HTML

@@ -167,4 +167,8 @@ GPtrArray* sond_text_extract_odt(guchar const *buf, gsize size, PangoAttrList **
 
 G_END_DECLS
 
+/* "Anhänge: a, b" zu einer E-Mail, NULL ohne Anhänge (g_free). Nur für die Anzeige, der Text für
+ * den Volltextindex bleibt ohne sie. */
+gchar* sond_text_extract_gmessage_anhaenge(const guchar *data, gsize len);
+
 #endif /* SRC_SOND_TEXT_EXTRACT_H_ */
