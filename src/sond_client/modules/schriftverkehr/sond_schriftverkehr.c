@@ -28,6 +28,7 @@
 #include "../sond_import.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "sond_verschieben_fenster.h"
+#include "../vorrat/sond_auftrag_fenster.h"
 #include "../vorrat/sond_aufgabe_server.h"
 #include "../../../sond_file_helper.h"
 
@@ -40,7 +41,7 @@ typedef struct {
 	gboolean aenderbar;
 	GtkWidget *offen;       /* Aufgaben der Akte ohne Eingang */
 	GtkWidget *btn_neu, *btn_oeffnen;
-	GtkWidget *btn_ausfertigen, *btn_versenden, *btn_zurueck, *btn_verschieben;
+	GtkWidget *btn_ausfertigen, *btn_versenden, *btn_zurueck, *btn_verschieben, *btn_auftrag;
 	GPtrArray *dokumente;   /* die angezeigten */
 } Stand;
 
@@ -72,6 +73,7 @@ static void knoepfe_aktualisieren(Stand *s) {
 	gtk_widget_set_sensitive(s->btn_oeffnen, d != NULL);
 	gtk_widget_set_sensitive(s->btn_verschieben,
 			s->aenderbar && d && g_strcmp0(d->richtung, "eingang") == 0);
+	gtk_widget_set_sensitive(s->btn_auftrag, s->aenderbar && d && s->akte_id > 0);
 	gtk_widget_set_sensitive(s->btn_ausfertigen, entwurf && sond_dokument_entwurf(d));
 	gtk_widget_set_sensitive(s->btn_versenden,
 			fertig || (aus && g_strcmp0(d->stand, SOND_DOKUMENT_VERSANDT) == 0));
@@ -455,6 +457,18 @@ static void on_verschieben(GtkButton *button, gpointer user_data) {
 				nachladen, nachladen_neu(s), nachladen_free);
 }
 
+/* Aufträge zum markierten Dokument; eine Durchschrift nur, wenn es eine PDF hat */
+static void on_auftrag(GtkButton *button, gpointer user_data) {
+	Stand *s = user_data;
+	SondDokument *d = gewaehlt(s);
+	guint lfd_nr = 0, year = 0;
+
+	if (d && sond_client_get_current_akte(s->client, &lfd_nr, &year))
+		sond_auftrag_fenster_zeigen(fenster_von(s), s->client, s->akte_id, lfd_nr, year, d->id,
+				sond_dokument_titel(d), sond_dokument_pdf(d) != NULL, nachladen,
+				nachladen_neu(s), nachladen_free);
+}
+
 /* beim Anzeigen neu laden: im Bereich "Eingang" kann verfügt worden sein */
 static void on_map(GtkWidget *seite, gpointer user_data) {
 	Stand *s = user_data;
@@ -503,6 +517,9 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	gtk_box_append(GTK_BOX(leiste), s->btn_ausfertigen);
 	gtk_box_append(GTK_BOX(leiste), s->btn_versenden);
 	gtk_box_append(GTK_BOX(leiste), s->btn_zurueck);
+	s->btn_auftrag = gtk_button_new_with_label("Auftrag …");
+	g_signal_connect(s->btn_auftrag, "clicked", G_CALLBACK(on_auftrag), s);
+	gtk_box_append(GTK_BOX(leiste), s->btn_auftrag);
 	s->btn_verschieben = gtk_button_new_with_label("In andere Akte …");
 	g_signal_connect(s->btn_verschieben, "clicked", G_CALLBACK(on_verschieben), s);
 	gtk_box_append(GTK_BOX(leiste), s->btn_verschieben);

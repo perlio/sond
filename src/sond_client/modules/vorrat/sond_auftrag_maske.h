@@ -36,6 +36,12 @@ SondAuftragMaske* sond_auftrag_maske_new(SondClient *client, gint64 akte_id, gui
 		guint year, gint64 dokument_id);
 void sond_auftrag_maske_free(SondAuftragMaske *m);
 
+/* das Dokument ist keine PDF: keine Durchschrift davon; vor der ersten Zeile anzugeben */
+void sond_auftrag_maske_ohne_durchschrift(SondAuftragMaske *m);
+
+/* eine Zeile anfügen, wie "+ Auftrag" */
+void sond_auftrag_maske_zeile(SondAuftragMaske *m);
+
 /* die Zeilen samt "+ Auftrag"; gehört dem, der es einbaut */
 GtkWidget* sond_auftrag_maske_widget(SondAuftragMaske *m);
 

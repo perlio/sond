@@ -42,6 +42,7 @@ typedef struct {
 struct _SondAuftragMaske {
 	SondClient *client;
 	gint64 akte_id, dokument_id;
+	gboolean ohne_durchschrift;
 	guint lfd_nr, year;
 	GtkWidget *widget, *zeilen_box;
 	GPtrArray *zeilen;
@@ -158,7 +159,7 @@ static void on_art(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	Zeile *z = user_data;
 	guint art = gtk_drop_down_get_selected(GTK_DROP_DOWN(dd));
 
-	gtk_widget_set_visible(z->ton, art != ART_DURCHSCHRIFT);
+	gtk_widget_set_visible(z->ton, art == ART_DIKTAT);
 	gtk_widget_set_visible(z->text, art != ART_DURCHSCHRIFT);
 	gtk_entry_set_placeholder_text(GTK_ENTRY(z->text),
 			art == ART_DIKTAT ? "Stichwort, z. B. Klageerwiderung" : "z. B. Mandant anrufen");
@@ -196,7 +197,7 @@ static void on_mehr(GtkButton *button, gpointer user_data) {
 	z->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 	z->haken = g_ptr_array_new();
 	z->art = gtk_drop_down_new_from_strings(
-			m->dokument_id > 0 || m->dokument_ids->len ? mit : ohne);
+			!m->ohne_durchschrift && (m->dokument_id > 0 || m->dokument_ids->len) ? mit : ohne);
 	z->ton = gtk_button_new_with_label("Tondatei …");
 	g_signal_connect(z->ton, "clicked", G_CALLBACK(on_ton), NULL);
 	z->text = gtk_entry_new();
@@ -237,6 +238,15 @@ static void on_mehr(GtkButton *button, gpointer user_data) {
 	on_art(G_OBJECT(z->art), NULL, z);
 	gtk_box_append(GTK_BOX(m->zeilen_box), z->box);
 	g_ptr_array_add(m->zeilen, z);
+}
+
+void sond_auftrag_maske_ohne_durchschrift(SondAuftragMaske *m) {
+	m->ohne_durchschrift = TRUE;
+}
+
+void sond_auftrag_maske_zeile(SondAuftragMaske *m) {
+	if (m->akte_id > 0)
+		on_mehr(NULL, m);
 }
 
 static void beteiligte_laden(SondAuftragMaske *m) {
@@ -351,10 +361,13 @@ gboolean sond_auftrag_maske_sammeln(SondAuftragMaske *m, GPtrArray *aufgaben,
 		} else {
 			g_autofree gchar *text = g_strstrip(g_strdup(
 					gtk_editable_get_text(GTK_EDITABLE(z->text))));
-			const gchar *pfad = g_object_get_data(G_OBJECT(z->ton), "pfad");
+			/* eine vor dem Wechsel der Art gewählte Tondatei zählt nicht */
+			const gchar *pfad = art == ART_DIKTAT ?
+					g_object_get_data(G_OBJECT(z->ton), "pfad") : NULL;
 
 			if (!text[0] && !pfad) {
-				*fehler = "Was ist zu tun? Es fehlen Text und Tondatei.";
+				*fehler = art == ART_DIKTAT ? "Was ist zu tun? Es fehlen Text und Tondatei." :
+						"Was ist zu tun? Es fehlt der Text.";
 
 				return FALSE;
 			}

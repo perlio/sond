@@ -27,6 +27,7 @@
 #include "../schriftverkehr/sond_dokument.h"
 #include "../schriftverkehr/sond_schriftverkehr.h"
 #include "../schriftverkehr/sond_schreiben_fenster.h"
+#include "../schriftverkehr/sond_durchschrift.h"
 #include "../schriftverkehr/sond_verschieben_fenster.h"
 #include "../../../sond_graph/sond_graph_db.h"
 #include "../../../sond_graph/sond_graph_edge.h"
@@ -406,6 +407,24 @@ static void punkt_anhaengen(Vorrat *v, Block *block, const SondStapelPunkt *p, c
 	sond_dokument_free(d);
 }
 
+/* wie weit eine angefangene Durchschrift ist, "" = noch nichts (g_free) */
+static gchar* durchschrift_stand(Vorrat *v, const SondAufgabe *a) {
+	const gchar *stand = "";
+
+	for (guint i = 0; g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) == 0 && a->ergebnisse
+			&& a->ergebnisse[i]; i++) {
+		SondDokument *d = anlass_laden(v, g_ascii_strtoll(a->ergebnisse[i], NULL, 10));
+
+		if (d && g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0)
+			stand = " (Anschreiben ausgefertigt, noch nicht versandt)";
+		else if (d && g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0)
+			stand = " (Anschreiben als Entwurf)";
+		sond_dokument_free(d);
+	}
+
+	return g_strdup(stand);
+}
+
 /* "69/26 Kurz: Mandant anrufen - Sekretariat, seit 27.12.2026" */
 static void auftrag_anhaengen(Vorrat *v, const SondAufgabe *a, const Akte *akte,
 		const gchar *heute) {
@@ -414,15 +433,16 @@ static void auftrag_anhaengen(Vorrat *v, const SondAufgabe *a, const Akte *akte,
 	g_autofree gchar *was = g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) == 0 ?
 			g_strdup_printf("Durchschrift an %s", a->text ? a->text : "?") :
 			g_strcmp0(a->art, SOND_AUFGABE_DIKTAT) == 0 ?
-					g_strdup_printf("Schreiben%s%s%s", a->text ? ": " : "",
-							a->text ? a->text : "", a->tondatei ? " (Diktat)" : "") :
+					g_strdup_printf("Diktat%s%s", a->text ? ": " : "",
+							a->text ? a->text : "") :
 					g_strdup_printf("%s%s", a->text ? a->text : a->art,
 							a->tondatei ? " (Diktat)" : "");
 	g_autofree gchar *frist = a->faellig ? kal_datum_anzeige(a->faellig) : NULL;
 	g_autofree gchar *eingang = eingang_hinweis(d);
-	g_autofree gchar *satz = g_strdup_printf("%s%s%s%s: %s%s \342\200\223 %s, seit %s",
+	g_autofree gchar *stand = durchschrift_stand(v, a);
+	g_autofree gchar *satz = g_strdup_printf("%s%s%s%s: %s%s%s \342\200\223 %s, seit %s",
 			frist ? "Frist bis " : "", frist ? frist : "", frist ? " \302\267 " : "",
-			akte ? akte->text : "ohne Akte", was, eingang, a->fuer ? a->fuer : "?",
+			akte ? akte->text : "ohne Akte", was, eingang, stand, a->fuer ? a->fuer : "?",
 			angelegt);
 	GtkWidget *box = NULL, *label = NULL;
 	Zeile *z = g_new0(Zeile, 1);
@@ -647,20 +667,27 @@ static void oeffnen(Vorrat *v, const Zeile *z) {
 				z->datei);
 }
 
-/* Durchschrift: an den festgehaltenen Beteiligten */
+/* zu einem Diktat; das Ergebnis wird am Auftrag vermerkt */
 static void schreiben(Vorrat *v, const Zeile *z) {
-	gboolean durchschrift = FALSE;
-	gint64 an = 0;
-
 	if (!z || z->akte_id <= 0)
 		return;
-	durchschrift = g_strcmp0(z->art, SOND_AUFGABE_DURCHSCHRIFT) == 0;
-	if (durchschrift)
-		an = kontakt_hinter(v, z->id, SOND_AUFGABE_KANTE_AN);
-	/* bei einem Schreiben-Auftrag wird das Ergebnis an ihm vermerkt */
-	sond_schreiben_fenster_zur_aufgabe(fenster_von(v), v->client, z->akte_id, an,
-			durchschrift ? "Mandant" : NULL,
-			g_strcmp0(z->art, SOND_AUFGABE_DIKTAT) == 0 ? z->id : 0, NULL, NULL, NULL);
+	sond_schreiben_fenster_zur_aufgabe(fenster_von(v), v->client, z->akte_id, 0, NULL, z->id,
+			NULL, NULL, NULL);
+}
+
+static void on_haken(gpointer user_data);
+
+static void durchgeschrieben(gpointer user_data) {
+	on_haken(g_object_get_data(G_OBJECT(user_data), "vorrat"));
+}
+
+/* per E-Mail oder per Post versenden */
+static void durchschreiben(Vorrat *v, const Zeile *z) {
+	if (!z || z->akte_id <= 0)
+		return;
+	sond_durchschrift_fenster(fenster_von(v), v->client, z->akte_id,
+			kontakt_hinter(v, z->id, SOND_AUFGABE_KANTE_AN), z->dokument_id, z->id,
+			durchgeschrieben, g_object_ref(v->auftragsseite), g_object_unref);
 }
 
 /* die nächste Frist, die die Akte im Stapel hält (g_free), NULL = keine */
@@ -812,6 +839,41 @@ static void ausfuehren(Vorrat *v, const Zeile *z) {
 	laden(v);
 	if (meldung)
 		melden(v, meldung);
+}
+
+typedef struct {
+	Vorrat *v;
+	Zeile z;
+} Abhaken;
+
+static void abhaken_free(gpointer data) {
+	Abhaken *h = data;
+
+	g_object_unref(h->v->seite);
+	g_free(h);
+}
+
+static void abhaken(gpointer user_data) {
+	Abhaken *h = user_data;
+
+	ausfuehren(h->v, &h->z);
+}
+
+/* bei einer Durchschrift zuerst nach einem unversandten Anschreiben fragen */
+static void erledigt(Vorrat *v, const Zeile *z) {
+	Abhaken *h = NULL;
+
+	if (g_strcmp0(z->art, SOND_AUFGABE_DURCHSCHRIFT) != 0) {
+		ausfuehren(v, z);
+
+		return;
+	}
+	h = g_new0(Abhaken, 1);
+	h->v = v;
+	h->z.id = z->id;
+	g_object_ref(v->seite);
+	sond_durchschrift_aufraeumen(fenster_von(v), v->client, z->akte_id, z->id, TRUE, abhaken, h,
+			abhaken_free);
 }
 
 /* der Entwurf geht an den, der den Auftrag erteilt hat: die Akte liegt wieder in seinem Stapel */
@@ -993,7 +1055,9 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 		g_signal_connect(button, "clicked", G_CALLBACK(on_abspielen), w);
 		gtk_box_append(GTK_BOX(leiste), button);
 	}
-	if (g_strcmp0(a->art, SOND_AUFGABE_DIKTAT) == 0) {
+	if (g_strcmp0(a->art, SOND_AUFGABE_DIKTAT) == 0
+			|| g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) == 0) {
+		gboolean diktat = g_strcmp0(a->art, SOND_AUFGABE_DIKTAT) == 0;
 		gboolean entwuerfe = FALSE;
 
 		for (guint i = 0; a->ergebnisse && a->ergebnisse[i]; i++) {
@@ -1015,8 +1079,12 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 			}
 			sond_dokument_free(entwurf);
 		}
-		vorlage_knopf(w, leiste, "Neues Schreiben …", schreiben, z->akte_id > 0);
-		if (entwuerfe)
+		if (diktat)
+			vorlage_knopf(w, leiste, "Neues Schreiben …", schreiben, z->akte_id > 0);
+		else if (z->dokument_id > 0)
+			vorlage_knopf(w, leiste, "Durchschrift ausführen …", durchschreiben,
+					z->akte_id > 0);
+		if (diktat && entwuerfe)
 			vorlage_knopf(w, leiste, "Zur Durchsicht", durchsicht, z->akte_id > 0);
 	}
 	if (d && g_strcmp0(d->richtung, "eingang") == 0)
@@ -1024,7 +1092,7 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 	if (g_strcmp0(a->art, SOND_AUFGABE_VORLAGE) != 0) {
 		if (g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) != 0)
 			vorlage_knopf(w, leiste, "Zurück in den Stapel", zurueckholen, z->akte_id > 0);
-		vorlage_knopf(w, leiste, "Erledigt", ausfuehren, TRUE);
+		vorlage_knopf(w, leiste, "Erledigt", erledigt, TRUE);
 	}
 	vorlage_knopf(w, leiste, "Schließen", NULL, TRUE);
 	gtk_box_append(GTK_BOX(box), leiste);
@@ -1221,7 +1289,10 @@ static void akte_zeigen(Vorrat *v, const Block *b) {
 
 		if (z->frist)
 			sond_auftrag_maske_frist(w->maske, z->id, z->satz);
-		if (z->dokument_id > 0 && z->datei && !z->entwurf) {
+		g_autofree gchar *klein = z->datei ? g_ascii_strdown(z->datei, -1) : NULL;
+
+		/* Durchschrift nur von einer PDF */
+		if (z->dokument_id > 0 && klein && g_str_has_suffix(klein, ".pdf") && !z->entwurf) {
 			g_autofree gchar *name = g_path_get_basename(z->datei);
 
 			sond_auftrag_maske_eingang(w->maske, z->dokument_id, name);

@@ -403,6 +403,16 @@ Vorlage bleibt offen).
 Die Aufgabenart "Schreiben" heißt seit 28.12.2026 "Diktat": beliebig viele Schreiben ("Ergebnis"),
 auch keines; "Zur Durchsicht" legt je Entwurf eine Vorlage an. Arten: Vorlage, Durchschrift,
 Auftrag (Freitext), Diktat.
+Durchschrift: "Auftrag …" in der E-Akte; nur von einer PDF. "Durchschrift ausführen …" im
+Auftragsfenster: per E-Mail (Mailtext "E-Mail Durchschrift.txt", PDF im Anhang, gesendete Mail
+ist das Dokument) oder per Post (Anschreiben anlegen, ausfertigen, mit Anlage drucken,
+Rückfrage); danach Versandvermerk und Auftrag erledigt.
+Halbfertig: die Liste "Aufträge" zeigt den Stand des Anschreibens; wird es versandt, egal wo,
+ist der Auftrag erledigt; wird der Auftrag anders erledigt, Rückfrage, ob das unversandte
+Anschreiben (Knoten und Dateien) verworfen wird (nicht ausprobiert).
+"Ausgang": "Drucken …" druckt Schreiben samt Anlagen, für Post und Fax (nicht ausprobiert).
+Anlagen sind Kanten "Anlage" (Dokument -> Dokument) statt der Property "anlage"; Druck und Mail
+folgen ihnen. Eine eml braucht keine, ihre Anhänge stecken darin.
 Auftragsarten: Schreiben (Tondatei, Stichwort, wahrt Fristen), Durchschrift (nur mit Eingang: welcher, an wen),
 Sonstiges; dieselbe Maske beim Verfügen. Tondateien werden in die Library nach "Diktate" kopiert
 und bleiben dort; der Ordner, aus dem gewählt wurde, wird je Arbeitsplatz gemerkt.

@@ -39,6 +39,7 @@
 
 #define VORLAGE_STANDARD "Schreiben.ott"
 #define VORLAGE_DURCHSCHRIFT "Durchschrift.ott"
+#define VORLAGE_DURCHSCHRIFT_EINGANG "Durchschrift Eingang.ott"
 
 typedef struct {
 	SondClient *client;
@@ -551,8 +552,22 @@ static gboolean durchschrift_vorlage(const gchar *pfad, GError **error) {
 			|| sond_odt_vorlage_schreiben(pfad, absaetze, G_N_ELEMENTS(absaetze), error);
 }
 
+/* dasselbe für ein eingegangenes Schreiben */
+static gboolean durchschrift_vorlage_eingang(const gchar *pfad, GError **error) {
+	static const gchar *absaetze[] = { "Kanzlei – Briefkopf in dieser Vorlage anpassen", "",
+			"{{anschrift}}", "", "{{datum}}", "Unser Zeichen: {{unser_zeichen}}", "",
+			"{{betreffzeilen}}", "", "{{anrede}}", "",
+			"anbei erhalten Sie zur Kenntnisnahme eine Durchschrift des hier am "
+			"{{durchschrift_vom}} eingegangenen Schreibens ({{durchschrift_an}}).", "",
+			"Mit freundlichen Grüßen", "", "", "Rechtsanwalt" };
+
+	return sond_exists(pfad)
+			|| sond_odt_vorlage_schreiben(pfad, absaetze, G_N_ELEMENTS(absaetze), error);
+}
+
 gchar* sond_schreiben_durchschrift(SondClient *client, gint64 akte_id, gint64 an_id,
-		const SondDokument *original, GError **error) {
+		const SondDokument *original, gint64 *neu_id, GError **error) {
+	gboolean eingang = g_strcmp0(original->richtung, "eingang") == 0;
 	Fenster *f = g_new0(Fenster, 1);
 	GtkStringList *namen = gtk_string_list_new(NULL);
 	SondClientEdgeNode *en = NULL;
@@ -579,8 +594,10 @@ gchar* sond_schreiben_durchschrift(SondClient *client, gint64 akte_id, gint64 an
 				"Der Empfänger ist nicht mehr an der Akte beteiligt.");
 		goto ende;
 	}
-	vorlage = g_build_filename(f->vorlagen_dir, VORLAGE_DURCHSCHRIFT, NULL);
-	if (!durchschrift_vorlage(vorlage, error)
+	vorlage = g_build_filename(f->vorlagen_dir,
+			eingang ? VORLAGE_DURCHSCHRIFT_EINGANG : VORLAGE_DURCHSCHRIFT, NULL);
+	if (!(eingang ? durchschrift_vorlage_eingang(vorlage, error) :
+			durchschrift_vorlage(vorlage, error))
 			|| !sond_akte_beteiligte_anschreiben(client, an_id, en->edge, &f->an_name, &block,
 					&anrede, error))
 		goto ende;
@@ -594,12 +611,16 @@ gchar* sond_schreiben_durchschrift(SondClient *client, gint64 akte_id, gint64 an
 	d->an_id = an_id;
 	d->an_name = g_strdup(f->an_name);
 	d->anschrift = g_strdup(block);
-	d->anlage = g_strdup(sond_dokument_pdf(original));
+	sond_dokument_anlage_anhaengen(d, original->id, sond_dokument_pdf(original));
 
 	Werte werte = { block, anrede, zeilen, f->zeichen, f->akte,
 			original->an_name ? original->an_name : "", vom };
 
+	if (eingang)    /* hier ist es der Absender */
+		werte.durchschrift_an = original->von_name ? original->von_name : "Absender unbekannt";
 	ziel = anlegen(f, d, vorlage, &werte, error);
+	if (ziel && neu_id)
+		*neu_id = d->id;
 	sond_dokument_free(d);
 
 ende:

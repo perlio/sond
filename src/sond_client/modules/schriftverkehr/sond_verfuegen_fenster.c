@@ -374,6 +374,8 @@ void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDo
 	for (guint i = 0; i < f->personen->len; i++)
 		gtk_string_list_append(f->namen, g_ptr_array_index(f->personen, i));
 	f->auftraege = sond_auftrag_maske_new(client, akte_id, lfd_nr, year, d->id);
+	if (!sond_dokument_pdf(d))
+		sond_auftrag_maske_ohne_durchschrift(f->auftraege);
 
 	f->fenster = gtk_window_new();
 	gtk_window_set_title(GTK_WINDOW(f->fenster), "Verfügen");

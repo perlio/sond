@@ -34,6 +34,7 @@ G_BEGIN_DECLS
 #define SOND_DOKUMENT_LABEL "Dokument"
 #define SOND_DOKUMENT_KANTE_AKTE "Dokument"    /* Akte -> Dokument */
 #define SOND_DOKUMENT_KANTE_AN "An"            /* Dokument -> Kontakt, je Empfänger */
+#define SOND_DOKUMENT_KANTE_ANLAGE "Anlage"    /* Dokument -> beigefügtes Dokument */
 #define SOND_DOKUMENT_ENTWURF "entwurf"        /* Stände eines Ausgangs */
 #define SOND_DOKUMENT_AUSGEFERTIGT "ausgefertigt"
 #define SOND_DOKUMENT_VERSANDT "versandt"
@@ -66,13 +67,18 @@ typedef struct {
 	gchar *abschriften;
 } SondEmpfaenger;
 
+/* ein beigefügtes Dokument (Kante "Anlage") */
+typedef struct {
+	gint64 id;
+	gchar *datei;           /* seine PDF, relativ zur Bibliothek seiner Akte */
+} SondAnlage;
+
 typedef struct {
 	gint64 id;              /* Knoten, 0 = noch nicht gespeichert */
 	gchar *kennung;         /* UUID */
 	gchar *richtung;        /* "ausgang", "eingang" */
 	gchar *datum;           /* Zeitpunkt, siehe sond_zeitpunkt */
 	gchar *betreff;         /* nur Ausgang */
-	gchar *anlage;          /* Datei, die dem Schreiben beizufügen ist */
 	gchar *stand;           /* nur Ausgang: SOND_DOKUMENT_ENTWURF, ... */
 	gchar *ausgefertigt_am; /* Zeitpunkt */
 	gchar *ausgefertigt_von;
@@ -92,6 +98,7 @@ typedef struct {
 	gchar *an_name;
 	gchar *anschrift;       /* Anschriftfeld, mehrzeilig */
 	GPtrArray *empfaenger;  /* SondEmpfaenger von den Kanten, NULL = nicht geladen */
+	GPtrArray *anlagen;     /* SondAnlage von den Kanten, NULL = keine */
 } SondDokument;
 
 /* ein Punkt für die Anzeige: Aufgabe oder Termin zu einem Dokument; kein eigener Knoten */
@@ -108,6 +115,7 @@ typedef struct {
 } SondVerfuegung;
 
 SondDokument* sond_dokument_new(void);      /* neue Kennung, ausgehender Entwurf */
+void sond_dokument_anlage_anhaengen(SondDokument *d, gint64 id, const gchar *datei);
 SondDokument* sond_dokument_eingang_new(void);  /* neue Kennung, noch zu verfügen */
 void sond_dokument_free(SondDokument *d);
 void sond_dokument_datei_anhaengen(SondDokument *d, const gchar *pfad);
@@ -123,6 +131,8 @@ gboolean sond_empfaenger_versandt_an_einen(const GPtrArray *empfaenger);
 /* die NULL-terminierte Dateiliste eines ausgefertigten Schreibens: PDF, dann Entwurf */
 const gchar* sond_dokument_entwurf(const SondDokument *d);  /* .odt, NULL = keiner */
 const gchar* sond_dokument_pdf(const SondDokument *d);      /* .pdf, NULL = keines */
+/* ein eigenes Schreiben (mit Entwurf), das noch an niemanden versandt ist */
+gboolean sond_dokument_unversandt(const SondDokument *d);
 
 /* aufsteigend nach Datum, dann Uhrzeit; ohne Angabe zuerst */
 /* Versandwege als Bits */

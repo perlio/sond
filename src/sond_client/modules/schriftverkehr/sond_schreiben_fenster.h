@@ -36,9 +36,10 @@ void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64
 		SondSchreibenFertig fertig, gpointer user_data, GDestroyNotify frei);
 
 /* Anschreiben zur Durchschrift von @original an den Beteiligten @an_id als Entwurf anlegen
- * (Vorlage "Durchschrift.ott"), ohne Fenster. Rückgabe: Pfad der Datei (g_free) */
+ * (Vorlage "Durchschrift.ott", bei einem Eingang "Durchschrift Eingang.ott"), ohne Fenster. @neu_id
+ * (optional): das angelegte Dokument. Rückgabe: Pfad der Datei (g_free) */
 gchar* sond_schreiben_durchschrift(SondClient *client, gint64 akte_id, gint64 an_id,
-		const SondDokument *original, GError **error);
+		const SondDokument *original, gint64 *neu_id, GError **error);
 
 /* wie oben; das Schreiben wird als Ergebnis der Aufgabe @aufgabe_id vermerkt (0: keine) */
 void sond_schreiben_fenster_zur_aufgabe(GtkWindow *parent, SondClient *client, gint64 akte_id,

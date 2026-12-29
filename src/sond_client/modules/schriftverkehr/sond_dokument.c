@@ -37,14 +37,32 @@ SondDokument* sond_dokument_new(void) {
 	return d;
 }
 
+static void anlage_free(gpointer data) {
+	SondAnlage *a = data;
+
+	g_free(a->datei);
+	g_free(a);
+}
+
+void sond_dokument_anlage_anhaengen(SondDokument *d, gint64 id, const gchar *datei) {
+	SondAnlage *a = g_new0(SondAnlage, 1);
+
+	a->id = id;
+	a->datei = g_strdup(datei);
+	if (!d->anlagen)
+		d->anlagen = g_ptr_array_new_with_free_func(anlage_free);
+	g_ptr_array_add(d->anlagen, a);
+}
+
 void sond_dokument_free(SondDokument *d) {
 	if (!d)
 		return;
+	if (d->anlagen)
+		g_ptr_array_unref(d->anlagen);
 	g_free(d->kennung);
 	g_free(d->richtung);
 	g_free(d->datum);
 	g_free(d->betreff);
-	g_free(d->anlage);
 	g_free(d->stand);
 	g_free(d->ausgefertigt_am);
 	g_free(d->ausgefertigt_von);
@@ -195,6 +213,13 @@ const gchar* sond_dokument_entwurf(const SondDokument *d) {
 
 const gchar* sond_dokument_pdf(const SondDokument *d) {
 	return datei_mit_endung(d, ".pdf");
+}
+
+gboolean sond_dokument_unversandt(const SondDokument *d) {
+	return sond_dokument_entwurf(d)
+			&& (g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0
+					|| g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0)
+			&& !sond_empfaenger_versandt_an_einen(d->empfaenger);
 }
 
 gchar* sond_zeitpunkt(const gchar *datum, const gchar *zeit) {
@@ -510,8 +535,11 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 
 		g_string_append_printf(s, "\nDateien: %s", alle);
 	}
-	if (d->anlage)
-		g_string_append_printf(s, "\nAnlage: %s", d->anlage);
+	for (guint i = 0; d->anlagen && i < d->anlagen->len; i++) {
+		const SondAnlage *a = g_ptr_array_index(d->anlagen, i);
+
+		g_string_append_printf(s, "\nAnlage: %s", a->datei ? a->datei : "?");
+	}
 
 	return g_string_free(s, FALSE);
 }
@@ -522,7 +550,6 @@ static const Feld FELDER[] = {
 		{ "richtung", G_STRUCT_OFFSET(SondDokument, richtung) },
 		{ "datum", G_STRUCT_OFFSET(SondDokument, datum) },
 		{ "betreff", G_STRUCT_OFFSET(SondDokument, betreff) },
-		{ "anlage", G_STRUCT_OFFSET(SondDokument, anlage) },
 		{ "stand", G_STRUCT_OFFSET(SondDokument, stand) },
 		{ "ausgefertigt_am", G_STRUCT_OFFSET(SondDokument, ausgefertigt_am) },
 		{ "ausgefertigt_von", G_STRUCT_OFFSET(SondDokument, ausgefertigt_von) },

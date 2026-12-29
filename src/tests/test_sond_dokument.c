@@ -59,13 +59,14 @@ static void test_knoten(void) {
     SondGraphNode *node = sond_graph_node_new();
     SondDokument *e = NULL;
 
-    d->anlage = g_strdup("Ausgang/x.pdf");
+    sond_dokument_anlage_anhaengen(d, 7, "Ausgang/x.pdf");
     sond_dokument_in_knoten(d, node);
     e = sond_dokument_aus_knoten(node);
     g_assert_cmpstr(e->kennung, ==, d->kennung);
-    g_assert_cmpstr(e->anlage, ==, "Ausgang/x.pdf");
+    g_assert_cmpuint(d->anlagen->len, ==, 1);
+    g_assert_null(e->anlagen);
     {
-        g_autofree gchar *v = sond_dokument_verlauf(e, NULL, NULL);
+        g_autofree gchar *v = sond_dokument_verlauf(d, NULL, NULL);
 
         g_assert_true(g_str_has_suffix(v, "\nAnlage: Ausgang/x.pdf"));
     }
@@ -411,6 +412,25 @@ static void test_umzug(void) {
     g_rmdir(tmp);
 }
 
+static void test_unversandt(void) {
+	SondDokument *d = sond_dokument_new();
+	SondEmpfaenger *e = g_new0(SondEmpfaenger, 1);
+
+	g_free(d->stand);
+	d->stand = g_strdup(SOND_DOKUMENT_AUSGEFERTIGT);
+	/* die gesendete E-Mail hat keinen Entwurf und wird nie verworfen */
+	sond_dokument_datei_anhaengen(d, "Ausgang/x.eml");
+	g_assert_false(sond_dokument_unversandt(d));
+	sond_dokument_datei_anhaengen(d, "Entwuerfe/x.odt");
+	g_assert_true(sond_dokument_unversandt(d));
+	d->empfaenger = g_ptr_array_new_with_free_func((GDestroyNotify) sond_empfaenger_free);
+	g_ptr_array_add(d->empfaenger, e);
+	g_assert_true(sond_dokument_unversandt(d));
+	e->datum = g_strdup("2026-12-29T12:00");
+	g_assert_false(sond_dokument_unversandt(d));
+	sond_dokument_free(d);
+}
+
 static void test_versandwege(void) {
     static const struct {
         const gchar *zeile;
@@ -450,5 +470,6 @@ void test_sond_dokument_register(void) {
     g_test_add_func("/sond_dokument/knoten", test_knoten);
     g_test_add_func("/sond_dokument/versand", test_versand);
     g_test_add_func("/sond_dokument/versandwege", test_versandwege);
+    g_test_add_func("/sond_dokument/unversandt", test_unversandt);
     g_test_add_func("/sond_dokument/umzug", test_umzug);
 }

@@ -142,6 +142,9 @@ gboolean sond_schriftverkehr_eintragen(SondClient *client, gint64 akte_id, SondD
 	ok = kante(client, SOND_DOKUMENT_KANTE_AKTE, akte_id, d->id, NULL, NULL, error)
 			&& (d->an_id <= 0 || kante(client, SOND_DOKUMENT_KANTE_AN, d->id, d->an_id,
 					d->an_name, d->anschrift, error));
+	for (guint i = 0; ok && d->anlagen && i < d->anlagen->len; i++)
+		ok = kante(client, SOND_DOKUMENT_KANTE_ANLAGE, d->id,
+				((SondAnlage*) g_ptr_array_index(d->anlagen, i))->id, NULL, NULL, error);
 	if (ok)
 		sond_client_unlock_node(client, d->id, NULL);
 	else {
@@ -209,6 +212,51 @@ static gboolean empfaenger_laden(SondClient *client, GPtrArray *liste, GError **
 	return ok;
 }
 
+/* Anlagen von den Kanten "Anlage" */
+static gboolean anlagen_laden(SondClient *client, GPtrArray *liste, GError **error) {
+	GHashTable *nach_id = g_hash_table_new(g_int64_hash, g_int64_equal);
+	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+	gboolean ok = TRUE;
+
+	for (guint i = 0; i < liste->len; i++) {
+		SondDokument *d = g_ptr_array_index(liste, i);
+
+		g_clear_pointer(&d->anlagen, g_ptr_array_unref);
+		g_hash_table_insert(nach_id, &d->id, d);
+		g_array_append_val(ids, d->id);
+	}
+	for (guint i = 0; ok && i < ids->len; i += JE_ANFRAGE) {
+		GPtrArray *kanten = sond_client_load_edges_multi(client, &g_array_index(ids, gint64, i),
+				MIN(JE_ANFRAGE, ids->len - i), SOND_DOKUMENT_KANTE_ANLAGE, FALSE, error);
+
+		if (!kanten) {
+			ok = FALSE;
+			break;
+		}
+		for (guint k = 0; k < kanten->len; k++) {
+			SondClientEdgeNode *en = g_ptr_array_index(kanten, k);
+			gint64 von = sond_graph_edge_get_source_id(en->edge);
+			SondDokument *d = g_hash_table_lookup(nach_id, &von);
+			SondDokument *anlage = NULL;
+			const gchar *datei = NULL;
+
+			if (!d)
+				continue;
+			anlage = sond_dokument_aus_knoten(en->node);
+			datei = sond_dokument_pdf(anlage);
+			if (!datei && anlage->dateien)
+				datei = anlage->dateien[0];
+			sond_dokument_anlage_anhaengen(d, sond_graph_node_get_id(en->node), datei);
+			sond_dokument_free(anlage);
+		}
+		g_ptr_array_unref(kanten);
+	}
+	g_array_unref(ids);
+	g_hash_table_unref(nach_id);
+
+	return ok;
+}
+
 GPtrArray* sond_schriftverkehr_liste(SondClient *client, gint64 akte_id, GError **error) {
 	GPtrArray *kanten = sond_client_load_edges(client, akte_id, SOND_DOKUMENT_KANTE_AKTE, FALSE,
 			error);
@@ -223,7 +271,8 @@ GPtrArray* sond_schriftverkehr_liste(SondClient *client, gint64 akte_id, GError 
 		g_ptr_array_add(liste, sond_dokument_aus_knoten(en->node));
 	}
 	g_ptr_array_unref(kanten);
-	if (liste->len && !empfaenger_laden(client, liste, error))
+	if (liste->len && (!empfaenger_laden(client, liste, error)
+			|| !anlagen_laden(client, liste, error)))
 		g_clear_pointer(&liste, g_ptr_array_unref);
 	if (liste)
 		g_ptr_array_sort(liste, neueste_zuerst);
@@ -439,13 +488,38 @@ gboolean sond_schriftverkehr_verschieben(SondClient *client, gint64 dokument_id,
 
 gboolean sond_schriftverkehr_ausgefuehrt(SondClient *client, SondVerfuegung *v, GError **error) {
 	SondAufgabe *a = sond_aufgabe_server_laden(client, v->id, error);
-	gboolean ok = a && sond_aufgabe_server_erledigen(client, a, error);
+	/* der Versand kann ihn schon erledigt haben */
+	gboolean ok = a && (!sond_aufgabe_offen(a)
+			|| sond_aufgabe_server_erledigen(client, a, error));
 
 	if (ok) {
 		g_free(v->stand);
 		v->stand = g_strdup(SOND_VERFUEGUNG_AUSGEFUEHRT);
 	}
 	sond_aufgabe_free(a);
+
+	return ok;
+}
+
+/* offene Durchschriften, deren Ergebnis das Schreiben @dokument_id ist, sind ausgeführt */
+static gboolean durchschrift_erledigen(SondClient *client, gint64 dokument_id, GError **error) {
+	GPtrArray *kanten = sond_client_load_edges(client, dokument_id, SOND_AUFGABE_KANTE_ERGEBNIS,
+			TRUE, error);
+	gboolean ok = TRUE;
+
+	if (!kanten)
+		return FALSE;
+	for (guint i = 0; ok && i < kanten->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+		SondAufgabe *a = sond_aufgabe_server_laden(client,
+				sond_graph_edge_get_source_id(en->edge), error);
+
+		ok = a != NULL;
+		if (a && g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) == 0 && sond_aufgabe_offen(a))
+			ok = sond_aufgabe_server_ausfuehren(client, a, error);
+		sond_aufgabe_free(a);
+	}
+	g_ptr_array_unref(kanten);
 
 	return ok;
 }
@@ -574,7 +648,7 @@ SondDokument* sond_schriftverkehr_laden_dokument(SondClient *client, gint64 id, 
 	g_object_unref(node);
 	liste = g_ptr_array_new();
 	g_ptr_array_add(liste, d);
-	if (!empfaenger_laden(client, liste, error))
+	if (!empfaenger_laden(client, liste, error) || !anlagen_laden(client, liste, error))
 		g_clear_pointer(&d, sond_dokument_free);
 	g_ptr_array_unref(liste);
 
@@ -746,6 +820,11 @@ gboolean sond_schriftverkehr_versenden(SondClient *client, SondDokument *d, GPtr
 			g_ptr_array_unref(d->empfaenger);
 		d->empfaenger = g_steal_pointer(&mit->empfaenger);
 	}
+	if (ok && g_strcmp0(neu->stand, SOND_DOKUMENT_VERSANDT) == 0
+			&& !durchschrift_erledigen(client, d->id, error)) {
+		g_prefix_error(error, "Versand vermerkt, aber der Auftrag ist noch offen: ");
+		ok = FALSE;
+	}
 
 ende:
 	sond_dokument_free(mit);
@@ -780,7 +859,8 @@ static gboolean ausgang_ergaenzen(SondClient *client, GPtrArray *liste, GError *
 
 	for (guint i = 0; i < liste->len; i++)
 		g_ptr_array_add(dokumente, ((SondKorbEintrag*) g_ptr_array_index(liste, i))->dokument);
-	ok = empfaenger_laden(client, dokumente, error) && akten_zuordnen(client, liste, error);
+	ok = empfaenger_laden(client, dokumente, error) && anlagen_laden(client, dokumente, error)
+			&& akten_zuordnen(client, liste, error);
 	g_ptr_array_unref(dokumente);
 
 	return ok;

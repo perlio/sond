@@ -516,7 +516,7 @@ static void durchschrift_anlegen(Versand *v, GtkWindow *parent) {
 	if (wahl == 0 || wahl > v->durchschrift_ids->len)
 		return;
 	pfad = sond_schreiben_durchschrift(v->client, v->akte_id,
-			g_array_index(v->durchschrift_ids, gint64, wahl - 1), v->d, &error);
+			g_array_index(v->durchschrift_ids, gint64, wahl - 1), v->d, NULL, &error);
 	if (!pfad) {
 		melden(parent, "Versand vermerkt, aber kein Anschreiben zur Durchschrift angelegt",
 				&error);
@@ -725,8 +725,10 @@ void sond_versand_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDoku
 	v->diktate_haken = g_ptr_array_new();
 	v->durchschrift_ids = g_array_new(FALSE, FALSE, sizeof(gint64));
 	adressat_zeigen(v, box);
-	if (d->anlage) {
-		g_autofree gchar *text = g_strdup_printf("Beizufügen: %s", d->anlage);
+	for (guint i = 0; d->anlagen && i < d->anlagen->len; i++) {
+		const SondAnlage *anlage = g_ptr_array_index(d->anlagen, i);
+		g_autofree gchar *text = g_strdup_printf("Beizufügen: %s",
+				anlage->datei ? anlage->datei : "?");
 
 		gtk_box_append(GTK_BOX(box), text_label(text));
 	}

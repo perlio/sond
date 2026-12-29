@@ -21,6 +21,8 @@ typedef struct {
 	gchar **dateien;        /* absolute Pfade der Anlagen */
 	gchar *eml;             /* Ziel der gesendeten Mail */
 	void (*fertig)(gpointer);
+	void (*gesendet)(const gchar *eml, gpointer user_data);   /* statt @fertig */
+	gchar *eml_relativ;
 	gpointer user_data;
 	GtkWidget *fenster, *an, *betreff, *text, *status;
 } Mail;
@@ -31,11 +33,12 @@ static void mail_free(gpointer data) {
 	g_object_unref(m->client);
 	g_strfreev(m->dateien);
 	g_free(m->eml);
+	g_free(m->eml_relativ);
 	g_free(m);
 }
 
 /* Aktenbibliothek und Ordner der Vorlagen (g_free) */
-static gboolean verzeichnisse(SondClient *client, gint64 akte_id, gchar **akte_dir,
+gboolean sond_mail_verzeichnisse(SondClient *client, gint64 akte_id, gchar **akte_dir,
 		gchar **vorlagen_dir, GError **error) {
 	g_autoptr(SondGraphNode) akte = sond_client_load_node(client, akte_id, error);
 	g_autofree gchar *root = NULL, *name = NULL, *bibliothek = NULL, *lib = NULL;
@@ -70,6 +73,38 @@ static gboolean verzeichnisse(SondClient *client, gint64 akte_id, gchar **akte_d
 	return TRUE;
 }
 
+gchar** sond_mail_anlagen(SondClient *client, const SondDokument *d, GError **error) {
+	g_autoptr(GStrvBuilder) pfade = g_strv_builder_new();
+
+	for (guint i = 0; d->anlagen && i < d->anlagen->len; i++) {
+		const SondAnlage *a = g_ptr_array_index(d->anlagen, i);
+		g_autofree gchar *dir = NULL, *vorlagen = NULL, *pfad = NULL;
+		GPtrArray *kanten = sond_client_load_edges(client, a->id, SOND_DOKUMENT_KANTE_AKTE, TRUE,
+				error);
+		gint64 akte = 0;
+
+		if (!kanten)
+			return NULL;
+		if (kanten->len)
+			akte = sond_graph_node_get_id(
+					((SondClientEdgeNode*) g_ptr_array_index(kanten, 0))->node);
+		g_ptr_array_unref(kanten);
+		if (akte && !sond_mail_verzeichnisse(client, akte, &dir, &vorlagen, error))
+			return NULL;
+		if (dir && a->datei)
+			pfad = g_build_filename(dir, a->datei, NULL);
+		if (!pfad || !sond_exists(pfad)) {
+			g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "Anlage '%s' fehlt.",
+					a->datei ? a->datei : "?");
+
+			return NULL;
+		}
+		g_strv_builder_add(pfade, pfad);
+	}
+
+	return g_strv_builder_end(pfade);
+}
+
 /* Text der Vorlage; fehlt sie, wird sie angelegt (g_free) */
 static gchar* begleittext(const gchar *vorlagen_dir) {
 	g_autofree gchar *pfad = NULL;
@@ -98,10 +133,15 @@ static gchar* adresse_des_empfaengers(SondClient *client, const SondDokument *d)
 
 static void beenden(Mail *m) {
 	void (*fertig)(gpointer) = m->fertig;
+	void (*gesendet)(const gchar*, gpointer) = m->gesendet;
+	g_autofree gchar *eml = g_strdup(m->eml_relativ);
 	gpointer user_data = m->user_data;
 
 	gtk_window_destroy(GTK_WINDOW(m->fenster));
-	fertig(user_data);
+	if (gesendet)
+		gesendet(eml, user_data);
+	else
+		fertig(user_data);
 }
 
 static void on_senden(GtkButton *button, gpointer user_data) {
@@ -140,6 +180,7 @@ static void on_senden(GtkButton *button, gpointer user_data) {
 					gtk_window_get_transient_for(GTK_WINDOW(m->fenster)));
 			g_object_unref(dialog);
 			g_clear_error(&error);
+			g_clear_pointer(&m->eml_relativ, g_free);
 		}
 	}
 	beenden(m);
@@ -162,46 +203,9 @@ static GtkWidget* feld(GtkWidget *grid, gint zeile, const gchar *name, const gch
 	return entry;
 }
 
-void sond_mail_fenster(GtkWindow *parent, SondClient *client, gint64 akte_id,
-		const SondDokument *d, const gchar *hinweis, void (*fertig)(gpointer),
-		gpointer user_data) {
-	const gchar *pdf = sond_dokument_pdf(d);
-	g_autofree gchar *akte_dir = NULL, *vorlagen_dir = NULL, *adresse = NULL, *text = NULL,
-			*stamm = NULL, *anlagen = NULL;
-	GPtrArray *dateien = NULL;
-	GError *error = NULL;
-	Mail *m = NULL;
+static void fenster_bauen(Mail *m, GtkWindow *parent, const gchar *adresse, const gchar *betreff,
+		const gchar *text, const gchar *anlagen, const gchar *hinweis) {
 	GtkWidget *box, *grid, *rahmen, *leiste, *senden, *vermerken, *abbrechen;
-
-	if (!pdf || !verzeichnisse(client, akte_id, &akte_dir, &vorlagen_dir, &error)) {
-		g_autofree gchar *grund = error ? kal_fehlertext(error) :
-				g_strdup("Es gibt kein ausgefertigtes PDF.");
-		GtkAlertDialog *dialog = gtk_alert_dialog_new("E-Mail nicht möglich: %s", grund);
-
-		gtk_alert_dialog_show(dialog, parent);
-		g_object_unref(dialog);
-		g_clear_error(&error);
-
-		return;
-	}
-
-	m = g_new0(Mail, 1);
-	m->client = g_object_ref(client);
-	m->fertig = fertig;
-	m->user_data = user_data;
-	dateien = g_ptr_array_new();
-	g_ptr_array_add(dateien, g_build_filename(akte_dir, pdf, NULL));
-	if (d->anlage)
-		g_ptr_array_add(dateien, g_build_filename(akte_dir, d->anlage, NULL));
-	g_ptr_array_add(dateien, NULL);
-	m->dateien = (gchar**) g_ptr_array_free(dateien, FALSE);
-	stamm = g_str_has_suffix(m->dateien[0], ".pdf") ?
-			g_strndup(m->dateien[0], strlen(m->dateien[0]) - 4) : g_strdup(m->dateien[0]);
-	m->eml = g_strconcat(stamm, ".eml", NULL);
-	for (guint i = 2; sond_exists(m->eml); i++) {
-		g_free(m->eml);
-		m->eml = g_strdup_printf("%s (%u).eml", stamm, i);
-	}
 
 	box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_widget_set_margin_start(box, 12);
@@ -211,15 +215,13 @@ void sond_mail_fenster(GtkWindow *parent, SondClient *client, gint64 akte_id,
 	grid = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
-	adresse = adresse_des_empfaengers(client, d);
 	m->an = feld(grid, 0, "An", adresse);
 	gtk_widget_set_tooltip_text(m->an, "Mehrere Adressen mit Komma trennen");
-	m->betreff = feld(grid, 1, "Betreff", d->betreff);
+	m->betreff = feld(grid, 1, "Betreff", betreff);
 	gtk_box_append(GTK_BOX(box), grid);
 
 	m->text = gtk_text_view_new();
 	gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(m->text), GTK_WRAP_WORD_CHAR);
-	text = begleittext(vorlagen_dir);
 	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(m->text)), text, -1);
 	rahmen = gtk_scrolled_window_new();
 	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(rahmen), m->text);
@@ -227,8 +229,6 @@ void sond_mail_fenster(GtkWindow *parent, SondClient *client, gint64 akte_id,
 	gtk_widget_set_vexpand(rahmen, TRUE);
 	gtk_box_append(GTK_BOX(box), rahmen);
 
-	anlagen = g_strdup_printf("Anlagen: %s%s%s", pdf, d->anlage ? ", " : "",
-			d->anlage ? d->anlage : "");
 	{
 		GtkWidget *label = gtk_label_new(anlagen);
 
@@ -252,6 +252,8 @@ void sond_mail_fenster(GtkWindow *parent, SondClient *client, gint64 akte_id,
 	gtk_widget_set_halign(leiste, GTK_ALIGN_END);
 	abbrechen = gtk_button_new_with_label("Abbrechen");
 	vermerken = gtk_button_new_with_label("Ohne Senden vermerken");
+	/* die Durchschrift gibt es nur als gesendete Mail */
+	gtk_widget_set_visible(vermerken, m->gesendet == NULL);
 	gtk_widget_set_tooltip_text(vermerken, "Die Mail ist schon auf anderem Weg hinausgegangen");
 	senden = gtk_button_new_with_label("Senden");
 	gtk_widget_add_css_class(senden, "suggested-action");
@@ -272,4 +274,100 @@ void sond_mail_fenster(GtkWindow *parent, SondClient *client, gint64 akte_id,
 	g_signal_connect(vermerken, "clicked", G_CALLBACK(on_nur_vermerken), m);
 	g_signal_connect_swapped(abbrechen, "clicked", G_CALLBACK(gtk_window_destroy), m->fenster);
 	gtk_window_present(GTK_WINDOW(m->fenster));
+}
+
+void sond_mail_fenster(GtkWindow *parent, SondClient *client, gint64 akte_id,
+		const SondDokument *d, const gchar *hinweis, void (*fertig)(gpointer),
+		gpointer user_data) {
+	const gchar *pdf = sond_dokument_pdf(d);
+	g_autofree gchar *akte_dir = NULL, *vorlagen_dir = NULL, *adresse = NULL, *text = NULL,
+			*stamm = NULL, *anlagen = NULL;
+	GPtrArray *dateien = NULL;
+	GError *error = NULL;
+	g_auto(GStrv) anhaenge = NULL;
+	Mail *m = NULL;
+
+	if (!pdf || !sond_mail_verzeichnisse(client, akte_id, &akte_dir, &vorlagen_dir, &error)) {
+		g_autofree gchar *grund = error ? kal_fehlertext(error) :
+				g_strdup("Es gibt kein ausgefertigtes PDF.");
+		GtkAlertDialog *dialog = gtk_alert_dialog_new("E-Mail nicht möglich: %s", grund);
+
+		gtk_alert_dialog_show(dialog, parent);
+		g_object_unref(dialog);
+		g_clear_error(&error);
+
+		return;
+	}
+
+	anhaenge = sond_mail_anlagen(client, d, &error);
+	if (!anhaenge) {
+		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
+		GtkAlertDialog *dialog = gtk_alert_dialog_new("E-Mail nicht möglich: %s", grund);
+
+		gtk_alert_dialog_show(dialog, parent);
+		g_object_unref(dialog);
+		g_clear_error(&error);
+
+		return;
+	}
+
+	m = g_new0(Mail, 1);
+	m->client = g_object_ref(client);
+	m->fertig = fertig;
+	m->user_data = user_data;
+	dateien = g_ptr_array_new();
+	g_ptr_array_add(dateien, g_build_filename(akte_dir, pdf, NULL));
+	for (guint i = 0; anhaenge[i]; i++)
+		g_ptr_array_add(dateien, g_strdup(anhaenge[i]));
+	g_ptr_array_add(dateien, NULL);
+	m->dateien = (gchar**) g_ptr_array_free(dateien, FALSE);
+	stamm = g_str_has_suffix(m->dateien[0], ".pdf") ?
+			g_strndup(m->dateien[0], strlen(m->dateien[0]) - 4) : g_strdup(m->dateien[0]);
+	m->eml = g_strconcat(stamm, ".eml", NULL);
+	for (guint i = 2; sond_exists(m->eml); i++) {
+		g_free(m->eml);
+		m->eml = g_strdup_printf("%s (%u).eml", stamm, i);
+	}
+
+	adresse = adresse_des_empfaengers(client, d);
+	text = begleittext(vorlagen_dir);
+	{
+		GString *namen = g_string_new("Anlagen: ");
+
+		for (guint i = 0; m->dateien[i]; i++) {
+			g_autofree gchar *name = g_path_get_basename(m->dateien[i]);
+
+			g_string_append_printf(namen, "%s%s", i ? ", " : "", name);
+		}
+		anlagen = g_string_free(namen, FALSE);
+	}
+	fenster_bauen(m, parent, adresse, d->betreff, text, anlagen, hinweis);
+}
+
+void sond_mail_fenster_durchschrift(GtkWindow *parent, SondClient *client, const gchar *akte_dir,
+		const gchar *name, const gchar *adresse, const gchar *betreff, const gchar *text,
+		const gchar *anhang, void (*gesendet)(const gchar *eml, gpointer user_data),
+		gpointer user_data) {
+	Mail *m = g_new0(Mail, 1);
+	g_autofree gchar *datei = g_path_get_basename(anhang);
+	g_autofree gchar *anlagen = g_strdup_printf("Anlage: %s", datei);
+
+	m->client = g_object_ref(client);
+	m->gesendet = gesendet;
+	m->user_data = user_data;
+	m->dateien = g_new0(gchar*, 2);
+	m->dateien[0] = g_strdup(anhang);
+	for (guint i = 1; !m->eml; i++) {
+		g_autofree gchar *ziel = i == 1 ? g_strdup_printf("%s.eml", name) :
+				g_strdup_printf("%s (%u).eml", name, i);
+		gchar *pfad = g_build_filename(akte_dir, SOND_ORDNER_AUSGANG, ziel, NULL);
+
+		if (sond_exists(pfad))
+			g_free(pfad);
+		else {
+			m->eml = pfad;
+			m->eml_relativ = g_strconcat(SOND_ORDNER_AUSGANG, "/", ziel, NULL);
+		}
+	}
+	fenster_bauen(m, parent, adresse, betreff, text, anlagen, NULL);
 }
