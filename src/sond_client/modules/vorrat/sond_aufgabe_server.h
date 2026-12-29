@@ -49,7 +49,11 @@ gchar* sond_aufgabe_server_wahrende(SondClient *client, gint64 frist_id, GError 
  * scheitert etwas, bleibt sie offen. Verschwundene und schon erledigte Gründe zählen nicht. */
 gboolean sond_aufgabe_server_ausfuehren(SondClient *client, SondAufgabe *a, GError **error);
 
-/* Aufgabe samt Kanten löschen, nur zum Zurücknehmen */
+/* Empfänger und Text (nullable) eines offenen Auftrags ändern */
+gboolean sond_aufgabe_server_aendern(SondClient *client, gint64 id, const gchar *fuer,
+		const gchar *text, GError **error);
+
+/* Aufgabe samt Kanten löschen */
 gboolean sond_aufgabe_server_loeschen(SondClient *client, gint64 id, GError **error);
 
 /* alle offenen mit Akte und Anlass, dringendste zuerst (element-type SondAufgabe) */

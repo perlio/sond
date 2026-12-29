@@ -19,20 +19,27 @@
 #include "sond_bearbeiten_fenster.h"
 
 #include "sond_aufgabe_server.h"
+#include "sond_module_vorrat.h"
 #include "../kalender/sond_kalender_frist.h"
 #include "../kalender/sond_kalender_hilfen.h"
+#include "../schriftverkehr/sond_schriftverkehr.h"
 
 struct _SondBearbeiten {
 	SondClient *client;
 	gint64 akte_id, dokument_id;
+	guint lfd_nr, year;
 	SondAuftragMaske *maske;
 	GtkWidget *fenster, *box, *anlass, *leiste, *status;
+	GtkWidget *auftraege;   /* schon bestehende zum Dokument, sonst NULL */
 	GtkWidget *termine;     /* Fristen und Wiedervorlagen der Akte */
 	GtkWidget *rollen;      /* um die Liste */
 	gchar* (*zugestellt)(gpointer);
 	gpointer zugestellt_data;
 	void (*geaendert)(gpointer);
 	gpointer geaendert_data;
+	GtkWidget *haken;           /* nullable */
+	gchar* (*nehmen)(gpointer); /* gesetzt: die Akte liegt vor */
+	gpointer nehmen_data;
 };
 
 static void bearbeiten_free(gpointer data) {
@@ -40,6 +47,7 @@ static void bearbeiten_free(gpointer data) {
 
 	g_clear_object(&b->client);
 	sond_auftrag_maske_free(b->maske);
+	g_clear_object(&b->haken);
 	g_free(b);
 }
 
@@ -57,6 +65,89 @@ static void ueberschrift(SondBearbeiten *b, const gchar *text) {
 
 	gtk_widget_add_css_class(label, "heading");
 	gtk_box_append(GTK_BOX(b->box), label);
+}
+
+/* ---- das Dokument ----------------------------------------------------------------------------- */
+
+typedef struct {
+	SondClient *client;
+	guint lfd_nr, year;
+	gchar *datei;
+} Datei;
+
+static void datei_free(gpointer data) {
+	Datei *f = data;
+
+	g_object_unref(f->client);
+	g_free(f->datei);
+	g_free(f);
+}
+
+static void on_datei(GtkButton *button, gpointer user_data) {
+	const Datei *f = user_data;
+	GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(button));
+
+	sond_schriftverkehr_datei_oeffnen(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, f->client,
+			f->lfd_nr, f->year, f->datei);
+}
+
+/* was beim Import zu den Fristen vermerkt wurde */
+static GtkWidget* fristen_vermerk(const SondDokument *d) {
+	g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->fristen_geprueft_am);
+	g_autofree gchar *text = d->fristen_geprueft_am ?
+			g_strdup_printf("Auf Fristen geprüft am %s", tag) :
+			g_strdup("Nicht auf Fristen geprüft");
+	GtkWidget *label = text_links(text);
+
+	if (!d->fristen_geprueft_am)
+		gtk_widget_add_css_class(label, "error");
+
+	return label;
+}
+
+void sond_anlass_dokument(GtkWidget *box, SondClient *client, guint lfd_nr, guint year,
+		gboolean oeffenbar, const SondDokument *d, GtkWidget *zustellung) {
+	gboolean eingang = g_strcmp0(d->richtung, "eingang") == 0;
+	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->datum);
+	g_autofree gchar *kopf = eingang ?
+			g_strdup_printf("Eingang %s%s%s%s%s", datum, d->weg ? ", " : "",
+					d->weg ? d->weg : "", d->von_name ? ", von " : "",
+					d->von_name ? d->von_name : "") :
+			g_strdup_printf("Unser Dokument vom %s: %s", datum, sond_dokument_titel(d));
+
+	gtk_box_append(GTK_BOX(box), text_links(kopf));
+	for (guint i = 0; d->dateien && d->dateien[i]; i++) {
+		GtkWidget *datei = gtk_button_new_with_label(d->dateien[i]);
+		Datei *f = g_new0(Datei, 1);
+
+		f->client = g_object_ref(client);
+		f->lfd_nr = lfd_nr;
+		f->year = year;
+		f->datei = g_strdup(d->dateien[i]);
+		gtk_widget_set_halign(datei, GTK_ALIGN_START);
+		gtk_widget_set_tooltip_text(datei, "Öffnen");
+		gtk_widget_set_sensitive(datei, oeffenbar);
+		g_object_set_data_full(G_OBJECT(datei), "datei", f, datei_free);
+		g_signal_connect(datei, "clicked", G_CALLBACK(on_datei), f);
+		gtk_box_append(GTK_BOX(box), datei);
+	}
+	if (!eingang)
+		return;
+	gtk_box_append(GTK_BOX(box), fristen_vermerk(d));
+	if (!zustellung && d->zustellung) {
+		g_autofree gchar *stand = sond_dokument_zustellung_text(d);
+
+		zustellung = text_links(stand);
+		if (sond_dokument_eb_offen(d))
+			gtk_widget_add_css_class(zustellung, "error");
+	}
+	if (zustellung)
+		gtk_box_append(GTK_BOX(box), zustellung);
+}
+
+void sond_bearbeiten_dokument(SondBearbeiten *b, const SondDokument *d, GtkWidget *zustellung) {
+	sond_anlass_dokument(b->anlass, b->client, b->lfd_nr, b->year, b->akte_id > 0, d,
+			zustellung);
 }
 
 /* ---- Fristen und Wiedervorlagen --------------------------------------------------------------- */
@@ -103,6 +194,38 @@ static GPtrArray* termine_laden(SondBearbeiten *b) {
 	return termine;
 }
 
+/* Termin-ID -> Titel des Dokuments, das ihn ausgelöst hat */
+static GHashTable* anlaesse_laden(SondBearbeiten *b, const GPtrArray *termine) {
+	GHashTable *namen = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_free);
+	g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+	GPtrArray *kanten = NULL;
+
+	for (guint i = 0; i < termine->len; i++) {
+		gint64 id = sond_graph_node_get_id(g_ptr_array_index((GPtrArray*) termine, i));
+
+		g_array_append_val(ids, id);
+	}
+	if (ids->len)
+		kanten = sond_client_load_edges_multi(b->client, &g_array_index(ids, gint64, 0),
+				ids->len, "Anlass", FALSE, NULL);
+	for (guint i = 0; kanten && i < kanten->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+		SondDokument *d = en->node ? sond_dokument_aus_knoten(en->node) : NULL;
+		gint64 *termin = g_new(gint64, 1);
+
+		*termin = sond_graph_edge_get_source_id(en->edge);
+		if (d)
+			g_hash_table_insert(namen, termin, g_strdup(sond_dokument_titel(d)));
+		else
+			g_free(termin);
+		sond_dokument_free(d);
+	}
+	if (kanten)
+		g_ptr_array_unref(kanten);
+
+	return namen;
+}
+
 static void termine_zeigen(SondBearbeiten *b);
 
 static void on_termin_geaendert(gpointer user_data) {
@@ -112,6 +235,100 @@ static void on_termin_geaendert(gpointer user_data) {
 	sond_auftrag_maske_fristen_neu(b->maske);
 	if (b->geaendert)
 		b->geaendert(b->geaendert_data);
+}
+
+/* ---- Aufträge zum Dokument -------------------------------------------------------------------- */
+
+static void auftraege_zeigen(SondBearbeiten *b);
+
+static void on_auftrag_geaendert(gpointer user_data) {
+	auftraege_zeigen(user_data);
+	on_termin_geaendert(user_data);     /* "Erledigt" erledigt auch Fristen */
+}
+
+static void on_auftrag(GtkButton *button, gpointer user_data) {
+	SondBearbeiten *b = user_data;
+	gint64 *id = g_object_get_data(G_OBJECT(button), "id");
+
+	sond_vorrat_auftrag_zeigen(GTK_WINDOW(b->fenster), b->client, b->akte_id, b->lfd_nr,
+			b->year, *id, on_auftrag_geaendert, b);
+}
+
+/* "Diktat an muster: Klageentwurf · wahrt Frist bis 31.12.2026: Berufung" */
+static gchar* auftrag_text(SondBearbeiten *b, const SondAufgabe *a) {
+	GString *s = g_string_new(g_strcmp0(a->art, SOND_AUFGABE_AUFTRAG) == 0 ?
+			"sonst. Auftrag" : a->art);
+
+	if (a->fuer)
+		g_string_append_printf(s, " an %s", a->fuer);
+	if (a->text && a->text[0])
+		g_string_append_printf(s, ": %s", a->text);
+	for (guint i = 0; a->gruende && a->gruende[i]; i++) {
+		SondGraphNode *grund = sond_client_load_node(b->client,
+				g_ascii_strtoll(a->gruende[i], NULL, 10), NULL);
+		g_autofree gchar *typ = grund ?
+				sond_graph_node_get_property_string(grund, "typ") : NULL;
+
+		if (g_strcmp0(typ, "Frist") == 0) {
+			g_autofree gchar *satz = sond_aufgabe_grund_satz(grund, NULL);
+
+			g_string_append_printf(s, " \302\267 wahrt %s", satz);
+		}
+		g_clear_object(&grund);
+	}
+
+	return g_string_free(s, FALSE);
+}
+
+/* die offenen */
+static void auftraege_zeigen(SondBearbeiten *b) {
+	g_autoptr(GPtrArray) aufgaben = NULL;
+	GtkWidget *kind = NULL;
+	guint gezeigt = 0;
+
+	if (!b->auftraege)
+		return;
+	while ((kind = gtk_widget_get_first_child(b->auftraege)))
+		gtk_box_remove(GTK_BOX(b->auftraege), kind);
+	aufgaben = sond_aufgabe_der_akte(b->client, b->akte_id, NULL);
+	if (!aufgaben) {
+		gtk_box_append(GTK_BOX(b->auftraege), text_links("Die Aufträge sind nicht lesbar."));
+
+		return;
+	}
+	for (guint i = 0; i < aufgaben->len; i++) {
+		const SondAufgabe *a = g_ptr_array_index(aufgaben, i);
+		g_autofree gchar *text = NULL;
+		GtkWidget *button = NULL;
+		gint64 *id = NULL;
+
+		if (a->dokument_id != b->dokument_id
+				|| g_strcmp0(a->stand, SOND_AUFGABE_OFFEN) != 0)
+			continue;
+		text = auftrag_text(b, a);
+		button = gtk_button_new_with_label(text);
+		id = g_new(gint64, 1);
+		*id = a->id;
+		gtk_widget_set_halign(button, GTK_ALIGN_START);
+		gtk_widget_set_tooltip_text(button, "Auftrag öffnen");
+		g_object_set_data_full(G_OBJECT(button), "id", id, g_free);
+		g_signal_connect(button, "clicked", G_CALLBACK(on_auftrag), b);
+		gtk_box_append(GTK_BOX(b->auftraege), button);
+		gezeigt++;
+	}
+	if (!gezeigt)
+		gtk_box_append(GTK_BOX(b->auftraege), text_links("keine"));
+}
+
+static void auftraege_block(SondBearbeiten *b) {
+	GtkWidget *label = text_links("Aufträge zu diesem Dokument");
+
+	gtk_widget_add_css_class(label, "heading");
+	b->auftraege = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	gtk_widget_set_margin_start(b->auftraege, 18);
+	gtk_box_append(GTK_BOX(b->anlass), label);
+	gtk_box_append(GTK_BOX(b->anlass), b->auftraege);
+	auftraege_zeigen(b);
 }
 
 static void on_termin_neu(GtkButton *button, gpointer user_data) {
@@ -143,10 +360,16 @@ static void termine_zeigen(SondBearbeiten *b) {
 				text_links("Die gespeicherten Termine sind nicht lesbar."));
 	else if (!termine || !termine->len)
 		gtk_box_append(GTK_BOX(b->termine), text_links("keine"));
+	g_autoptr(GHashTable) anlaesse = termine ? anlaesse_laden(b, termine) : NULL;
+
 	for (guint i = 0; termine && i < termine->len; i++) {
 		SondGraphNode *node = g_ptr_array_index(termine, i);
 		g_autofree gchar *typ = sond_graph_node_get_property_string(node, "typ");
-		g_autofree gchar *text = termin_text(node);
+		g_autofree gchar *satz = termin_text(node);
+		gint64 nr = sond_graph_node_get_id(node);
+		const gchar *zu = g_hash_table_lookup(anlaesse, &nr);
+		g_autofree gchar *text = g_strconcat(satz, zu ? "  (zu " : "", zu ? zu : "",
+				zu ? ")" : "", NULL);
 		GtkWidget *zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 		GtkWidget *label = text_links(text);
 		GtkWidget *button = gtk_button_new_with_label("Ändern …");
@@ -241,18 +464,48 @@ static void on_knopf(GtkButton *button, gpointer user_data) {
 
 		return;
 	}
+	if (g_object_get_data(G_OBJECT(button), "nehmen")) {
+		g_autofree gchar *meldung = b->nehmen(b->nehmen_data);
+
+		if (meldung) {
+			GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", meldung);
+
+			gtk_alert_dialog_show(dialog,
+					gtk_window_get_transient_for(GTK_WINDOW(b->fenster)));
+			g_object_unref(dialog);
+		}
+	}
 	gtk_window_destroy(GTK_WINDOW(b->fenster));
 }
 
 /* ---- Aufbau ----------------------------------------------------------------------------------- */
 
+/* "12/26 Müller ./. Meier" */
+gchar* sond_anlass_akte_zeile(SondClient *client, gint64 akte_id, guint lfd_nr, guint year) {
+	SondGraphNode *akte = NULL;
+	g_autofree gchar *kurz = NULL;
+
+	if (akte_id <= 0)
+		return g_strdup("ohne Akte");
+	akte = sond_client_load_node(client, akte_id, NULL);
+	if (akte)
+		kurz = sond_graph_node_get_property_string(akte, "kurzb");
+	g_clear_object(&akte);
+
+	return g_strdup_printf("%u/%02u%s%s", lfd_nr, year % 100, kurz ? " " : "", kurz ? kurz : "");
+}
+
 SondBearbeiten* sond_bearbeiten_new(SondClient *client, gint64 akte_id, guint lfd_nr,
-		guint year, gint64 dokument_id, const gchar *kopf) {
+		guint year, gint64 dokument_id, const gchar *zusatz) {
 	SondBearbeiten *b = g_new0(SondBearbeiten, 1);
+	g_autofree gchar *akte = sond_anlass_akte_zeile(client, akte_id, lfd_nr, year);
+	g_autofree gchar *kopf = g_strconcat(akte, zusatz ? "\n" : NULL, zusatz, NULL);
 	GtkWidget *label = text_links(kopf);
 
 	b->client = g_object_ref(client);
 	b->akte_id = akte_id;
+	b->lfd_nr = lfd_nr;
+	b->year = year;
 	b->dokument_id = dokument_id;
 	b->maske = sond_auftrag_maske_new(client, akte_id, lfd_nr, year, dokument_id);
 	if (lfd_nr)
@@ -303,6 +556,35 @@ void sond_bearbeiten_set_geaendert(SondBearbeiten *b, void (*geaendert)(gpointer
 	b->geaendert_data = data;
 }
 
+void sond_bearbeiten_set_haken(SondBearbeiten *b, GtkWidget *haken) {
+	g_set_object(&b->haken, haken);
+}
+
+void sond_bearbeiten_set_stapel(SondBearbeiten *b, gchar* (*nehmen)(gpointer), gpointer data) {
+	b->nehmen = nehmen;
+	b->nehmen_data = data;
+}
+
+/* aus dem einen Knopf des Einstiegs werden zwei, beide speichern wie er */
+static void stapel_knoepfe(SondBearbeiten *b) {
+	GtkWidget *lassen = gtk_widget_get_first_child(b->leiste);
+	GtkWidget *nehmen = gtk_button_new_with_label("Meine Gründe erledigt");
+
+	if (!lassen)
+		return;
+	gtk_button_set_label(GTK_BUTTON(lassen), "Noch nicht erledigt");
+	gtk_widget_set_tooltip_text(lassen, "Speichern; was die Akte hergebracht hat, bleibt offen");
+	gtk_widget_remove_css_class(lassen, "suggested-action");
+	gtk_widget_set_tooltip_text(nehmen, "Speichern; was unter \"Warum liegt sie auf dem Stapel?\" steht, ist damit erledigt");
+	gtk_widget_add_css_class(nehmen, "suggested-action");
+	g_object_set_data(G_OBJECT(nehmen), "handlung",
+			g_object_get_data(G_OBJECT(lassen), "handlung"));
+	g_object_set_data(G_OBJECT(nehmen), "data", g_object_get_data(G_OBJECT(lassen), "data"));
+	g_object_set_data(G_OBJECT(nehmen), "nehmen", nehmen);
+	g_signal_connect(nehmen, "clicked", G_CALLBACK(on_knopf), b);
+	gtk_box_prepend(GTK_BOX(b->leiste), nehmen);
+}
+
 void sond_bearbeiten_knopf(SondBearbeiten *b, const gchar *text, const gchar *tooltip,
 		SondBearbeitenHandlung handlung, gpointer data) {
 	GtkWidget *button = gtk_button_new_with_label(text);
@@ -319,6 +601,11 @@ void sond_bearbeiten_knopf(SondBearbeiten *b, const gchar *text, const gchar *to
 void sond_bearbeiten_zeigen(SondBearbeiten *b, GtkWindow *parent, const gchar *auftraege) {
 	GtkWidget *abbrechen = gtk_button_new_with_label("Abbrechen");
 
+	if (b->dokument_id > 0 && b->akte_id > 0)
+		auftraege_block(b);
+	sond_vorrat_anlass(b, b->client, b->akte_id, b->haken);
+	if (b->nehmen)
+		stapel_knoepfe(b);
 	if (gtk_widget_get_first_child(b->anlass))
 		gtk_box_append(GTK_BOX(b->box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
 	fristen_block(b);

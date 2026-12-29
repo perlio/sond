@@ -40,12 +40,6 @@ void sond_auftrag_maske_free(SondAuftragMaske *m);
 /* das Dokument ist keine PDF: keine Durchschrift davon; vor der ersten Zeile anzugeben */
 void sond_auftrag_maske_ohne_durchschrift(SondAuftragMaske *m);
 
-/* eine Zeile anfügen, wie "+ Auftrag" */
-void sond_auftrag_maske_zeile(SondAuftragMaske *m);
-
-/* eine Zeile "Vorlage", an den Sachbearbeiter der Akte, sonst an den Angemeldeten */
-void sond_auftrag_maske_vorlage(SondAuftragMaske *m);
-
 /* die Fristen der Akte haben sich geändert */
 void sond_auftrag_maske_fristen_neu(SondAuftragMaske *m);
 

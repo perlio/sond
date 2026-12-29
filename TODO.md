@@ -470,9 +470,28 @@ Akte offen ist.
 Gemeinsames Fenster "Akte bearbeiten" (29.12.2026, gebaut, nicht ausprobiert;
 vorrat/sond_bearbeiten_fenster.c): Anlass je nach Einstieg, Fristen und Wiedervorlagen (sofort
 gespeichert), Aufträge samt "Vorlage" und "wahrt". Einstiege: Verfügen, Stapel, "Auftrag …" in der
-E-Akte, "Neuer Auftrag", "Akte vorlegen". Das Auftrags- und das Vorlegen-Fenster sind weg. Das
-Fenster zum Ausführen eines Auftrags ist unverändert. Offen: beim Verfügen kein "Vom Stapel
-nehmen", auch wenn die Akte aus anderen Gründen dort liegt.
+E-Akte, "Neuer Auftrag". Das Auftrags- und das Vorlegen-Fenster sind weg. Das
+Fenster zum Ausführen eines Auftrags ist unverändert. Geht es um ein Dokument (Verfügen, "Auftrag …"),
+stehen Herkunft, Dateien, Fristenvermerk und Zustellung oben, bei beiden gleich. Liegt die Akte vor, zeigt das Fenster bei
+jedem Einstieg "Warum liegt sie auf dem Stapel?" mit "Vom Stapel nehmen" und "Auf dem Stapel lassen"
+(Ermittlung wie auf der Stapel-Seite, außerhalb von ihr mit den vorgegebenen Häkchen).
+
+Fenster zum Erledigen eines Auftrags (29.12.2026, gebaut, nicht ausprobiert): Aktenzeile und
+Dokument wie in "Akte bearbeiten", Empfänger und Text änderbar ("Speichern"; "Schließen"
+verwirft), Fristen, Arbeitsknöpfe; unten "Erledigt" (nennt die Fristen, die mit erledigt werden),
+"Zurück in den Stapel", "Auftrag löschen", "Speichern", "Schließen". Offen: Vorlage ohne
+"Erledigt" (über den Stapel).
+
+In "Akte bearbeiten" steht bei einem Dokument "Aufträge zu diesem Dokument" (die offenen, Klick
+öffnet das Erledigungsfenster); eine Frist mit auslösendem Dokument nennt es: "(zu ...)".
+
+"Akte vorlegen" ist weg (29.12.2026): Vorlegen ist ein Auftrag, "Neuer Auftrag …" geht dafür auch
+ohne Sperre der Akte. Die Knöpfe bei vorliegender Akte heißen "Meine Gründe erledigt" und "Noch
+nicht erledigt" (statt "Vom Stapel nehmen" / "Auf dem Stapel lassen").
+
+Register der Akte (29.12.2026, gebaut, nicht ausprobiert): über der Liste, was Neues anlegt,
+darunter "Markiert:" mit dem, was die markierte Zeile betrifft (Beteiligte, Termine, E-Akte,
+Aufträge; "Bearbeiten …" bei Termine und Aufträge neu).
 
 E-Mail-Liste (29.12.2026, nicht ausprobiert): zeigt die Eingangszeit des Postfachs
 (INTERNALDATE), neueste oben. "Ansehen" zeigt Mails im eigenen Renderer statt im Programm aus

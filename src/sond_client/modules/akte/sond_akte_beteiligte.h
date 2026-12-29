@@ -30,7 +30,10 @@ GtkWidget* sond_akte_beteiligte_new(void);
 /* Beteiligte der Akte laden und anzeigen; @akte_id <= 0 leert die Liste */
 void sond_akte_beteiligte_laden(GtkWidget *liste, SondClient *client, gint64 akte_id);
 
-/* Knöpfe zur Liste: Hinzufügen, Bearbeiten, Entfernen */
+/* "Hinzufügen", gehört über die Liste; vor der Leiste unten aufrufen */
+GtkWidget* sond_akte_beteiligte_oben(GtkWidget *liste);
+
+/* "Bearbeiten" und "Entfernen" zur markierten Zeile, gehört unter die Liste */
 GtkWidget* sond_akte_beteiligte_leiste(GtkWidget *liste);
 
 /* FALSE sperrt Hinzufügen, Bearbeiten und Entfernen (abgelegte Akte) */

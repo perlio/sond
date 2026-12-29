@@ -430,11 +430,20 @@ static GtkWidget* leisten_knopf(GtkWidget *leiste, const gchar *text, GCallback 
     return button;
 }
 
-GtkWidget* sond_akte_beteiligte_leiste(GtkWidget *liste) {
+GtkWidget* sond_akte_beteiligte_oben(GtkWidget *liste) {
     Stand *s = stand(liste);
     GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 
     s->btn_neu = leisten_knopf(leiste, "Hinzufügen", G_CALLBACK(on_neu), s);
+
+    return leiste;
+}
+
+GtkWidget* sond_akte_beteiligte_leiste(GtkWidget *liste) {
+    Stand *s = stand(liste);
+    GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+
+    gtk_box_append(GTK_BOX(leiste), gtk_label_new("Markiert:"));
     s->btn_bearbeiten = leisten_knopf(leiste, "Bearbeiten", G_CALLBACK(on_bearbeiten), s);
     s->btn_entfernen = leisten_knopf(leiste, "Entfernen", G_CALLBACK(on_entfernen), s);
     knoepfe_aktualisieren(s);

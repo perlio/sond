@@ -48,13 +48,6 @@ static void eingang_free(gpointer data) {
 	g_free(f);
 }
 
-static void on_datei(GtkButton *button, gpointer user_data) {
-	Eingang *f = user_data;
-
-	sond_schriftverkehr_datei_oeffnen(sond_bearbeiten_fenster(f->b), f->client, f->lfd_nr,
-			f->year, g_object_get_data(G_OBJECT(button), "datei"));
-}
-
 static GtkWidget* text_links(const gchar *text) {
 	GtkWidget *label = gtk_label_new(text);
 
@@ -123,27 +116,11 @@ static gboolean verfuegen(SondBearbeiten *b, GPtrArray *aufgaben, gpointer user_
 	return TRUE;
 }
 
-/* was beim Import zu den Fristen vermerkt wurde */
-static GtkWidget* fristen_vermerk(const SondDokument *d) {
-	g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->fristen_geprueft_am);
-	g_autofree gchar *text = d->fristen_geprueft_am ?
-			g_strdup_printf("Auf Fristen geprüft am %s", tag) :
-			g_strdup("Nicht auf Fristen geprüft");
-	GtkWidget *label = text_links(text);
-
-	if (!d->fristen_geprueft_am)
-		gtk_widget_add_css_class(label, "error");
-
-	return label;
-}
-
 void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
-		gint64 akte_id, guint lfd_nr, guint year, const gchar *akte_text,
+		gint64 akte_id, guint lfd_nr, guint year,
 		SondVerfuegenFertig fertig, gpointer user_data) {
 	Eingang *f = g_new0(Eingang, 1);
-	g_autofree gchar *kopf = NULL;
-	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->datum);
-	GtkWidget *box = NULL;
+	GtkWidget *zeile = NULL;
 
 	f->client = g_object_ref(client);
 	f->d = d;
@@ -152,54 +129,30 @@ void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDo
 	f->year = year;
 	f->fertig = fertig;
 	f->fertig_data = user_data;
-	kopf = g_strdup_printf("%s\nEingang %s%s%s%s%s", akte_text ? akte_text : "ohne Akte",
-			datum, d->weg ? ", " : "", d->weg ? d->weg : "",
-			d->von_name ? ", von " : "", d->von_name ? d->von_name : "");
-	f->b = sond_bearbeiten_new(client, akte_id, lfd_nr, year, d->id, kopf);
+	f->b = sond_bearbeiten_new(client, akte_id, lfd_nr, year, d->id, NULL);
 	g_object_set_data_full(G_OBJECT(sond_bearbeiten_fenster(f->b)), "eingang", f, eingang_free);
 	if (!sond_dokument_pdf(d))
 		sond_auftrag_maske_ohne_durchschrift(sond_bearbeiten_maske(f->b));
-	box = sond_bearbeiten_anlass(f->b);
+	if (sond_dokument_eb_offen(d)) {
+		g_autofree gchar *heute = sond_eingang_datum_heute();
+		g_autofree gchar *anzeige = sond_eingang_datum_anzeige(heute);
+		GtkWidget *label = text_links("EB offen");
 
-	for (guint i = 0; d->dateien && d->dateien[i]; i++) {
-		GtkWidget *datei = gtk_button_new_with_label(d->dateien[i]);
-
-		gtk_widget_set_halign(datei, GTK_ALIGN_START);
-		gtk_widget_set_tooltip_text(datei, "Öffnen");
-		gtk_widget_set_sensitive(datei, akte_id > 0);
-		g_object_set_data_full(G_OBJECT(datei), "datei", g_strdup(d->dateien[i]), g_free);
-		g_signal_connect(datei, "clicked", G_CALLBACK(on_datei), f);
-		gtk_box_append(GTK_BOX(box), datei);
+		zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+		gtk_widget_add_css_class(label, "error");
+		f->kenntnis = gtk_check_button_new_with_label("zur Kenntnis genommen am");
+		f->kenntnis_am = sond_datum_feld_new();
+		gtk_editable_set_text(GTK_EDITABLE(f->kenntnis_am), anzeige);
+		gtk_box_append(GTK_BOX(zeile), label);
+		gtk_box_append(GTK_BOX(zeile), f->kenntnis);
+		gtk_box_append(GTK_BOX(zeile), f->kenntnis_am);
 	}
-	gtk_box_append(GTK_BOX(box), fristen_vermerk(d));
-	if (d->zustellung) {
-		GtkWidget *zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-		g_autofree gchar *stand = sond_dokument_zustellung_text(d);
-
-		if (sond_dokument_eb_offen(d)) {
-			g_autofree gchar *heute = sond_eingang_datum_heute();
-			g_autofree gchar *anzeige = sond_eingang_datum_anzeige(heute);
-			GtkWidget *label = text_links("EB offen");
-
-			gtk_widget_add_css_class(label, "error");
-			f->kenntnis = gtk_check_button_new_with_label("zur Kenntnis genommen am");
-			f->kenntnis_am = sond_datum_feld_new();
-			gtk_editable_set_text(GTK_EDITABLE(f->kenntnis_am), anzeige);
-			gtk_box_append(GTK_BOX(zeile), label);
-			gtk_box_append(GTK_BOX(zeile), f->kenntnis);
-			gtk_box_append(GTK_BOX(zeile), f->kenntnis_am);
-		} else
-			gtk_box_append(GTK_BOX(zeile), text_links(stand));
-		gtk_box_append(GTK_BOX(box), zeile);
-		if (g_strcmp0(d->zustellung, SOND_ZUSTELLUNG_EB) == 0) {
-			f->eb_abgeben = gtk_check_button_new_with_label(
-					"Auftrag \"EB abgeben\" ans Sekretariat");
-			gtk_check_button_set_active(GTK_CHECK_BUTTON(f->eb_abgeben), TRUE);
-			gtk_widget_set_sensitive(f->eb_abgeben, akte_id > 0);
-			if (akte_id <= 0)
-				gtk_check_button_set_active(GTK_CHECK_BUTTON(f->eb_abgeben), FALSE);
-			gtk_box_append(GTK_BOX(box), f->eb_abgeben);
-		}
+	sond_bearbeiten_dokument(f->b, d, zeile);
+	if (g_strcmp0(d->zustellung, SOND_ZUSTELLUNG_EB) == 0) {
+		f->eb_abgeben = gtk_check_button_new_with_label("Auftrag \"EB abgeben\" ans Sekretariat");
+		gtk_check_button_set_active(GTK_CHECK_BUTTON(f->eb_abgeben), akte_id > 0);
+		gtk_widget_set_sensitive(f->eb_abgeben, akte_id > 0);
+		gtk_box_append(GTK_BOX(sond_bearbeiten_anlass(f->b)), f->eb_abgeben);
 	}
 
 	sond_bearbeiten_set_zugestellt(f->b, zugestellt, f);

@@ -97,6 +97,36 @@ gboolean sond_aufgabe_server_loeschen(SondClient *client, gint64 id, GError **er
 	return ok;
 }
 
+gboolean sond_aufgabe_server_aendern(SondClient *client, gint64 id, const gchar *fuer,
+		const gchar *text, GError **error) {
+	SondGraphNode *node = NULL;
+	gboolean ok = FALSE;
+
+	if (!sond_client_lock_node(client, id, "Ändern", error))
+		return FALSE;
+	node = sond_client_load_node(client, id, error);
+	if (node) {
+		SondAufgabe *stand = sond_aufgabe_aus_knoten(node);
+
+		if (g_strcmp0(stand->stand, SOND_AUFGABE_OFFEN) != 0)
+			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+					"Die Aufgabe ist nicht mehr offen.");
+		else {
+			sond_graph_node_set_property_string(node, "fuer", fuer);
+			if (text && text[0])
+				sond_graph_node_set_property_string(node, "text", text);
+			else
+				sond_graph_node_remove_property(node, "text");
+			ok = sond_client_save_node(client, node, error);
+		}
+		sond_aufgabe_free(stand);
+	}
+	g_clear_object(&node);
+	sond_client_unlock_node(client, id, NULL);
+
+	return ok;
+}
+
 gboolean sond_aufgabe_server_erledigen(SondClient *client, SondAufgabe *a, GError **error) {
 	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
 	g_autofree gchar *wann = g_date_time_format(jetzt, "%Y-%m-%dT%H:%M");

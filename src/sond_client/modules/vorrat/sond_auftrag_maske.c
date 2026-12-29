@@ -257,11 +257,6 @@ void sond_auftrag_maske_ohne_durchschrift(SondAuftragMaske *m) {
 	m->ohne_durchschrift = TRUE;
 }
 
-void sond_auftrag_maske_zeile(SondAuftragMaske *m) {
-	if (m->akte_id > 0)
-		on_mehr(NULL, m);
-}
-
 static void beteiligte_laden(SondAuftragMaske *m) {
 	GPtrArray *kanten = sond_client_load_edges(m->client, m->akte_id, "Beteiligter", FALSE,
 			NULL);
@@ -392,31 +387,19 @@ void sond_auftrag_maske_fristen_neu(SondAuftragMaske *m) {
 	}
 }
 
-void sond_auftrag_maske_vorlage(SondAuftragMaske *m) {
-	SondGraphNode *akte = NULL;
-	GPtrArray *sb = NULL;
-	Zeile *z = NULL;
-
-	if (m->akte_id <= 0)
-		return;
-	on_mehr(NULL, m);
-	z = g_ptr_array_index(m->zeilen, m->zeilen->len - 1);
-	gtk_drop_down_set_selected(GTK_DROP_DOWN(z->art), ART_VORLAGE);
-	akte = sond_client_load_node(m->client, m->akte_id, NULL);
-	sb = akte ? sond_graph_node_get_property(akte, "sb") : NULL;
-	for (guint i = 0; sb && sb->len
-			&& i < g_list_model_get_n_items(G_LIST_MODEL(m->personen)); i++)
-		if (g_strcmp0(gtk_string_list_get_string(m->personen, i),
-				g_ptr_array_index(sb, 0)) == 0)
-			gtk_drop_down_set_selected(GTK_DROP_DOWN(z->durch), i);
-	if (sb)
-		g_ptr_array_unref(sb);
-	g_clear_object(&akte);
-}
-
 void sond_auftrag_maske_eingang(SondAuftragMaske *m, gint64 dokument_id, const gchar *name) {
 	g_array_append_val(m->dokument_ids, dokument_id);
 	gtk_string_list_append(m->dokumente, name);
+	/* schon gebaute Zeilen bekommen "Durchschrift" nachträglich; sie steht am Ende, die
+	 * gewählte Art bleibt */
+	if (m->dokument_ids->len != 1 || m->ohne_durchschrift || m->dokument_id > 0)
+		return;
+	for (guint i = 0; i < m->zeilen->len; i++) {
+		Zeile *z = g_ptr_array_index(m->zeilen, i);
+		GListModel *arten = gtk_drop_down_get_model(GTK_DROP_DOWN(z->art));
+
+		gtk_string_list_append(GTK_STRING_LIST(arten), "Durchschrift");
+	}
 }
 
 gboolean sond_auftrag_maske_sammeln(SondAuftragMaske *m, GPtrArray *aufgaben,

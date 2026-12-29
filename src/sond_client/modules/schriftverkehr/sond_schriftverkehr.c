@@ -585,12 +585,12 @@ static void on_auftrag(GtkButton *button, gpointer user_data) {
 
 	if (!d || !sond_client_get_current_akte(s->client, &lfd_nr, &year))
 		return;
-	b = sond_bearbeiten_new(s->client, s->akte_id, lfd_nr, year, d->id, sond_dokument_titel(d));
+	b = sond_bearbeiten_new(s->client, s->akte_id, lfd_nr, year, d->id, NULL);
+	sond_bearbeiten_dokument(b, d, NULL);
 	g_signal_connect_swapped(sond_bearbeiten_fenster(b), "destroy",
 			G_CALLBACK(on_auftrag_fenster_zu), nachladen_neu(s));
 	if (!sond_dokument_pdf(d))
 		sond_auftrag_maske_ohne_durchschrift(sond_bearbeiten_maske(b));
-	sond_auftrag_maske_zeile(sond_bearbeiten_maske(b));
 	sond_bearbeiten_knopf(b, "Speichern", "Aufträge anlegen", sond_bearbeiten_speichern, NULL);
 	sond_bearbeiten_zeigen(b, fenster_von(s), NULL);
 }
@@ -651,13 +651,18 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 140);
 	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), s->liste);
 	gtk_widget_set_vexpand(scroll, TRUE);
+	/* oben, was Neues anlegt; unten, was die markierte Zeile betrifft */
+	GtkWidget *oben = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+
+	gtk_box_append(GTK_BOX(s->seite), oben);
 	gtk_box_append(GTK_BOX(s->seite), spaltenkoepfe());
 	gtk_box_append(GTK_BOX(s->seite), scroll);
 
 	s->btn_neu = sond_neu_knopf(on_neu_wahl, s);
 	s->btn_oeffnen = gtk_button_new_with_label("Öffnen");
 	g_signal_connect(s->btn_oeffnen, "clicked", G_CALLBACK(on_oeffnen), s);
-	gtk_box_append(GTK_BOX(leiste), s->btn_neu);
+	gtk_box_append(GTK_BOX(oben), s->btn_neu);
+	gtk_box_append(GTK_BOX(leiste), gtk_label_new("Markiert:"));
 	gtk_box_append(GTK_BOX(leiste), s->btn_oeffnen);
 	s->btn_ausfertigen = gtk_button_new_with_label("Ausfertigen …");
 	s->btn_versenden = gtk_button_new_with_label("Versand …");

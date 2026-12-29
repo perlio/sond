@@ -232,7 +232,7 @@ static void verfuegen(Eingang *e, GtkListBoxRow *row) {
 		return;
 	}
 	sond_verfuegen_fenster_zeigen(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, e->client,
-			sond_dokument_aus_knoten(node), z->akte_id, z->lfd_nr, z->year, z->akte_text,
+			sond_dokument_aus_knoten(node), z->akte_id, z->lfd_nr, z->year,
 			verfuegt, e);
 	g_object_unref(node);
 }

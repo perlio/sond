@@ -31,7 +31,6 @@
 #include "../sond_archiv_kandidaten.h"
 #include "../sond_import.h"
 #include "../schriftverkehr/sond_eingang_fenster.h"
-#include "../vorrat/sond_bearbeiten_fenster.h"
 #include "../vorrat/sond_module_vorrat.h"
 #include "sond_akte_beteiligte.h"
 #include "../schriftverkehr/sond_schriftverkehr.h"
@@ -70,7 +69,6 @@ typedef struct {
     
     GtkWidget *btn_neue_akte;
     GtkWidget *btn_import;         /* Import in die gewählte Akte */
-    GtkWidget *btn_vorlegen;       /* Akte auf den Stapel */
     GtkWidget *btn_abrechnung;     /* auf der Seite "Abrechnung" */
     GtkWidget *btn_ok;
     GtkWidget *btn_speichern;
@@ -83,6 +81,7 @@ typedef struct {
     GtkWidget *termine_liste;      /* GtkListBox: Termine der Akte; Doppelklick öffnet den Eintrag */
     GtkWidget *btn_neue_wv;        /* Neue Wiedervorlage zur Akte */
     GtkWidget *btn_neue_frist;     /* Neue Frist zur Akte */
+    GtkWidget *btn_termin;         /* den markierten Termin bearbeiten */
     
     /* Ablage/Reaktivierung */
     GtkWidget *status_label;       /* Zeigt "Aktiv" oder "Abgelegt" */
@@ -123,6 +122,9 @@ static void update_ui_from_node(SondModuleAktePrivate *priv);
 static void clear_akte_fields(SondModuleAktePrivate *priv);
 static void termine_leeren(SondModuleAktePrivate *priv);
 static void termine_laden(SondModuleAktePrivate *priv);
+static void termin_zeile_oeffnen(SondModuleAktePrivate *priv, GtkListBoxRow *row);
+static void on_termin_bearbeiten(GtkButton *button, gpointer user_data);
+static void on_termin_markiert(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data);
 static void update_status_display(SondModuleAktePrivate *priv);
 static void suggest_last_regnr(SondModuleAktePrivate *priv);
 static gboolean ist_akte_aktiv(SondGraphNode *node);
@@ -383,11 +385,6 @@ static void update_action_widgets(SondModuleAktePrivate *priv) {
 
     gtk_widget_set_sensitive(priv->btn_import,
             arbeit && st != AKTE_STATE_CREATING);
-    //ändert an der Akte nichts, geht daher auch ohne die Sperre
-    gtk_widget_set_sensitive(priv->btn_vorlegen,
-            arbeit && st != AKTE_STATE_CREATING && priv->current_node
-                    && sond_graph_node_get_id(priv->current_node) > 0);
-
     //abgerechnet werden kann auch eine abgelegte Akte
     gtk_widget_set_sensitive(priv->btn_abrechnung,
             gewaehlt && st != AKTE_STATE_CREATING);
@@ -397,10 +394,15 @@ static void update_action_widgets(SondModuleAktePrivate *priv) {
 
     sond_akte_beteiligte_set_aenderbar(priv->beteiligte_liste, gesperrt);
     sond_schriftverkehr_set_aenderbar(priv->schriftverkehr, gesperrt);
-    sond_aufgaben_akte_set_aenderbar(priv->auftraege, gesperrt);
+    //Aufträge ändern an der Akte nichts, gehen daher auch ohne die Sperre
+    sond_aufgaben_akte_set_aenderbar(priv->auftraege,
+            arbeit && st != AKTE_STATE_CREATING && priv->current_node
+                    && sond_graph_node_get_id(priv->current_node) > 0);
     if (priv->btn_neue_wv && priv->btn_neue_frist) {
         gtk_widget_set_sensitive(priv->btn_neue_wv, gesperrt);
         gtk_widget_set_sensitive(priv->btn_neue_frist, gesperrt);
+        gtk_widget_set_sensitive(priv->btn_termin, gesperrt
+                && gtk_list_box_get_selected_row(GTK_LIST_BOX(priv->termine_liste)) != NULL);
     }
 
     //nur wenn die Akte nicht gesperrt werden konnte
@@ -888,11 +890,32 @@ static void termin_oeffnen(SondModuleAktePrivate *priv, gint64 termin_id) {
 static void on_termine_pressed(GtkGestureClick *gesture, gint n_press, gdouble x, gdouble y, gpointer user_data) {
     SondModuleAktePrivate *priv = user_data;
     GtkListBoxRow *row = NULL;
-    GtkWidget *label = NULL;
 
     if (n_press < 2 || !akte_bearbeitbar(priv))
         return;
     row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(priv->termine_liste), (gint)y);
+    termin_zeile_oeffnen(priv, row);
+}
+
+static void on_termin_bearbeiten(GtkButton *button, gpointer user_data) {
+    SondModuleAktePrivate *priv = user_data;
+
+    if (akte_bearbeitbar(priv))
+        termin_zeile_oeffnen(priv,
+                gtk_list_box_get_selected_row(GTK_LIST_BOX(priv->termine_liste)));
+}
+
+static void on_termin_markiert(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) {
+    SondModuleAktePrivate *priv = user_data;
+
+    /* beim Schließen meldet die Liste noch eine Änderung */
+    if (gtk_widget_get_root(GTK_WIDGET(liste)) != NULL)
+        gtk_widget_set_sensitive(priv->btn_termin, row != NULL && akte_bearbeitbar(priv));
+}
+
+static void termin_zeile_oeffnen(SondModuleAktePrivate *priv, GtkListBoxRow *row) {
+    GtkWidget *label = NULL;
+
     if (row == NULL)
         return;
     label = gtk_list_box_row_get_child(row);
@@ -3176,32 +3199,10 @@ static void e_akte_neu_laden(SondModuleAktePrivate *priv) {
     }
 }
 
-/* E-Akte, Aufträge und Termine können sich geändert haben */
-static void on_vorlegen_zu(gpointer user_data) {
-    SondModuleAktePrivate *priv = user_data;
-
-    e_akte_neu_laden(priv);
+/* ein Fenster "Akte bearbeiten" kann inzwischen Fristen angelegt haben */
+static void on_termine_zeigen(GtkWidget *seite, SondModuleAktePrivate *priv) {
     termine_laden(priv);
-}
-
-/* "Akte bearbeiten" mit einer vorbereiteten Vorlage */
-static void on_vorlegen_clicked(GtkButton *button, SondModuleAktePrivate *priv) {
-    gint64 akte_id = priv->current_node ?
-            sond_graph_node_get_id(priv->current_node) : 0;
-    guint lfd_nr = 0, year = 0;
-
-    if (akte_id <= 0 || !sond_client_get_current_akte(priv->client, &lfd_nr, &year))
-        return;
-    g_autofree gchar *kopf = g_strdup_printf("%u/%02u %s", lfd_nr, year % 100,
-            gtk_editable_get_text(GTK_EDITABLE(priv->entry_kurzbezeichnung)));
-    SondBearbeiten *b = sond_bearbeiten_new(priv->client, akte_id, lfd_nr, year, 0, kopf);
-
-    g_signal_connect_swapped(sond_bearbeiten_fenster(b), "destroy",
-            G_CALLBACK(on_vorlegen_zu), priv);
-    sond_auftrag_maske_vorlage(sond_bearbeiten_maske(b));
-    sond_bearbeiten_knopf(b, "Speichern", "Vorlegen und Aufträge anlegen",
-            sond_bearbeiten_speichern, NULL);
-    sond_bearbeiten_zeigen(b, GTK_WINDOW(gtk_widget_get_root(priv->main_widget)), NULL);
+    update_action_widgets(priv);    /* das Laden sperrt die Knöpfe */
 }
 
 /* nur Hinweise melden: die bloße Erfolgszeile braucht kein Fenster */
@@ -3358,6 +3359,7 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_widget_set_vexpand(beteiligte_scroll, TRUE);
 
     GtkWidget *beteiligte_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_box_append(GTK_BOX(beteiligte_box), sond_akte_beteiligte_oben(priv->beteiligte_liste));
     gtk_box_append(GTK_BOX(beteiligte_box), beteiligte_scroll);
     gtk_box_append(GTK_BOX(beteiligte_box), sond_akte_beteiligte_leiste(priv->beteiligte_liste));
     gtk_stack_add_titled(GTK_STACK(stack), beteiligte_box, "beteiligte", "Beteiligte");
@@ -3367,8 +3369,8 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     GtkWidget *termine_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     GtkWidget *termine_kopf = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 
-    gtk_widget_set_halign(termine_kopf, GTK_ALIGN_END);
     gtk_stack_add_titled(GTK_STACK(stack), termine_box, "termine", "Termine");
+    g_signal_connect(termine_box, "map", G_CALLBACK(on_termine_zeigen), priv);
     gtk_stack_add_titled(GTK_STACK(stack), priv->schriftverkehr, "schriftverkehr", "E-Akte");
 
     priv->auftraege = sond_aufgaben_akte_new(priv->client);
@@ -3394,7 +3396,8 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_box_append(GTK_BOX(termine_box), termine_kopf);
 
     priv->termine_liste = gtk_list_box_new();
-    gtk_list_box_set_selection_mode(GTK_LIST_BOX(priv->termine_liste), GTK_SELECTION_NONE);
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(priv->termine_liste), GTK_SELECTION_SINGLE);
+    g_signal_connect(priv->termine_liste, "row-selected", G_CALLBACK(on_termin_markiert), priv);
 
     GtkGesture *klick_termine = gtk_gesture_click_new();
 
@@ -3407,6 +3410,15 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(termine_scroll), priv->termine_liste);
     gtk_widget_set_vexpand(termine_scroll, TRUE);
     gtk_box_append(GTK_BOX(termine_box), termine_scroll);
+
+    GtkWidget *termine_fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+
+    priv->btn_termin = gtk_button_new_with_label("Bearbeiten …");
+    gtk_widget_set_sensitive(priv->btn_termin, FALSE);
+    g_signal_connect(priv->btn_termin, "clicked", G_CALLBACK(on_termin_bearbeiten), priv);
+    gtk_box_append(GTK_BOX(termine_fuss), gtk_label_new("Markiert:"));
+    gtk_box_append(GTK_BOX(termine_fuss), priv->btn_termin);
+    gtk_box_append(GTK_BOX(termine_box), termine_fuss);
 
     /* Status-Anzeige und Ablage/Reaktivierungs-Buttons (NICHT in akte_fields_box!) */
     GtkWidget *status_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -3432,10 +3444,6 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_widget_set_tooltip_text(priv->btn_import,
             "Dokumente in die gewählte Akte importieren");
     sond_schriftverkehr_neben_neu(priv->schriftverkehr, priv->btn_import);
-
-    priv->btn_vorlegen = gtk_button_new_with_label("Akte vorlegen …");
-    g_signal_connect(priv->btn_vorlegen, "clicked", G_CALLBACK(on_vorlegen_clicked), priv);
-    gtk_box_append(GTK_BOX(status_box), priv->btn_vorlegen);
 
     priv->btn_ablegen = gtk_button_new_with_label("Akte ablegen");
     g_signal_connect(priv->btn_ablegen, "clicked", G_CALLBACK(on_ablegen_clicked), priv);
