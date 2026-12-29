@@ -91,6 +91,34 @@ static void test_knoten(void) {
     g_object_unref(node);
 }
 
+static void test_zustellung(void) {
+    SondDokument *d = sond_dokument_eingang_new();
+    SondDokument *e = NULL;
+    SondGraphNode *node = sond_graph_node_new();
+    gchar *text = NULL;
+
+    g_assert_null(sond_dokument_zustellung_text(d));
+    g_assert_false(sond_dokument_eb_offen(d));
+    g_assert_null(sond_zustellung_wege(NULL));
+    d->zustellung = g_strdup(SOND_ZUSTELLUNG_EB);
+    g_assert_true(sond_dokument_eb_offen(d));
+    text = sond_dokument_zustellung_text(d);
+    g_assert_cmpstr(text, ==, "EB offen");
+    g_free(text);
+    d->zugestellt_am = g_strdup("2026-12-14");
+    g_assert_false(sond_dokument_eb_offen(d));
+    sond_dokument_in_knoten(d, node);
+    e = sond_dokument_aus_knoten(node);
+    text = sond_dokument_zustellung_text(e);
+    g_assert_cmpstr(text, ==, "zugestellt 14.12.2026 (EB)");
+    g_free(text);
+    g_assert_true(g_strv_contains(sond_zustellung_wege(SOND_ZUSTELLUNG_EB), "beA"));
+    g_assert_false(g_strv_contains(sond_zustellung_wege(SOND_ZUSTELLUNG_PZU), "beA"));
+    sond_dokument_free(d);
+    sond_dokument_free(e);
+    g_object_unref(node);
+}
+
 static void test_eingang(void) {
     SondDokument *d = sond_dokument_eingang_new();
     SondDokument *e = NULL;
@@ -511,6 +539,7 @@ void test_sond_dokument_register(void) {
     g_test_add_func("/sond_dokument/planen", test_planen);
     g_test_add_func("/sond_dokument/offen", test_offen_und_verlauf);
     g_test_add_func("/sond_dokument/eingang", test_eingang);
+    g_test_add_func("/sond_dokument/zustellung", test_zustellung);
     g_test_add_func("/sond_dokument/dateiname", test_dateiname);
     g_test_add_func("/sond_dokument/knoten", test_knoten);
     g_test_add_func("/sond_dokument/versand", test_versand);

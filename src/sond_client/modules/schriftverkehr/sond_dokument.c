@@ -69,6 +69,8 @@ void sond_dokument_free(SondDokument *d) {
 	g_strfreev(d->dateien);
 	g_free(d->weg);
 	g_free(d->neu);
+	g_free(d->zustellung);
+	g_free(d->zugestellt_am);
 	g_free(d->verfuegt_am);
 	g_free(d->verfuegt_von);
 	g_free(d->fristen_geprueft_am);
@@ -560,6 +562,31 @@ static const gchar* kuerzel_fuer(GHashTable *kuerzel, const gchar *benutzer) {
 	return k ? k : benutzer;
 }
 
+gboolean sond_dokument_eb_offen(const SondDokument *d) {
+	return g_strcmp0(d->zustellung, SOND_ZUSTELLUNG_EB) == 0 && !d->zugestellt_am;
+}
+
+gchar* sond_dokument_zustellung_text(const SondDokument *d) {
+	if (!d->zustellung)
+		return NULL;
+	if (!d->zugestellt_am)
+		return g_strdup_printf("%s offen", d->zustellung);
+
+	g_autofree gchar *tag = datum_deutsch(d->zugestellt_am);
+
+	return g_strdup_printf("zugestellt %s (%s)", tag, d->zustellung);
+}
+
+const gchar* const* sond_zustellung_wege(const gchar *zustellung) {
+	static const gchar *const pzu[] = { "Post", NULL };
+	static const gchar *const eb[] = { "Post", "Fax", "beA", "Persönlich übergeben", NULL };
+
+	if (g_strcmp0(zustellung, SOND_ZUSTELLUNG_PZU) == 0)
+		return pzu;
+
+	return g_strcmp0(zustellung, SOND_ZUSTELLUNG_EB) == 0 ? eb : NULL;
+}
+
 gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 		GHashTable *kuerzel) {
 	GString *s = g_string_new(NULL);
@@ -570,6 +597,11 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 
 		g_string_append_printf(s, "Eingegangen %s%s%s", wann, d->weg ? " per " : "",
 				d->weg ? d->weg : "");
+		if (d->zustellung) {
+			g_autofree gchar *zugestellt = sond_dokument_zustellung_text(d);
+
+			g_string_append_printf(s, "\n%s", zugestellt);
+		}
 	} else
 		g_string_append_printf(s, "Schreiben vom %s", datum);
 	if (d->ausgefertigt_am) {
@@ -642,6 +674,8 @@ static const Feld FELDER[] = {
 		{ "ausgefertigt_von", G_STRUCT_OFFSET(SondDokument, ausgefertigt_von) },
 		{ "weg", G_STRUCT_OFFSET(SondDokument, weg) },
 		{ "neu", G_STRUCT_OFFSET(SondDokument, neu) },
+		{ "zustellung", G_STRUCT_OFFSET(SondDokument, zustellung) },
+		{ "zugestellt_am", G_STRUCT_OFFSET(SondDokument, zugestellt_am) },
 		{ "verfuegt_am", G_STRUCT_OFFSET(SondDokument, verfuegt_am) },
 		{ "verfuegt_von", G_STRUCT_OFFSET(SondDokument, verfuegt_von) },
 		{ "fristen_geprueft_am", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_am) },

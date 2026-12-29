@@ -29,12 +29,13 @@
 
 /* Durchschrift zuletzt: ohne Eingang fehlt sie in der Auswahl */
 typedef enum {
-	ART_DIKTAT, ART_SONSTIGES, ART_DURCHSCHRIFT
+	ART_DIKTAT, ART_SONSTIGES, ART_VORLAGE, ART_DURCHSCHRIFT
 } MaskenArt;
 
 typedef struct {
 	GtkWidget *box;
-	GtkWidget *art, *ton, *text, *dokument, *beteiligter, *durch;
+	GtkWidget *art, *ton, *text, *dokument, *beteiligter, *durch, *wer;
+	guint eigenes;                  /* Vorgabe für eine Vorlage */
 	GtkWidget *fristen;             /* Box mit den Haken */
 	GPtrArray *haken;               /* je Frist einer */
 } Zeile;
@@ -49,7 +50,7 @@ struct _SondAuftragMaske {
 	GtkStringList *personen, *beteiligte, *dokumente;
 	GArray *kontakte, *dokument_ids, *frist_ids;
 	GPtrArray *frist_texte;
-	guint mandant;
+	guint mandant, eigenes;
 };
 
 static void zeile_free(gpointer data) {
@@ -162,8 +163,13 @@ static void on_art(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	gtk_widget_set_visible(z->ton, art == ART_DIKTAT);
 	gtk_widget_set_visible(z->text, art != ART_DURCHSCHRIFT);
 	gtk_entry_set_placeholder_text(GTK_ENTRY(z->text),
-			art == ART_DIKTAT ? "Stichwort, z. B. Klageerwiderung" : "z. B. Mandant anrufen");
-	gtk_widget_set_visible(z->fristen, art == ART_DIKTAT);
+			art == ART_DIKTAT ? "Stichwort, z. B. Klageerwiderung" :
+			art == ART_VORLAGE ? "was ist zu tun? (kann leer bleiben)" : "z. B. Mandant anrufen");
+	gtk_widget_set_visible(z->fristen, art == ART_DIKTAT || art == ART_SONSTIGES);
+	gtk_label_set_text(GTK_LABEL(z->wer), art == ART_VORLAGE ? "an" : "durch");
+	/* vorgelegt wird einem Anwalt, nicht dem Sekretariat */
+	if (art == ART_VORLAGE && !gtk_drop_down_get_selected(GTK_DROP_DOWN(z->durch)))
+		gtk_drop_down_set_selected(GTK_DROP_DOWN(z->durch), z->eigenes);
 	gtk_widget_set_visible(z->beteiligter, art == ART_DURCHSCHRIFT);
 	if (z->dokument)
 		gtk_widget_set_visible(z->dokument, art == ART_DURCHSCHRIFT);
@@ -186,10 +192,22 @@ static GtkWidget* auswahl(GtkStringList *liste, guint vorwahl) {
 	return dd;
 }
 
+static void haken_fuellen(SondAuftragMaske *m, Zeile *z) {
+	for (guint i = 0; i < m->frist_texte->len; i++) {
+		g_autofree gchar *text = g_strconcat("wahrt: ",
+				g_ptr_array_index(m->frist_texte, i), NULL);
+		GtkWidget *haken = gtk_check_button_new_with_label(text);
+
+		gtk_box_append(GTK_BOX(z->fristen), haken);
+		g_ptr_array_add(z->haken, haken);
+	}
+}
+
 static void on_mehr(GtkButton *button, gpointer user_data) {
 	SondAuftragMaske *m = user_data;
-	static const gchar *const mit[] = { "Diktat", "sonst. Auftrag", "Durchschrift", NULL };
-	static const gchar *const ohne[] = { "Diktat", "sonst. Auftrag", NULL };
+	static const gchar *const mit[] = { "Diktat", "sonst. Auftrag", "Vorlage", "Durchschrift",
+			NULL };
+	static const gchar *const ohne[] = { "Diktat", "sonst. Auftrag", "Vorlage", NULL };
 	Zeile *z = g_new0(Zeile, 1);
 	GtkWidget *oben = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *weg = gtk_button_new_with_label("✕");
@@ -207,6 +225,8 @@ static void on_mehr(GtkButton *button, gpointer user_data) {
 	if (m->dokument_id <= 0)
 		z->dokument = auswahl(m->dokumente, 0);
 	z->durch = auswahl(m->personen, 0);
+	z->eigenes = m->eigenes;
+	z->wer = gtk_label_new("durch");
 	gtk_widget_set_tooltip_text(weg, "Auftrag entfernen");
 	g_object_set_data(G_OBJECT(weg), "zeile", z);
 	g_signal_connect(weg, "clicked", G_CALLBACK(on_entfernen), m);
@@ -217,21 +237,14 @@ static void on_mehr(GtkButton *button, gpointer user_data) {
 	if (z->dokument)
 		gtk_box_append(GTK_BOX(oben), z->dokument);
 	gtk_box_append(GTK_BOX(oben), z->beteiligter);
-	gtk_box_append(GTK_BOX(oben), gtk_label_new("durch"));
+	gtk_box_append(GTK_BOX(oben), z->wer);
 	gtk_box_append(GTK_BOX(oben), z->durch);
 	gtk_box_append(GTK_BOX(oben), weg);
 	gtk_box_append(GTK_BOX(z->box), oben);
 
 	z->fristen = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 	gtk_widget_set_margin_start(z->fristen, 24);
-	for (guint i = 0; i < m->frist_texte->len; i++) {
-		g_autofree gchar *text = g_strconcat("wahrt: ",
-				g_ptr_array_index(m->frist_texte, i), NULL);
-		GtkWidget *haken = gtk_check_button_new_with_label(text);
-
-		gtk_box_append(GTK_BOX(z->fristen), haken);
-		g_ptr_array_add(z->haken, haken);
-	}
+	haken_fuellen(m, z);
 	gtk_box_append(GTK_BOX(z->box), z->fristen);
 
 	g_signal_connect(z->art, "notify::selected", G_CALLBACK(on_art), z);
@@ -269,6 +282,36 @@ static void beteiligte_laden(SondAuftragMaske *m) {
 	g_clear_pointer(&kanten, g_ptr_array_unref);
 }
 
+static gint nach_ende(gconstpointer a, gconstpointer b) {
+	SondClientEdgeNode *x = *(SondClientEdgeNode* const*) a;
+	SondClientEdgeNode *y = *(SondClientEdgeNode* const*) b;
+	g_autofree gchar *ex = sond_graph_node_get_property_string(x->node, "ende");
+	g_autofree gchar *ey = sond_graph_node_get_property_string(y->node, "ende");
+
+	return g_strcmp0(ex, ey);
+}
+
+/* die offenen Fristen der Akte, nächste zuerst: ein Auftrag kann sie wahren */
+static void fristen_laden(SondAuftragMaske *m) {
+	GPtrArray *kanten = sond_client_load_edges(m->client, m->akte_id, "Termin", FALSE, NULL);
+
+	if (!kanten)
+		return;
+	g_ptr_array_sort(kanten, nach_ende);
+	for (guint i = 0; i < kanten->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+		g_autofree gchar *typ = sond_graph_node_get_property_string(en->node, "typ");
+		g_autofree gchar *am = sond_graph_node_get_property_string(en->node, "erledigt_am");
+		gint64 id = sond_graph_node_get_id(en->node);
+
+		if (g_strcmp0(typ, "Frist") != 0 || am)
+			continue;
+		g_array_append_val(m->frist_ids, id);
+		g_ptr_array_add(m->frist_texte, sond_aufgabe_grund_satz(en->node, NULL));
+	}
+	g_ptr_array_unref(kanten);
+}
+
 SondAuftragMaske* sond_auftrag_maske_new(SondClient *client, gint64 akte_id, guint lfd_nr,
 		guint year, gint64 dokument_id) {
 	SondAuftragMaske *m = g_new0(SondAuftragMaske, 1);
@@ -291,12 +334,18 @@ SondAuftragMaske* sond_auftrag_maske_new(SondClient *client, gint64 akte_id, gui
 	m->mandant = GTK_INVALID_LIST_POSITION;
 
 	gtk_string_list_append(m->personen, KAL_ROLLE_SEKRETARIAT);
-	kuerzel = kal_sb_laden(client, NULL, NULL, FALSE);
-	for (guint i = 0; i < kuerzel->len; i++)
+	g_autofree gchar *eigenes = NULL;
+
+	kuerzel = kal_sb_laden(client, &eigenes, NULL, FALSE);
+	for (guint i = 0; i < kuerzel->len; i++) {
 		gtk_string_list_append(m->personen, g_ptr_array_index(kuerzel, i));
+		if (g_strcmp0(g_ptr_array_index(kuerzel, i), eigenes) == 0)
+			m->eigenes = i + 1;     /* vorn steht das Sekretariat */
+	}
 	g_ptr_array_unref(kuerzel);
 	if (akte_id > 0) {
 		beteiligte_laden(m);
+		fristen_laden(m);
 	}
 
 	m->widget = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
@@ -314,9 +363,55 @@ GtkWidget* sond_auftrag_maske_widget(SondAuftragMaske *m) {
 	return m->widget;
 }
 
-void sond_auftrag_maske_frist(SondAuftragMaske *m, gint64 id, const gchar *satz) {
-	g_array_append_val(m->frist_ids, id);
-	g_ptr_array_add(m->frist_texte, g_strdup(satz));
+void sond_auftrag_maske_fristen_neu(SondAuftragMaske *m) {
+	g_autoptr(GArray) alt = m->frist_ids;
+	GtkWidget *kind = NULL;
+
+	if (m->akte_id <= 0)
+		return;
+	m->frist_ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+	g_ptr_array_set_size(m->frist_texte, 0);
+	fristen_laden(m);
+	for (guint i = 0; i < m->zeilen->len; i++) {
+		Zeile *z = g_ptr_array_index(m->zeilen, i);
+		g_autoptr(GArray) an = g_array_new(FALSE, FALSE, sizeof(gint64));
+
+		for (guint k = 0; k < z->haken->len; k++)
+			if (gtk_check_button_get_active(GTK_CHECK_BUTTON(g_ptr_array_index(z->haken, k))))
+				g_array_append_val(an, g_array_index(alt, gint64, k));
+		while ((kind = gtk_widget_get_first_child(z->fristen)))
+			gtk_box_remove(GTK_BOX(z->fristen), kind);
+		g_ptr_array_set_size(z->haken, 0);
+		haken_fuellen(m, z);
+		/* angehakt bleibt angehakt */
+		for (guint k = 0; k < z->haken->len; k++)
+			for (guint n = 0; n < an->len; n++)
+				if (g_array_index(an, gint64, n) == g_array_index(m->frist_ids, gint64, k))
+					gtk_check_button_set_active(
+							GTK_CHECK_BUTTON(g_ptr_array_index(z->haken, k)), TRUE);
+	}
+}
+
+void sond_auftrag_maske_vorlage(SondAuftragMaske *m) {
+	SondGraphNode *akte = NULL;
+	GPtrArray *sb = NULL;
+	Zeile *z = NULL;
+
+	if (m->akte_id <= 0)
+		return;
+	on_mehr(NULL, m);
+	z = g_ptr_array_index(m->zeilen, m->zeilen->len - 1);
+	gtk_drop_down_set_selected(GTK_DROP_DOWN(z->art), ART_VORLAGE);
+	akte = sond_client_load_node(m->client, m->akte_id, NULL);
+	sb = akte ? sond_graph_node_get_property(akte, "sb") : NULL;
+	for (guint i = 0; sb && sb->len
+			&& i < g_list_model_get_n_items(G_LIST_MODEL(m->personen)); i++)
+		if (g_strcmp0(gtk_string_list_get_string(m->personen, i),
+				g_ptr_array_index(sb, 0)) == 0)
+			gtk_drop_down_set_selected(GTK_DROP_DOWN(z->durch), i);
+	if (sb)
+		g_ptr_array_unref(sb);
+	g_clear_object(&akte);
 }
 
 void sond_auftrag_maske_eingang(SondAuftragMaske *m, gint64 dokument_id, const gchar *name) {
@@ -331,6 +426,7 @@ gboolean sond_auftrag_maske_sammeln(SondAuftragMaske *m, GPtrArray *aufgaben,
 		guint art = gtk_drop_down_get_selected(GTK_DROP_DOWN(z->art));
 		GtkStringObject *durch = gtk_drop_down_get_selected_item(GTK_DROP_DOWN(z->durch));
 		SondAufgabe *a = sond_aufgabe_new(art == ART_DIKTAT ? SOND_AUFGABE_DIKTAT :
+				art == ART_VORLAGE ? SOND_AUFGABE_VORLAGE :
 				art == ART_DURCHSCHRIFT ? SOND_AUFGABE_DURCHSCHRIFT : SOND_AUFGABE_AUFTRAG,
 				durch ? gtk_string_object_get_string(durch) : KAL_ROLLE_SEKRETARIAT);
 
@@ -365,7 +461,7 @@ gboolean sond_auftrag_maske_sammeln(SondAuftragMaske *m, GPtrArray *aufgaben,
 			const gchar *pfad = art == ART_DIKTAT ?
 					g_object_get_data(G_OBJECT(z->ton), "pfad") : NULL;
 
-			if (!text[0] && !pfad) {
+			if (!text[0] && !pfad && art != ART_VORLAGE) {
 				*fehler = art == ART_DIKTAT ? "Was ist zu tun? Es fehlen Text und Tondatei." :
 						"Was ist zu tun? Es fehlt der Text.";
 
@@ -374,7 +470,7 @@ gboolean sond_auftrag_maske_sammeln(SondAuftragMaske *m, GPtrArray *aufgaben,
 			a->text = text[0] ? g_strdup(text) : NULL;
 			a->tonquelle = g_strdup(pfad);
 		}
-		if (art == ART_DIKTAT) {
+		if (art == ART_DIKTAT || art == ART_SONSTIGES) {
 			g_autoptr(GStrvBuilder) fristen = g_strv_builder_new();
 
 			for (guint k = 0; k < z->haken->len; k++) {

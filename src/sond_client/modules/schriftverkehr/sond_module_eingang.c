@@ -129,6 +129,10 @@ static void eingang_anhaengen(Eingang *e, const SondKorbEintrag *k, SondGraphNod
 
 	gtk_widget_add_css_class(fristen, "error");
 	gtk_box_append(GTK_BOX(box), fristen);
+	GtkWidget *eb = spalte(sond_dokument_eb_offen(d) ? "EB offen" : "", 8, FALSE);
+
+	gtk_widget_add_css_class(eb, "error");
+	gtk_box_append(GTK_BOX(box), eb);
 	zeile_fertig(e->liste, box, z);
 }
 

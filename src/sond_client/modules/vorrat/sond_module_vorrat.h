@@ -31,6 +31,11 @@ GtkWidget* sond_module_vorrat_new(SondClient *client);
 /* die Seite "Aufträge" zum Widget von oben; beide gehören zusammen */
 GtkWidget* sond_module_vorrat_auftraege(GtkWidget *seite);
 
+/* Seite "Aufträge" in der Akte: alle Aufträge zu ihr; @akte_id 0 = keine Akte */
+GtkWidget* sond_aufgaben_akte_new(SondClient *client);
+void sond_aufgaben_akte_laden(GtkWidget *seite, gint64 akte_id);
+void sond_aufgaben_akte_set_aenderbar(GtkWidget *seite, gboolean aenderbar);
+
 G_END_DECLS
 
 #endif

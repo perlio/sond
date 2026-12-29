@@ -119,6 +119,10 @@ GPtrArray* sond_schriftverkehr_zu_verfuegen(SondClient *client, GError **error);
 gboolean sond_schriftverkehr_anlass(SondClient *client, gint64 dokument_id, gint64 termin_id,
 		GError **error);
 
+/* das Zustelldatum ("JJJJ-MM-TT") eines Eingangs nachtragen */
+gboolean sond_schriftverkehr_zugestellt(SondClient *client, SondDokument *d,
+		const gchar *datum, GError **error);
+
 G_END_DECLS
 
 #endif

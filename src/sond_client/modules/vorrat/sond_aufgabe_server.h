@@ -41,6 +41,10 @@ gboolean sond_aufgabe_server_grund_erledigen(SondClient *client, gint64 id, GErr
 /* Frist vom Stapel nehmen, sie bleibt offen; gilt, solange ihr Ende dasselbe ist */
 gboolean sond_aufgabe_server_frist_weglegen(SondClient *client, gint64 id, GError **error);
 
+/* die offenen Aufträge, die die Frist wahren sollen, je Zeile einer (g_free); NULL: keiner oder
+ * Fehler (dann @error) */
+gchar* sond_aufgabe_server_wahrende(SondClient *client, gint64 frist_id, GError **error);
+
 /* erst die Stapelgründe (Fristen) als erledigt vermerken, dann die Aufgabe selbst;
  * scheitert etwas, bleibt sie offen. Verschwundene und schon erledigte Gründe zählen nicht. */
 gboolean sond_aufgabe_server_ausfuehren(SondClient *client, SondAufgabe *a, GError **error);

@@ -39,6 +39,9 @@ G_BEGIN_DECLS
 #define SOND_DOKUMENT_AUSGEFERTIGT "ausgefertigt"
 #define SOND_DOKUMENT_VERSANDT "versandt"
 #define SOND_DOKUMENT_NEU "true"               /* neu: Eingang, noch zu verfügen */
+/* förmliche Zustellung eines Eingangs; ohne: keine */
+#define SOND_ZUSTELLUNG_PZU "PZU"
+#define SOND_ZUSTELLUNG_EB "EB"
 
 #define SOND_VERFUEGUNG_SEKRETARIAT "Sekretariat"  /* gemeinsamer Empfänger */
 #define SOND_VERFUEGUNG_OFFEN "offen"
@@ -88,6 +91,8 @@ typedef struct {
 	/* nur Eingang; datum ist der Eingangstag */
 	gchar *weg;             /* "Post", "beA", ... */
 	gchar *neu;             /* SOND_DOKUMENT_NEU oder NULL */
+	gchar *zustellung;      /* SOND_ZUSTELLUNG_... oder NULL */
+	gchar *zugestellt_am;   /* "JJJJ-MM-TT"; bei EB der Tag der Kenntnisnahme, NULL: offen */
 	gchar *verfuegt_am;     /* Zeitpunkt */
 	gchar *verfuegt_von;
 	gchar *fristen_geprueft_am;    /* Zeitpunkt, NULL = nicht vermerkt */
@@ -118,6 +123,12 @@ SondDokument* sond_dokument_new(void);      /* neue Kennung, ausgehender Entwurf
 void sond_dokument_anlage_anhaengen(SondDokument *d, gint64 id, const gchar *datei);
 SondDokument* sond_dokument_eingang_new(void);  /* neue Kennung, noch zu verfügen */
 void sond_dokument_free(SondDokument *d);
+/* gegen EB zugestellt, aber noch kein Zustelldatum */
+gboolean sond_dokument_eb_offen(const SondDokument *d);
+/* "EB offen", "zugestellt 14.12.2026 (EB)" oder NULL ohne Zustellung (g_free) */
+gchar* sond_dokument_zustellung_text(const SondDokument *d);
+/* die Wege, auf denen @zustellung (nullable) möglich ist, NULL-terminiert; NULL: jeder */
+const gchar* const* sond_zustellung_wege(const gchar *zustellung);
 void sond_dokument_datei_anhaengen(SondDokument *d, const gchar *pfad);
 
 void sond_empfaenger_free(SondEmpfaenger *e);

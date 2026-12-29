@@ -16,7 +16,8 @@
  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-/* Die Maske, mit der Aufträge erteilt werden (Akten-Fenster im Stapel und Verfügen) */
+/* Die Maske, mit der Aufträge erteilt werden. Ein Diktat oder sonstiger Auftrag kann offene
+ * Fristen der Akte wahren; die lädt sie selbst */
 
 #ifndef SOND_AUFTRAG_MASKE_H
 #define SOND_AUFTRAG_MASKE_H
@@ -42,11 +43,14 @@ void sond_auftrag_maske_ohne_durchschrift(SondAuftragMaske *m);
 /* eine Zeile anfügen, wie "+ Auftrag" */
 void sond_auftrag_maske_zeile(SondAuftragMaske *m);
 
+/* eine Zeile "Vorlage", an den Sachbearbeiter der Akte, sonst an den Angemeldeten */
+void sond_auftrag_maske_vorlage(SondAuftragMaske *m);
+
+/* die Fristen der Akte haben sich geändert */
+void sond_auftrag_maske_fristen_neu(SondAuftragMaske *m);
+
 /* die Zeilen samt "+ Auftrag"; gehört dem, der es einbaut */
 GtkWidget* sond_auftrag_maske_widget(SondAuftragMaske *m);
-
-/* Frist, die ein "Diktat" wahren kann; vor der ersten Zeile anzugeben */
-void sond_auftrag_maske_frist(SondAuftragMaske *m, gint64 id, const gchar *satz);
 
 /* Eingang, von dem eine Durchschrift gehen kann; vor der ersten Zeile anzugeben */
 void sond_auftrag_maske_eingang(SondAuftragMaske *m, gint64 dokument_id, const gchar *name);

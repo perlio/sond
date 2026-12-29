@@ -402,6 +402,35 @@ static GtkWidget* knopf(GtkWidget *leiste, const gchar *text, GCallback cb, Feld
 	return button;
 }
 
+/* Spaltenköpfe der Mails; die Breiten wie in zeile_neu, rechts der Platz des Knopfs */
+static GtkWidget* spaltenkoepfe(void) {
+	static const struct {
+		const gchar *text;
+		gint breite;
+		gboolean dehnt;
+	} koepfe[] = { { "Eingang", 16, FALSE }, { "Von", 24, FALSE }, { "Betreff", 30, TRUE } };
+	GtkWidget *liste = gtk_list_box_new();
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+	GtkWidget *platz = gtk_button_new_from_icon_name("window-close-symbolic");
+
+	gtk_widget_set_margin_start(box, 8);
+	gtk_widget_set_margin_end(box, 4);
+	for (guint i = 0; i < G_N_ELEMENTS(koepfe); i++)
+		gtk_widget_add_css_class(spalte(box, koepfe[i].text, koepfe[i].breite, koepfe[i].dehnt),
+				"heading");
+	gtk_widget_add_css_class(platz, "flat");
+	gtk_widget_set_opacity(platz, 0);
+	gtk_widget_set_can_target(platz, FALSE);
+	gtk_widget_set_focusable(platz, FALSE);
+	gtk_box_append(GTK_BOX(box), platz);
+	gtk_list_box_set_selection_mode(GTK_LIST_BOX(liste), GTK_SELECTION_NONE);
+	gtk_list_box_append(GTK_LIST_BOX(liste), box);
+	gtk_list_box_row_set_activatable(gtk_list_box_get_row_at_index(GTK_LIST_BOX(liste), 0),
+			FALSE);
+
+	return liste;
+}
+
 GtkWidget* sond_posteingang_feld_new(SondClient *client, SondPostArt art,
 		void (*importiert)(gpointer), gpointer user_data) {
 	Feld *f = g_new0(Feld, 1);
@@ -441,6 +470,8 @@ GtkWidget* sond_posteingang_feld_new(SondClient *client, SondPostArt art,
 	gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(scroll), TRUE);
 	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), f->liste);
 	gtk_widget_set_vexpand(scroll, TRUE);
+	if (art == SOND_POST_MAIL)
+		gtk_box_append(GTK_BOX(f->seite), spaltenkoepfe());
 	gtk_box_append(GTK_BOX(f->seite), scroll);
 
 	f->meldung = gtk_label_new("");

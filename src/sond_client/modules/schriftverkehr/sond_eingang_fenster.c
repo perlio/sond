@@ -19,6 +19,7 @@
 #include "sond_eingang_fenster.h"
 
 #include <glib/gstdio.h>
+#include <string.h>
 
 #include "sond_schriftverkehr_server.h"
 #include "../../../sond_file_helper.h"
@@ -51,8 +52,8 @@ typedef struct {
 	GtkWidget *suche, *akte_label;
 	GtkWidget *von, *von_knopf, *datum, *zeit, *weg;
 	GtkWidget *geprueft, *frist_knopf;
-	GtkWidget *korb;            /* muss verfügt werden */
 	GtkWidget *als;             /* Zielname eines Ordners, sonst NULL */
+	GtkWidget *zustellung, *zugestellt;
 	gint64 akte_id, von_id;
 	guint lfd_nr, year;
 	GArray *fristen;            /* gint64, schon angelegt, noch nicht mit dem Eingang verknüpft */
@@ -69,8 +70,10 @@ typedef struct {
 	gchar *pfad, *ziel;         /* ziel: Aktenbibliothek */
 	gint64 akte_id;
 	gchar *von_name, *datum, *zeit, *weg;
-	gboolean geprueft, korb;
+	gboolean geprueft;
 	gchar *ordnername;          /* (nullable) Zielname eines Ordners */
+	const gchar *zustellung;    /* SOND_ZUSTELLUNG_... oder NULL */
+	gchar *zugestellt;          /* (nullable) */
 	GArray *fristen;
 	/* Ergebnis */
 	gchar *rel;                 /* Pfad ab der Bibliothek, NULL: nicht kopiert */
@@ -123,6 +126,7 @@ static void auftrag_free(Auftrag *a) {
 	g_free(a->ziel);
 	g_free(a->von_name);
 	g_free(a->ordnername);
+	g_free(a->zugestellt);
 	g_free(a->datum);
 	g_free(a->zeit);
 	g_free(a->weg);
@@ -418,6 +422,52 @@ static void vorschlagen(Fenster *f, const gchar *betreff, const gchar *adresse) 
 		akte_aus_adresse(f, adresse);
 }
 
+/* ---- Zustellung ------------------------------------------------------------------------------ */
+
+static const gchar* zustellung_gewaehlt(Fenster *f) {
+	switch (gtk_drop_down_get_selected(GTK_DROP_DOWN(f->zustellung))) {
+	case 1:
+		return SOND_ZUSTELLUNG_PZU;
+	case 2:
+		return SOND_ZUSTELLUNG_EB;
+	default:
+		return NULL;
+	}
+}
+
+/* NULL: keine Angabe */
+static const gchar* weg_gewaehlt(Fenster *f) {
+	GtkStringObject *o = gtk_drop_down_get_selected_item(GTK_DROP_DOWN(f->weg));
+	const gchar *weg = o ? gtk_string_object_get_string(o) : NULL;
+
+	return g_strcmp0(weg, sond_eingang_arten()[0]) == 0 ? NULL : weg;
+}
+
+/* zur Auswahl steht, was zur Zustellung passt; @weg bleibt gewählt, wenn er dabei ist */
+static void wege_setzen(Fenster *f, const gchar *weg) {
+	const gchar *const *erlaubt = sond_zustellung_wege(zustellung_gewaehlt(f));
+	const gchar *const *wege = erlaubt ? erlaubt : sond_eingang_arten();
+	g_autofree gchar *bisher = g_strdup(weg);      /* gehört vielleicht der alten Liste */
+	g_autoptr(GtkStringList) liste = gtk_string_list_new((const char* const*) wege);
+	guint wahl = 0;
+
+	for (guint i = 0; bisher && wege[i]; i++)
+		if (g_strcmp0(wege[i], bisher) == 0)
+			wahl = i;
+	gtk_drop_down_set_model(GTK_DROP_DOWN(f->weg), G_LIST_MODEL(liste));
+	gtk_drop_down_set_selected(GTK_DROP_DOWN(f->weg), wahl);
+	gtk_widget_set_sensitive(f->weg, !erlaubt || erlaubt[1]);
+}
+
+static void on_zustellung(GObject *dd, GParamSpec *pspec, gpointer user_data) {
+	Fenster *f = user_data;
+
+	wege_setzen(f, weg_gewaehlt(f));
+	gtk_widget_set_sensitive(f->zugestellt, zustellung_gewaehlt(f) != NULL);
+	if (!zustellung_gewaehlt(f))
+		gtk_editable_set_text(GTK_EDITABLE(f->zugestellt), "");
+}
+
 /* ---- Frist ----------------------------------------------------------------------------------- */
 
 static void on_frist_angelegt(gpointer user_data) {
@@ -429,9 +479,12 @@ static void on_frist_angelegt(gpointer user_data) {
 
 static void on_frist(GtkButton *button, gpointer user_data) {
 	Fenster *f = user_data;
+	g_autofree gchar *zugestellt = NULL;
 
-	kalender_wvfrist_dialog_anlass(GTK_WINDOW(f->win), f->client, TRUE, f->akte_id, 0, f->fristen,
-			on_frist_angelegt, f);
+	if (!sond_eingang_datum_parse(gtk_editable_get_text(GTK_EDITABLE(f->zugestellt)), &zugestellt))
+		g_clear_pointer(&zugestellt, g_free);
+	kalender_wvfrist_dialog_anlass(GTK_WINDOW(f->win), f->client, TRUE, f->akte_id, 0, zugestellt,
+			f->fristen, on_frist_angelegt, f);
 }
 
 /* ---- Importieren ----------------------------------------------------------------------------- */
@@ -508,10 +561,10 @@ static gboolean eintragen(Fenster *f, Auftrag *a, GString *s) {
 	GError *error = NULL;
 	gboolean ok = FALSE;
 
-	if (!a->korb)
-		g_clear_pointer(&d->neu, g_free);
 	d->datum = sond_zeitpunkt(a->datum, a->zeit);
 	d->weg = g_strdup(a->weg);
+	d->zustellung = g_strdup(a->zustellung);
+	d->zugestellt_am = g_strdup(a->zugestellt);
 	d->von_name = g_strdup(a->von_name);
 	sond_dokument_datei_anhaengen(d, a->rel);
 	if (a->geprueft) {
@@ -576,6 +629,8 @@ static gboolean kopiert(gpointer data) {
 
 		g_string_prepend(s, kopf);
 		e.meldung = s->str;
+		/* im Aktenmodul wird sie damit vorgeschlagen */
+		sond_client_set_last_regnr(f->client, f->lfd_nr, f->year);
 		/* erst schließen: "weiter" öffnet gleich das nächste Fenster */
 		g_object_ref(f->win);
 		gtk_window_destroy(GTK_WINDOW(f->win));
@@ -616,8 +671,8 @@ static Auftrag* auftrag_neu(Fenster *f, const gchar *root) {
 	SondPosten *p = f->posten;
 	g_autofree gchar *bibliothek = sond_akten_library_name(f->lfd_nr, f->year);
 	const gchar *zeit = gtk_editable_get_text(GTK_EDITABLE(f->zeit));
-	const gchar *const *arten = sond_eingang_arten();
-	guint art = gtk_drop_down_get_selected(GTK_DROP_DOWN(f->weg));
+	const gchar *zugestellt = gtk_editable_get_text(GTK_EDITABLE(f->zugestellt));
+	g_autofree gchar *heute = sond_eingang_datum_heute();
 	g_autofree gchar *fehler = NULL;
 	GStatBuf st;
 	GError *error = NULL;
@@ -630,7 +685,6 @@ static Auftrag* auftrag_neu(Fenster *f, const gchar *root) {
 	a->akte_id = f->akte_id;
 	a->geprueft = gtk_check_button_get_active(GTK_CHECK_BUTTON(f->geprueft));
 	a->fristen = g_array_copy(f->fristen);
-	a->korb = gtk_check_button_get_active(GTK_CHECK_BUTTON(f->korb));
 	if (f->als) {
 		const gchar *als = gtk_editable_get_text(GTK_EDITABLE(f->als));
 
@@ -640,13 +694,20 @@ static Auftrag* auftrag_neu(Fenster *f, const gchar *root) {
 	a->von_name = g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(f->von))));
 	if (!*a->von_name)
 		g_clear_pointer(&a->von_name, g_free);
-	if (art > 0 && arten[art])
-		a->weg = g_strdup(arten[art]);
+	a->weg = g_strdup(weg_gewaehlt(f));
+	a->zustellung = zustellung_gewaehlt(f);
 
 	if (!sond_eingang_datum_parse(gtk_editable_get_text(GTK_EDITABLE(f->datum)), &a->datum))
 		fehler = g_strdup("Das Eingangsdatum ist nicht lesbar (TT.MM.JJJJ).");
 	else if (*zeit && !(a->zeit = kal_zeit_zu_text(zeit)))
 		fehler = g_strdup("Die Uhrzeit ist nicht lesbar (HH:MM).");
+	else if (a->zustellung && *zugestellt
+			&& !sond_eingang_datum_parse(zugestellt, &a->zugestellt))
+		fehler = g_strdup("Das Zustelldatum ist nicht lesbar (TT.MM.JJJJ).");
+	else if (g_strcmp0(a->zustellung, SOND_ZUSTELLUNG_PZU) == 0 && !a->zugestellt)
+		fehler = g_strdup("Bei PZU gehört das Zustelldatum vom Umschlag dazu.");
+	else if (a->zugestellt && strcmp(a->zugestellt, heute) > 0)
+		fehler = g_strdup("Das Zustelldatum liegt in der Zukunft.");
 	else if (!p->uid && !p->is_dir && g_stat(p->schluessel, &st) == 0
 			&& g_get_real_time() / G_USEC_PER_SEC - st.st_mtime < RUHE_SEKUNDEN)
 		fehler = g_strdup("Die Datei wird gerade noch geschrieben.");
@@ -838,6 +899,20 @@ static void zeigen(GtkWindow *parent, SondClient *client, const SondPosten *post
 			gtk_drop_down_set_selected(GTK_DROP_DOWN(f->weg), i);
 	feld_zeile(grid, 3, "Weg", f->weg, NULL);
 
+	static const char *const zustellungen[] = { "keine förmliche", "PZU", "gegen EB", NULL };
+
+	f->zustellung = gtk_drop_down_new_from_strings(zustellungen);
+	f->zugestellt = sond_datum_feld_new();
+	gtk_widget_set_sensitive(f->zugestellt, FALSE);
+	gtk_widget_set_tooltip_text(f->zugestellt,
+			"zugestellt am; bei EB der Tag der Kenntnisnahme durch den Anwalt, leer = offen");
+	g_signal_connect(f->zustellung, "notify::selected", G_CALLBACK(on_zustellung), f);
+	datum_zeit = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	gtk_box_append(GTK_BOX(datum_zeit), f->zustellung);
+	gtk_box_append(GTK_BOX(datum_zeit), gtk_label_new("am"));
+	gtk_box_append(GTK_BOX(datum_zeit), f->zugestellt);
+	feld_zeile(grid, 4, "Zustellung", datum_zeit, NULL);
+
 	f->geprueft = gtk_check_button_new_with_label("auf Fristen geprüft");
 	f->frist_knopf = gtk_button_new_with_label("Frist …");
 	gtk_widget_set_sensitive(f->frist_knopf, FALSE);
@@ -846,10 +921,7 @@ static void zeigen(GtkWindow *parent, SondClient *client, const SondPosten *post
 	datum_zeit = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
 	gtk_box_append(GTK_BOX(datum_zeit), f->geprueft);
 	gtk_box_append(GTK_BOX(datum_zeit), f->frist_knopf);
-	feld_zeile(grid, 4, "Fristen", datum_zeit, NULL);
-	f->korb = gtk_check_button_new_with_label("muss verfügt werden (Eingangskorb)");
-	gtk_check_button_set_active(GTK_CHECK_BUTTON(f->korb), TRUE);
-	feld_zeile(grid, 5, "Korb", f->korb, NULL);
+	feld_zeile(grid, 5, "Fristen", datum_zeit, NULL);
 	if (posten->is_dir) {
 		g_autofree gchar *ordnername = g_path_get_basename(posten->schluessel);
 

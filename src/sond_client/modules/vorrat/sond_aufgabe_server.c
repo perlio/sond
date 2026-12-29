@@ -192,6 +192,27 @@ gboolean sond_aufgabe_server_frist_weglegen(SondClient *client, gint64 id, GErro
 	return ok;
 }
 
+gchar* sond_aufgabe_server_wahrende(SondClient *client, gint64 frist_id, GError **error) {
+	GPtrArray *kanten = sond_client_load_edges(client, frist_id, SOND_AUFGABE_KANTE_WAHRT, TRUE,
+			error);
+	GString *text = g_string_new(NULL);
+
+	for (guint i = 0; kanten && i < kanten->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+		SondAufgabe *a = en->node ? sond_aufgabe_aus_knoten(en->node) : NULL;
+
+		if (a && sond_aufgabe_offen(a))
+			g_string_append_printf(text, "%s%s%s%s \342\200\223 %s", text->len ? "\n" : "",
+					g_strcmp0(a->art, SOND_AUFGABE_AUFTRAG) == 0 ? "sonst. Auftrag" : a->art,
+					a->text ? ": " : "", a->text ? a->text : "", a->fuer ? a->fuer : "?");
+		sond_aufgabe_free(a);
+	}
+	if (kanten)
+		g_ptr_array_unref(kanten);
+
+	return g_string_free(text, !text->len);
+}
+
 gboolean sond_aufgabe_server_ausfuehren(SondClient *client, SondAufgabe *a, GError **error) {
 	for (guint i = 0; a->gruende && a->gruende[i]; i++) {
 		gint64 id = g_ascii_strtoll(a->gruende[i], NULL, 10);

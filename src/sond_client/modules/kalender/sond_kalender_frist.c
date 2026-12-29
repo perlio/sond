@@ -16,8 +16,10 @@
  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "../../../sond_eingang_zettel.h"
 #include "sond_kalender_frist.h"
 #include "sond_kalender_hilfen.h"
+#include "../vorrat/sond_aufgabe_server.h"
 #include "../../../gtk4/sond_datum_feld.h"
 #include "../../../sond_graph/sond_graph_node.h"
 #include "../../../sond_graph/sond_graph_edge.h"
@@ -57,8 +59,6 @@ typedef struct {
     gpointer fertig_data;
     gint64 anlass_id;           /* Dokument, das einen neuen Termin ausgelöst hat, sonst 0 */
     GArray *neue;               /* gint64: hier die Knoten-ID eines neuen Termins anhängen */
-    KalenderTerminUebergabe uebergabe;  /* gesetzt: nicht speichern, sondern herausgeben */
-    gpointer uebergabe_data;
 } Dlg;
 
 static void meldung(Dlg *d, const gchar *text, gboolean fehler) {
@@ -161,20 +161,6 @@ static gboolean kanten_anlegen(SondClient *client, gint64 id, gint64 akte_id, gi
     return ok;
 }
 
-gboolean kalender_wvfrist_anlegen(SondClient *client, SondGraphNode *node, gint64 akte_id,
-        gint64 anlass_id, GError **error) {
-    if (!sond_client_create_and_lock_node(client, node, LOCK_GRUND, error))
-        return FALSE;
-    if (!kanten_anlegen(client, sond_graph_node_get_id(node), akte_id, anlass_id, NULL, error)) {
-        /* ohne Akte bliebe ein Eintrag zurück, den niemand findet */
-        sond_client_delete_node(client, node, NULL);
-
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
 static void on_ok_clicked(GtkButton *button, gpointer user_data) {
     Dlg *d = user_data;
     GError *error = NULL;
@@ -268,19 +254,6 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
         sond_graph_node_remove_property(node, "erledigt_von");
     }
 
-    if (d->uebergabe) {
-        /* eine neue Wiedervorlage beginnt an ihrem Tag, auch wenn er geändert wurde */
-        if (!d->frist) {
-            g_autofree gchar *tag = g_strdup_printf("%sT00:00", ende_datum);
-
-            kal_eigenschaft_setzen(node, "beginn", tag);
-        }
-        d->node = node;
-        d->uebergabe(g_object_ref(node), d->uebergabe_data);
-        fertig_schliessen(d, FALSE);
-        goto ende;
-    }
-
     gboolean ok;
 
     if (d->node == NULL) {
@@ -335,10 +308,53 @@ ende:
     g_free(heute);
 }
 
+/* "@frage" samt den offenen Aufträgen, die an der Frist hängen (g_free); NULL: keine */
+static gchar* mit_auftraegen(Dlg *d, const gchar *frage, const gchar *folge) {
+    GError *error = NULL;
+    g_autofree gchar *liste = sond_aufgabe_server_wahrende(d->client, d->id, &error);
+
+    if (error) {
+        g_clear_error(&error);
+
+        return g_strdup_printf("%s\n\nOb Aufträge daran hängen, ließ sich nicht prüfen.", frage);
+    }
+    if (!liste)
+        return NULL;
+
+    return g_strdup_printf("%s\n\nDaran hängen offene Aufträge:\n%s\n\n%s", frage, liste, folge);
+}
+
+static void on_erledigt_antwort(GObject *quelle, GAsyncResult *res, gpointer user_data) {
+    Dlg *d = user_data;
+    GError *error = NULL;
+    gint wahl = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(quelle), res, &error);
+
+    g_clear_error(&error);
+    if (wahl != 0)
+        return;
+    d->erledigen = 1;
+    on_ok_clicked(NULL, d);
+}
+
 static void on_erledigt_clicked(GtkButton *button, gpointer user_data) {
     Dlg *d = user_data;
+    gint wert = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "wert"));
+    g_autofree gchar *frage = wert > 0 ? mit_auftraegen(d, "Frist als erledigt vermerken?",
+            "Sie bleiben offen, ohne Frist.") : NULL;
 
-    d->erledigen = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "wert"));
+    if (frage) {
+        GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", frage);
+        const gchar *knoepfe[] = { "Trotzdem erledigen", "Abbrechen", NULL };
+
+        gtk_alert_dialog_set_buttons(dialog, knoepfe);
+        gtk_alert_dialog_set_default_button(dialog, 1);
+        gtk_alert_dialog_set_cancel_button(dialog, 1);
+        gtk_alert_dialog_choose(dialog, GTK_WINDOW(d->fenster), NULL, on_erledigt_antwort, d);
+        g_object_unref(dialog);
+
+        return;
+    }
+    d->erledigen = wert;
     on_ok_clicked(button, d);
 }
 
@@ -365,9 +381,12 @@ static void on_loeschen_antwort(GObject *quelle, GAsyncResult *res, gpointer use
 
 static void on_loeschen_clicked(GtkButton *button, gpointer user_data) {
     Dlg *d = user_data;
-    GtkAlertDialog *dialog = gtk_alert_dialog_new(d->frist ?
+    const gchar *frage = d->frist ?
             "Falsch eingetragene Frist löschen? Eine erledigte Frist bitte nicht löschen, sondern "
-            "mit \"Erledigt\" vermerken." : "Diese Wiedervorlage löschen?");
+            "mit \"Erledigt\" vermerken." : "Diese Wiedervorlage löschen?";
+    g_autofree gchar *mehr = d->frist ?
+            mit_auftraegen(d, frage, "Sie bleiben offen, ohne Frist.") : NULL;
+    GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", mehr ? mehr : frage);
     const gchar *knoepfe[] = { "Löschen", "Abbrechen", NULL };
 
     gtk_alert_dialog_set_buttons(dialog, knoepfe);
@@ -531,7 +550,7 @@ static void fehler_zeigen(GtkWindow *parent, const gchar *text) {
 
 static void dialog_zeigen(GtkWindow *parent, SondClient *client, gint64 termin_id, gboolean frist,
         gint64 akte_id, gint64 anlass_id, GArray *neue, KalenderTerminFertig fertig,
-        gpointer user_data, SondGraphNode *vorlage, KalenderTerminUebergabe uebergabe) {
+        gpointer user_data, const gchar *zugestellt) {
     Dlg *d = g_new0(Dlg, 1);
     GError *error = NULL;
     SondGraphNode *akte = NULL;
@@ -542,11 +561,6 @@ static void dialog_zeigen(GtkWindow *parent, SondClient *client, gint64 termin_i
     d->fertig = fertig;
     d->fertig_data = user_data;
     d->anlass_id = anlass_id;
-    d->uebergabe = uebergabe;
-    if (uebergabe) {
-        d->uebergabe_data = user_data;
-        d->fertig_data = NULL;
-    }
 
     if (termin_id > 0) {
         /* Vorhandenen Eintrag sperren, frisch laden und seine Akte suchen */
@@ -602,13 +616,6 @@ static void dialog_zeigen(GtkWindow *parent, SondClient *client, gint64 termin_i
     }
 
     d->neue = neue ? g_array_ref(neue) : NULL;
-    if (vorlage) {
-        gchar *typ = sond_graph_node_get_property_string(vorlage, "typ");
-
-        d->node = g_object_ref(vorlage);
-        d->frist = g_strcmp0(typ, "Frist") == 0;
-        g_free(typ);
-    }
     d->fenster = gtk_window_new();
     gtk_window_set_title(GTK_WINDOW(d->fenster), d->frist ? (termin_id > 0 ? "Frist" : "Neue Frist")
             : (termin_id > 0 ? "Wiedervorlage" : "Neue Wiedervorlage"));
@@ -737,7 +744,7 @@ static void dialog_zeigen(GtkWindow *parent, SondClient *client, gint64 termin_i
 
     g_signal_connect(btn_abbrechen, "clicked", G_CALLBACK(on_abbrechen_clicked), d);
     gtk_box_append(GTK_BOX(knoepfe), btn_abbrechen);
-    d->btn_ok = gtk_button_new_with_label(uebergabe ? "Übernehmen" : "Speichern");
+    d->btn_ok = gtk_button_new_with_label("Speichern");
     gtk_widget_add_css_class(d->btn_ok, "suggested-action");
     g_signal_connect(d->btn_ok, "clicked", G_CALLBACK(on_ok_clicked), d);
     gtk_box_append(GTK_BOX(knoepfe), d->btn_ok);
@@ -755,24 +762,25 @@ static void dialog_zeigen(GtkWindow *parent, SondClient *client, gint64 termin_i
     maske_fuellen(d, sb_alle, eigenes);
     g_ptr_array_unref(sb_alle);
     g_free(eigenes);
+    if (zugestellt && d->frist && !termin_id) {
+        g_autofree gchar *tag = sond_eingang_datum_anzeige(zugestellt);
+        g_autofree gchar *ausloeser = g_strdup_printf("Zustellung am %s", tag);
+
+        gtk_editable_set_text(GTK_EDITABLE(d->e_beginn), tag);
+        gtk_editable_set_text(GTK_EDITABLE(d->e_ausloeser), ausloeser);
+    }
 
     gtk_window_present(GTK_WINDOW(d->fenster));
 }
 
 void kalender_wvfrist_dialog(GtkWindow *parent, SondClient *client, gint64 termin_id, gboolean frist,
         gint64 akte_id, KalenderTerminFertig fertig, gpointer user_data) {
-    dialog_zeigen(parent, client, termin_id, frist, akte_id, 0, NULL, fertig, user_data, NULL, NULL);
+    dialog_zeigen(parent, client, termin_id, frist, akte_id, 0, NULL, fertig, user_data, NULL);
 }
 
 void kalender_wvfrist_dialog_anlass(GtkWindow *parent, SondClient *client, gboolean frist,
-        gint64 akte_id, gint64 dokument_id, GArray *neue, KalenderTerminFertig fertig,
-        gpointer user_data) {
-    dialog_zeigen(parent, client, 0, frist, akte_id, dokument_id, neue, fertig, user_data, NULL, NULL);
-}
-
-void kalender_wvfrist_dialog_neu(GtkWindow *parent, SondClient *client, gboolean frist,
-        gint64 akte_id, SondGraphNode *vorlage, KalenderTerminUebergabe uebergabe,
-        gpointer user_data) {
-    dialog_zeigen(parent, client, 0, frist, akte_id, 0, NULL, NULL, user_data, vorlage,
-            uebergabe);
+        gint64 akte_id, gint64 dokument_id, const gchar *zugestellt, GArray *neue,
+        KalenderTerminFertig fertig, gpointer user_data) {
+    dialog_zeigen(parent, client, 0, frist, akte_id, dokument_id, neue, fertig, user_data,
+            zugestellt);
 }

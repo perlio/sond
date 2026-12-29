@@ -442,6 +442,37 @@ Ausgang straffen (29.12.2026, Zielbild Ablauf_E-Akte_Ziel.svg): ein Ausgang ents
 5. Ein Import-Fenster; Büro und Aktenmodul öffnen beide dasselbe (gebaut 29.12.2026, nicht
    ausprobiert). Im Aktenmodul sitzt "Import" in der E-Akte neben "Neu", die Akte ist dort fest. Eine Mehrfachauswahl über die Knöpfe wird ganz
    durchgenommen ("Importieren und weiter" oder "Abbrechen"). Bis zum Offline-Block (#300) geht damit kein Import ohne Server mehr.
+   Jeder Import kommt in den Eingangskorb, das Häkchen "muss verfügt werden" ist weg.
+   Offen für die Übernahme von Altbeständen: ein eigener Weg am Korb vorbei.
+
+Zustellung (29.12.2026, gebaut, nicht ausprobiert): Eigenschaften zustellung (PZU/EB) und
+zugestellt_am am Eingang. PZU nur per Post, Datum beim Import. EB per Post, Fax, beA oder
+persönlich; Datum offen, bis beim Import, beim Verfügen oder in der E-Akte ("Zustelldatum …")
+eingetragen (Anwalt oder auf dessen Anweisung Sekretariat). Beim Verfügen Auftrag "EB abgeben";
+neue Fristen werden mit dem Zustelltag vorbelegt. Offen: falsches Datum korrigieren.
+
+Spaltenköpfe in E-Akte und E-Mail-Liste; der Posteingangsordner zeigt Verstecktes nicht mehr
+(29.12.2026, nicht ausprobiert).
+
+Seite "Aufträge" in der Akte (29.12.2026, gebaut, nicht ausprobiert): alle Aufträge der Akte mit
+und ohne Dokument, offene zuerst, "auch erledigte"; Doppelklick wie unter "Büro"; "Neuer Auftrag"
+ohne Dokument. Der Text über der E-Akte-Liste ist dafür weg. Offen: eine Vorlage lässt sich dort
+nur ansehen, erledigt wird sie weiter über den Stapel.
+
+Frist und Auftrag (29.12.2026, gebaut, nicht ausprobiert): im Auftragsfenster öffnet ein Klick auf
+die Frist deren Fenster; "Erledigt" und "Löschen" nennen die offenen Aufträge, die daran hängen
+(die bleiben offen, ohne Frist).
+
+Zuletzt verwendete Akte (29.12.2026, nicht ausprobiert): Import, Verfügen, Akte im Stapel und
+Auftragsfenster merken die Nummer; das Aktenmodul schlägt sie beim Anzeigen vor, wenn dort keine
+Akte offen ist.
+
+Gemeinsames Fenster "Akte bearbeiten" (29.12.2026, gebaut, nicht ausprobiert;
+vorrat/sond_bearbeiten_fenster.c): Anlass je nach Einstieg, Fristen und Wiedervorlagen (sofort
+gespeichert), Aufträge samt "Vorlage" und "wahrt". Einstiege: Verfügen, Stapel, "Auftrag …" in der
+E-Akte, "Neuer Auftrag", "Akte vorlegen". Das Auftrags- und das Vorlegen-Fenster sind weg. Das
+Fenster zum Ausführen eines Auftrags ist unverändert. Offen: beim Verfügen kein "Vom Stapel
+nehmen", auch wenn die Akte aus anderen Gründen dort liegt.
 
 E-Mail-Liste (29.12.2026, nicht ausprobiert): zeigt die Eingangszeit des Postfachs
 (INTERNALDATE), neueste oben. "Ansehen" zeigt Mails im eigenen Renderer statt im Programm aus

@@ -412,6 +412,28 @@ GHashTable* sond_schriftverkehr_verfuegungen(SondClient *client, GPtrArray *doku
 	return nach_id;
 }
 
+gboolean sond_schriftverkehr_zugestellt(SondClient *client, SondDokument *d,
+		const gchar *datum, GError **error) {
+	SondGraphNode *dokument = NULL;
+	gboolean ok = FALSE;
+
+	if (!sond_client_lock_node(client, d->id, "Zustellung", error))
+		return FALSE;
+	dokument = sond_client_load_node(client, d->id, error);
+	if (dokument) {
+		sond_graph_node_set_property_string(dokument, "zugestellt_am", datum);
+		ok = sond_client_save_node(client, dokument, error);
+	}
+	if (ok) {
+		g_free(d->zugestellt_am);
+		d->zugestellt_am = g_strdup(datum);
+	}
+	g_clear_object(&dokument);
+	sond_client_unlock_node(client, d->id, NULL);
+
+	return ok;
+}
+
 gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 		GPtrArray *aufgaben, GError **error) {
 	SondGraphNode *dokument = NULL;
@@ -440,6 +462,8 @@ gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 			goto ende;
 	}
 	sond_graph_node_remove_property(dokument, "neu");
+	if (d->zugestellt_am)
+		sond_graph_node_set_property_string(dokument, "zugestellt_am", d->zugestellt_am);
 	sond_graph_node_set_property_string(dokument, "verfuegt_am", jetzt);
 	sond_graph_node_set_property_string(dokument, "verfuegt_von", sond_client_get_user_id(client));
 	ok = sond_client_save_node(client, dokument, error);

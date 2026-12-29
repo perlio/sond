@@ -41,6 +41,15 @@ static gboolean uebergehen(const gchar *name) {
 			|| !strcmp(klein, SOND_POSTEINGANG_ERLEDIGT);
 }
 
+/* was auch der Explorer nicht zeigt, etwa "Eigene Bilder" unter Documents */
+static gboolean versteckt(const gchar *pfad) {
+	g_autoptr(GFile) datei = g_file_new_for_path(pfad);
+	g_autoptr(GFileInfo) info = g_file_query_info(datei, G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN,
+			G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+
+	return info && g_file_info_get_is_hidden(info);
+}
+
 static gint nach_zeit(gconstpointer a, gconstpointer b) {
 	const SondPostDatei *x = *(SondPostDatei* const*) a, *y = *(SondPostDatei* const*) b;
 
@@ -66,7 +75,7 @@ GPtrArray* sond_posteingang_lesen(const gchar *ordner, GError **error) {
 		if (uebergehen(name))
 			continue;
 		pfad = g_build_filename(ordner, name, NULL);
-		if (g_stat(pfad, &st) != 0)
+		if (versteckt(pfad) || g_stat(pfad, &st) != 0)
 			continue;
 		d = g_new0(SondPostDatei, 1);
 		d->pfad = g_steal_pointer(&pfad);

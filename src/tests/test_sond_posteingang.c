@@ -4,6 +4,9 @@
 
 #include <glib.h>
 #include <glib/gstdio.h>
+#ifdef G_OS_WIN32
+#include <windows.h>
+#endif
 
 #include "../sond_client/modules/sond_posteingang.h"
 
@@ -64,6 +67,22 @@ static void test_lesen_und_ablegen(void) {
 	entfernen(ordner);
 }
 
+#ifdef G_OS_WIN32
+static void test_versteckt(void) {
+	g_autofree gchar *ordner = g_dir_make_tmp("sond-post-XXXXXX", NULL);
+	g_autofree gchar *sichtbar = anlegen(ordner, "da.pdf");
+	g_autofree gchar *geheim = anlegen(ordner, "Eigene Bilder");
+	g_autofree gunichar2 *breit = g_utf8_to_utf16(geheim, -1, NULL, NULL, NULL);
+	GPtrArray *dateien = NULL;
+
+	g_assert_true(SetFileAttributesW((const wchar_t*) breit, FILE_ATTRIBUTE_HIDDEN));
+	dateien = sond_posteingang_lesen(ordner, NULL);
+	g_assert_cmpuint(dateien->len, ==, 1);
+	g_ptr_array_unref(dateien);
+	entfernen(ordner);
+}
+#endif
+
 static void test_weg(void) {
 	g_assert_cmpstr(sond_posteingang_weg("C:/x/Nachricht.ZIP"), ==, "beA");
 	g_assert_cmpstr(sond_posteingang_weg("Re Termin.eml"), ==, "E-Mail");
@@ -73,4 +92,7 @@ static void test_weg(void) {
 void test_sond_posteingang_register(void) {
 	g_test_add_func("/sond_posteingang/lesen_und_ablegen", test_lesen_und_ablegen);
 	g_test_add_func("/sond_posteingang/weg", test_weg);
+#ifdef G_OS_WIN32
+	g_test_add_func("/sond_posteingang/versteckt", test_versteckt);
+#endif
 }
