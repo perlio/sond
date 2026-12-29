@@ -100,6 +100,21 @@ static void test_senden(void) {
         g_assert_cmpstr(an, ==, "gericht@example.org");
         g_assert_cmpstr(betreff, ==, "Müller ./. Meier");
     }
+    /* Entwurf: ohne Empfänger möglich, Text und Betreff kommen unverändert zurück */
+    {
+        g_autoptr(GBytes) entwurf = sond_mail_entwurf("", "Grüße", "Zeile eins\n\nZeile zwei\n",
+                &error);
+        g_autofree gchar *an = NULL, *betreff = NULL, *text = NULL;
+
+        g_assert_no_error(error);
+        sond_mail_lesen(entwurf, &an, &betreff, &text);
+        g_assert_cmpstr(an, ==, "");
+        g_assert_cmpstr(betreff, ==, "Grüße");
+        g_assert_cmpstr(text, ==, "Zeile eins\n\nZeile zwei\n");
+        g_assert_null(sond_mail_entwurf("kaputt", "x", "y", &error));
+        g_assert_nonnull(error);
+        g_clear_error(&error);
+    }
 
     for (guint runde = 0; runde < 2; runde++) {
         FakeSmtp f = { g_socket_listener_new(), g_string_new(NULL), g_string_new(NULL) };

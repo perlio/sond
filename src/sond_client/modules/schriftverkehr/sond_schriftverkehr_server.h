@@ -38,6 +38,12 @@ gboolean sond_schriftverkehr_bibliothek_speichern(SondClient *client, const gcha
 gboolean sond_schriftverkehr_eintragen(SondClient *client, gint64 akte_id, SondDokument *d,
 		GError **error);
 
+/* E-Mail als Dokument anlegen (id 0) oder den Entwurf neu schreiben: Stand, Dateien, die Kante
+ * "An" laut erstem Eintrag in @d->empfaenger und die Anlagen. Scheitert, wenn das vorhandene
+ * kein Entwurf mehr ist. */
+gboolean sond_schriftverkehr_mail_speichern(SondClient *client, gint64 akte_id, SondDokument *d,
+		GError **error);
+
 /* Die Schreiben der Akte, neueste zuerst (element-type SondDokument) */
 GPtrArray* sond_schriftverkehr_liste(SondClient *client, gint64 akte_id, GError **error);
 

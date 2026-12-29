@@ -224,7 +224,7 @@ static void on_erzeugt(GBytes *nachricht, gpointer user_data) {
 
 	if (!nachricht)
 		return;
-	if (!sond_mail_ablegen(d->akte_dir, name, nachricht, &eml, &error)) {
+	if (!sond_mail_ablegen(d->akte_dir, SOND_ORDNER_AUSGANG, name, nachricht, &eml, &error)) {
 		fehler(d, "E-Mail nicht abgelegt", &error);
 
 		return;

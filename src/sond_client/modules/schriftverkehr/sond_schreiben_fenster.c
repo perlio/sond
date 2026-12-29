@@ -105,8 +105,7 @@ static SondClientEdgeNode* empfaenger_gewaehlt(Fenster *f) {
 	return i < f->beteiligte->len ? g_ptr_array_index(f->beteiligte, i) : NULL;
 }
 
-/* die Betreff-Felder am Beteiligten, je eine Zeile */
-static gchar* betreffzeilen(SondGraphEdge *edge) {
+gchar* sond_schreiben_betreffzeilen(SondGraphEdge *edge) {
 	static const gchar *keys[] = { "betreff1", "betreff2", "betreff3" };
 	GString *s = g_string_new(NULL);
 
@@ -132,7 +131,7 @@ static void on_empfaenger(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	if (!en)
 		return;
 	{
-		g_autofree gchar *zeilen = betreffzeilen(en->edge);
+		g_autofree gchar *zeilen = sond_schreiben_betreffzeilen(en->edge);
 
 		view_setzen(f->tv_betreff, zeilen);
 	}
@@ -247,7 +246,7 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 
 		return;
 	}
-	zeilen = betreffzeilen(en->edge);
+	zeilen = sond_schreiben_betreffzeilen(en->edge);
 	vorlage = g_build_filename(f->vorlagen_dir, gtk_string_list_get_string(f->vorlagen, v), NULL);
 
 	d = sond_dokument_new();
@@ -602,7 +601,7 @@ gchar* sond_schreiben_durchschrift(SondClient *client, gint64 akte_id, gint64 an
 					&anrede, error))
 		goto ende;
 
-	zeilen = betreffzeilen(en->edge);
+	zeilen = sond_schreiben_betreffzeilen(en->edge);
 	vom = sond_zeitpunkt_anzeige(original->datum);
 	if (strlen(vom) > 10)      /* im Betreff ohne Uhrzeit */
 		vom[10] = '\0';

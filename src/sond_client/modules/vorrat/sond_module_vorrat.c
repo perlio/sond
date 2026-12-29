@@ -27,6 +27,9 @@
 #include "../schriftverkehr/sond_dokument.h"
 #include "../schriftverkehr/sond_schriftverkehr.h"
 #include "../schriftverkehr/sond_schreiben_fenster.h"
+#include "../schriftverkehr/sond_schriftverkehr_server.h"
+#include "../schriftverkehr/sond_email_fenster.h"
+#include "../schriftverkehr/sond_neu_knopf.h"
 #include "../schriftverkehr/sond_durchschrift.h"
 #include "../schriftverkehr/sond_verschieben_fenster.h"
 #include "../../../sond_graph/sond_graph_db.h"
@@ -669,7 +672,7 @@ static void oeffnen(Vorrat *v, const Zeile *z) {
 				z->datei);
 }
 
-/* zu einem Diktat; das Ergebnis wird am Auftrag vermerkt */
+/* aus einer Aufgabe; das Ergebnis wird an ihr vermerkt */
 static void schreiben(Vorrat *v, const Zeile *z) {
 	if (!z || z->akte_id <= 0)
 		return;
@@ -812,6 +815,68 @@ static void on_abspielen(GtkButton *button, gpointer user_data) {
 			w->z.year, g_object_get_data(G_OBJECT(button), "datei"));
 }
 
+/* "Neu" in der Aufgabe: Fenster zu, dann schreiben */
+static void on_neu_wahl(gboolean email, gpointer user_data) {
+	Vorlage *w = user_data;
+	Vorrat *v = w->v;
+	Zeile z = { .id = w->z.id, .akte_id = w->z.akte_id };
+
+	gtk_window_destroy(GTK_WINDOW(w->fenster));
+	if (email)
+		sond_email_fenster_zur_aufgabe(fenster_von(v), v->client, z.akte_id, z.id);
+	else
+		schreiben(v, &z);
+}
+
+/* ein E-Mail-Entwurf öffnet sich zum Weiterschreiben statt als Datei */
+static void on_mail_entwurf(GtkButton *button, gpointer user_data) {
+	Vorlage *w = user_data;
+	Vorrat *v = w->v;
+	gint64 akte_id = w->z.akte_id;
+	gint64 id = *(gint64*) g_object_get_data(G_OBJECT(button), "dokument");
+	GError *error = NULL;
+	SondDokument *d = sond_schriftverkehr_laden_dokument(v->client, id, &error);
+
+	gtk_window_destroy(GTK_WINDOW(w->fenster));
+	if (!d) {
+		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
+		g_autofree gchar *text = g_strdup_printf("Nicht geladen: %s", grund);
+
+		melden(v, text);
+		g_clear_error(&error);
+
+		return;
+	}
+	sond_email_fenster_zeigen(fenster_von(v), v->client, akte_id, d, NULL, NULL, NULL);
+}
+
+/* Knopf zum Öffnen eines Dokuments (@id), das zur Aufgabe gehört */
+static void dokument_knopf(Vorlage *w, GtkWidget *box, gint64 id, const SondDokument *d) {
+	gboolean mail = sond_email_ist_entwurf(d);
+	g_autofree gchar *name = d->dateien ? g_path_get_basename(d->dateien[0]) : NULL;
+	g_autofree gchar *titel = NULL;
+	GtkWidget *button = NULL;
+
+	if (!name)
+		return;
+	titel = mail ? g_strdup_printf("E-Mail-Entwurf öffnen: %s", sond_dokument_titel(d)) :
+			g_strdup_printf("Öffnen: %s", name);
+	button = gtk_button_new_with_label(titel);
+	gtk_widget_set_halign(button, GTK_ALIGN_START);
+	gtk_widget_set_sensitive(button, w->z.akte_id > 0);
+	if (mail) {
+		gint64 *merken = g_new(gint64, 1);
+
+		*merken = id;
+		g_object_set_data_full(G_OBJECT(button), "dokument", merken, g_free);
+		g_signal_connect(button, "clicked", G_CALLBACK(on_mail_entwurf), w);
+	} else {
+		g_object_set_data_full(G_OBJECT(button), "datei", g_strdup(d->dateien[0]), g_free);
+		g_signal_connect(button, "clicked", G_CALLBACK(on_abspielen), w);
+	}
+	gtk_box_append(GTK_BOX(box), button);
+}
+
 static void vorlage_knopf(Vorlage *w, GtkWidget *leiste, const gchar *text, Handlung tun,
 		gboolean aktiv) {
 	GtkWidget *button = gtk_button_new_with_label(text);
@@ -895,7 +960,18 @@ static void durchsicht(Vorrat *v, const Zeile *z) {
 		meldung = g_strdup("Wer den Auftrag erteilt hat, hat kein Kürzel als Sachbearbeiter.");
 	else if (auftrag) {
 		/* je Entwurf eine Vorlage; die erste löst den Auftrag ab */
+		guint vorgelegt = 0;
+
 		for (guint i = 0; auftrag->ergebnisse && auftrag->ergebnisse[i]; i++) {
+			SondDokument *entwurf = anlass_laden(v,
+					g_ascii_strtoll(auftrag->ergebnisse[i], NULL, 10));
+			gboolean offen = entwurf
+					&& g_strcmp0(entwurf->stand, SOND_DOKUMENT_ENTWURF) == 0;
+
+			sond_dokument_free(entwurf);
+			if (!offen)     /* schon hinaus oder verworfen */
+				continue;
+
 			SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_VORLAGE, kuerzel);
 
 			a->text = g_strconcat("Entwurf zur Durchsicht", auftrag->text ? ": " : "",
@@ -903,7 +979,7 @@ static void durchsicht(Vorrat *v, const Zeile *z) {
 			a->akte_id = auftrag->akte_id;
 			a->dokument_id = g_ascii_strtoll(auftrag->ergebnisse[i], NULL, 10);
 			a->gruende = g_strdupv(auftrag->gruende);
-			ok = i == 0 ?
+			ok = vorgelegt++ == 0 ?
 					sond_aufgabe_server_weitergeben(v->client, z->id,
 							SOND_AUFGABE_WEITERGEGEBEN, a, &error) :
 					sond_aufgabe_anlegen(v->client, a, &error);
@@ -1041,13 +1117,17 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 	}
 	if (d) {
 		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->datum);
-		g_autofree gchar *eingang = g_strdup_printf("Eingang %s%s%s: %s", tag,
-				d->von_name ? " von " : "", d->von_name ? d->von_name : "",
-				sond_dokument_titel(d));
+		g_autofree gchar *anlass = g_strcmp0(d->richtung, "eingang") == 0 ?
+				g_strdup_printf("Eingang %s%s%s: %s", tag, d->von_name ? " von " : "",
+						d->von_name ? d->von_name : "", sond_dokument_titel(d)) :
+				g_strdup_printf("Unser Dokument vom %s: %s", tag, sond_dokument_titel(d));
 
 		gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-		text_anhaengen(box, eingang);
-		vorlage_knopf(w, leiste, "Öffnen", oeffnen, z->akte_id > 0 && z->datei);
+		text_anhaengen(box, anlass);
+		if (sond_email_ist_entwurf(d))
+			dokument_knopf(w, box, z->dokument_id, d);
+		else
+			vorlage_knopf(w, leiste, "Öffnen", oeffnen, z->akte_id > 0 && z->datei);
 	}
 	if (a->tondatei) {
 		GtkWidget *button = gtk_button_new_with_label("Diktat abspielen");
@@ -1057,36 +1137,30 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 		g_signal_connect(button, "clicked", G_CALLBACK(on_abspielen), w);
 		gtk_box_append(GTK_BOX(leiste), button);
 	}
-	if (g_strcmp0(a->art, SOND_AUFGABE_DIKTAT) == 0
-			|| g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) == 0) {
-		gboolean diktat = g_strcmp0(a->art, SOND_AUFGABE_DIKTAT) == 0;
+	{
 		gboolean entwuerfe = FALSE;
 
 		for (guint i = 0; a->ergebnisse && a->ergebnisse[i]; i++) {
-			SondDokument *entwurf = anlass_laden(v,
-					g_ascii_strtoll(a->ergebnisse[i], NULL, 10));
+			gint64 id = g_ascii_strtoll(a->ergebnisse[i], NULL, 10);
+			SondDokument *ergebnis = anlass_laden(v, id);
 
-			if (entwurf && entwurf->dateien) {
-				g_autofree gchar *name = g_path_get_basename(entwurf->dateien[0]);
-				g_autofree gchar *titel = g_strdup_printf("Öffnen: %s", name);
-				GtkWidget *button = gtk_button_new_with_label(titel);
-
-				g_object_set_data_full(G_OBJECT(button), "datei",
-						g_strdup(entwurf->dateien[0]), g_free);
-				gtk_widget_set_halign(button, GTK_ALIGN_START);
-				gtk_widget_set_sensitive(button, z->akte_id > 0);
-				g_signal_connect(button, "clicked", G_CALLBACK(on_abspielen), w);
-				gtk_box_append(GTK_BOX(box), button);
-				entwuerfe = TRUE;
+			if (ergebnis) {
+				dokument_knopf(w, box, id, ergebnis);
+				if (g_strcmp0(ergebnis->stand, SOND_DOKUMENT_ENTWURF) == 0)
+					entwuerfe = TRUE;
 			}
-			sond_dokument_free(entwurf);
+			sond_dokument_free(ergebnis);
 		}
-		if (diktat)
-			vorlage_knopf(w, leiste, "Neues Schreiben …", schreiben, z->akte_id > 0);
-		else if (z->dokument_id > 0)
+		/* die Durchschrift hat bis auf Weiteres ihren eigenen Weg */
+		if (g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) != 0) {
+			GtkWidget *neu = sond_neu_knopf(on_neu_wahl, w);
+
+			gtk_widget_set_sensitive(neu, z->akte_id > 0);
+			gtk_box_append(GTK_BOX(leiste), neu);
+		} else if (z->dokument_id > 0)
 			vorlage_knopf(w, leiste, "Durchschrift ausführen …", durchschreiben,
 					z->akte_id > 0);
-		if (diktat && entwuerfe)
+		if (g_strcmp0(a->art, SOND_AUFGABE_DIKTAT) == 0 && entwuerfe)
 			vorlage_knopf(w, leiste, "Zur Durchsicht", durchsicht, z->akte_id > 0);
 	}
 	if (d && g_strcmp0(d->richtung, "eingang") == 0)

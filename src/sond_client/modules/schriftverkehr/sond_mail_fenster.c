@@ -123,7 +123,8 @@ gchar* sond_mail_adresse(SondClient *client, const SondDokument *d) {
 	return kontakt ? sond_graph_node_get_property_string(kontakt, "email") : NULL;
 }
 
-gboolean sond_mail_ablegen(const gchar *akte_dir, const gchar *name, GBytes *nachricht,
+gboolean sond_mail_ablegen(const gchar *akte_dir, const gchar *ordner, const gchar *name,
+		GBytes *nachricht,
 		gchar **relativ, GError **error) {
 	g_autofree gchar *pfad = NULL, *ziel = NULL;
 	gsize laenge = 0;
@@ -137,7 +138,7 @@ gboolean sond_mail_ablegen(const gchar *akte_dir, const gchar *name, GBytes *nac
 		g_free(ziel);
 		ziel = i == 1 ? g_strdup_printf("%s.eml", name) :
 				g_strdup_printf("%s (%u).eml", name, i);
-		kandidat = g_build_filename(akte_dir, SOND_ORDNER_AUSGANG, ziel, NULL);
+		kandidat = g_build_filename(akte_dir, ordner, ziel, NULL);
 		if (sond_exists(kandidat))
 			g_free(kandidat);
 		else
@@ -145,7 +146,7 @@ gboolean sond_mail_ablegen(const gchar *akte_dir, const gchar *name, GBytes *nac
 	}
 	if (!g_file_set_contents(pfad, daten, laenge, error))
 		return FALSE;
-	*relativ = g_strconcat(SOND_ORDNER_AUSGANG, "/", ziel, NULL);
+	*relativ = g_strconcat(ordner, "/", ziel, NULL);
 
 	return TRUE;
 }

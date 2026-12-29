@@ -23,8 +23,9 @@ gchar* sond_mail_begleittext(const gchar *vorlagen_dir);
 /* E-Mail-Adresse des ersten Empfängers von @d (g_free), NULL ohne */
 gchar* sond_mail_adresse(SondClient *client, const SondDokument *d);
 
-/* als "Ausgang/@name.eml" (bei Bedarf mit Zähler) in @akte_dir ablegen; @relativ: g_free */
-gboolean sond_mail_ablegen(const gchar *akte_dir, const gchar *name, GBytes *nachricht,
+/* als "@ordner/@name.eml" (bei Bedarf mit Zähler) in @akte_dir ablegen; @relativ: g_free */
+gboolean sond_mail_ablegen(const gchar *akte_dir, const gchar *ordner, const gchar *name,
+		GBytes *nachricht,
 		gchar **relativ, GError **error);
 
 /* die abgelegte Nachricht senden und durch die gesendete ersetzen. TRUE mit @warnung (g_free),

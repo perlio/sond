@@ -23,6 +23,8 @@
 #include "sond_dokument.h"
 #include "sond_schriftverkehr_server.h"
 #include "sond_schreiben_fenster.h"
+#include "sond_email_fenster.h"
+#include "sond_neu_knopf.h"
 #include "sond_ausgang_fenster.h"
 #include "../sond_akten.h"
 #include "../sond_import.h"
@@ -135,11 +137,16 @@ static void datei_oeffnen(Stand *s, const gchar *datei) {
 		sond_schriftverkehr_datei_oeffnen(fenster_von(s), s->client, lfd_nr, year, datei);
 }
 
+static void entwurf_bearbeiten(Stand *s, gint64 id);
+
+/* ein eigener E-Mail-Entwurf öffnet sich zum Weiterschreiben, sonst die Datei */
 static void zeile_oeffnen(Stand *s, GtkListBoxRow *row) {
 	SondDokument *d = row ?
 			g_object_get_data(G_OBJECT(gtk_list_box_row_get_child(row)), "dokument") : NULL;
 
-	if (d && d->dateien)
+	if (d && s->aenderbar && sond_email_ist_entwurf(d))
+		entwurf_bearbeiten(s, d->id);
+	else if (d && d->dateien)
 		datei_oeffnen(s, d->dateien[0]);
 }
 
@@ -274,7 +281,7 @@ static void zeile_anhaengen(Stand *s, SondDokument *d, GPtrArray *punkte,
 	const gchar *art = eingang ? d->weg :
 			g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0 ? "Entwurf" :
 			g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0 ? "Ausfertigung" :
-			"Schreiben";
+			sond_dokument_mail(d) && !sond_dokument_entwurf(d) ? "E-Mail" : "Schreiben";
 	const gchar *wer = eingang ? d->von_name : d->an_name;
 	g_autofree gchar *mit = wer ? g_strconcat(eingang ? "von " : "an ", wer, NULL) : NULL;
 
@@ -392,7 +399,7 @@ static void nachladen(gpointer data) {
 		sond_schriftverkehr_laden(n->seite, s->client, n->akte_id);
 }
 
-static void on_neu(GtkButton *button, gpointer user_data) {
+static void neues_schreiben(gpointer user_data) {
 	Stand *s = user_data;
 	Nachladen *n = g_new0(Nachladen, 1);
 
@@ -402,6 +409,23 @@ static void on_neu(GtkButton *button, gpointer user_data) {
 			nachladen_free);
 }
 
+static void neue_mail(gpointer user_data) {
+	Stand *s = user_data;
+	Nachladen *n = g_new0(Nachladen, 1);
+
+	n->seite = g_object_ref(s->seite);
+	n->akte_id = s->akte_id;
+	sond_email_fenster_zeigen(fenster_von(s), s->client, s->akte_id, NULL, nachladen, n,
+			nachladen_free);
+}
+
+static void on_neu_wahl(gboolean email, gpointer user_data) {
+	if (email)
+		neue_mail(user_data);
+	else
+		neues_schreiben(user_data);
+}
+
 static Nachladen* nachladen_neu(Stand *s) {
 	Nachladen *n = g_new0(Nachladen, 1);
 
@@ -409,6 +433,26 @@ static Nachladen* nachladen_neu(Stand *s) {
 	n->akte_id = s->akte_id;
 
 	return n;
+}
+
+static void entwurf_bearbeiten(Stand *s, gint64 id) {
+	Nachladen *n = NULL;
+	GError *error = NULL;
+	SondDokument *d = sond_schriftverkehr_laden_dokument(s->client, id, &error);
+
+	if (!d) {
+		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
+		GtkAlertDialog *dialog = gtk_alert_dialog_new("Nicht geladen: %s", grund);
+
+		gtk_alert_dialog_show(dialog, fenster_von(s));
+		g_object_unref(dialog);
+		g_clear_error(&error);
+
+		return;
+	}
+	n = nachladen_neu(s);
+	sond_email_fenster_zeigen(fenster_von(s), s->client, s->akte_id, d, nachladen, n,
+			nachladen_free);
 }
 
 typedef enum {
@@ -513,9 +557,8 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	gtk_box_append(GTK_BOX(s->seite), s->offen);
 	gtk_box_append(GTK_BOX(s->seite), scroll);
 
-	s->btn_neu = gtk_button_new_with_label("Neues Schreiben");
+	s->btn_neu = sond_neu_knopf(on_neu_wahl, s);
 	s->btn_oeffnen = gtk_button_new_with_label("Öffnen");
-	g_signal_connect(s->btn_neu, "clicked", G_CALLBACK(on_neu), s);
 	g_signal_connect(s->btn_oeffnen, "clicked", G_CALLBACK(on_oeffnen), s);
 	gtk_box_append(GTK_BOX(leiste), s->btn_neu);
 	gtk_box_append(GTK_BOX(leiste), s->btn_oeffnen);

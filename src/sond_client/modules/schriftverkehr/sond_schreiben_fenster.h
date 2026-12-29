@@ -35,6 +35,9 @@ void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64
 		gint64 an_id, const gchar *rolle,
 		SondSchreibenFertig fertig, gpointer user_data, GDestroyNotify frei);
 
+/* die Betreff-Felder am Beteiligten (Kante @edge), je eine Zeile (g_free) */
+gchar* sond_schreiben_betreffzeilen(SondGraphEdge *edge);
+
 /* Anschreiben zur Durchschrift von @original an den Beteiligten @an_id als Entwurf anlegen
  * (Vorlage "Durchschrift.ott", bei einem Eingang "Durchschrift Eingang.ott"), ohne Fenster. @neu_id
  * (optional): das angelegte Dokument. Rückgabe: Pfad der Datei (g_free) */

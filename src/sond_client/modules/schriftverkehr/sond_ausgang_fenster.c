@@ -251,7 +251,7 @@ static void on_mail_erzeugt(GBytes *nachricht, gpointer user_data) {
 
 		return;
 	}
-	if (!sond_mail_ablegen(v->akte_dir, v->stamm, nachricht, &v->eml, &error)) {
+	if (!sond_mail_ablegen(v->akte_dir, SOND_ORDNER_AUSGANG, v->stamm, nachricht, &v->eml, &error)) {
 		g_autofree gchar *grund = kal_fehlertext(error);
 		g_autofree gchar *meldung = g_strdup_printf("E-Mail nicht abgelegt: %s", grund);
 

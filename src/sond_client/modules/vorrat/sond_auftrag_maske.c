@@ -188,8 +188,8 @@ static GtkWidget* auswahl(GtkStringList *liste, guint vorwahl) {
 
 static void on_mehr(GtkButton *button, gpointer user_data) {
 	SondAuftragMaske *m = user_data;
-	static const gchar *const mit[] = { "Diktat", "Sonstiges", "Durchschrift", NULL };
-	static const gchar *const ohne[] = { "Diktat", "Sonstiges", NULL };
+	static const gchar *const mit[] = { "Diktat", "sonst. Auftrag", "Durchschrift", NULL };
+	static const gchar *const ohne[] = { "Diktat", "sonst. Auftrag", NULL };
 	Zeile *z = g_new0(Zeile, 1);
 	GtkWidget *oben = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *weg = gtk_button_new_with_label("✕");

@@ -173,6 +173,66 @@ gboolean sond_schriftverkehr_eintragen(SondClient *client, gint64 akte_id, SondD
 	return ok;
 }
 
+/* die ausgehenden Kanten eines Labels löschen */
+static gboolean kanten_loeschen(SondClient *client, gint64 von, const gchar *label,
+		GError **error) {
+	GPtrArray *kanten = sond_client_load_edges(client, von, label, FALSE, error);
+	gboolean ok = kanten != NULL;
+
+	for (guint i = 0; ok && i < kanten->len; i++)
+		ok = sond_client_delete_edge(client, sond_graph_edge_get_id(
+				((SondClientEdgeNode*) g_ptr_array_index(kanten, i))->edge), error);
+	g_clear_pointer(&kanten, g_ptr_array_unref);
+
+	return ok;
+}
+
+gboolean sond_schriftverkehr_mail_speichern(SondClient *client, gint64 akte_id, SondDokument *d,
+		GError **error) {
+	static const gchar *weg[] = { "datei", "betreff", "ausgefertigt_am", "ausgefertigt_von" };
+	SondGraphNode *node = NULL;
+	SondDokument *alt = NULL;
+	gboolean ok = FALSE;
+
+	if (d->id <= 0)
+		return sond_schriftverkehr_eintragen(client, akte_id, d, error);
+	if (!sond_client_lock_node(client, d->id, "E-Mail", error))
+		return FALSE;
+	node = sond_client_load_node(client, d->id, error);
+	if (!node)
+		goto ende;
+	alt = sond_dokument_aus_knoten(node);
+	if (g_strcmp0(alt->stand, SOND_DOKUMENT_ENTWURF) != 0) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+				"Die E-Mail ist kein Entwurf mehr.");
+		goto ende;
+	}
+	ok = kanten_loeschen(client, d->id, SOND_DOKUMENT_KANTE_AN, error)
+			&& kanten_loeschen(client, d->id, SOND_DOKUMENT_KANTE_ANLAGE, error);
+	for (guint i = 0; ok && d->empfaenger && i < d->empfaenger->len; i++) {
+		SondEmpfaenger *e = g_ptr_array_index(d->empfaenger, i);
+
+		e->kante_id = 0;
+		ok = empfaenger_speichern(client, d->id, e, error);
+	}
+	for (guint i = 0; ok && d->anlagen && i < d->anlagen->len; i++)
+		ok = kante(client, SOND_DOKUMENT_KANTE_ANLAGE, d->id,
+				((SondAnlage*) g_ptr_array_index(d->anlagen, i))->id, NULL, NULL, error);
+	if (ok) {
+		for (guint i = 0; i < G_N_ELEMENTS(weg); i++)
+			sond_graph_node_remove_property(node, weg[i]);
+		sond_dokument_in_knoten(d, node);
+		ok = sond_client_save_node(client, node, error);
+	}
+
+ende:
+	sond_dokument_free(alt);
+	g_clear_object(&node);
+	sond_client_unlock_node(client, d->id, NULL);
+
+	return ok;
+}
+
 static gint neueste_zuerst(gconstpointer a, gconstpointer b) {
 	const SondDokument *x = *(SondDokument* const*) a;
 	const SondDokument *y = *(SondDokument* const*) b;

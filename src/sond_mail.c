@@ -89,8 +89,8 @@ static GMimeObject* anlage(const gchar *pfad, GError **error) {
 	return GMIME_OBJECT(teil);
 }
 
-GBytes* sond_mail_bauen(const gchar *an, const gchar *betreff, const gchar *text,
-		const gchar *const *dateien, GError **error) {
+static GBytes* bauen(const gchar *an, const gchar *betreff, const gchar *text,
+		const gchar *const *dateien, gboolean ohne_an, GError **error) {
 	g_auto(GStrv) adressen = NULL;
 	GMimeMessage *message = NULL;
 	GMimeMultipart *teile = NULL;
@@ -98,11 +98,13 @@ GBytes* sond_mail_bauen(const gchar *an, const gchar *betreff, const gchar *text
 	GBytes *bytes = NULL;
 
 	gmime_bereit();
-	adressen = sond_mail_adressen(an, error);
-	if (!adressen)
-		return NULL;
+	if (!ohne_an || (an && an[0])) {
+		adressen = sond_mail_adressen(an, error);
+		if (!adressen)
+			return NULL;
+	}
 	message = g_mime_message_new(TRUE);
-	for (guint i = 0; adressen[i]; i++)
+	for (guint i = 0; adressen && adressen[i]; i++)
 		g_mime_message_add_mailbox(message, GMIME_ADDRESS_TYPE_TO, NULL, adressen[i]);
 	g_mime_message_set_subject(message, betreff ? betreff : "", "utf-8");
 
@@ -129,6 +131,54 @@ ende:
 	g_object_unref(message);
 
 	return bytes;
+}
+
+GBytes* sond_mail_bauen(const gchar *an, const gchar *betreff, const gchar *text,
+		const gchar *const *dateien, GError **error) {
+	return bauen(an, betreff, text, dateien, FALSE, error);
+}
+
+GBytes* sond_mail_entwurf(const gchar *an, const gchar *betreff, const gchar *text,
+		GError **error) {
+	return bauen(an, betreff, text, NULL, TRUE, error);
+}
+
+void sond_mail_lesen(GBytes *nachricht, gchar **an, gchar **betreff, gchar **text) {
+	gsize laenge = 0;
+	const gchar *daten = g_bytes_get_data(nachricht, &laenge);
+	GMimeStream *stream = NULL;
+	GMimeParser *parser = NULL;
+	GMimeMessage *message = NULL;
+	g_autofree gchar *adressen = sond_mail_an(nachricht, betreff);
+
+	if (an)
+		*an = g_strdup(adressen ? adressen : "");
+	if (betreff && !*betreff)
+		*betreff = g_strdup("");
+	if (!text)
+		return;
+	*text = NULL;
+	stream = g_mime_stream_mem_new_with_buffer(daten, laenge);
+	parser = g_mime_parser_new_with_stream(stream);
+	message = g_mime_parser_construct_message(parser, NULL);
+	if (message) {
+		GMimeObject *teil = g_mime_message_get_mime_part(message);
+
+		if (GMIME_IS_MULTIPART(teil) && g_mime_multipart_get_count(GMIME_MULTIPART(teil)))
+			teil = g_mime_multipart_get_part(GMIME_MULTIPART(teil), 0);
+		if (GMIME_IS_TEXT_PART(teil)) {
+			g_autofree gchar *roh = g_mime_text_part_get_text(GMIME_TEXT_PART(teil));
+			g_auto(GStrv) zeilen = roh ? g_strsplit(roh, "\r", -1) : NULL;
+
+			if (zeilen)
+				*text = g_strjoinv(NULL, zeilen);
+		}
+		g_object_unref(message);
+	}
+	g_object_unref(parser);
+	g_object_unref(stream);
+	if (!*text)
+		*text = g_strdup("");
 }
 
 GBytes* sond_mail_absender(GBytes *nachricht, const gchar *from, GError **error) {

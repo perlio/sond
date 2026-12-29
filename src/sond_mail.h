@@ -25,6 +25,13 @@ gchar** sond_mail_adressen(const gchar *liste, GError **error);
 GBytes* sond_mail_bauen(const gchar *an, const gchar *betreff, const gchar *text,
 		const gchar *const *dateien, GError **error);
 
+/* wie oben, ohne Anlagen; @an darf leer sein (Entwurf) */
+GBytes* sond_mail_entwurf(const gchar *an, const gchar *betreff, const gchar *text,
+		GError **error);
+
+/* Empfänger, Betreff und Text einer so gebauten Nachricht; alles nullable, fehlt etwas: "" */
+void sond_mail_lesen(GBytes *nachricht, gchar **an, gchar **betreff, gchar **text);
+
 /* dieselbe Nachricht mit Absender, Datum und Message-ID */
 GBytes* sond_mail_absender(GBytes *nachricht, const gchar *from, GError **error);
 

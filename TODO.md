@@ -420,6 +420,19 @@ stehen ohne "datum" an den Kanten "An". "Ausgang": je offenem Weg eine Zeile; E-
 (sofort gefragt, sonst später, automatisch vermerkt), sonst "Versand vermerken". "Weiterer Weg"
 bereitet nach. "Zurücknehmen" löscht PDF und ungesendete eml. Der Text einer erzeugten eml ist
 nicht mehr änderbar (zurücknehmen, neu ausfertigen).
+E-Akte "Neu": "Schreiben …" oder "E-Mail …" (29.12.2026, gebaut, nicht ausprobiert): an einen
+Beteiligten, Anlagen aus den PDF-Dokumenten der Akte. "Als Entwurf speichern" (eml unter
+Entwürfe, per Doppelklick weiterzuschreiben, "Verwerfen" löscht) oder "Senden" (eml unter
+Ausgang, sofort versandt). Offen: "Antworten" auf eingegangene E-Mails.
+
+Ausgang straffen (29.12.2026, Zielbild Ablauf_E-Akte_Ziel.svg): ein Ausgang entsteht nur durch
+"Neu", die Durchschrift ist ein vorausgefülltes "Neu".
+1. "Neu" (Schreiben oder E-Mail) auch in jeder Aufgabe, außer Durchschrift (gebaut, nicht
+   ausprobiert); das Ergebnis hängt an der Aufgabe.
+2. Durchschrift = vorausgefülltes "Neu"; "Durchschrift ausführen" fällt weg, Versand erledigt.
+3. Beim Ausfertigen per E-Mail "Neue E-Mail" mit PDF; "E-Mail verfassen" fällt weg.
+4. "Weiterer Weg" im Versandfenster; "Durchschrift an" legt nur eine Aufgabe an.
+5. Ein Import unter "Büro"; der Import im Aktenmodul fällt weg.
 Auftragsarten: Schreiben (Tondatei, Stichwort, wahrt Fristen), Durchschrift (nur mit Eingang: welcher, an wen),
 Sonstiges; dieselbe Maske beim Verfügen. Tondateien werden in die Library nach "Diktate" kopiert
 und bleiben dort; der Ordner, aus dem gewählt wurde, wird je Arbeitsplatz gemerkt.

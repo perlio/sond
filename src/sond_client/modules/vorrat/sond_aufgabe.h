@@ -39,7 +39,7 @@ G_BEGIN_DECLS
 #define SOND_AUFGABE_KANTE_ERGEBNIS "Ergebnis"  /* Aufgabe -> entstandenes Schreiben */
 
 #define SOND_AUFGABE_VORLAGE "Vorlage"          /* Akte auf den Stapel */
-#define SOND_AUFGABE_AUFTRAG "Auftrag"          /* Sonstiges */
+#define SOND_AUFGABE_AUFTRAG "Auftrag"          /* sonst. Auftrag */
 #define SOND_AUFGABE_DIKTAT "Diktat"            /* kann mehrere Schreiben ergeben, oder keines */
 #define SOND_AUFGABE_DIKTATE "Diktate"          /* Ordner der Tondateien in der Library */
 #define SOND_AUFGABE_DURCHSCHRIFT "Durchschrift"
