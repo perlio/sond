@@ -245,6 +245,12 @@ Ausgang/); Versand per beA (Internet), Druck oder Übergabe in der Verhandlung, 
 Grenzen: keine Rechnungsnummer offline (Rechnung bleibt Entwurf); Kollegen sehen Offline-Stände
 erst nach der Verbindung; Konfliktkopien von SeaDrive anzeigen.
 
+Offline in einem Stück bauen (29.12.2026): lokale Kopie, Ausgangsliste und Nachtragen
+zusammen, keine Zwischenstände. Mit der Kopie sind Akte samt ID, Beteiligte und Fristen offline
+da; die Ausgangsliste speichert die ID. Doppelte verhindert die Kennung des Dokuments. Die
+Anmeldeprüfung im Eingangsfenster muss entfallen. Offen: beim Offline-Import eine Frist
+erfassen können (sonst sehen Kollegen den Eingang erst nach dem Verbinden).
+
 Vorher prüfen: Schreiben in einen nie geöffneten Ordner bei getrennter Verbindung; Start des
 Clients ohne Anmeldung am Server.
 
@@ -433,7 +439,18 @@ Ausgang straffen (29.12.2026, Zielbild Ablauf_E-Akte_Ziel.svg): ein Ausgang ents
    ist weg, der Versand erledigt die Aufgabe. Per Post: Entwurf, Ausfertigen, Versand.
 3. Beim Ausfertigen per E-Mail "Neue E-Mail" mit PDF; "E-Mail verfassen" fällt weg.
 4. "Weiterer Weg" im Versandfenster; "Durchschrift an" legt nur eine Aufgabe an.
-5. Ein Import unter "Büro"; der Import im Aktenmodul fällt weg.
+5. Ein Import-Fenster; Büro und Aktenmodul öffnen beide dasselbe (gebaut 29.12.2026, nicht
+   ausprobiert). Im Aktenmodul sitzt "Import" in der E-Akte neben "Neu", die Akte ist dort fest. Eine Mehrfachauswahl über die Knöpfe wird ganz
+   durchgenommen ("Importieren und weiter" oder "Abbrechen"). Bis zum Offline-Block (#300) geht damit kein Import ohne Server mehr.
+
+Festlegungen (29.12.2026, mit Nutzer, noch nicht gebaut):
+- Jeder Auftrag gehört zu einer Akte und hat höchstens ein Dokument; bei der Durchschrift ist es
+  Pflicht.
+- Umzug: Eingänge immer (nach versandter Durchschrift mit Warnung), eigene Entwürfe auch,
+  Versandtes nicht; ausgefertigt erst nach "Zurücknehmen" (Annahme). Das Umzugsfenster zeigt
+  Fristen, WVs und Aufträge mit Häkchen; nichts wird stillschweigend aufgehoben (heute: offene
+  Aufgaben ja). Entwürfe: Text bleibt (Hinweis), ein in der neuen Akte nicht beteiligter
+  Empfänger wird entfernt.
 Auftragsarten: Schreiben (Tondatei, Stichwort, wahrt Fristen), Durchschrift (nur mit Eingang: welcher, an wen),
 Sonstiges; dieselbe Maske beim Verfügen. Tondateien werden in die Library nach "Diktate" kopiert
 und bleiben dort; der Ordner, aus dem gewählt wurde, wird je Arbeitsplatz gemerkt.

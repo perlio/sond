@@ -27,7 +27,6 @@ typedef struct {
 	SondPostArt art;
 	GtkWidget *seite, *ordner_label, *liste, *meldung;
 	gchar *ordner;              /* NULL: keiner festgelegt */
-	GPtrArray *fremde;          /* SondPosten*, gewählt und noch nicht importiert */
 	GFileMonitor *waechter;
 	guint nachlesen;            /* Idle- bzw. Timeout-Quelle */
 	gboolean mails_laeuft;
@@ -46,7 +45,6 @@ static void feld_free(gpointer data) {
 	g_clear_object(&f->waechter);
 	sond_postfach_konto_leeren(&f->konto);
 	g_free(f->ordner);
-	g_ptr_array_unref(f->fremde);
 	g_clear_object(&f->client);
 	g_free(f);
 }
@@ -136,7 +134,6 @@ static void zeile_neu(Feld *f, SondPosten *p) {
 /* ---- Eingangsfenster ------------------------------------------------------------------------- */
 
 static void oeffnen(Feld *f, const SondPosten *p, guint lfd_nr, guint year);
-static void naechste_fremde(Feld *f, guint lfd_nr, guint year);
 
 static void on_importiert(const SondPosten *p, const SondEingangErgebnis *e, gpointer halter) {
 	Feld *f = g_object_get_data(G_OBJECT(halter), "feld");
@@ -177,27 +174,6 @@ static void on_fremde_importiert(const SondPosten *p, const SondEingangErgebnis 
 	melden(f, e->meldung);
 	if (f->importiert)
 		f->importiert(f->user_data);
-	if (e->weiter) {
-		naechste_fremde(f, e->lfd_nr, e->year);
-	} else if (f->fremde->len) {
-		g_autofree gchar *text = g_strdup_printf("%s\n%u weitere gewählte nicht importiert.",
-				e->meldung, f->fremde->len);
-
-		melden(f, text);
-		g_ptr_array_set_size(f->fremde, 0);
-	}
-}
-
-/* die gewählten nacheinander, solange "Importieren und weiter" gewählt wird */
-static void naechste_fremde(Feld *f, guint lfd_nr, guint year) {
-	SondPosten *p = NULL;
-
-	if (!f->fremde->len)
-		return;
-	p = g_ptr_array_steal_index(f->fremde, 0);
-	sond_eingang_fenster_zeigen(fenster(f), f->client, p, f->ordner, NULL, lfd_nr, year,
-			f->fremde->len > 0, on_fremde_importiert, G_OBJECT(f->seite));
-	sond_posten_free(p);
 }
 
 static void on_doppelklick(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) {
@@ -283,58 +259,18 @@ static void ordner_setzen(Feld *f, const gchar *ordner) {
 }
 
 /* nicht in die Liste, sondern gleich ins Eingangsfenster */
-static void hinzufuegen(Feld *f, GListModel *liste) {
-	g_ptr_array_set_size(f->fremde, 0);
-	for (guint i = 0; liste && i < g_list_model_get_n_items(liste); i++) {
-		g_autoptr(GFile) datei = g_list_model_get_item(liste, i);
-		g_autofree gchar *pfad = g_file_get_path(datei);
-
-		if (pfad) {
-			SondPosten *p = g_new0(SondPosten, 1);
-
-			p->schluessel = g_strdup(pfad);
-			p->is_dir = g_file_test(pfad, G_FILE_TEST_IS_DIR);
-			/* was im Posteingangsordner liegt, wandert danach nach "importiert" */
-			p->hinzugefuegt = !f->ordner || !sond_posteingang_liegt_in(f->ordner, pfad);
-			p->mtime = g_get_real_time() / G_USEC_PER_SEC;
-			g_ptr_array_add(f->fremde, p);
-		}
-	}
-	g_clear_object(&liste);
-	naechste_fremde(f, 0, 0);
-}
-
-static void on_dateien_gewaehlt(GObject *source, GAsyncResult *result, gpointer user_data) {
-	GtkWidget *seite = user_data;
-
-	hinzufuegen(g_object_get_data(G_OBJECT(seite), "feld"),
-			gtk_file_dialog_open_multiple_finish(GTK_FILE_DIALOG(source), result, NULL));
-	g_object_unref(seite);
-}
-
-static void on_ordnerquellen_gewaehlt(GObject *source, GAsyncResult *result, gpointer user_data) {
-	GtkWidget *seite = user_data;
-
-	hinzufuegen(g_object_get_data(G_OBJECT(seite), "feld"),
-			gtk_file_dialog_select_multiple_folders_finish(GTK_FILE_DIALOG(source), result,
-					NULL));
-	g_object_unref(seite);
-}
-
 static void on_dateien(GtkButton *button, gpointer user_data) {
 	Feld *f = user_data;
-	g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
 
-	gtk_file_dialog_open_multiple(dialog, fenster(f), NULL, on_dateien_gewaehlt,
-			g_object_ref(f->seite));
+	sond_eingang_waehlen(fenster(f), f->client, FALSE, 0, 0, on_fremde_importiert,
+			G_OBJECT(f->seite));
 }
 
 static void on_ordnerquellen(GtkButton *button, gpointer user_data) {
 	Feld *f = user_data;
-	g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
 
-	gtk_file_dialog_select_multiple_folders(dialog, fenster(f), NULL, on_ordnerquellen_gewaehlt,
-			g_object_ref(f->seite));
+	sond_eingang_waehlen(fenster(f), f->client, TRUE, 0, 0, on_fremde_importiert,
+			G_OBJECT(f->seite));
 }
 
 /* ---- Kanzleipostfach ------------------------------------------------------------------------- */
@@ -466,7 +402,6 @@ GtkWidget* sond_posteingang_feld_new(SondClient *client, SondPostArt art,
 
 	f->client = g_object_ref(client);
 	f->art = art;
-	f->fremde = g_ptr_array_new_with_free_func(sond_posten_free);
 	f->importiert = importiert;
 	f->user_data = user_data;
 	f->seite = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);

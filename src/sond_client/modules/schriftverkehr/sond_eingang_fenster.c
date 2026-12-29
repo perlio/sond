@@ -50,6 +50,8 @@ typedef struct {
 	GtkWidget *suche, *akte_label;
 	GtkWidget *von, *von_knopf, *datum, *zeit, *weg;
 	GtkWidget *geprueft, *frist_knopf;
+	GtkWidget *korb;            /* muss verfügt werden */
+	GtkWidget *als;             /* Zielname eines Ordners, sonst NULL */
 	gint64 akte_id, von_id;
 	guint lfd_nr, year;
 	GArray *fristen;            /* gint64, schon angelegt, noch nicht mit dem Eingang verknüpft */
@@ -66,7 +68,8 @@ typedef struct {
 	gchar *pfad, *ziel;         /* ziel: Aktenbibliothek */
 	gint64 akte_id;
 	gchar *von_name, *datum, *zeit, *weg;
-	gboolean geprueft;
+	gboolean geprueft, korb;
+	gchar *ordnername;          /* (nullable) Zielname eines Ordners */
 	GArray *fristen;
 	/* Ergebnis */
 	gchar *rel;                 /* Pfad ab der Bibliothek, NULL: nicht kopiert */
@@ -118,6 +121,7 @@ static void auftrag_free(Auftrag *a) {
 	g_free(a->pfad);
 	g_free(a->ziel);
 	g_free(a->von_name);
+	g_free(a->ordnername);
 	g_free(a->datum);
 	g_free(a->zeit);
 	g_free(a->weg);
@@ -448,7 +452,7 @@ static void kopieren(Fenster *f, Auftrag *a) {
 	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
 	g_autofree gchar *tag = g_date_time_format(jetzt, "%Y-%m-%d");
 	g_autofree gchar *ziel = g_build_filename(a->ziel, SOND_ORDNER_EINGANG, tag, NULL);
-	SondImportSource quelle = { a->pfad, NULL };
+	SondImportSource quelle = { a->pfad, a->ordnername };
 	g_autoptr(GPtrArray) quellen = g_ptr_array_new();
 	SondImportResult *r = NULL;
 	SondImportEntry *eintrag = NULL;
@@ -491,6 +495,8 @@ static gboolean eintragen(Fenster *f, Auftrag *a, GString *s) {
 	GError *error = NULL;
 	gboolean ok = FALSE;
 
+	if (!a->korb)
+		g_clear_pointer(&d->neu, g_free);
 	d->datum = sond_zeitpunkt(a->datum, a->zeit);
 	d->weg = g_strdup(a->weg);
 	d->von_name = g_strdup(a->von_name);
@@ -611,6 +617,13 @@ static Auftrag* auftrag_neu(Fenster *f, const gchar *root) {
 	a->akte_id = f->akte_id;
 	a->geprueft = gtk_check_button_get_active(GTK_CHECK_BUTTON(f->geprueft));
 	a->fristen = g_array_copy(f->fristen);
+	a->korb = gtk_check_button_get_active(GTK_CHECK_BUTTON(f->korb));
+	if (f->als) {
+		const gchar *als = gtk_editable_get_text(GTK_EDITABLE(f->als));
+
+		if (*als)
+			a->ordnername = g_strdup(als);
+	}
 	a->von_name = g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(f->von))));
 	if (!*a->von_name)
 		g_clear_pointer(&a->von_name, g_free);
@@ -713,9 +726,12 @@ static GtkWidget* knopf(GtkWidget *leiste, const gchar *text, GCallback cb, Fens
 	return button;
 }
 
-void sond_eingang_fenster_zeigen(GtkWindow *parent, SondClient *client, const SondPosten *posten,
+/* @akte_fest: die Akte @lfd_nr/@year ist nicht änderbar. @alle: Teil einer Auswahl, die ganz
+ * durchgenommen wird; solange noch etwas folgt, gibt es nur "Importieren und weiter" */
+static void zeigen(GtkWindow *parent, SondClient *client, const SondPosten *posten,
 		const gchar *ordner, const SondImap *konto, guint lfd_nr, guint year,
-		gboolean mit_weiter, SondEingangFertig fertig, GObject *halter) {
+		gboolean akte_fest, gboolean alle, gboolean mit_weiter, SondEingangFertig fertig,
+		GObject *halter) {
 	Fenster *f = g_new0(Fenster, 1);
 	const gchar *const *arten = sond_eingang_arten();
 	const gchar *weg = sond_posteingang_weg(posten->schluessel);
@@ -818,6 +834,16 @@ void sond_eingang_fenster_zeigen(GtkWindow *parent, SondClient *client, const So
 	gtk_box_append(GTK_BOX(datum_zeit), f->geprueft);
 	gtk_box_append(GTK_BOX(datum_zeit), f->frist_knopf);
 	feld_zeile(grid, 4, "Fristen", datum_zeit, NULL);
+	f->korb = gtk_check_button_new_with_label("muss verfügt werden (Eingangskorb)");
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(f->korb), TRUE);
+	feld_zeile(grid, 5, "Korb", f->korb, NULL);
+	if (posten->is_dir) {
+		g_autofree gchar *ordnername = g_path_get_basename(posten->schluessel);
+
+		f->als = gtk_entry_new();
+		gtk_editable_set_text(GTK_EDITABLE(f->als), ordnername);
+		feld_zeile(grid, 6, "Als Ordner", f->als, NULL);
+	}
 	gtk_box_append(GTK_BOX(f->inhalt), grid);
 	gtk_box_append(GTK_BOX(aussen), f->inhalt);
 
@@ -832,6 +858,7 @@ void sond_eingang_fenster_zeigen(GtkWindow *parent, SondClient *client, const So
 	f->btn_import = knopf(leiste, "Importieren", G_CALLBACK(on_importieren), f);
 	f->btn_weiter = knopf(leiste, "Importieren und weiter", G_CALLBACK(on_weiter), f);
 	gtk_widget_set_visible(f->btn_weiter, mit_weiter);
+	gtk_widget_set_visible(f->btn_import, !(alle && mit_weiter));
 	gtk_widget_add_css_class(mit_weiter ? f->btn_weiter : f->btn_import, "suggested-action");
 	gtk_box_append(GTK_BOX(aussen), leiste);
 	gtk_window_set_child(GTK_WINDOW(f->win), aussen);
@@ -840,6 +867,118 @@ void sond_eingang_fenster_zeigen(GtkWindow *parent, SondClient *client, const So
 	/* die zuletzt gewählte Akte geht vor, sonst bei Mails Betreff und Absender */
 	if ((!lfd_nr || !akte_vorschlagen(f, lfd_nr, year)) && posten->uid)
 		vorschlagen(f, posten->betreff, posten->adresse);
+	if (akte_fest) {
+		gtk_widget_set_sensitive(f->suche, FALSE);
+		if (f->akte_id <= 0)
+			akte_setzen(f, 0, "Akte nicht geladen", TRUE);
+	}
 	gtk_window_present(GTK_WINDOW(f->win));
-	gtk_widget_grab_focus(f->suche);
+	gtk_widget_grab_focus(akte_fest ? f->von : f->suche);
+}
+
+void sond_eingang_fenster_zeigen(GtkWindow *parent, SondClient *client, const SondPosten *posten,
+		const gchar *ordner, const SondImap *konto, guint lfd_nr, guint year,
+		gboolean mit_weiter, SondEingangFertig fertig, GObject *halter) {
+	zeigen(parent, client, posten, ordner, konto, lfd_nr, year, FALSE, FALSE, mit_weiter,
+			fertig, halter);
+}
+
+/* ---- mehrere nacheinander -------------------------------------------------------------------- */
+
+/* die noch nicht importierten einer Auswahl; Daten eines eigenen Objekts, das als halter dient */
+typedef struct {
+	SondClient *client;
+	GtkWindow *parent;
+	gboolean ordner_waehlen;
+	guint lfd_nr, year;
+	gchar *ordner;              /* Posteingangsordner, nullable */
+	GPtrArray *posten;
+	SondEingangFertig fertig;
+	GObject *halter;
+} Folge;
+
+static void folge_free(gpointer data) {
+	Folge *f = data;
+
+	g_clear_object(&f->client);
+	g_clear_object(&f->parent);
+	g_clear_object(&f->halter);
+	g_free(f->ordner);
+	g_ptr_array_unref(f->posten);
+	g_free(f);
+}
+
+static void naechster(GObject *objekt, guint lfd_nr, guint year);
+
+static void on_folge_importiert(const SondPosten *p, const SondEingangErgebnis *e,
+		gpointer user_data) {
+	GObject *objekt = user_data;
+	Folge *f = g_object_get_data(objekt, "folge");
+
+	f->fertig(p, e, f->halter);
+	if (e->weiter)
+		naechster(objekt, e->lfd_nr, e->year);
+}
+
+static void naechster(GObject *objekt, guint lfd_nr, guint year) {
+	Folge *f = g_object_get_data(objekt, "folge");
+	SondPosten *p = NULL;
+
+	if (!f->posten->len)
+		return;
+	p = g_ptr_array_steal_index(f->posten, 0);
+	/* mit einer Akte aufgerufen: dort hinein und nirgends sonst */
+	zeigen(f->parent, f->client, p, f->ordner, NULL, lfd_nr, year, f->lfd_nr > 0, TRUE,
+			f->posten->len > 0, on_folge_importiert, objekt);
+	sond_posten_free(p);
+}
+
+static void on_gewaehlt(GObject *source, GAsyncResult *result, gpointer user_data) {
+	GObject *objekt = user_data;
+	Folge *f = g_object_get_data(objekt, "folge");
+	g_autoptr(GListModel) liste = f->ordner_waehlen ?
+			gtk_file_dialog_select_multiple_folders_finish(GTK_FILE_DIALOG(source), result,
+					NULL) :
+			gtk_file_dialog_open_multiple_finish(GTK_FILE_DIALOG(source), result, NULL);
+
+	for (guint i = 0; liste && i < g_list_model_get_n_items(liste); i++) {
+		g_autoptr(GFile) datei = g_list_model_get_item(liste, i);
+		g_autofree gchar *pfad = g_file_get_path(datei);
+
+		if (pfad) {
+			SondPosten *p = g_new0(SondPosten, 1);
+
+			p->schluessel = g_strdup(pfad);
+			p->is_dir = g_file_test(pfad, G_FILE_TEST_IS_DIR);
+			/* was im Posteingangsordner liegt, wandert danach nach "importiert" */
+			p->hinzugefuegt = !f->ordner || !sond_posteingang_liegt_in(f->ordner, pfad);
+			p->mtime = g_get_real_time() / G_USEC_PER_SEC;
+			g_ptr_array_add(f->posten, p);
+		}
+	}
+	naechster(objekt, f->lfd_nr, f->year);
+	g_object_unref(objekt);
+}
+
+void sond_eingang_waehlen(GtkWindow *parent, SondClient *client, gboolean ordner_waehlen,
+		guint lfd_nr, guint year, SondEingangFertig fertig, GObject *halter) {
+	GObject *objekt = g_object_new(G_TYPE_OBJECT, NULL);
+	Folge *f = g_new0(Folge, 1);
+	g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
+
+	f->client = g_object_ref(client);
+	f->parent = parent ? g_object_ref(parent) : NULL;
+	f->ordner_waehlen = ordner_waehlen;
+	f->lfd_nr = lfd_nr;
+	f->year = year;
+	f->ordner = sond_posteingang_ordner_laden();
+	f->posten = g_ptr_array_new_with_free_func(sond_posten_free);
+	f->fertig = fertig;
+	f->halter = g_object_ref(halter);
+	g_object_set_data_full(objekt, "folge", f, folge_free);
+	/* die Referenz auf @objekt geht an die Auswahl, das Eingangsfenster hält eine eigene */
+	if (ordner_waehlen)
+		gtk_file_dialog_select_multiple_folders(dialog, parent, NULL, on_gewaehlt, objekt);
+	else
+		gtk_file_dialog_open_multiple(dialog, parent, NULL, on_gewaehlt, objekt);
 }

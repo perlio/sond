@@ -16,6 +16,7 @@
  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <string.h>
 #include "sond_module_akte.h"
 #include "../../sond_client.h"
 #include "../../../sond_log_and_error.h"
@@ -29,7 +30,7 @@
 #include "../sond_akten_suche.h"
 #include "../sond_archiv_kandidaten.h"
 #include "../sond_import.h"
-#include "sond_import_dialog.h"
+#include "../schriftverkehr/sond_eingang_fenster.h"
 #include "../vorrat/sond_vorlegen_fenster.h"
 #include "sond_akte_beteiligte.h"
 #include "../schriftverkehr/sond_schriftverkehr.h"
@@ -49,7 +50,7 @@ typedef enum {
     AKTE_STATE_READONLY,      /* Akte ist gelockt von anderem User */
     AKTE_STATE_ABGELEGT,      /* Akte ist abgelegt (read-only mit Reaktivierungs-Option) */
     AKTE_STATE_AUSGEWAEHLT    /* Akte ausgewählt, aber nicht gesperrt (offline, Sperren
-                                 gescheitert): nur Ansicht; Import und zond gehen */
+                                 gescheitert): nur Ansicht; zond geht */
 } AkteState;
 
 typedef struct {
@@ -67,7 +68,7 @@ typedef struct {
     gboolean sb_gefuellt;          /* nur dann wird "sb" beim Speichern geschrieben */
     
     GtkWidget *btn_neue_akte;
-    GtkWidget *btn_import;         /* Import-Dialog für die gewählte Akte */
+    GtkWidget *btn_import;         /* Import in die gewählte Akte */
     GtkWidget *btn_vorlegen;       /* Akte auf den Stapel */
     GtkWidget *btn_abrechnung;     /* auf der Seite "Abrechnung" */
     GtkWidget *btn_ok;
@@ -369,8 +370,8 @@ static gboolean akte_bearbeitbar(SondModuleAktePrivate *priv) {
 /* Freischaltung der Knöpfe. Es gibt keinen Online-Zustand: Serverfunktionen
  * (Neue Akte, Bearbeiten, Speichern, Ablegen ...) sind bedienbar, wo sie
  * inhaltlich Sinn haben, und scheitern beim Klick mit einer Meldung, wenn der
- * Server nicht zu erreichen ist. Import braucht nur die gewählte Akte und das
- * SeaDrive-Laufwerk; bei einer abgelegten Akte ist er gesperrt (erst reaktivieren). */
+ * Server nicht zu erreichen ist. Bei einer abgelegten Akte ist der Import gesperrt
+ * (erst reaktivieren). */
 static void update_action_widgets(SondModuleAktePrivate *priv) {
     gboolean gewaehlt = sond_client_get_current_akte(priv->client, NULL, NULL);
     gboolean arbeit = gewaehlt && !akte_ist_abgelegt(priv);
@@ -3160,10 +3161,8 @@ static void on_main_box_destroy(GtkWidget *widget, gpointer user_data) {
  * Anmelden, Import, zond
  * ======================================================================= */
 
-/* der Import kann neue Eingänge angelegt haben */
-static void on_import_geschlossen(GtkWidget *fenster, gpointer user_data) {
-    SondModuleAktePrivate *priv = user_data;
-
+/* die E-Akte neu lesen, weil Eingänge oder Vorlagen dazugekommen sein können */
+static void e_akte_neu_laden(SondModuleAktePrivate *priv) {
     if (priv->current_node)
         sond_schriftverkehr_laden(priv->schriftverkehr, priv->client,
                 sond_graph_node_get_id(priv->current_node));
@@ -3171,7 +3170,7 @@ static void on_import_geschlossen(GtkWidget *fenster, gpointer user_data) {
 
 /* die E-Akte zeigt, was vorgelegt ist */
 static void on_vorgelegt(gpointer user_data) {
-    on_import_geschlossen(NULL, user_data);
+    e_akte_neu_laden(user_data);
 }
 
 static void on_vorlegen_clicked(GtkButton *button, SondModuleAktePrivate *priv) {
@@ -3181,19 +3180,50 @@ static void on_vorlegen_clicked(GtkButton *button, SondModuleAktePrivate *priv) 
                 NULL);
 }
 
-/* Import-Dialog für die gewählte Akte (geht auch offline) */
-static void on_import_clicked(GtkButton *button, SondModuleAktePrivate *priv) {
+/* nur Hinweise melden: die bloße Erfolgszeile braucht kein Fenster */
+static void on_importiert(const SondPosten *posten, const SondEingangErgebnis *e,
+        gpointer halter) {
+    SondModuleAktePrivate *priv = g_object_get_data(G_OBJECT(halter), "akte-priv");
+
+    e_akte_neu_laden(priv);
+    if (strchr(e->meldung, '\n'))
+        show_error_dialog(priv->main_widget, "Import", e->meldung);
+}
+
+/* dieselbe Wahl und dasselbe Eingangsfenster wie unter "Büro" */
+static void on_import_wahl(GtkButton *button, SondModuleAktePrivate *priv) {
     guint lfd_nr = 0;
     guint year = 0;
+    gboolean ordner = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "ordner"));
 
+    gtk_popover_popdown(GTK_POPOVER(gtk_widget_get_ancestor(GTK_WIDGET(button),
+            GTK_TYPE_POPOVER)));
     if (!sond_client_get_current_akte(priv->client, &lfd_nr, &year))
         return;
+    g_object_set_data(G_OBJECT(priv->main_widget), "akte-priv", priv);
+    sond_eingang_waehlen(GTK_WINDOW(gtk_widget_get_root(priv->main_widget)), priv->client,
+            ordner, lfd_nr, year, on_importiert, G_OBJECT(priv->main_widget));
+}
 
-    GtkWindow *dialog = sond_import_dialog_show(priv->client,
-            GTK_WINDOW(gtk_widget_get_root(priv->main_widget)), lfd_nr, year,
-            gtk_editable_get_text(GTK_EDITABLE(priv->entry_kurzbezeichnung)));
+static GtkWidget* import_knopf(SondModuleAktePrivate *priv) {
+    static const gchar *const texte[] = { "Dateien …", "Ordner …" };
+    GtkWidget *knopf = gtk_menu_button_new();
+    GtkWidget *popover = gtk_popover_new();
+    GtkWidget *wahl = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 
-    g_signal_connect(dialog, "destroy", G_CALLBACK(on_import_geschlossen), priv);
+    for (guint i = 0; i < G_N_ELEMENTS(texte); i++) {
+        GtkWidget *eintrag = gtk_button_new_with_label(texte[i]);
+
+        gtk_button_set_has_frame(GTK_BUTTON(eintrag), FALSE);
+        g_object_set_data(G_OBJECT(eintrag), "ordner", GINT_TO_POINTER(i == 1));
+        g_signal_connect(eintrag, "clicked", G_CALLBACK(on_import_wahl), priv);
+        gtk_box_append(GTK_BOX(wahl), eintrag);
+    }
+    gtk_popover_set_child(GTK_POPOVER(popover), wahl);
+    gtk_menu_button_set_label(GTK_MENU_BUTTON(knopf), "Import");
+    gtk_menu_button_set_popover(GTK_MENU_BUTTON(knopf), popover);
+
+    return knopf;
 }
 
 /* ========================================================================
@@ -3371,11 +3401,10 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_widget_set_hexpand(spacer, TRUE);
     gtk_box_append(GTK_BOX(status_box), spacer);
     
-    priv->btn_import = gtk_button_new_with_label("Import ...");
+    priv->btn_import = import_knopf(priv);
     gtk_widget_set_tooltip_text(priv->btn_import,
             "Dokumente in die gewählte Akte importieren");
-    g_signal_connect(priv->btn_import, "clicked", G_CALLBACK(on_import_clicked), priv);
-    gtk_box_append(GTK_BOX(status_box), priv->btn_import);
+    sond_schriftverkehr_neben_neu(priv->schriftverkehr, priv->btn_import);
 
     priv->btn_vorlegen = gtk_button_new_with_label("Akte vorlegen …");
     g_signal_connect(priv->btn_vorlegen, "clicked", G_CALLBACK(on_vorlegen_clicked), priv);

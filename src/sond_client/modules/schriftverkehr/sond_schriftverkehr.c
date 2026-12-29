@@ -586,6 +586,12 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	return s->seite;
 }
 
+void sond_schriftverkehr_neben_neu(GtkWidget *seite, GtkWidget *knopf) {
+	Stand *s = stand(seite);
+
+	gtk_box_insert_child_after(GTK_BOX(gtk_widget_get_parent(s->btn_neu)), knopf, s->btn_neu);
+}
+
 void sond_schriftverkehr_set_aenderbar(GtkWidget *seite, gboolean aenderbar) {
 	Stand *s = stand(seite);
 
