@@ -20,6 +20,7 @@
 
 #include <string.h>
 
+#include "sond_durchschrift.h"
 #include "sond_mail_fenster.h"
 #include "sond_schreiben_fenster.h"
 #include "sond_schriftverkehr_server.h"
@@ -36,6 +37,7 @@ typedef struct {
 	gint64 akte_id;
 	gint64 aufgabe_id;          /* deren Ergebnis eine neue Mail ist, 0 = keine */
 	SondDokument *d;            /* der Entwurf, NULL bei einer neuen */
+	SondDokument *original;     /* neue Durchschrift dieses Dokuments, sonst NULL */
 	void (*fertig)(gpointer);
 	gpointer user_data;
 	GDestroyNotify frei;
@@ -61,6 +63,7 @@ static void email_free(gpointer data) {
 		m->frei(m->user_data);
 	g_clear_object(&m->client);
 	sond_dokument_free(m->d);
+	sond_dokument_free(m->original);
 	g_free(m->akte_dir);
 	g_free(m->vorlagen_dir);
 	g_free(m->kurzb);
@@ -124,7 +127,10 @@ static void on_beteiligter(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	status(m, adresse && adresse[0] ? "" : "Beim Kontakt ist keine E-Mail-Adresse eingetragen.");
 
 	zeilen = sond_schreiben_betreffzeilen(en->edge);
-	if (!zeilen[0]) {
+	if (m->original) {
+		g_free(zeilen);
+		zeilen = g_strconcat("Durchschrift: ", sond_dokument_titel(m->original), NULL);
+	} else if (!zeilen[0]) {
 		g_free(zeilen);
 		zeilen = g_strdup(m->kurzb ? m->kurzb : "");
 	}
@@ -139,19 +145,22 @@ static void on_beteiligter(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 			&name, &block, &anrede, NULL);
 	if (g_strcmp0(jetzt_text, m->text_vorschlag) == 0) {
 		g_free(m->text_vorschlag);
-		m->text_vorschlag = g_strdup_printf("%s\n\n\n\nMit freundlichen Grüßen\n",
-				anrede && anrede[0] ? anrede : "Sehr geehrte Damen und Herren,");
+		m->text_vorschlag = m->original ?
+				sond_durchschrift_mailtext(m->vorlagen_dir, anrede, m->original) :
+				g_strdup_printf("%s\n\n\n\nMit freundlichen Grüßen\n",
+						anrede && anrede[0] ? anrede : "Sehr geehrte Damen und Herren,");
 		text_setzen(m, m->text_vorschlag);
 	}
 }
 
-/* eine neue Mail geht zunächst an den Mandanten */
-static void vorwaehlen(Email *m) {
+/* eine neue Mail geht an @an_id, sonst zunächst an den Mandanten */
+static void vorwaehlen(Email *m, gint64 an_id) {
 	for (guint i = 0; i < m->beteiligte->len; i++) {
 		SondClientEdgeNode *en = g_ptr_array_index(m->beteiligte, i);
 		g_autofree gchar *rolle = kontakt_kante_wert(en->edge, "rolle");
 
-		if (g_str_has_prefix(rolle, "Mandant")) {
+		if (an_id > 0 ? sond_graph_node_get_id(en->node) == an_id :
+				g_str_has_prefix(rolle, "Mandant")) {
 			gtk_drop_down_set_selected(GTK_DROP_DOWN(m->dd_an), i);
 			break;
 		}
@@ -330,6 +339,17 @@ static void on_senden(GtkButton *button, gpointer user_data) {
 	}
 	alten_entwurf_loeschen(m);
 	ergebnis_vermerken(m, d->id);
+	/* war sie das Ergebnis einer Durchschrift, ist die erledigt */
+	if (!sond_schriftverkehr_durchschrift_erledigen(m->client, d->id, &error)) {
+		fehler(m, "Gesendet, aber die Aufgabe ist noch offen", &error);
+		gtk_widget_set_sensitive(m->btn_senden, FALSE);
+		gtk_widget_set_sensitive(m->btn_speichern, FALSE);
+		sond_dokument_free(d);
+		if (m->fertig)
+			m->fertig(m->user_data);
+
+		return;
+	}
 	sond_dokument_free(d);
 	fertig_und_zu(m);
 }
@@ -385,6 +405,9 @@ static gboolean anlagen_laden(Email *m, GtkWidget *box, GError **error) {
 	for (guint i = 0; m->d && i < liste->len; i++)
 		if (((SondDokument*) g_ptr_array_index(liste, i))->id == m->d->id)
 			entwurf = g_ptr_array_index(liste, i);
+	if (m->original)
+		anlage_anbieten(m, box, m->original->id, sond_dokument_pdf(m->original),
+				sond_dokument_titel(m->original), TRUE);
 	/* erst das schon Beigefügte, auch aus anderen Akten */
 	for (guint i = 0; entwurf && entwurf->anlagen && i < entwurf->anlagen->len; i++) {
 		const SondAnlage *a = g_ptr_array_index(entwurf->anlagen, i);
@@ -400,6 +423,7 @@ static gboolean anlagen_laden(Email *m, GtkWidget *box, GError **error) {
 
 		for (guint k = 0; !schon && k < m->anlagen->len; k++)
 			schon = ((SondAnlage*) g_ptr_array_index(m->anlagen, k))->id == d->id;
+		/* das Original der Durchschrift steht schon oben */
 		if (schon)
 			continue;
 		tag = sond_zeitpunkt_tag(d->datum);
@@ -487,9 +511,10 @@ static gboolean entwurf_laden(Email *m, GError **error) {
 	return TRUE;
 }
 
+/* übernimmt @entwurf und @original */
 static void fenster_oeffnen(GtkWindow *parent, SondClient *client, gint64 akte_id,
-		gint64 aufgabe_id, SondDokument *entwurf, void (*fertig)(gpointer), gpointer user_data,
-		GDestroyNotify frei) {
+		gint64 aufgabe_id, SondDokument *entwurf, SondDokument *original, gint64 an_id,
+		void (*fertig)(gpointer), gpointer user_data, GDestroyNotify frei) {
 	Email *m = g_new0(Email, 1);
 	GtkStringList *namen = gtk_string_list_new(NULL);
 	GtkWidget *box, *grid, *haken_box, *leiste, *abbrechen, *verwerfen;
@@ -499,6 +524,7 @@ static void fenster_oeffnen(GtkWindow *parent, SondClient *client, gint64 akte_i
 	m->akte_id = akte_id;
 	m->aufgabe_id = aufgabe_id;
 	m->d = entwurf;
+	m->original = original;
 	m->fertig = fertig;
 	m->user_data = user_data;
 	m->frei = frei;
@@ -592,17 +618,41 @@ static void fenster_oeffnen(GtkWindow *parent, SondClient *client, gint64 akte_i
 	g_signal_connect(m->btn_speichern, "clicked", G_CALLBACK(on_speichern), m);
 	g_signal_connect(m->btn_senden, "clicked", G_CALLBACK(on_senden), m);
 	if (!m->d)
-		vorwaehlen(m);
+		vorwaehlen(m, an_id);
 	gtk_window_present(GTK_WINDOW(m->fenster));
 }
 
 void sond_email_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_id,
 		SondDokument *entwurf, void (*fertig)(gpointer), gpointer user_data,
 		GDestroyNotify frei) {
-	fenster_oeffnen(parent, client, akte_id, 0, entwurf, fertig, user_data, frei);
+	fenster_oeffnen(parent, client, akte_id, 0, entwurf, NULL, 0, fertig, user_data, frei);
 }
 
 void sond_email_fenster_zur_aufgabe(GtkWindow *parent, SondClient *client, gint64 akte_id,
 		gint64 aufgabe_id) {
-	fenster_oeffnen(parent, client, akte_id, aufgabe_id, NULL, NULL, NULL, NULL);
+	fenster_oeffnen(parent, client, akte_id, aufgabe_id, NULL, NULL, 0, NULL, NULL, NULL);
+}
+
+void sond_email_fenster_durchschrift(GtkWindow *parent, SondClient *client, gint64 akte_id,
+		gint64 an_id, gint64 original_id, gint64 aufgabe_id, void (*fertig)(gpointer),
+		gpointer user_data, GDestroyNotify frei) {
+	GError *error = NULL;
+	SondDokument *original = sond_schriftverkehr_laden_dokument(client, original_id, &error);
+
+	if (!original || !sond_dokument_pdf(original)) {
+		g_autofree gchar *grund = error ? kal_fehlertext(error) :
+				g_strdup("Das Dokument hat keine PDF-Datei.");
+		GtkAlertDialog *dialog = gtk_alert_dialog_new("Durchschrift nicht möglich: %s", grund);
+
+		gtk_alert_dialog_show(dialog, parent);
+		g_object_unref(dialog);
+		g_clear_error(&error);
+		sond_dokument_free(original);
+		if (frei)
+			frei(user_data);
+
+		return;
+	}
+	fenster_oeffnen(parent, client, akte_id, aufgabe_id, NULL, original, an_id, fertig,
+			user_data, frei);
 }

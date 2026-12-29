@@ -49,6 +49,12 @@ void sond_schreiben_fenster_zur_aufgabe(GtkWindow *parent, SondClient *client, g
 		gint64 an_id, const gchar *rolle, gint64 aufgabe_id, SondSchreibenFertig fertig,
 		gpointer user_data, GDestroyNotify frei);
 
+/* "Neues Schreiben" als Durchschrift von @original_id an den Beteiligten @an_id: Empfänger,
+ * Vorlage und Anlage sind vorgegeben */
+void sond_schreiben_fenster_durchschrift(GtkWindow *parent, SondClient *client, gint64 akte_id,
+		gint64 an_id, gint64 original_id, gint64 aufgabe_id, SondSchreibenFertig fertig,
+		gpointer user_data, GDestroyNotify frei);
+
 G_END_DECLS
 
 #endif

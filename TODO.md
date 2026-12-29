@@ -429,7 +429,8 @@ Ausgang straffen (29.12.2026, Zielbild Ablauf_E-Akte_Ziel.svg): ein Ausgang ents
 "Neu", die Durchschrift ist ein vorausgefülltes "Neu".
 1. "Neu" (Schreiben oder E-Mail) auch in jeder Aufgabe, außer Durchschrift (gebaut, nicht
    ausprobiert); das Ergebnis hängt an der Aufgabe.
-2. Durchschrift = vorausgefülltes "Neu"; "Durchschrift ausführen" fällt weg, Versand erledigt.
+2. Durchschrift = vorausgefülltes "Neu" (gebaut, nicht ausprobiert); "Durchschrift ausführen"
+   ist weg, der Versand erledigt die Aufgabe. Per Post: Entwurf, Ausfertigen, Versand.
 3. Beim Ausfertigen per E-Mail "Neue E-Mail" mit PDF; "E-Mail verfassen" fällt weg.
 4. "Weiterer Weg" im Versandfenster; "Durchschrift an" legt nur eine Aufgabe an.
 5. Ein Import unter "Büro"; der Import im Aktenmodul fällt weg.

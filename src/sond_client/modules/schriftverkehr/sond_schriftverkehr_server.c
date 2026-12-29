@@ -579,7 +579,8 @@ gboolean sond_schriftverkehr_ausgefuehrt(SondClient *client, SondVerfuegung *v, 
 }
 
 /* offene Durchschriften, deren Ergebnis das Schreiben @dokument_id ist, sind ausgeführt */
-static gboolean durchschrift_erledigen(SondClient *client, gint64 dokument_id, GError **error) {
+gboolean sond_schriftverkehr_durchschrift_erledigen(SondClient *client, gint64 dokument_id,
+		GError **error) {
 	GPtrArray *kanten = sond_client_load_edges(client, dokument_id, SOND_AUFGABE_KANTE_ERGEBNIS,
 			TRUE, error);
 	gboolean ok = TRUE;
@@ -987,7 +988,7 @@ gboolean sond_schriftverkehr_versenden(SondClient *client, SondDokument *d, GPtr
 		d->empfaenger = g_steal_pointer(&mit->empfaenger);
 	}
 	if (ok && g_strcmp0(neu->stand, SOND_DOKUMENT_VERSANDT) == 0
-			&& !durchschrift_erledigen(client, d->id, error)) {
+			&& !sond_schriftverkehr_durchschrift_erledigen(client, d->id, error)) {
 		g_prefix_error(error, "Versand vermerkt, aber der Auftrag ist noch offen: ");
 		ok = FALSE;
 	}

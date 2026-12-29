@@ -418,7 +418,9 @@ static gchar* durchschrift_stand(Vorrat *v, const SondAufgabe *a) {
 			&& a->ergebnisse[i]; i++) {
 		SondDokument *d = anlass_laden(v, g_ascii_strtoll(a->ergebnisse[i], NULL, 10));
 
-		if (d && g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0)
+		if (d && sond_email_ist_entwurf(d))
+			stand = " (E-Mail als Entwurf)";
+		else if (d && g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0)
 			stand = sond_dokument_entwurf(d) ?
 					" (Anschreiben ausgefertigt, noch nicht versandt)" :
 					" (E-Mail erzeugt, noch nicht gesendet)";
@@ -686,15 +688,6 @@ static void durchgeschrieben(gpointer user_data) {
 	on_haken(g_object_get_data(G_OBJECT(user_data), "vorrat"));
 }
 
-/* per E-Mail oder per Post versenden */
-static void durchschreiben(Vorrat *v, const Zeile *z) {
-	if (!z || z->akte_id <= 0)
-		return;
-	sond_durchschrift_fenster(fenster_von(v), v->client, z->akte_id,
-			kontakt_hinter(v, z->id, SOND_AUFGABE_KANTE_AN), z->dokument_id, z->id,
-			durchgeschrieben, g_object_ref(v->auftragsseite), g_object_unref);
-}
-
 /* die nächste Frist, die die Akte im Stapel hält (g_free), NULL = keine */
 static gchar* frist_im_stapel(Vorrat *v, gint64 akte_id) {
 	const Block *b = block_der_akte(v, akte_id);
@@ -819,10 +812,19 @@ static void on_abspielen(GtkButton *button, gpointer user_data) {
 static void on_neu_wahl(gboolean email, gpointer user_data) {
 	Vorlage *w = user_data;
 	Vorrat *v = w->v;
-	Zeile z = { .id = w->z.id, .akte_id = w->z.akte_id };
+	Zeile z = { .id = w->z.id, .akte_id = w->z.akte_id, .dokument_id = w->z.dokument_id };
+	/* die Durchschrift füllt Empfänger und Anlage aus */
+	gboolean durchschrift = g_strcmp0(w->z.art, SOND_AUFGABE_DURCHSCHRIFT) == 0
+			&& z.dokument_id > 0;
 
 	gtk_window_destroy(GTK_WINDOW(w->fenster));
-	if (email)
+	if (durchschrift) {
+		gint64 an_id = kontakt_hinter(v, z.id, SOND_AUFGABE_KANTE_AN);
+
+		(email ? sond_email_fenster_durchschrift : sond_schreiben_fenster_durchschrift)(
+				fenster_von(v), v->client, z.akte_id, an_id, z.dokument_id, z.id,
+				durchgeschrieben, g_object_ref(v->auftragsseite), g_object_unref);
+	} else if (email)
 		sond_email_fenster_zur_aufgabe(fenster_von(v), v->client, z.akte_id, z.id);
 	else
 		schreiben(v, &z);
@@ -1151,15 +1153,12 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 			}
 			sond_dokument_free(ergebnis);
 		}
-		/* die Durchschrift hat bis auf Weiteres ihren eigenen Weg */
-		if (g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) != 0) {
+		{
 			GtkWidget *neu = sond_neu_knopf(on_neu_wahl, w);
 
 			gtk_widget_set_sensitive(neu, z->akte_id > 0);
 			gtk_box_append(GTK_BOX(leiste), neu);
-		} else if (z->dokument_id > 0)
-			vorlage_knopf(w, leiste, "Durchschrift ausführen …", durchschreiben,
-					z->akte_id > 0);
+		}
 		if (g_strcmp0(a->art, SOND_AUFGABE_DIKTAT) == 0 && entwuerfe)
 			vorlage_knopf(w, leiste, "Zur Durchsicht", durchsicht, z->akte_id > 0);
 	}

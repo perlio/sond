@@ -92,6 +92,10 @@ gboolean sond_schriftverkehr_versenden(SondClient *client, SondDokument *d, GPtr
 /* ein Dokument samt Empfängern (frisch) */
 SondDokument* sond_schriftverkehr_laden_dokument(SondClient *client, gint64 id, GError **error);
 
+/* offene Durchschrift-Aufgaben, deren Ergebnis das versandte @dokument_id ist, sind ausgeführt */
+gboolean sond_schriftverkehr_durchschrift_erledigen(SondClient *client, gint64 dokument_id,
+		GError **error);
+
 /* ausgefertigt, aber noch nicht an alle versandt (element-type SondKorbEintrag), älteste zuerst */
 GPtrArray* sond_schriftverkehr_zu_versenden(SondClient *client, GError **error);
 

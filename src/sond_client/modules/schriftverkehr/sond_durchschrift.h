@@ -16,7 +16,8 @@
  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-/* Auftrag "Durchschrift" ausführen: per E-Mail oder per Post */
+/* Auftrag "Durchschrift": Mailtext und das Verwerfen eines unversandten Ergebnisses. Erzeugt wird
+ * sie über "Neu" (sond_email_fenster, sond_schreiben_fenster). */
 
 #ifndef SOND_DURCHSCHRIFT_H
 #define SOND_DURCHSCHRIFT_H
@@ -24,14 +25,14 @@
 #include <gtk/gtk.h>
 
 #include "../../sond_client.h"
+#include "sond_dokument.h"
 
 G_BEGIN_DECLS
 
-/* Durchschrift des Dokuments @original_id an den Beteiligten @an_id zum Auftrag @aufgabe_id.
- * Ist sie versandt, wird der Auftrag erledigt; @fertig danach, @frei immer. */
-void sond_durchschrift_fenster(GtkWindow *parent, SondClient *client, gint64 akte_id,
-		gint64 an_id, gint64 original_id, gint64 aufgabe_id, void (*fertig)(gpointer),
-		gpointer user_data, GDestroyNotify frei);
+/* Text der E-Mail zur Durchschrift von @original aus der Vorlage in @vorlagen_dir, die bei Bedarf
+ * angelegt wird (g_free). @anrede NULL: allgemeine Anrede. */
+gchar* sond_durchschrift_mailtext(const gchar *vorlagen_dir, const gchar *anrede,
+		const SondDokument *original);
 
 /* Der Auftrag @aufgabe_id wird anders erledigt: liegt ein unversandtes Anschreiben, wird
  * gefragt, ob es verworfen wird. Danach @weiter, außer bei "Abbrechen" (nur mit @abbrechbar);
