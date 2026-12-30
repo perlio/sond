@@ -723,11 +723,6 @@ static void dialog_zeigen(GtkWindow *parent, SondClient *client, gint64 termin_i
     gtk_widget_add_css_class(d->l_akte, "heading");
     zeile(grid, r++, "Akte", d->l_akte);
 
-    if (d->frist) {
-        d->e_beginn = sond_datum_feld_new();
-        zeile(grid, r++, "Fristbeginn", d->e_beginn);
-    }
-
     d->e_ende_datum = sond_datum_feld_new();
     if (d->frist) {
         GtkWidget *ende_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -739,6 +734,8 @@ static void dialog_zeigen(GtkWindow *parent, SondClient *client, gint64 termin_i
         gtk_box_append(GTK_BOX(ende_box), d->e_ende_zeit);
         gtk_box_append(GTK_BOX(ende_box), d->chk_tagesende);
         zeile(grid, r++, "Fristablauf", ende_box);
+        d->e_beginn = sond_datum_feld_new();
+        zeile(grid, r++, "Fristbeginn", d->e_beginn);
     } else {
         zeile(grid, r++, "Wiedervorlage am", d->e_ende_datum);
     }
