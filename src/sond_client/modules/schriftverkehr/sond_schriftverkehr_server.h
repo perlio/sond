@@ -118,6 +118,10 @@ GPtrArray* sond_schriftverkehr_zu_verfuegen(SondClient *client, GError **error);
 /* die Frist oder Wiedervorlage @termin_id hat das Dokument ausgelöst */
 gboolean sond_schriftverkehr_anlass(SondClient *client, gint64 dokument_id, gint64 termin_id,
 		GError **error);
+/* das auslösende Dokument des Termins setzen bzw. ersetzen, 0 löst es; wer ruft, hält die
+ * Sperre auf dem Termin */
+gboolean sond_schriftverkehr_anlass_setzen(SondClient *client, gint64 termin_id,
+		gint64 dokument_id, GError **error);
 
 /* das Zustelldatum ("JJJJ-MM-TT") eines Eingangs nachtragen */
 gboolean sond_schriftverkehr_zugestellt(SondClient *client, SondDokument *d,

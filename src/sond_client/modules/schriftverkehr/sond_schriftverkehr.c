@@ -19,6 +19,7 @@
 #include <string.h>
 #include "../../../gtk4/sond_datum_feld.h"
 #include "../../../sond_eingang_zettel.h"
+#include "sond_verfuegen_fenster.h"
 #include "sond_schriftverkehr.h"
 
 #include <stdio.h>
@@ -585,6 +586,29 @@ static void on_auftrag(GtkButton *button, gpointer user_data) {
 
 	if (!d || !sond_client_get_current_akte(s->client, &lfd_nr, &year))
 		return;
+	/* ein neuer Eingang wird auch von hier aus verfügt, wie im Eingangskorb */
+	if (d->neu) {
+		GError *error = NULL;
+		/* frisch laden; das Fenster übernimmt das Dokument */
+		SondDokument *frisch = sond_schriftverkehr_laden_dokument(s->client, d->id, &error);
+
+		if (!frisch) {
+			g_autofree gchar *text = g_strdup_printf("Eingang nicht geladen: %s",
+					error ? error->message : "unbekannter Fehler");
+			GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", text);
+
+			gtk_alert_dialog_show(dialog, fenster_von(s));
+			g_object_unref(dialog);
+			g_clear_error(&error);
+
+			return;
+		}
+		g_signal_connect_swapped(sond_verfuegen_fenster_zeigen(fenster_von(s), s->client,
+				frisch, s->akte_id, lfd_nr, year, NULL, NULL), "destroy",
+				G_CALLBACK(on_auftrag_fenster_zu), nachladen_neu(s));
+
+		return;
+	}
 	b = sond_bearbeiten_new(s->client, s->akte_id, lfd_nr, year, d->id, NULL);
 	sond_bearbeiten_dokument(b, d, NULL);
 	g_signal_connect_swapped(sond_bearbeiten_fenster(b), "destroy",

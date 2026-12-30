@@ -485,6 +485,14 @@ verwirft), Fristen, Arbeitsknöpfe; unten "Erledigt" (nennt die Fristen, die mit
 In "Akte bearbeiten" steht bei einem Dokument "Aufträge zu diesem Dokument" (die offenen, Klick
 öffnet das Erledigungsfenster); eine Frist mit auslösendem Dokument nennt es: "(zu ...)".
 
+Frist -> Dokument ("Anlass") bleibt (30.12.2026, gebaut, nicht ausprobiert): Das Fenster heißt
+"Eingang bearbeiten" bzw. "Dokument bearbeiten", ohne Dokument "Akte bearbeiten". Mit Dokument je
+Frist/Wiedervorlage der Haken "zu diesem Dokument" (sofort gespeichert, höchstens ein Dokument).
+Im Fristfenster "Ausgelöst durch" mit "Öffnen" und "Entfernen" (wirkt beim Speichern).
+
+"Auftrag …" in der E-Akte zu einem noch nicht verfügten Eingang öffnet dasselbe Fenster wie der
+Eingangskorb, mit "Verfügen" (30.12.2026, vorher blieb er "zu verfügen").
+
 "Akte vorlegen" ist weg (29.12.2026): Vorlegen ist ein Auftrag, "Neuer Auftrag …" geht dafür auch
 ohne Sperre der Akte. Die Knöpfe bei vorliegender Akte heißen "Meine Gründe erledigt" und "Noch
 nicht erledigt" (statt "Vom Stapel nehmen" / "Auf dem Stapel lassen").

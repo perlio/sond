@@ -20,6 +20,9 @@
 #include "sond_kalender_frist.h"
 #include "sond_kalender_hilfen.h"
 #include "../vorrat/sond_aufgabe_server.h"
+#include "../vorrat/sond_aufgabe.h"
+#include "../schriftverkehr/sond_schriftverkehr.h"
+#include "../schriftverkehr/sond_schriftverkehr_server.h"
 #include "../../../gtk4/sond_datum_feld.h"
 #include "../../../sond_graph/sond_graph_node.h"
 #include "../../../sond_graph/sond_graph_edge.h"
@@ -58,6 +61,10 @@ typedef struct {
     KalenderTerminFertig fertig;
     gpointer fertig_data;
     gint64 anlass_id;           /* Dokument, das einen neuen Termin ausgelöst hat, sonst 0 */
+    gboolean anlass_loesen;     /* beim Speichern die Verbindung zum Dokument lösen */
+    guint lfd_nr, year;         /* der Akte */
+    gchar *datei;               /* des auslösenden Dokuments */
+    GtkWidget *l_anlass, *btn_oeffnen, *btn_entfernen;
     GArray *neue;               /* gint64: hier die Knoten-ID eines neuen Termins anhängen */
 } Dlg;
 
@@ -93,6 +100,7 @@ static void on_destroy(GtkWidget *w, gpointer user_data) {
     if (d->neue)
         g_array_unref(d->neue);
     g_free(d->akte_sb);
+    g_free(d->datei);
     g_free(d);
 }
 
@@ -282,6 +290,8 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
         }
     } else {
         ok = sond_client_save_node(d->client, node, &error);
+        if (ok && d->anlass_loesen)
+            ok = sond_schriftverkehr_anlass_setzen(d->client, d->id, 0, &error);
     }
 
     if (!ok) {
@@ -439,6 +449,77 @@ static void akte_anzeigen(Dlg *d, SondGraphNode *akte) {
     d->akte_sb = sond_graph_node_get_property_string(akte, "sb");
     gtk_label_set_text(GTK_LABEL(d->l_akte), text);
     g_free(text);
+}
+
+static void on_anlass_oeffnen(GtkButton *button, gpointer user_data) {
+    Dlg *d = user_data;
+
+    sond_schriftverkehr_datei_oeffnen(GTK_WINDOW(d->fenster), d->client, d->lfd_nr, d->year,
+            d->datei);
+}
+
+/* wirkt erst beim Speichern; ein neuer Termin wird dann gar nicht erst verbunden */
+static void on_anlass_entfernen(GtkButton *button, gpointer user_data) {
+    Dlg *d = user_data;
+
+    if (d->id > 0)
+        d->anlass_loesen = TRUE;
+    else
+        d->anlass_id = 0;
+    gtk_label_set_text(GTK_LABEL(d->l_anlass), "keines (wird beim Speichern gelöst)");
+    gtk_widget_set_sensitive(d->btn_oeffnen, FALSE);
+    gtk_widget_set_sensitive(d->btn_entfernen, FALSE);
+}
+
+/* die Zeile "Ausgelöst durch", nur wenn es ein Dokument gibt */
+static void anlass_zeile(Dlg *d, SondGraphNode *akte, GtkWidget *grid, gint reihe) {
+    SondDokument *dok = NULL;
+
+    if (d->id > 0) {
+        GPtrArray *kanten = sond_client_load_edges(d->client, d->id, SOND_AUFGABE_KANTE_ANLASS,
+                FALSE, NULL);
+
+        if (kanten && kanten->len) {
+            SondClientEdgeNode *en = g_ptr_array_index(kanten, 0);
+
+            dok = sond_dokument_aus_knoten(en->node);
+        }
+        if (kanten)
+            g_ptr_array_unref(kanten);
+    } else if (d->anlass_id > 0)
+        dok = sond_schriftverkehr_laden_dokument(d->client, d->anlass_id, NULL);
+    if (!dok)
+        return;
+
+    GPtrArray *regnr = akte ? sond_graph_node_get_property(akte, "regnr") : NULL;
+
+    /* Jahr, laufende Nummer */
+    if (regnr && regnr->len >= 2) {
+        d->year = (guint) g_ascii_strtoull(g_ptr_array_index(regnr, 0), NULL, 10);
+        d->lfd_nr = (guint) g_ascii_strtoull(g_ptr_array_index(regnr, 1), NULL, 10);
+    }
+    if (regnr)
+        g_ptr_array_unref(regnr);
+    d->datei = dok->dateien ? g_strdup(dok->dateien[0]) : NULL;
+
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+
+    d->l_anlass = gtk_label_new(sond_dokument_titel(dok));
+    gtk_label_set_xalign(GTK_LABEL(d->l_anlass), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(d->l_anlass), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_hexpand(d->l_anlass, TRUE);
+    d->btn_oeffnen = gtk_button_new_with_label("Öffnen");
+    gtk_widget_set_sensitive(d->btn_oeffnen, d->datei && d->lfd_nr);
+    g_signal_connect(d->btn_oeffnen, "clicked", G_CALLBACK(on_anlass_oeffnen), d);
+    d->btn_entfernen = gtk_button_new_with_label("Entfernen");
+    gtk_widget_set_tooltip_text(d->btn_entfernen,
+            "Die Verbindung zum Dokument lösen; das Dokument bleibt");
+    g_signal_connect(d->btn_entfernen, "clicked", G_CALLBACK(on_anlass_entfernen), d);
+    gtk_box_append(GTK_BOX(box), d->l_anlass);
+    gtk_box_append(GTK_BOX(box), d->btn_oeffnen);
+    gtk_box_append(GTK_BOX(box), d->btn_entfernen);
+    zeile(grid, reihe, "Ausgelöst durch", box);
+    sond_dokument_free(dok);
 }
 
 static void maske_fuellen(Dlg *d, GPtrArray *sb_alle, const gchar *eigenes) {
@@ -701,6 +782,7 @@ static void dialog_zeigen(GtkWindow *parent, SondClient *client, gint64 termin_i
     gtk_box_append(GTK_BOX(sb_box), d->dd_sb);
 
     zeile(grid, r++, d->frist ? "Sachbearbeiter" : "Vorlage an", sb_box);
+    anlass_zeile(d, akte, grid, r++);
     gtk_box_append(GTK_BOX(box), grid);
 
     d->l_meldung = gtk_label_new("");

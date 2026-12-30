@@ -1144,3 +1144,24 @@ gboolean sond_schriftverkehr_anlass(SondClient *client, gint64 dokument_id, gint
 
 	return ok;
 }
+
+gboolean sond_schriftverkehr_anlass_setzen(SondClient *client, gint64 termin_id,
+		gint64 dokument_id, GError **error) {
+	GPtrArray *kanten = sond_client_load_edges(client, termin_id, SOND_AUFGABE_KANTE_ANLASS,
+			FALSE, error);
+	gboolean ok = TRUE;
+
+	if (!kanten)
+		return FALSE;
+	for (guint i = 0; ok && i < kanten->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+
+		ok = sond_client_delete_edge(client, sond_graph_edge_get_id(en->edge), error);
+	}
+	g_ptr_array_unref(kanten);
+	if (ok && dokument_id > 0)
+		ok = kante(client, SOND_AUFGABE_KANTE_ANLASS, termin_id, dokument_id, NULL, NULL,
+				error);
+
+	return ok;
+}

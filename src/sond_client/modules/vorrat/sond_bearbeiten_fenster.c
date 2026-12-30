@@ -23,6 +23,7 @@
 #include "../kalender/sond_kalender_frist.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../schriftverkehr/sond_schriftverkehr.h"
+#include "../schriftverkehr/sond_schriftverkehr_server.h"
 
 struct _SondBearbeiten {
 	SondClient *client;
@@ -146,6 +147,8 @@ void sond_anlass_dokument(GtkWidget *box, SondClient *client, guint lfd_nr, guin
 }
 
 void sond_bearbeiten_dokument(SondBearbeiten *b, const SondDokument *d, GtkWidget *zustellung) {
+	gtk_window_set_title(GTK_WINDOW(b->fenster),
+			d->neu ? "Eingang bearbeiten" : "Dokument bearbeiten");
 	sond_anlass_dokument(b->anlass, b->client, b->lfd_nr, b->year, b->akte_id > 0, d,
 			zustellung);
 }
@@ -194,9 +197,10 @@ static GPtrArray* termine_laden(SondBearbeiten *b) {
 	return termine;
 }
 
-/* Termin-ID -> Titel des Dokuments, das ihn ausgelöst hat */
+/* Termin-ID -> das Dokument, das ihn ausgelöst hat */
 static GHashTable* anlaesse_laden(SondBearbeiten *b, const GPtrArray *termine) {
-	GHashTable *namen = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_free);
+	GHashTable *namen = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free,
+			(GDestroyNotify) sond_dokument_free);
 	g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(gint64));
 	GPtrArray *kanten = NULL;
 
@@ -214,11 +218,11 @@ static GHashTable* anlaesse_laden(SondBearbeiten *b, const GPtrArray *termine) {
 		gint64 *termin = g_new(gint64, 1);
 
 		*termin = sond_graph_edge_get_source_id(en->edge);
-		if (d)
-			g_hash_table_insert(namen, termin, g_strdup(sond_dokument_titel(d)));
-		else
+		if (d) {
+			d->id = sond_graph_node_get_id(en->node);
+			g_hash_table_insert(namen, termin, d);
+		} else
 			g_free(termin);
-		sond_dokument_free(d);
 	}
 	if (kanten)
 		g_ptr_array_unref(kanten);
@@ -349,6 +353,29 @@ static void on_aendern(GtkButton *button, gpointer user_data) {
 			on_termin_geaendert, b);
 }
 
+/* die Verbindung wird sofort gespeichert, wie eine neu angelegte Frist */
+static void on_zum_dokument(GtkCheckButton *haken, gpointer user_data) {
+	SondBearbeiten *b = user_data;
+	gint64 *id = g_object_get_data(G_OBJECT(haken), "id");
+	GError *error = NULL;
+	gboolean ok = FALSE;
+
+	gtk_label_set_text(GTK_LABEL(b->status), "");
+	if (sond_client_lock_node(b->client, *id, "Anlass", &error)) {
+		ok = sond_schriftverkehr_anlass_setzen(b->client, *id,
+				gtk_check_button_get_active(haken) ? b->dokument_id : 0, &error);
+		sond_client_unlock_node(b->client, *id, NULL);
+	}
+	if (!ok) {
+		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
+		g_autofree gchar *text = g_strdup_printf("Nicht gespeichert: %s", grund);
+
+		gtk_label_set_text(GTK_LABEL(b->status), text);
+		g_clear_error(&error);
+	}
+	termine_zeigen(b);      /* baut den Haken neu auf, mit dem gespeicherten Stand */
+}
+
 static void termine_zeigen(SondBearbeiten *b) {
 	GtkWidget *kind = NULL;
 	g_autoptr(GPtrArray) termine = b->akte_id > 0 ? termine_laden(b) : NULL;
@@ -367,9 +394,10 @@ static void termine_zeigen(SondBearbeiten *b) {
 		g_autofree gchar *typ = sond_graph_node_get_property_string(node, "typ");
 		g_autofree gchar *satz = termin_text(node);
 		gint64 nr = sond_graph_node_get_id(node);
-		const gchar *zu = g_hash_table_lookup(anlaesse, &nr);
-		g_autofree gchar *text = g_strconcat(satz, zu ? "  (zu " : "", zu ? zu : "",
-				zu ? ")" : "", NULL);
+		const SondDokument *zu = g_hash_table_lookup(anlaesse, &nr);
+		gboolean dieses = zu && b->dokument_id > 0 && zu->id == b->dokument_id;
+		g_autofree gchar *text = zu && !dieses ?
+				g_strdup_printf("%s  (zu %s)", satz, sond_dokument_titel(zu)) : g_strdup(satz);
 		GtkWidget *zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 		GtkWidget *label = text_links(text);
 		GtkWidget *button = gtk_button_new_with_label("Ändern …");
@@ -382,6 +410,16 @@ static void termine_zeigen(SondBearbeiten *b) {
 		g_signal_connect(button, "clicked", G_CALLBACK(on_aendern), b);
 		gtk_widget_set_hexpand(label, TRUE);
 		gtk_box_append(GTK_BOX(zeile), label);
+		if (b->dokument_id > 0) {
+			GtkWidget *haken = gtk_check_button_new_with_label("zu diesem Dokument");
+			gint64 *merken = g_new(gint64, 1);
+
+			*merken = nr;
+			gtk_check_button_set_active(GTK_CHECK_BUTTON(haken), dieses);
+			g_object_set_data_full(G_OBJECT(haken), "id", merken, g_free);
+			g_signal_connect(haken, "toggled", G_CALLBACK(on_zum_dokument), b);
+			gtk_box_append(GTK_BOX(zeile), haken);
+		}
 		gtk_box_append(GTK_BOX(zeile), button);
 		gtk_box_append(GTK_BOX(b->termine), zeile);
 	}

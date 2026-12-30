@@ -116,7 +116,7 @@ static gboolean verfuegen(SondBearbeiten *b, GPtrArray *aufgaben, gpointer user_
 	return TRUE;
 }
 
-void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
+GtkWindow* sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
 		gint64 akte_id, guint lfd_nr, guint year,
 		SondVerfuegenFertig fertig, gpointer user_data) {
 	Eingang *f = g_new0(Eingang, 1);
@@ -158,4 +158,6 @@ void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDo
 	sond_bearbeiten_set_zugestellt(f->b, zugestellt, f);
 	sond_bearbeiten_knopf(f->b, "Verfügen", "Eingang verfügen", verfuegen, f);
 	sond_bearbeiten_zeigen(f->b, parent, "Aufträge (ohne Vorlage geht die Akte in den Schrank)");
+
+	return sond_bearbeiten_fenster(f->b);
 }

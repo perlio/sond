@@ -27,9 +27,9 @@ G_BEGIN_DECLS
 
 typedef void (*SondVerfuegenFertig)(gpointer user_data);
 
-/* Fenster "Verfügen" zum Eingang @d; übernimmt @d. @akte_id 0 = ohne Akte.
- * @fertig nach dem Verfügen. */
-void sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
+/* "Eingang bearbeiten": verfügt den neuen Eingang @d; übernimmt @d. @akte_id 0 = ohne Akte.
+ * @fertig (nullable) nach dem Verfügen. */
+GtkWindow* sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
 		gint64 akte_id, guint lfd_nr, guint year, SondVerfuegenFertig fertig, gpointer user_data);
 
 G_END_DECLS
