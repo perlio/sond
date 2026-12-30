@@ -1,0 +1,72 @@
+/*
+ sond (sond_vormerkung.h) - Akten, Beweisstücke, Unterlagen
+ Copyright (C) 2026  pelo america
+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU Affero General Public License as
+ published by the Free Software Foundation, either version 3 of the
+ License, or (at your option) any later version.
+
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU Affero General Public License for more details.
+
+ You should have received a copy of the GNU Affero General Public License
+ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#ifndef SOND_VORMERKUNG_H
+#define SOND_VORMERKUNG_H
+
+#include <glib.h>
+
+#include "../../../sond_graph/sond_graph_node.h"
+
+G_BEGIN_DECLS
+
+/* Vorgemerkte Zeiten und Auslagen einer Akte, für die spätere Abrechnung */
+#define SOND_VORMERKUNG_LABEL "Vormerkung"
+#define SOND_VORMERKUNG_KANTE "Vormerkung"    /* Akte -> Vormerkung */
+
+#define SOND_VORMERKUNG_ZEIT        "Zeit"
+#define SOND_VORMERKUNG_KILOMETER   "Kilometer"
+#define SOND_VORMERKUNG_ABWESENHEIT "Abwesenheit"   /* VV 7005 */
+#define SOND_VORMERKUNG_KOPIEN      "Kopien"
+#define SOND_VORMERKUNG_AUSLAGE     "Auslage"
+
+/* NULL-terminiert, in der Reihenfolge der Auswahl */
+extern const gchar *const sond_vormerkung_arten[];
+/* Stufen des Abwesenheitsgeldes; die Menge ist 1, 2 oder 3 */
+extern const gchar *const sond_vormerkung_stufen[];
+
+typedef struct {
+	gint64 id;
+	gchar *art;
+	gchar *datum;           /* "JJJJ-MM-TT" */
+	gchar *bearbeiter;      /* Kürzel */
+	gchar *text;
+	gchar *von, *bis;       /* Zeit: "HH:MM" */
+	gint64 satz;            /* Zeit: Stundensatz in Cent */
+	gint64 menge;           /* Kilometer, Seiten oder Stufe */
+	gint64 betrag;          /* Auslage: netto in Cent */
+} SondVormerkung;
+
+SondVormerkung* sond_vormerkung_new(const gchar *art);
+void sond_vormerkung_free(SondVormerkung *v);
+
+void sond_vormerkung_in_knoten(const SondVormerkung *v, SondGraphNode *node);
+SondVormerkung* sond_vormerkung_aus_knoten(SondGraphNode *node);
+
+/* Dauer in Minuten; -1 ohne gültige Zeiten oder wenn "bis" nicht nach "von" liegt */
+gint sond_vormerkung_minuten(const SondVormerkung *v);
+
+/* FALSE mit Meldung, solange eine nötige Angabe fehlt */
+gboolean sond_vormerkung_pruefen(const SondVormerkung *v, GError **error);
+
+/* die Angabe zur Art für die Liste, z. B. "09:00–10:15 (1:15 Std.) zu 250,00 €" */
+gchar* sond_vormerkung_angabe(const SondVormerkung *v);
+
+G_END_DECLS
+
+#endif

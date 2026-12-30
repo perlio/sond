@@ -275,8 +275,44 @@ Gedanken dazu (Vorschlag, nicht entschieden):
 - Auslagen ebenso erfassen und "ziehen"; in RA-Micro (tblKosten) liegen Kilometer (KM), Stückzahlen
   (Fa) und sonstige Beträge (SO), Bedeutung der Schlüssel noch zu bestätigen.
 
-Offen: Takt je Tätigkeit oder auf die Summe; Stundensatz je Akte/Sachbearbeiter;
-Vorschussrechnungen und ihr Abzug; E-Rechnung an Unternehmer (Übergangsfristen 2027/2028 prüfen).
+Festgelegt (30.12.2026, Nutzer; noch nichts gebaut):
+
+```text
+Seite "Vormerkung" der Akte: Liste mit Neu, Ändern, Löschen. Jeder Posten einzeln, mit Datum,
+Bearbeiter (Vorschlag: angemeldet), Text:
+- Zeit: von, bis; Stundensatz je Eintrag, Vorschlag aus der Akte (neues Feld der Akte)
+- Kilometer (VV 7003)
+- Abwesenheit (VV 7005): bis 4 Stunden, mehr als 4 bis 8, mehr als 8
+- Kopien (VV 7000): Seiten
+- sonstige Auslage: Betrag netto
+Verauslagtes (Gerichtskostenvorschuss o. ä.) gehört ins Aktenkonto, nicht in die Vormerkung.
+Takt (und ob je Eintrag oder auf die Summe) wird erst beim Abrechnen gewählt.
+Keine Schnellerfassung: Zeiten werden von Hand notiert und nachgetragen.
+
+Seite "Aktenkonto" (ersetzt die Seite "Abrechnung"), mit Knopf "Abrechnung"; siehe #303.
+Rechnungen werden dort gebucht (Knoten "Rechnung", nicht Journalzeile).
+
+Jede weitere Rechnung zur Akte beachtet die früheren (§ 14c UStG). Im Abrechnungsfenster wird
+angehakt, was abgezogen wird (eine Akte kann mehrere Angelegenheiten haben):
+- Vorschussrechnungen: Netto und USt abziehen, ob bezahlt oder nicht.
+- Akontozahlungen ohne Rechnung: nur vom Zahlbetrag abziehen. Die Rechnung merkt sich, welche
+  sie verbraucht hat. Zahlungen auf eine Vorschussrechnung nicht noch einmal abziehen.
+- Ist eine Vorschussrechnung noch offen: Standard "zuzüglich noch offen aus Vorschussrechnung
+  Nr. x" (nur brutto, kein zweiter Steuerausweis) und "insgesamt noch zu zahlen"; stattdessen
+  wählbar: Vorschussrechnung stornieren und alles berechnen.
+Vor dem Journal trägt man Zahlungen und offene Beträge im Fenster von Hand ein.
+Fehlerhafte Rechnungen werden mit eigener Nummer storniert, nicht gelöscht.
+
+Reihenfolge: 1. Vormerkung, 2. Aktenkonto mit Rechnungen und Abzug, 3. Zahlungen mit Journal.
+```
+
+Schritt 1 gebaut (30.12.2026, nicht in der App ausprobiert): Seite "Vormerkung" der Akte
+(Neu, Ändern, Löschen; Knoten "Vormerkung", Kante von der Akte), Feld "Stundensatz €" an der
+Akte. Geht wie die Aufträge auch ohne Sperre auf die Akte.
+
+Offen: Übernahme der vorgemerkten Posten in die Rechnung (dann Rechnungsnummer am Posten);
+Abzug unbezahlter Vorschussrechnungen mit dem Steuerberater bestätigen; E-Rechnung an
+Unternehmer (Übergangsfristen 2027/2028 prüfen).
 
 ### #302 Akte beim Anwählen sperren (Client)
 

@@ -34,7 +34,9 @@
 #include "sond_akte_beteiligte.h"
 #include "../schriftverkehr/sond_schriftverkehr.h"
 #include "../schriftverkehr/sond_dokument.h"
+#include "../rvg/sond_rvg.h"
 #include "../rvg/sond_rvg_fenster.h"
+#include "../rvg/sond_vormerkung_seite.h"
 #include "../kontakt/sond_kontakt_fenster.h"
 #include "../../sond_module.h"
 #include "../../sond_zond_prozess.h"
@@ -63,6 +65,8 @@ typedef struct {
     GtkWidget *main_widget;
     GtkWidget *regnr_entry;        /* Format: "23/26" */
     GtkWidget *entry_kurzbezeichnung;
+    GtkWidget *entry_stundensatz;
+    GtkWidget *vormerkung;         /* Seite "Vormerkung" */
     GtkWidget *textview_gegenstand;
     GtkWidget *sb_box;             /* je Anwalt ein Haken */
     gboolean sb_gefuellt;          /* nur dann wird "sb" beim Speichern geschrieben */
@@ -200,6 +204,47 @@ static void sb_uebernehmen(SondModuleAktePrivate *priv) {
     else
         sond_graph_node_remove_property(priv->current_node, "sb");
     g_ptr_array_unref(werte);
+}
+
+/* der Stundensatz der Akte steht in Cent am Knoten */
+static gint64 satz_im_knoten(SondModuleAktePrivate *priv) {
+    gchar *alt = sond_graph_node_get_property_string(priv->current_node, "stundensatz");
+    gint64 cent = alt ? g_ascii_strtoll(alt, NULL, 10) : 0;
+
+    g_free(alt);
+
+    return cent;
+}
+
+/* Feld in Cent; leer = 0, unlesbar = -1 */
+static gint64 satz_im_feld(SondModuleAktePrivate *priv) {
+    const gchar *text = gtk_editable_get_text(GTK_EDITABLE(priv->entry_stundensatz));
+    gint64 cent = 0;
+
+    if (!*text)
+        return 0;
+
+    return sond_rvg_betrag_lesen(text, &cent) && cent >= 0 ? cent : -1;
+}
+
+static void satz_zeigen(SondModuleAktePrivate *priv) {
+    gint64 cent = satz_im_knoten(priv);
+    gchar *text = cent ? sond_rvg_betrag_text(cent) : NULL;
+
+    gtk_editable_set_text(GTK_EDITABLE(priv->entry_stundensatz), text ? text : "");
+    g_free(text);
+}
+
+static void satz_uebernehmen(SondModuleAktePrivate *priv) {
+    gint64 cent = satz_im_feld(priv);
+
+    if (cent > 0) {
+        gchar *text = g_strdup_printf("%" G_GINT64_FORMAT, cent);
+
+        sond_graph_node_set_property_string(priv->current_node, "stundensatz", text);
+        g_free(text);
+    } else if (cent == 0)
+        sond_graph_node_remove_property(priv->current_node, "stundensatz");
 }
 
 static void set_akte_state(SondModuleAktePrivate *priv, AkteState new_state) {
@@ -396,6 +441,10 @@ static void update_action_widgets(SondModuleAktePrivate *priv) {
     sond_aufgaben_akte_set_aenderbar(priv->auftraege,
             arbeit && st != AKTE_STATE_CREATING && priv->current_node
                     && sond_graph_node_get_id(priv->current_node) > 0);
+    //vorgemerkt wird wie abgerechnet: auch ohne Sperre und an der abgelegten Akte
+    sond_vormerkung_seite_set_aenderbar(priv->vormerkung,
+            gewaehlt && st != AKTE_STATE_CREATING && priv->current_node
+                    && sond_graph_node_get_id(priv->current_node) > 0);
     if (priv->btn_neue_wv && priv->btn_neue_frist) {
         gtk_widget_set_sensitive(priv->btn_neue_wv, gesperrt);
         gtk_widget_set_sensitive(priv->btn_neue_frist, gesperrt);
@@ -422,10 +471,12 @@ static void clear_akte_fields(SondModuleAktePrivate *priv) {
     gtk_editable_set_text(GTK_EDITABLE(priv->entry_kurzbezeichnung), "");
     gtk_editable_set_text(GTK_EDITABLE(priv->textview_gegenstand), "");  /* Jetzt Entry */
     sb_leeren(priv);
+    gtk_editable_set_text(GTK_EDITABLE(priv->entry_stundensatz), "");
     termine_leeren(priv);
     sond_akte_beteiligte_laden(priv->beteiligte_liste, priv->client, 0);
     sond_schriftverkehr_laden(priv->schriftverkehr, priv->client, 0);
     sond_aufgaben_akte_laden(priv->auftraege, 0);
+    sond_vormerkung_seite_laden(priv->vormerkung, 0);
 
     /* Status zurücksetzen */
 	gtk_label_set_text(GTK_LABEL(priv->status_label), "Status: -");
@@ -1226,6 +1277,8 @@ static void update_ui_from_node(SondModuleAktePrivate *priv) {
         g_free(gegenstand);
     }
     
+    satz_zeigen(priv);
+
     /* Status-Anzeige aktualisieren */
     update_status_display(priv);
     update_action_widgets(priv);
@@ -1244,6 +1297,7 @@ static void update_ui_from_node(SondModuleAktePrivate *priv) {
         sond_akte_beteiligte_laden(priv->beteiligte_liste, priv->client, sond_graph_node_get_id(priv->current_node));
         sond_schriftverkehr_laden(priv->schriftverkehr, priv->client, sond_graph_node_get_id(priv->current_node));
         sond_aufgaben_akte_laden(priv->auftraege, sond_graph_node_get_id(priv->current_node));
+        sond_vormerkung_seite_laden(priv->vormerkung, sond_graph_node_get_id(priv->current_node));
         sond_client_set_io_timeout(priv->client, alt_timeout);
     }
     termine_laden(priv);
@@ -2639,6 +2693,11 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
                          "Bitte erst eine Akte laden oder neu erstellen.");
         return;
     }
+    if (satz_im_feld(priv) < 0) {
+        show_error_dialog(priv->main_widget, "Speichern fehlgeschlagen",
+                         "Der Stundensatz ist kein Betrag.");
+        return;
+    }
     
     /* Prüfen ob Node bereits "materiell" ist (hat "von"-Property) */
 	von_props = sond_graph_node_get_property(priv->current_node, "von");
@@ -2694,6 +2753,7 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
                 sond_graph_node_set_property_string(priv->current_node, "ggstd", gegenstand);
             }
             sb_uebernehmen(priv);
+            satz_uebernehmen(priv);
 
             /* "von"-Property setzen - Akte wird damit "materiell" */
             GDateTime *now = g_date_time_new_now_local();
@@ -2810,6 +2870,7 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
                 sond_graph_node_set_property_string(priv->current_node, "ggstd", gegenstand);
             }
             sb_uebernehmen(priv);
+            satz_uebernehmen(priv);
 
             /* "von"-Property setzen */
             GDateTime *now = g_date_time_new_now_local();
@@ -2895,6 +2956,7 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
         sond_graph_node_set_property_string(priv->current_node, "ggstd", gegenstand);
     }
     sb_uebernehmen(priv);
+    satz_uebernehmen(priv);
 
     /* "von"-Property setzen falls noch nicht vorhanden (bei erster Speicherung) */
     von_props = sond_graph_node_get_property(priv->current_node, "von");
@@ -3092,7 +3154,8 @@ static gboolean akte_geaendert(SondModuleAktePrivate *priv) {
     }
 
     return !angelegt || feld_geaendert(priv, "kurzb", priv->entry_kurzbezeichnung) ||
-            feld_geaendert(priv, "ggstd", priv->textview_gegenstand) || sb_geaendert(priv);
+            feld_geaendert(priv, "ggstd", priv->textview_gegenstand) || sb_geaendert(priv) ||
+            satz_im_feld(priv) != satz_im_knoten(priv);
 }
 
 static void on_ok_clicked(GtkButton *button, SondModuleAktePrivate *priv) {
@@ -3363,6 +3426,14 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     priv->sb_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_grid_attach(GTK_GRID(grid), priv->sb_box, 1, 2, 1, 1);
 
+    GtkWidget *label_satz = gtk_label_new("Stundensatz €:");
+    gtk_widget_set_halign(label_satz, GTK_ALIGN_END);
+    gtk_grid_attach(GTK_GRID(grid), label_satz, 0, 3, 1, 1);
+
+    priv->entry_stundensatz = gtk_entry_new();
+    gtk_widget_set_halign(priv->entry_stundensatz, GTK_ALIGN_START);
+    gtk_grid_attach(GTK_GRID(grid), priv->entry_stundensatz, 1, 3, 1, 1);
+
     /* Beteiligte und Termine der Akte, umschaltbar: bewusst nicht in akte_fields_box, die ausgegraut
      * ist, solange nicht bearbeitet wird; die Listen sollen immer scrollbar sein */
     GtkWidget *stack = gtk_stack_new();
@@ -3400,6 +3471,9 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
 
     priv->auftraege = sond_aufgaben_akte_new(priv->client);
     gtk_stack_add_titled(GTK_STACK(stack), priv->auftraege, "auftraege", "Aufträge");
+
+    priv->vormerkung = sond_vormerkung_seite_new(priv->client, priv->entry_stundensatz);
+    gtk_stack_add_titled(GTK_STACK(stack), priv->vormerkung, "vormerkung", "Vormerkung");
 
     GtkWidget *abrechnung_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 
