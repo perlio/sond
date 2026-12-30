@@ -32,6 +32,10 @@ typedef void (*SondVerfuegenFertig)(gpointer user_data);
 GtkWindow* sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
 		gint64 akte_id, guint lfd_nr, guint year, SondVerfuegenFertig fertig, gpointer user_data);
 
+/* aufgerufen, wenn nach dem Verfügen aus @fenster eine Durchschrift angelegt ist */
+void sond_verfuegen_fenster_danach(GtkWindow *fenster, void (*danach)(gpointer), gpointer data,
+		GDestroyNotify frei);
+
 G_END_DECLS
 
 #endif

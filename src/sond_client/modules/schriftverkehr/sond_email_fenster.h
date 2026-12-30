@@ -40,13 +40,13 @@ void sond_email_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akt
 
 /* neue E-Mail; das Dokument wird als Ergebnis der Aufgabe @aufgabe_id vermerkt */
 void sond_email_fenster_zur_aufgabe(GtkWindow *parent, SondClient *client, gint64 akte_id,
-		gint64 aufgabe_id);
+		gint64 aufgabe_id, void (*fertig)(gpointer), gpointer user_data, GDestroyNotify frei);
 
-/* Durchschrift von @original_id an den Beteiligten @an_id zur Aufgabe @aufgabe_id: Empfänger,
- * Betreff, Text und Anlage sind ausgefüllt. @fertig nach Speichern oder Senden, @frei immer. */
+/* Durchschrift von @original_id an den Beteiligten @an_id: Empfänger, Betreff, Text und Anlage
+ * sind ausgefüllt. @fertig nach Speichern oder Senden, @frei immer. */
 void sond_email_fenster_durchschrift(GtkWindow *parent, SondClient *client, gint64 akte_id,
-		gint64 an_id, gint64 original_id, gint64 aufgabe_id, void (*fertig)(gpointer),
-		gpointer user_data, GDestroyNotify frei);
+		gint64 an_id, gint64 original_id, void (*fertig)(gpointer), gpointer user_data,
+		GDestroyNotify frei);
 
 G_END_DECLS
 

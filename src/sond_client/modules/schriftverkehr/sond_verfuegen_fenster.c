@@ -20,6 +20,8 @@
 #include "../../../sond_eingang_zettel.h"
 #include "sond_verfuegen_fenster.h"
 
+#include "sond_durchschrift.h"
+
 #include <string.h>
 
 #include "sond_schriftverkehr.h"
@@ -38,11 +40,17 @@ typedef struct {
 
 	GtkWidget *kenntnis, *kenntnis_am;  /* EB noch offen, sonst NULL */
 	GtkWidget *eb_abgeben;              /* bei EB, sonst NULL */
+	GtkWidget *durchschrift;            /* nur bei einer PDF, sonst NULL */
+	void (*danach)(gpointer);           /* nach der Durchschrift */
+	gpointer danach_data;
+	GDestroyNotify danach_frei;
 } Eingang;
 
 static void eingang_free(gpointer data) {
 	Eingang *f = data;
 
+	if (f->danach_frei)
+		f->danach_frei(f->danach_data);
 	g_clear_object(&f->client);
 	sond_dokument_free(f->d);
 	g_free(f);
@@ -112,6 +120,11 @@ static gboolean verfuegen(SondBearbeiten *b, GPtrArray *aufgaben, gpointer user_
 	}
 	if (f->fertig)
 		f->fertig(f->fertig_data);
+	if (f->durchschrift && an(f->durchschrift)) {
+		sond_durchschrift_fenster(gtk_window_get_transient_for(sond_bearbeiten_fenster(b)),
+				f->client, f->akte_id, f->d->id, f->danach, f->danach_data, f->danach_frei);
+		f->danach_frei = NULL;
+	}
 
 	return TRUE;
 }
@@ -131,8 +144,6 @@ GtkWindow* sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, 
 	f->fertig_data = user_data;
 	f->b = sond_bearbeiten_new(client, akte_id, lfd_nr, year, d->id, NULL);
 	g_object_set_data_full(G_OBJECT(sond_bearbeiten_fenster(f->b)), "eingang", f, eingang_free);
-	if (!sond_dokument_pdf(d))
-		sond_auftrag_maske_ohne_durchschrift(sond_bearbeiten_maske(f->b));
 	if (sond_dokument_eb_offen(d)) {
 		g_autofree gchar *heute = sond_eingang_datum_heute();
 		g_autofree gchar *anzeige = sond_eingang_datum_anzeige(heute);
@@ -155,9 +166,24 @@ GtkWindow* sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, 
 		gtk_box_append(GTK_BOX(sond_bearbeiten_anlass(f->b)), f->eb_abgeben);
 	}
 
+	if (akte_id > 0 && sond_dokument_pdf(d)) {
+		f->durchschrift = gtk_check_button_new_with_label(
+				"danach Durchschrift an Mandant …");
+		gtk_box_append(GTK_BOX(sond_bearbeiten_anlass(f->b)), f->durchschrift);
+	}
+
 	sond_bearbeiten_set_zugestellt(f->b, zugestellt, f);
 	sond_bearbeiten_knopf(f->b, "Verfügen", "Eingang verfügen", verfuegen, f);
-	sond_bearbeiten_zeigen(f->b, parent, "Aufträge (ohne Vorlage geht die Akte in den Schrank)");
+	sond_bearbeiten_zeigen(f->b, parent, "Aufträge");
 
 	return sond_bearbeiten_fenster(f->b);
+}
+
+void sond_verfuegen_fenster_danach(GtkWindow *fenster, void (*danach)(gpointer), gpointer data,
+		GDestroyNotify frei) {
+	Eingang *f = g_object_get_data(G_OBJECT(fenster), "eingang");
+
+	f->danach = danach;
+	f->danach_data = data;
+	f->danach_frei = frei;
 }

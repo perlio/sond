@@ -22,7 +22,7 @@
 #include "../sond_client/modules/vorrat/sond_stapel.h"
 
 static void test_erledigen(void) {
-    SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_VORLAGE, "AB");
+    SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_AUFTRAG, "AB");
 
     g_assert_true(sond_aufgabe_offen(a));
     g_assert_true(sond_aufgabe_erledigen(a, "2026-12-27T11:30", "nutzer"));
@@ -77,7 +77,7 @@ static void test_diktat_gruende(void) {
     sond_graph_node_set_property_string(frist, "typ", "Frist");
     sond_graph_node_set_property_string(frist, "ende", "2026-12-30T23:59");
     sond_graph_node_set_property_string(frist, "grund", "Klage");
-    satz = sond_aufgabe_grund_satz(frist, NULL);
+    satz = sond_aufgabe_grund_satz(frist);
     g_assert_cmpstr(satz, ==, "Frist bis 30.12.2026: Klage");
 
     g_object_unref(node);
@@ -88,7 +88,7 @@ static void test_diktat_gruende(void) {
 
 /* weitergegeben oder zurückgegeben ist nicht mehr offen, aber nicht erledigt */
 static void test_abschliessen(void) {
-    SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_DIKTAT, "Sekretariat");
+    SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_AUFTRAG, "Sekretariat");
 
     g_assert_true(sond_aufgabe_offen(a));
     g_assert_true(sond_aufgabe_abschliessen(a, SOND_AUFGABE_WEITERGEGEBEN, "2026-12-27T10:00",
@@ -100,7 +100,7 @@ static void test_abschliessen(void) {
 }
 
 static SondAufgabe* aufgabe(const gchar *text, const gchar *angelegt, const gchar *faellig) {
-    SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_VORLAGE, "AB");
+    SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_AUFTRAG, "AB");
 
     a->text = g_strdup(text);
     a->angelegt_am = g_strdup(angelegt);
@@ -144,7 +144,6 @@ static void test_stapel_faellig(void) {
     g_assert_false(sond_stapel_faellig(SOND_STAPEL_FRIST, "2027-01-04", "2026-12-27"));
     g_assert_true(sond_stapel_faellig(SOND_STAPEL_FRIST, "2026-01-01", "2026-12-27"));
     g_assert_false(sond_stapel_faellig(SOND_STAPEL_FRIST, NULL, "2026-12-27"));
-    g_assert_true(sond_stapel_faellig(SOND_STAPEL_VORLAGE, NULL, "2026-12-27"));
 }
 
 static void test_stapel_ordnen(void) {
@@ -153,10 +152,10 @@ static void test_stapel_ordnen(void) {
     static const gint64 reihe[] = { 5, 6, 2, 3, 1, 4 };
     SondStapelPunkt *fern = NULL;
 
-    g_ptr_array_add(punkte, punkt(SOND_STAPEL_VORLAGE, 10, 1, "2026-12-26"));
+    g_ptr_array_add(punkte, punkt(SOND_STAPEL_WIEDERVORLAGE, 10, 1, "2026-12-26"));
     g_ptr_array_add(punkte, punkt(SOND_STAPEL_FRIST, 20, 2, "2026-12-30"));
     g_ptr_array_add(punkte, punkt(SOND_STAPEL_WIEDERVORLAGE, 20, 3, "2026-12-20"));
-    g_ptr_array_add(punkte, punkt(SOND_STAPEL_VORLAGE, 40, 4, "2026-12-27"));
+    g_ptr_array_add(punkte, punkt(SOND_STAPEL_WIEDERVORLAGE, 40, 4, "2026-12-27"));
     g_ptr_array_add(punkte, punkt(SOND_STAPEL_FRIST, 30, 5, "2026-12-28"));
     fern = punkt(SOND_STAPEL_FRIST, 30, 6, "2027-02-01");
     g_ptr_array_add(punkte, fern);

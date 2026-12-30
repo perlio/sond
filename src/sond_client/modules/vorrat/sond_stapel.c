@@ -26,25 +26,11 @@ void sond_stapel_punkt_free(SondStapelPunkt *p) {
 		return;
 	g_free(p->datum);
 	g_free(p->text);
-	g_free(p->fuer);
+	if (p->sb)
+		g_ptr_array_unref(p->sb);
 	g_free(p->von);
 	g_free(p->bei);
 	g_free(p);
-}
-
-SondStapelPunkt* sond_stapel_punkt_aus_vorlage(const SondAufgabe *a) {
-	SondStapelPunkt *p = g_new0(SondStapelPunkt, 1);
-
-	p->art = SOND_STAPEL_VORLAGE;
-	p->id = a->id;
-	p->akte_id = a->akte_id;
-	p->dokument_id = a->dokument_id;
-	p->datum = g_strndup(a->angelegt_am, 10);   /* nur der Tag */
-	p->text = g_strdup(a->text);
-	p->fuer = g_strdup(a->fuer);
-	p->von = g_strdup(a->angelegt_von);
-
-	return p;
 }
 
 /* "JJJJ-MM-TT" plus @tage (g_free); NULL bei ungültigem Datum */
@@ -66,9 +52,6 @@ static gchar* tag_plus(const gchar *iso, gint tage) {
 gboolean sond_stapel_faellig(SondStapelArt art, const gchar *datum, const gchar *heute) {
 	g_autofree gchar *grenze = tag_plus(heute,
 			art == SOND_STAPEL_FRIST ? SOND_STAPEL_FRIST_VORLAUF : 0);
-
-	if (art == SOND_STAPEL_VORLAGE)
-		return TRUE;
 
 	return datum && grenze && strncmp(datum, grenze, 10) <= 0;
 }

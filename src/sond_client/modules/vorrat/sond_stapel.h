@@ -33,25 +33,23 @@ G_BEGIN_DECLS
 #define SOND_STAPEL_FRIST_RUECKKEHR 2   /* Arbeitstage vor Ablauf, wenn weggelegt */
 
 typedef enum {
-	SOND_STAPEL_VORLAGE, SOND_STAPEL_WIEDERVORLAGE, SOND_STAPEL_FRIST
+	SOND_STAPEL_WIEDERVORLAGE, SOND_STAPEL_FRIST
 } SondStapelArt;
 
 typedef struct {
 	SondStapelArt art;
-	gint64 id;              /* Aufgabe bzw. Termin */
+	gint64 id;              /* Termin */
 	gint64 akte_id;
-	gint64 dokument_id;     /* Anlass einer Vorlage, 0 = keiner */
-	gchar *datum;           /* "JJJJ-MM-TT": Ende des Termins, bei einer Vorlage der Tag des Vorlegens */
+	gint64 dokument_id;     /* Anlass einer Wiedervorlage, 0 = keiner */
+	gchar *datum;           /* "JJJJ-MM-TT": Ende des Termins */
 	gchar *text;            /* Grund bzw. Text, darf fehlen */
-	gchar *fuer;            /* nur Vorlage */
-	gchar *von;             /* nur Vorlage: Konto dessen, der vorgelegt hat */
+	GPtrArray *sb;          /* nur Wiedervorlage: an wen; NULL: Sachbearbeiter der Akte */
+	gchar *von;             /* nur Wiedervorlage: Konto dessen, der sie angelegt hat */
 	gboolean weggelegt;     /* nur Frist: vom Stapel genommen */
 	gchar *bei;             /* nur Frist: an wen ein offener Auftrag dazu ging, sonst NULL */
 } SondStapelPunkt;
 
 void sond_stapel_punkt_free(SondStapelPunkt *p);
-
-SondStapelPunkt* sond_stapel_punkt_aus_vorlage(const SondAufgabe *a);
 
 /* gehört eine Wiedervorlage bzw. Frist vom @datum am Tag @heute auf den Stapel? Beide
  * "JJJJ-MM-TT"; eine Uhrzeit dahinter zählt nicht */

@@ -112,29 +112,17 @@ static gchar* tag(const gchar *iso) {
 	return g_strdup_printf("%.2s.%.2s.%.4s", iso + 8, iso + 5, iso);
 }
 
-gchar* sond_aufgabe_grund_satz(SondGraphNode *node, GHashTable *konten) {
+gchar* sond_aufgabe_grund_satz(SondGraphNode *node) {
 	g_autofree gchar *typ = sond_graph_node_get_property_string(node, "typ");
-	g_autofree gchar *anfang = NULL, *text = NULL;
+	g_autofree gchar *ende = sond_graph_node_get_property_string(node, "ende");
+	g_autofree gchar *datum = tag(ende);
+	g_autofree gchar *text = sond_graph_node_get_property_string(node, "grund");
+	g_autofree gchar *anfang = g_strcmp0(typ, "Frist") == 0 ?
+			g_strdup_printf("Frist bis %s", datum) :
+			g_strdup_printf("%s %s", typ ? typ : "Termin", datum);
 
-	if (typ) {      /* Termin */
-		g_autofree gchar *ende = sond_graph_node_get_property_string(node, "ende");
-		g_autofree gchar *datum = tag(ende);
-
-		anfang = g_strcmp0(typ, "Frist") == 0 ? g_strdup_printf("Frist bis %s", datum) :
-				g_strdup_printf("%s %s", typ, datum);
-		text = sond_graph_node_get_property_string(node, "grund");
-		if (!text)
-			text = sond_graph_node_get_property_string(node, "titel");
-	} else {
-		SondAufgabe *a = sond_aufgabe_aus_knoten(node);
-		g_autofree gchar *datum = tag(a->angelegt_am);
-		const gchar *wer = konten && a->angelegt_von ?
-				g_hash_table_lookup(konten, a->angelegt_von) : NULL;
-
-		anfang = g_strdup_printf("Vorlagewunsch %s am %s", wer ? wer : "?", datum);
-		text = g_strdup(a->text);
-		sond_aufgabe_free(a);
-	}
+	if (!text)
+		text = sond_graph_node_get_property_string(node, "titel");
 
 	return g_strconcat(anfang, text && text[0] ? ": " : "", text && text[0] ? text : "", NULL);
 }

@@ -67,12 +67,11 @@ void sond_bearbeiten_set_geaendert(SondBearbeiten *b, void (*geaendert)(gpointer
 
 /* die Sachbearbeiter-Häkchen der Stapel-Seite; ohne sie gilt die Vorgabe */
 void sond_bearbeiten_set_haken(SondBearbeiten *b, GtkWidget *haken);
-/* die Akte liegt vor: @nehmen nimmt sie vom Stapel und liefert, was dazu zu melden ist
- * (nullable, g_free) */
+/* die Akte liegt vor: @nehmen erledigt nach dem Speichern, was bei den Gründen angehakt ist,
+ * und liefert, was dazu zu melden ist (nullable, g_free) */
 void sond_bearbeiten_set_stapel(SondBearbeiten *b, gchar* (*nehmen)(gpointer), gpointer data);
 
-/* die Knöpfe in der Reihenfolge des Anlegens; "Abbrechen" folgt von selbst. Liegt die Akte vor,
- * wird aus dem einen Knopf "Meine Gründe erledigt" und "Noch nicht erledigt" */
+/* die Knöpfe in der Reihenfolge des Anlegens; "Abbrechen" folgt von selbst */
 void sond_bearbeiten_knopf(SondBearbeiten *b, const gchar *text, const gchar *tooltip,
 		SondBearbeitenHandlung handlung, gpointer data);
 

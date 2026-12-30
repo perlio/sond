@@ -277,6 +277,91 @@ static void on_speichern(GtkButton *button, gpointer user_data) {
 	fertig_und_zu(m);
 }
 
+/* die Frage nach dem Senden; sie hat die Aufrufe des Fensters übernommen */
+typedef struct {
+	SondClient *client;
+	GtkWindow *parent;
+	GPtrArray *auftraege;       /* die offenen, aus denen die Mail entstanden ist */
+	void (*fertig)(gpointer);
+	gpointer user_data;
+	GDestroyNotify frei;
+} Frage;
+
+static void on_auftrag_antwort(GObject *source, GAsyncResult *result, gpointer user_data) {
+	Frage *q = user_data;
+	GError *error = NULL;
+
+	/* Knöpfe: "Offen lassen", "Erledigt" */
+	if (gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, NULL) == 1)
+		for (guint i = 0; !error && i < q->auftraege->len; i++)
+			sond_aufgabe_server_ausfuehren(q->client, g_ptr_array_index(q->auftraege, i),
+					&error);
+	if (error) {
+		g_autofree gchar *grund = kal_fehlertext(error);
+		GtkAlertDialog *dialog = gtk_alert_dialog_new("Nicht abgehakt: %s", grund);
+
+		gtk_alert_dialog_show(dialog, q->parent);
+		g_object_unref(dialog);
+		g_clear_error(&error);
+	}
+	if (q->fertig)
+		q->fertig(q->user_data);
+	if (q->frei)
+		q->frei(q->user_data);
+	g_clear_object(&q->client);
+	g_clear_object(&q->parent);
+	g_ptr_array_unref(q->auftraege);
+	g_free(q);
+}
+
+/* Ist die gesendete Mail @dokument_id aus einem offenen Auftrag entstanden: damit erledigt? */
+static void auftrag_fragen(Email *m, gint64 dokument_id) {
+	static const gchar *knoepfe[] = { "Offen lassen", "Erledigt", NULL };
+	GPtrArray *kanten = sond_client_load_edges(m->client, dokument_id,
+			SOND_AUFGABE_KANTE_ERGEBNIS, TRUE, NULL);
+	GtkWindow *parent = gtk_window_get_transient_for(GTK_WINDOW(m->fenster));
+	g_autoptr(GString) text = g_string_new(NULL);
+	g_autoptr(GtkAlertDialog) dialog = NULL;
+	Frage *q = g_new0(Frage, 1);
+
+	q->auftraege = g_ptr_array_new_with_free_func((GDestroyNotify) sond_aufgabe_free);
+	for (guint i = 0; kanten && i < kanten->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+		/* mit den Fristen, die er wahren soll */
+		SondAufgabe *a = sond_aufgabe_server_laden(m->client,
+				sond_graph_edge_get_source_id(en->edge), NULL);
+
+		if (a && sond_aufgabe_offen(a)) {
+			g_string_append_printf(text, "%s%s%s", text->len ? "\n" : "",
+					a->text ? a->text : "Diktat",
+					a->gruende && a->gruende[0] ?
+							" (damit auch die Fristen, die er wahren soll)" : "");
+			g_ptr_array_add(q->auftraege, a);
+		} else
+			sond_aufgabe_free(a);
+	}
+	g_clear_pointer(&kanten, g_ptr_array_unref);
+	if (!q->auftraege->len) {
+		g_ptr_array_unref(q->auftraege);
+		g_free(q);
+
+		return;
+	}
+	q->client = g_object_ref(m->client);
+	q->parent = parent ? g_object_ref(parent) : NULL;
+	q->fertig = m->fertig;
+	q->user_data = m->user_data;
+	q->frei = m->frei;
+	m->fertig = NULL;
+	m->frei = NULL;
+	dialog = gtk_alert_dialog_new("Auftrag damit erledigt?");
+	gtk_alert_dialog_set_detail(dialog, text->str);
+	gtk_alert_dialog_set_buttons(dialog, knoepfe);
+	gtk_alert_dialog_set_cancel_button(dialog, 0);
+	gtk_alert_dialog_set_default_button(dialog, 1);
+	gtk_alert_dialog_choose(dialog, q->parent, NULL, on_auftrag_antwort, q);
+}
+
 /* die Mail ist hinaus: ablegen und als versandt eintragen */
 static gboolean gesendet_vermerken(Email *m, SondDokument *d, GBytes *gesendet, GError **error) {
 	g_autofree gchar *stamm = dateistamm(d), *eml = NULL;
@@ -339,17 +424,7 @@ static void on_senden(GtkButton *button, gpointer user_data) {
 	}
 	alten_entwurf_loeschen(m);
 	ergebnis_vermerken(m, d->id);
-	/* war sie das Ergebnis einer Durchschrift, ist die erledigt */
-	if (!sond_schriftverkehr_durchschrift_erledigen(m->client, d->id, &error)) {
-		fehler(m, "Gesendet, aber die Aufgabe ist noch offen", &error);
-		gtk_widget_set_sensitive(m->btn_senden, FALSE);
-		gtk_widget_set_sensitive(m->btn_speichern, FALSE);
-		sond_dokument_free(d);
-		if (m->fertig)
-			m->fertig(m->user_data);
-
-		return;
-	}
+	auftrag_fragen(m, d->id);
 	sond_dokument_free(d);
 	fertig_und_zu(m);
 }
@@ -629,12 +704,13 @@ void sond_email_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akt
 }
 
 void sond_email_fenster_zur_aufgabe(GtkWindow *parent, SondClient *client, gint64 akte_id,
-		gint64 aufgabe_id) {
-	fenster_oeffnen(parent, client, akte_id, aufgabe_id, NULL, NULL, 0, NULL, NULL, NULL);
+		gint64 aufgabe_id, void (*fertig)(gpointer), gpointer user_data, GDestroyNotify frei) {
+	fenster_oeffnen(parent, client, akte_id, aufgabe_id, NULL, NULL, 0, fertig, user_data,
+			frei);
 }
 
 void sond_email_fenster_durchschrift(GtkWindow *parent, SondClient *client, gint64 akte_id,
-		gint64 an_id, gint64 original_id, gint64 aufgabe_id, void (*fertig)(gpointer),
+		gint64 an_id, gint64 original_id, void (*fertig)(gpointer),
 		gpointer user_data, GDestroyNotify frei) {
 	GError *error = NULL;
 	SondDokument *original = sond_schriftverkehr_laden_dokument(client, original_id, &error);
@@ -653,6 +729,6 @@ void sond_email_fenster_durchschrift(GtkWindow *parent, SondClient *client, gint
 
 		return;
 	}
-	fenster_oeffnen(parent, client, akte_id, aufgabe_id, NULL, original, an_id, fertig,
+	fenster_oeffnen(parent, client, akte_id, 0, NULL, original, an_id, fertig,
 			user_data, frei);
 }

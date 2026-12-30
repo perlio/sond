@@ -54,7 +54,6 @@ typedef struct {
 	gchar *akte;                /* "23/26 Kurzbezeichnung" */
 	GPtrArray *beteiligte;      /* SondClientEdgeNode */
 	gchar *an_name;             /* des gewählten Empfängers */
-	SondDokument *original;     /* Anschreiben zur Durchschrift dieses Dokuments, sonst NULL */
 	GtkWidget *fenster;
 	GtkWidget *dd_an, *tv_anschrift, *tv_anrede, *tv_betreff, *dd_vorlage, *status;
 	GtkStringList *vorlagen;
@@ -72,7 +71,6 @@ static void fenster_free(gpointer data) {
 	g_free(f->zeichen);
 	g_free(f->akte);
 	g_free(f->an_name);
-	sond_dokument_free(f->original);
 	g_free(f);
 }
 
@@ -277,8 +275,6 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 
 	Werte werte = { anschrift, anrede, zeilen, f->zeichen, f->akte, NULL, NULL };
 
-	if (f->original)
-		als_durchschrift(d, f->original, &werte, &vom);
 	ziel = anlegen(f, d, vorlage, &werte, &error);
 	if (ziel && f->aufgabe_id > 0
 			&& !sond_aufgabe_server_ergebnis(f->client, f->aufgabe_id, d->id, &error))
@@ -472,11 +468,8 @@ void sond_schreiben_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64
 			user_data, frei);
 }
 
-static gboolean durchschrift_vorlage_waehlen(Fenster *f, GError **error);
-
-/* übernimmt @original */
 static void fenster_oeffnen(GtkWindow *parent, SondClient *client, gint64 akte_id,
-		gint64 an_id, const gchar *rolle, gint64 aufgabe_id, SondDokument *original,
+		gint64 an_id, const gchar *rolle, gint64 aufgabe_id,
 		SondSchreibenFertig fertig, gpointer user_data, GDestroyNotify frei) {
 	Fenster *f = g_new0(Fenster, 1);
 	GtkStringList *namen = gtk_string_list_new(NULL);
@@ -492,7 +485,6 @@ static void fenster_oeffnen(GtkWindow *parent, SondClient *client, gint64 akte_i
 	f->client = g_object_ref(client);
 	f->akte_id = akte_id;
 	f->aufgabe_id = aufgabe_id;
-	f->original = original;
 	f->fertig = fertig;
 	f->user_data = user_data;
 	f->frei = frei;
@@ -550,8 +542,6 @@ static void fenster_oeffnen(GtkWindow *parent, SondClient *client, gint64 akte_i
 	gtk_window_set_child(GTK_WINDOW(f->fenster), box);
 	g_object_set_data_full(G_OBJECT(f->fenster), "daten", f, fenster_free);
 
-	if (f->original && !durchschrift_vorlage_waehlen(f, &error))
-		fehler_melden(f, "Vorlage zur Durchschrift fehlt", &error);
 	g_signal_connect(f->dd_an, "notify::selected", G_CALLBACK(on_empfaenger), f);
 	g_signal_connect(abbrechen, "clicked", G_CALLBACK(on_abbrechen), f);
 	g_signal_connect(erstellen, "clicked", G_CALLBACK(on_erstellen), f);
@@ -603,23 +593,6 @@ static gchar* durchschrift_vorlage_pfad(Fenster *f, const SondDokument *original
 		return NULL;
 
 	return g_steal_pointer(&pfad);
-}
-
-static gboolean durchschrift_vorlage_waehlen(Fenster *f, GError **error) {
-	g_autofree gchar *pfad = durchschrift_vorlage_pfad(f, f->original, error);
-	g_autofree gchar *name = pfad ? g_path_get_basename(pfad) : NULL;
-	guint n = g_list_model_get_n_items(G_LIST_MODEL(f->vorlagen));
-	guint i = 0;
-
-	if (!pfad)
-		return FALSE;
-	while (i < n && g_strcmp0(gtk_string_list_get_string(f->vorlagen, i), name) != 0)
-		i++;
-	if (i == n)
-		gtk_string_list_append(f->vorlagen, name);
-	gtk_drop_down_set_selected(GTK_DROP_DOWN(f->dd_vorlage), i);
-
-	return TRUE;
 }
 
 gchar* sond_schreiben_durchschrift(SondClient *client, gint64 akte_id, gint64 an_id,
@@ -681,30 +654,6 @@ ende:
 void sond_schreiben_fenster_zur_aufgabe(GtkWindow *parent, SondClient *client, gint64 akte_id,
 		gint64 an_id, const gchar *rolle, gint64 aufgabe_id, SondSchreibenFertig fertig,
 		gpointer user_data, GDestroyNotify frei) {
-	fenster_oeffnen(parent, client, akte_id, an_id, rolle, aufgabe_id, NULL, fertig, user_data,
+	fenster_oeffnen(parent, client, akte_id, an_id, rolle, aufgabe_id, fertig, user_data,
 			frei);
-}
-
-void sond_schreiben_fenster_durchschrift(GtkWindow *parent, SondClient *client, gint64 akte_id,
-		gint64 an_id, gint64 original_id, gint64 aufgabe_id, SondSchreibenFertig fertig,
-		gpointer user_data, GDestroyNotify frei) {
-	GError *error = NULL;
-	SondDokument *original = sond_schriftverkehr_laden_dokument(client, original_id, &error);
-
-	if (!original || !sond_dokument_pdf(original)) {
-		g_autofree gchar *grund = error ? kal_fehlertext(error) :
-				g_strdup("Das Dokument hat keine PDF-Datei.");
-		GtkAlertDialog *dialog = gtk_alert_dialog_new("Durchschrift nicht möglich: %s", grund);
-
-		gtk_alert_dialog_show(dialog, parent);
-		g_object_unref(dialog);
-		g_clear_error(&error);
-		sond_dokument_free(original);
-		if (frei)
-			frei(user_data);
-
-		return;
-	}
-	fenster_oeffnen(parent, client, akte_id, an_id, NULL, aufgabe_id, original, fertig,
-			user_data, frei);
 }

@@ -33,16 +33,12 @@ G_BEGIN_DECLS
 #define SOND_AUFGABE_LABEL "Aufgabe"
 #define SOND_AUFGABE_KANTE_AKTE "Aufgabe"       /* Akte -> Aufgabe */
 #define SOND_AUFGABE_KANTE_ANLASS "Anlass"      /* Aufgabe bzw. Termin -> Dokument */
-#define SOND_AUFGABE_KANTE_AN "An"              /* Aufgabe -> Kontakt, bei Durchschrift */
 #define SOND_AUFGABE_KANTE_WAHRT "wahrt"        /* Aufgabe -> Frist, die sie wahren soll */
 #define SOND_AUFGABE_KANTE_FOLGE "Folge"        /* Aufgabe -> die, die an ihre Stelle tritt */
 #define SOND_AUFGABE_KANTE_ERGEBNIS "Ergebnis"  /* Aufgabe -> entstandenes Schreiben */
 
-#define SOND_AUFGABE_VORLAGE "Vorlage"          /* Akte auf den Stapel */
-#define SOND_AUFGABE_AUFTRAG "Auftrag"          /* sonst. Auftrag */
-#define SOND_AUFGABE_DIKTAT "Diktat"            /* kann mehrere Schreiben ergeben, oder keines */
+#define SOND_AUFGABE_AUFTRAG "Auftrag"          /* die einzige Art */
 #define SOND_AUFGABE_DIKTATE "Diktate"          /* Ordner der Tondateien in der Library */
-#define SOND_AUFGABE_DURCHSCHRIFT "Durchschrift"
 
 #define SOND_AUFGABE_OFFEN "offen"
 #define SOND_AUFGABE_ERLEDIGT "erledigt"
@@ -69,7 +65,6 @@ typedef struct {
 	gchar **ergebnisse;     /* Knoten-IDs der entstandenen Schreiben */
 	gint64 akte_id;
 	gint64 dokument_id;     /* 0 = ohne Anlass */
-	gint64 an_id;           /* 0 = keiner; wird nur beim Anlegen gesetzt */
 } SondAufgabe;
 
 /* offen, mit neuer Kennung */
@@ -86,9 +81,8 @@ gboolean sond_aufgabe_erledigen(SondAufgabe *a, const gchar *zeitpunkt, const gc
 void sond_aufgabe_in_knoten(const SondAufgabe *a, SondGraphNode *node);
 SondAufgabe* sond_aufgabe_aus_knoten(SondGraphNode *node);
 
-/* ein Stapelgrund als Satz, etwa "Frist bis 30.12.2026: Klage" (g_free). @konten (nullable):
- * Konto -> Kürzel dessen, der vorgelegt hat */
-gchar* sond_aufgabe_grund_satz(SondGraphNode *node, GHashTable *konten);
+/* ein Termin als Satz, etwa "Frist bis 30.12.2026: Klage" (g_free) */
+gchar* sond_aufgabe_grund_satz(SondGraphNode *node);
 
 /* "Diktate/name" zur Datei @quelle, unter @library noch nicht vorhanden (g_free) */
 gchar* sond_aufgabe_tonziel(const gchar *library, const gchar *quelle);

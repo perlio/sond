@@ -30,6 +30,7 @@
 #include "sond_email_fenster.h"
 #include "sond_neu_knopf.h"
 #include "sond_ausgang_fenster.h"
+#include "sond_durchschrift.h"
 #include "../sond_akten.h"
 #include "../sond_import.h"
 #include "../kalender/sond_kalender_hilfen.h"
@@ -46,7 +47,7 @@ typedef struct {
 	gint64 akte_id;
 	gboolean aenderbar;
 	GtkWidget *btn_neu, *btn_oeffnen;
-	GtkWidget *btn_ausfertigen, *btn_versenden, *btn_zurueck, *btn_verschieben, *btn_auftrag, *btn_zugestellt;
+	GtkWidget *btn_ausfertigen, *btn_versenden, *btn_zurueck, *btn_verschieben, *btn_auftrag, *btn_zugestellt, *btn_durchschrift;
 	GPtrArray *dokumente;   /* die angezeigten */
 } Stand;
 
@@ -79,6 +80,8 @@ static void knoepfe_aktualisieren(Stand *s) {
 	gtk_widget_set_sensitive(s->btn_verschieben,
 			s->aenderbar && d && g_strcmp0(d->richtung, "eingang") == 0);
 	gtk_widget_set_sensitive(s->btn_auftrag, s->aenderbar && d && s->akte_id > 0);
+	gtk_widget_set_sensitive(s->btn_durchschrift,
+			s->aenderbar && d && s->akte_id > 0 && sond_dokument_pdf(d));
 	gtk_widget_set_visible(s->btn_zugestellt, d && sond_dokument_eb_offen(d));
 	gtk_widget_set_sensitive(s->btn_zugestellt, s->aenderbar);
 	gtk_widget_set_sensitive(s->btn_ausfertigen, entwurf && sond_dokument_entwurf(d));
@@ -572,7 +575,7 @@ static void on_zugestellt(GtkButton *button, gpointer user_data) {
 	gtk_window_present(GTK_WINDOW(z->fenster));
 }
 
-/* Aufträge zum markierten Dokument; eine Durchschrift nur, wenn es eine PDF hat */
+/* Aufträge zum markierten Dokument */
 static void on_auftrag_fenster_zu(gpointer data) {
 	nachladen(data);
 	nachladen_free(data);
@@ -603,9 +606,12 @@ static void on_auftrag(GtkButton *button, gpointer user_data) {
 
 			return;
 		}
-		g_signal_connect_swapped(sond_verfuegen_fenster_zeigen(fenster_von(s), s->client,
-				frisch, s->akte_id, lfd_nr, year, NULL, NULL), "destroy",
-				G_CALLBACK(on_auftrag_fenster_zu), nachladen_neu(s));
+		GtkWindow *fenster = sond_verfuegen_fenster_zeigen(fenster_von(s), s->client, frisch,
+				s->akte_id, lfd_nr, year, NULL, NULL);
+
+		sond_verfuegen_fenster_danach(fenster, nachladen, nachladen_neu(s), nachladen_free);
+		g_signal_connect_swapped(fenster, "destroy", G_CALLBACK(on_auftrag_fenster_zu),
+				nachladen_neu(s));
 
 		return;
 	}
@@ -613,10 +619,17 @@ static void on_auftrag(GtkButton *button, gpointer user_data) {
 	sond_bearbeiten_dokument(b, d, NULL);
 	g_signal_connect_swapped(sond_bearbeiten_fenster(b), "destroy",
 			G_CALLBACK(on_auftrag_fenster_zu), nachladen_neu(s));
-	if (!sond_dokument_pdf(d))
-		sond_auftrag_maske_ohne_durchschrift(sond_bearbeiten_maske(b));
 	sond_bearbeiten_knopf(b, "Speichern", "Aufträge anlegen", sond_bearbeiten_speichern, NULL);
 	sond_bearbeiten_zeigen(b, fenster_von(s), NULL);
+}
+
+static void on_durchschrift(GtkButton *button, gpointer user_data) {
+	Stand *s = user_data;
+	SondDokument *d = gewaehlt(s);
+
+	if (d)
+		sond_durchschrift_fenster(fenster_von(s), s->client, s->akte_id, d->id, nachladen,
+				nachladen_neu(s), nachladen_free);
 }
 
 /* beim Anzeigen neu laden: im Bereich "Eingang" kann verfügt worden sein */
@@ -700,6 +713,9 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	s->btn_auftrag = gtk_button_new_with_label("Auftrag …");
 	g_signal_connect(s->btn_auftrag, "clicked", G_CALLBACK(on_auftrag), s);
 	gtk_box_append(GTK_BOX(leiste), s->btn_auftrag);
+	s->btn_durchschrift = gtk_button_new_with_label("Durchschrift …");
+	g_signal_connect(s->btn_durchschrift, "clicked", G_CALLBACK(on_durchschrift), s);
+	gtk_box_append(GTK_BOX(leiste), s->btn_durchschrift);
 	s->btn_verschieben = gtk_button_new_with_label("In andere Akte …");
 	g_signal_connect(s->btn_verschieben, "clicked", G_CALLBACK(on_verschieben), s);
 	gtk_box_append(GTK_BOX(leiste), s->btn_verschieben);

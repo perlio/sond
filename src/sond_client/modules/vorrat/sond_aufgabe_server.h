@@ -34,7 +34,10 @@ gboolean sond_aufgabe_anlegen(SondClient *client, SondAufgabe *a, GError **error
  * nachgeführt. */
 gboolean sond_aufgabe_server_erledigen(SondClient *client, SondAufgabe *a, GError **error);
 
-/* Vorlage oder Termin (Wiedervorlage, Frist) als erledigt vermerken; gibt es den Knoten nicht
+/* Wiedervorlage löschen; gibt es sie nicht mehr, ist das kein Fehler */
+gboolean sond_aufgabe_server_wv_loeschen(SondClient *client, gint64 id, GError **error);
+
+/* Frist als erledigt vermerken; gibt es den Knoten nicht
  * mehr oder ist er schon erledigt, ist das kein Fehler */
 gboolean sond_aufgabe_server_grund_erledigen(SondClient *client, gint64 id, GError **error);
 
@@ -74,6 +77,10 @@ gboolean sond_aufgabe_server_weitergeben(SondClient *client, gint64 id, const gc
 		SondAufgabe *folge, GError **error);
 
 /* das Schreiben @dokument_id als Ergebnis der Aufgabe @id vermerken */
+/* Wiedervorlage heute an @kuerzel, mit @dokument_id (0 = keines) als Anlass */
+gboolean sond_aufgabe_server_vorlegen(SondClient *client, gint64 akte_id, const gchar *kuerzel,
+		const gchar *grund, gint64 dokument_id, GError **error);
+
 gboolean sond_aufgabe_server_ergebnis(SondClient *client, gint64 id, gint64 dokument_id,
 		GError **error);
 

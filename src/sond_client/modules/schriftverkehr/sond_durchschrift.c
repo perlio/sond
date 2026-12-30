@@ -20,11 +20,11 @@
 
 #include <string.h>
 
-#include "sond_ausfertigen.h"
-#include "sond_mail_fenster.h"
+#include "sond_ausgang_fenster.h"
 #include "sond_email_fenster.h"
+#include "sond_schreiben_fenster.h"
 #include "sond_schriftverkehr_server.h"
-#include "../vorrat/sond_aufgabe_server.h"
+#include "../kontakt/sond_kontakt_daten.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../../../sond_file_helper.h"
 
@@ -89,119 +89,186 @@ gchar* sond_durchschrift_mailtext(const gchar *vorlagen_dir, const gchar *anrede
 	return g_string_free(text, FALSE);
 }
 
-/* ---- unversandtes Ergebnis verwerfen ------------------------------------------------------- */
+/* ---- das Fenster "Durchschrift" ------------------------------------------------------------- */
 
 typedef struct {
 	SondClient *client;
-	GtkWindow *parent;
-	gint64 akte_id;
-	SondDokument *brief;
-	gboolean abbrechbar;
-	void (*weiter)(gpointer);
+	gint64 akte_id, dokument_id;
+	GArray *kontakte;
+	GtkWidget *fenster, *an;
+	void (*fertig)(gpointer);
 	gpointer user_data;
 	GDestroyNotify frei;
-} Verwerfen;
+} Durchschrift;
 
-static void verwerfen_ende(Verwerfen *v) {
-	if (v->frei)
-		v->frei(v->user_data);
-	g_clear_object(&v->client);
-	g_clear_object(&v->parent);
-	sond_dokument_free(v->brief);
-	g_free(v);
+static void durchschrift_free(gpointer data) {
+	Durchschrift *w = data;
+
+	if (w->frei)
+		w->frei(w->user_data);
+	g_clear_object(&w->client);
+	g_array_unref(w->kontakte);
+	g_free(w);
 }
 
-/* erst der Knoten, dann die Dateien: scheitert es, bleibt eher eine Datei als eine Lücke */
-static gboolean verwerfen(Verwerfen *v, GError **error) {
-	g_autofree gchar *akte_dir = NULL, *vorlagen_dir = NULL, *odt = NULL;
-	g_autoptr(SondGraphNode) node = NULL;
+static gint64 gewaehlt(Durchschrift *w) {
+	guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(w->an));
 
-	if (!sond_mail_verzeichnisse(v->client, v->akte_id, &akte_dir, &vorlagen_dir, error))
-		return FALSE;
-	if (sond_dokument_entwurf(v->brief))
-		odt = g_build_filename(akte_dir, sond_dokument_entwurf(v->brief), NULL);
-	if (odt && sond_exists(odt) && sond_ausfertigen_offen(odt)) {
-		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_BUSY,
-				"Der Entwurf ist noch geöffnet.");
-
-		return FALSE;
-	}
-	if (!sond_client_lock_node(v->client, v->brief->id, "Verwerfen", error))
-		return FALSE;
-	node = sond_client_load_node(v->client, v->brief->id, error);
-	if (!node || !sond_client_delete_node(v->client, node, error)) {
-		sond_client_unlock_node(v->client, v->brief->id, NULL);
-
-		return FALSE;
-	}
-	for (guint i = 0; v->brief->dateien && v->brief->dateien[i]; i++) {
-		g_autofree gchar *pfad = g_build_filename(akte_dir, v->brief->dateien[i], NULL);
-
-		if (sond_exists(pfad) && !sond_remove(pfad, error)) {
-			g_prefix_error(error, "%s nicht gelöscht: ", v->brief->dateien[i]);
-
-			return FALSE;
-		}
-	}
-
-	return TRUE;
+	return i < w->kontakte->len ? g_array_index(w->kontakte, gint64, i) : 0;
 }
 
-static void on_verwerfen_antwort(GObject *source, GAsyncResult *result, gpointer user_data) {
-	Verwerfen *v = user_data;
-	gint knopf = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, NULL);
+/* die E-Mail ist ausgefüllt und wird nur noch gesendet */
+static void on_email(GtkButton *button, gpointer user_data) {
+	Durchschrift *w = user_data;
+	GtkWindow *parent = gtk_window_get_transient_for(GTK_WINDOW(w->fenster));
+	gint64 an_id = gewaehlt(w);
+	void (*fertig)(gpointer) = w->fertig;
+	gpointer data = w->user_data;
+	GDestroyNotify frei = w->frei;
+
+	/* die Aufrufe gehen an das E-Mail-Fenster über */
+	w->fertig = NULL;
+	w->frei = NULL;
+	sond_email_fenster_durchschrift(parent, w->client, w->akte_id, an_id, w->dokument_id,
+			fertig, data, frei);
+	gtk_window_destroy(GTK_WINDOW(w->fenster));
+}
+
+/* Anschreiben anlegen und gleich ausfertigen; gedruckt und versandt wird aus dem "Ausgang" */
+static void on_post(GtkButton *button, gpointer user_data) {
+	Durchschrift *w = user_data;
+	GtkWindow *parent = gtk_window_get_transient_for(GTK_WINDOW(w->fenster));
 	GError *error = NULL;
+	SondDokument *original = sond_schriftverkehr_laden_dokument(w->client, w->dokument_id,
+			&error);
+	SondDokument *brief = NULL;
+	g_autofree gchar *pfad = NULL;
+	gint64 neu_id = 0;
 
-	/* Knöpfe: "Abbrechen" (nur wenn abbrechbar), "Behalten", "Verwerfen" */
-	if (!v->abbrechbar)
-		knopf++;
-	if (knopf != 0) {
-		if (knopf == 2 && !verwerfen(v, &error))
-			melden(v->parent, "Nicht (vollständig) verworfen", &error);
-		v->weiter(v->user_data);
-	}
-	verwerfen_ende(v);
-}
-
-void sond_durchschrift_aufraeumen(GtkWindow *parent, SondClient *client, gint64 akte_id,
-		gint64 aufgabe_id, gboolean abbrechbar, void (*weiter)(gpointer), gpointer user_data,
-		GDestroyNotify frei) {
-	Verwerfen *v = g_new0(Verwerfen, 1);
-	SondAufgabe *a = sond_aufgabe_server_laden(client, aufgabe_id, NULL);
-	const gchar *mit_abbrechen[] = { "Abbrechen", "Behalten", "Verwerfen", NULL };
-	g_autoptr(GtkAlertDialog) frage = NULL;
-
-	v->client = g_object_ref(client);
-	v->parent = parent ? g_object_ref(parent) : NULL;
-	v->akte_id = akte_id;
-	v->abbrechbar = abbrechbar;
-	v->weiter = weiter;
-	v->user_data = user_data;
-	v->frei = frei;
-	for (guint i = 0; a && !v->brief && a->ergebnisse && a->ergebnisse[i]; i++) {
-		SondDokument *brief = sond_schriftverkehr_laden_dokument(client,
-				g_ascii_strtoll(a->ergebnisse[i], NULL, 10), NULL);
-
-		if (brief && (sond_dokument_unversandt(brief) || sond_email_ist_entwurf(brief)))
-			v->brief = brief;
-		else
-			sond_dokument_free(brief);
-	}
-	sond_aufgabe_free(a);
-	if (!v->brief || akte_id <= 0) {
-		weiter(user_data);
-		verwerfen_ende(v);
+	if (original)
+		pfad = sond_schreiben_durchschrift(w->client, w->akte_id, gewaehlt(w), original,
+				&neu_id, &error);
+	if (pfad)
+		brief = sond_schriftverkehr_laden_dokument(w->client, neu_id, &error);
+	sond_dokument_free(original);
+	if (!brief) {
+		melden(GTK_WINDOW(w->fenster), pfad ?
+				"Das Anschreiben liegt als Entwurf in der E-Akte, ist aber nicht ausgefertigt" :
+				"Kein Anschreiben angelegt", &error);
 
 		return;
 	}
-	frage = gtk_alert_dialog_new("Unversandte Durchschrift verwerfen?");
-	{
-		g_autofree gchar *text = g_strdup_printf("\"%s\" ist nicht versandt worden. Verwerfen "
-				"löscht das Dokument und seine Dateien.", sond_dokument_titel(v->brief));
+	if (w->fertig)
+		w->fertig(w->user_data);    /* der Entwurf ist schon da */
+	sond_ausfertigen_fenster_zeigen(parent, w->client, brief, w->akte_id, w->fertig,
+			w->user_data, w->frei);
+	w->fertig = NULL;
+	w->frei = NULL;
+	gtk_window_destroy(GTK_WINDOW(w->fenster));
+}
 
-		gtk_alert_dialog_set_detail(frage, text);
+void sond_durchschrift_fenster(GtkWindow *parent, SondClient *client, gint64 akte_id,
+		gint64 dokument_id, void (*fertig)(gpointer), gpointer user_data, GDestroyNotify frei) {
+	Durchschrift *w = g_new0(Durchschrift, 1);
+	GError *error = NULL;
+	SondDokument *d = sond_schriftverkehr_laden_dokument(client, dokument_id, &error);
+	GPtrArray *kanten = d ? sond_client_load_edges(client, akte_id, "Beteiligter", FALSE,
+			&error) : NULL;
+	GtkStringList *namen = gtk_string_list_new(NULL);
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	GtkWidget *zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	GtkWidget *abbrechen = gtk_button_new_with_label("Abbrechen");
+	GtkWidget *post = gtk_button_new_with_label("Per Post");
+	GtkWidget *email = gtk_button_new_with_label("Per E-Mail");
+	GtkWidget *titel = NULL;
+	guint mandant = 0;
+	gboolean gefunden = FALSE;
+
+	w->client = g_object_ref(client);
+	w->akte_id = akte_id;
+	w->dokument_id = dokument_id;
+	w->fertig = fertig;
+	w->user_data = user_data;
+	w->frei = frei;
+	w->kontakte = g_array_new(FALSE, FALSE, sizeof(gint64));
+	for (guint i = 0; kanten && i < kanten->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+		g_autofree gchar *rolle = kontakt_kante_wert(en->edge, "rolle");
+		g_autofree gchar *name = kontakt_wert(en->node, "name");
+		g_autofree gchar *vorname = kontakt_wert(en->node, "vorname");
+		g_autofree gchar *eintrag = g_strconcat(rolle, rolle[0] ? ": " : "", vorname,
+				vorname[0] ? " " : "", name, NULL);
+		gint64 id = sond_graph_node_get_id(en->node);
+
+		if (!gefunden && g_str_has_prefix(rolle, "Mandant")) {
+			mandant = w->kontakte->len;
+			gefunden = TRUE;
+		}
+		g_array_append_val(w->kontakte, id);
+		gtk_string_list_append(namen, eintrag);
 	}
-	gtk_alert_dialog_set_buttons(frage, abbrechbar ? mit_abbrechen : mit_abbrechen + 1);
-	gtk_alert_dialog_set_cancel_button(frage, 0);
-	gtk_alert_dialog_choose(frage, parent, NULL, on_verwerfen_antwort, v);
+	g_clear_pointer(&kanten, g_ptr_array_unref);
+	if (!d || !sond_dokument_pdf(d) || !w->kontakte->len) {
+		if (!error)
+			g_set_error_literal(&error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+					d && sond_dokument_pdf(d) ? "Die Akte hat keine Beteiligten." :
+					"Das Dokument hat keine PDF-Datei.");
+		melden(parent, "Durchschrift nicht möglich", &error);
+		sond_dokument_free(d);
+		g_object_unref(namen);
+		g_object_ref_sink(box);
+		g_object_unref(box);
+		g_object_ref_sink(zeile);
+		g_object_unref(zeile);
+		g_object_ref_sink(leiste);
+		g_object_unref(leiste);
+		g_object_ref_sink(abbrechen);
+		g_object_unref(abbrechen);
+		g_object_ref_sink(post);
+		g_object_unref(post);
+		g_object_ref_sink(email);
+		g_object_unref(email);
+		durchschrift_free(w);
+
+		return;
+	}
+
+	w->fenster = gtk_window_new();
+	gtk_window_set_title(GTK_WINDOW(w->fenster), "Durchschrift");
+	gtk_window_set_default_size(GTK_WINDOW(w->fenster), 460, -1);
+	gtk_window_set_modal(GTK_WINDOW(w->fenster), TRUE);
+	if (parent)
+		gtk_window_set_transient_for(GTK_WINDOW(w->fenster), parent);
+	g_object_set_data_full(G_OBJECT(w->fenster), "daten", w, durchschrift_free);
+	gtk_widget_set_margin_top(box, 12);
+	gtk_widget_set_margin_bottom(box, 12);
+	gtk_widget_set_margin_start(box, 12);
+	gtk_widget_set_margin_end(box, 12);
+	gtk_window_set_child(GTK_WINDOW(w->fenster), box);
+
+	titel = gtk_label_new(sond_dokument_titel(d));
+	gtk_label_set_xalign(GTK_LABEL(titel), 0.0f);
+	gtk_label_set_wrap(GTK_LABEL(titel), TRUE);
+	gtk_widget_add_css_class(titel, "heading");
+	gtk_box_append(GTK_BOX(box), titel);
+	sond_dokument_free(d);
+
+	w->an = gtk_drop_down_new(G_LIST_MODEL(namen), NULL);
+	gtk_drop_down_set_selected(GTK_DROP_DOWN(w->an), mandant);
+	gtk_widget_set_hexpand(w->an, TRUE);
+	gtk_box_append(GTK_BOX(zeile), gtk_label_new("an"));
+	gtk_box_append(GTK_BOX(zeile), w->an);
+	gtk_box_append(GTK_BOX(box), zeile);
+
+	gtk_widget_set_halign(leiste, GTK_ALIGN_END);
+	gtk_widget_add_css_class(email, "suggested-action");
+	g_signal_connect_swapped(abbrechen, "clicked", G_CALLBACK(gtk_window_destroy), w->fenster);
+	g_signal_connect(post, "clicked", G_CALLBACK(on_post), w);
+	g_signal_connect(email, "clicked", G_CALLBACK(on_email), w);
+	gtk_box_append(GTK_BOX(leiste), abbrechen);
+	gtk_box_append(GTK_BOX(leiste), post);
+	gtk_box_append(GTK_BOX(leiste), email);
+	gtk_box_append(GTK_BOX(box), leiste);
+	gtk_window_present(GTK_WINDOW(w->fenster));
 }

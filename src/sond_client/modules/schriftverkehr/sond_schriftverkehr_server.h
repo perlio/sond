@@ -64,9 +64,6 @@ gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 gboolean sond_schriftverkehr_verschieben(SondClient *client, gint64 dokument_id, gint64 alte_akte,
 		gint64 neue_akte, const gchar *const *dateien, const gchar *vermerk, GError **error);
 
-/* offenen Punkt als ausgeführt kennzeichnen; @v wird nachgeführt */
-gboolean sond_schriftverkehr_ausgefuehrt(SondClient *client, SondVerfuegung *v, GError **error);
-
 /* Entwurf -> ausgefertigt: @pdf (relativ zur Aktenbibliothek) wird erste Datei, @eml (nullable)
  * die wartende E-Mail, @datum ist das Briefdatum, @wege (Bits) werden offene Kanten "An".
  * @d wird nachgeführt. */
@@ -91,10 +88,6 @@ gboolean sond_schriftverkehr_versenden(SondClient *client, SondDokument *d, GPtr
 
 /* ein Dokument samt Empfängern (frisch) */
 SondDokument* sond_schriftverkehr_laden_dokument(SondClient *client, gint64 id, GError **error);
-
-/* offene Durchschrift-Aufgaben, deren Ergebnis das versandte @dokument_id ist, sind ausgeführt */
-gboolean sond_schriftverkehr_durchschrift_erledigen(SondClient *client, gint64 dokument_id,
-		GError **error);
 
 /* ausgefertigt, aber noch nicht an alle versandt (element-type SondKorbEintrag), älteste zuerst */
 GPtrArray* sond_schriftverkehr_zu_versenden(SondClient *client, GError **error);

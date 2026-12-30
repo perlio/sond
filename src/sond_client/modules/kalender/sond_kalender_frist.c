@@ -217,9 +217,9 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
         else
             beginn = g_strdup_printf("%sT00:00", ende_datum);
 
-        /* Ein neues oder geändertes Datum muss in der Zukunft liegen */
-        if (g_strcmp0(ende, d->ende_alt) != 0 && strncmp(ende_datum, heute, 10) <= 0) {
-            meldung(d, "Eine Wiedervorlage muss in der Zukunft liegen.", TRUE);
+        /* Ein neues oder geändertes Datum darf nicht vergangen sein; heute heißt "vorlegen" */
+        if (g_strcmp0(ende, d->ende_alt) != 0 && strncmp(ende_datum, heute, 10) < 0) {
+            meldung(d, "Eine Wiedervorlage darf nicht in der Vergangenheit liegen.", TRUE);
             goto ende;
         }
     }
@@ -265,6 +265,9 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
     gboolean ok;
 
     if (d->node == NULL) {
+        /* wer vorlegt, steht auf dem Schreibtisch dabei */
+        if (!d->frist)
+            kal_eigenschaft_setzen(node, "angelegt_von", sond_client_get_user_id(d->client));
         ok = sond_client_create_and_lock_node(d->client, node, LOCK_GRUND, &error);
         if (ok) {
             d->node = node;
@@ -551,14 +554,7 @@ static void maske_fuellen(Dlg *d, GPtrArray *sb_alle, const gchar *eigenes) {
         d->ende_alt = g_strdup("");
         d->beginn_alt = g_strdup("");
         beginn = g_strdup_printf("%sT00:00", heute);
-        if (d->frist) {
-            ende = g_strdup_printf("%sT23:59", heute);
-        } else {
-            gchar *morgen = datum_in_tagen(1);
-
-            ende = g_strdup_printf("%sT23:59", morgen);
-            g_free(morgen);
-        }
+        ende = g_strdup_printf("%sT23:59", heute);
         g_free(heute);
     }
 

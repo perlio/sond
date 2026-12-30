@@ -31,23 +31,16 @@ G_BEGIN_DECLS
 
 typedef struct _SondAuftragMaske SondAuftragMaske;
 
-/* @dokument_id > 0: der Eingang, um den es geht. Eine Durchschrift gibt es nur mit Bezug zu einem
- * Eingang: diesem oder einem der mit sond_auftrag_maske_eingang genannten */
+/* @dokument_id > 0: das Dokument, um das es geht */
 SondAuftragMaske* sond_auftrag_maske_new(SondClient *client, gint64 akte_id, guint lfd_nr,
 		guint year, gint64 dokument_id);
 void sond_auftrag_maske_free(SondAuftragMaske *m);
-
-/* das Dokument ist keine PDF: keine Durchschrift davon; vor der ersten Zeile anzugeben */
-void sond_auftrag_maske_ohne_durchschrift(SondAuftragMaske *m);
 
 /* die Fristen der Akte haben sich geändert */
 void sond_auftrag_maske_fristen_neu(SondAuftragMaske *m);
 
 /* die Zeilen samt "+ Auftrag"; gehört dem, der es einbaut */
 GtkWidget* sond_auftrag_maske_widget(SondAuftragMaske *m);
-
-/* Eingang, von dem eine Durchschrift gehen kann; vor der ersten Zeile anzugeben */
-void sond_auftrag_maske_eingang(SondAuftragMaske *m, gint64 dokument_id, const gchar *name);
 
 /* je Zeile eine Aufgabe an @aufgaben anhängen; FALSE mit @fehler bei unvollständiger Zeile */
 gboolean sond_auftrag_maske_sammeln(SondAuftragMaske *m, GPtrArray *aufgaben,

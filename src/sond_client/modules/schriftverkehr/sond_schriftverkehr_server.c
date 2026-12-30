@@ -587,45 +587,6 @@ gboolean sond_schriftverkehr_verschieben(SondClient *client, gint64 dokument_id,
 	return ok;
 }
 
-gboolean sond_schriftverkehr_ausgefuehrt(SondClient *client, SondVerfuegung *v, GError **error) {
-	SondAufgabe *a = sond_aufgabe_server_laden(client, v->id, error);
-	/* der Versand kann ihn schon erledigt haben */
-	gboolean ok = a && (!sond_aufgabe_offen(a)
-			|| sond_aufgabe_server_erledigen(client, a, error));
-
-	if (ok) {
-		g_free(v->stand);
-		v->stand = g_strdup(SOND_VERFUEGUNG_AUSGEFUEHRT);
-	}
-	sond_aufgabe_free(a);
-
-	return ok;
-}
-
-/* offene Durchschriften, deren Ergebnis das Schreiben @dokument_id ist, sind ausgeführt */
-gboolean sond_schriftverkehr_durchschrift_erledigen(SondClient *client, gint64 dokument_id,
-		GError **error) {
-	GPtrArray *kanten = sond_client_load_edges(client, dokument_id, SOND_AUFGABE_KANTE_ERGEBNIS,
-			TRUE, error);
-	gboolean ok = TRUE;
-
-	if (!kanten)
-		return FALSE;
-	for (guint i = 0; ok && i < kanten->len; i++) {
-		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
-		SondAufgabe *a = sond_aufgabe_server_laden(client,
-				sond_graph_edge_get_source_id(en->edge), error);
-
-		ok = a != NULL;
-		if (a && g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) == 0 && sond_aufgabe_offen(a))
-			ok = sond_aufgabe_server_ausfuehren(client, a, error);
-		sond_aufgabe_free(a);
-	}
-	g_ptr_array_unref(kanten);
-
-	return ok;
-}
-
 void sond_korb_eintrag_free(SondKorbEintrag *e) {
 	if (!e)
 		return;
@@ -1010,11 +971,6 @@ gboolean sond_schriftverkehr_versenden(SondClient *client, SondDokument *d, GPtr
 		if (d->empfaenger)
 			g_ptr_array_unref(d->empfaenger);
 		d->empfaenger = g_steal_pointer(&mit->empfaenger);
-	}
-	if (ok && g_strcmp0(neu->stand, SOND_DOKUMENT_VERSANDT) == 0
-			&& !sond_schriftverkehr_durchschrift_erledigen(client, d->id, error)) {
-		g_prefix_error(error, "Versand vermerkt, aber der Auftrag ist noch offen: ");
-		ok = FALSE;
 	}
 
 ende:

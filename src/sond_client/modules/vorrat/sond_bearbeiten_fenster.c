@@ -22,6 +22,7 @@
 #include "sond_module_vorrat.h"
 #include "../kalender/sond_kalender_frist.h"
 #include "../kalender/sond_kalender_hilfen.h"
+#include "../schriftverkehr/sond_durchschrift.h"
 #include "../schriftverkehr/sond_schriftverkehr.h"
 #include "../schriftverkehr/sond_schriftverkehr_server.h"
 
@@ -39,7 +40,7 @@ struct _SondBearbeiten {
 	void (*geaendert)(gpointer);
 	gpointer geaendert_data;
 	GtkWidget *haken;           /* nullable */
-	gchar* (*nehmen)(gpointer); /* gesetzt: die Akte liegt vor */
+	gchar* (*nehmen)(gpointer); /* die angehakten Gründe, nach dem Speichern; sonst NULL */
 	gpointer nehmen_data;
 };
 
@@ -146,11 +147,25 @@ void sond_anlass_dokument(GtkWidget *box, SondClient *client, guint lfd_nr, guin
 		gtk_box_append(GTK_BOX(box), zustellung);
 }
 
+static void on_durchschrift(GtkButton *button, gpointer user_data) {
+	SondBearbeiten *b = user_data;
+
+	sond_durchschrift_fenster(GTK_WINDOW(b->fenster), b->client, b->akte_id, b->dokument_id,
+			NULL, NULL, NULL);
+}
+
 void sond_bearbeiten_dokument(SondBearbeiten *b, const SondDokument *d, GtkWidget *zustellung) {
 	gtk_window_set_title(GTK_WINDOW(b->fenster),
 			d->neu ? "Eingang bearbeiten" : "Dokument bearbeiten");
 	sond_anlass_dokument(b->anlass, b->client, b->lfd_nr, b->year, b->akte_id > 0, d,
 			zustellung);
+	if (b->akte_id > 0 && sond_dokument_pdf(d)) {
+		GtkWidget *button = gtk_button_new_with_label("Durchschrift …");
+
+		gtk_widget_set_halign(button, GTK_ALIGN_START);
+		g_signal_connect(button, "clicked", G_CALLBACK(on_durchschrift), b);
+		gtk_box_append(GTK_BOX(b->anlass), button);
+	}
 }
 
 /* ---- Fristen und Wiedervorlagen --------------------------------------------------------------- */
@@ -258,10 +273,9 @@ static void on_auftrag(GtkButton *button, gpointer user_data) {
 			b->year, *id, on_auftrag_geaendert, b);
 }
 
-/* "Diktat an muster: Klageentwurf · wahrt Frist bis 31.12.2026: Berufung" */
+/* "Auftrag an muster: Klageentwurf · wahrt Frist bis 31.12.2026: Berufung" */
 static gchar* auftrag_text(SondBearbeiten *b, const SondAufgabe *a) {
-	GString *s = g_string_new(g_strcmp0(a->art, SOND_AUFGABE_AUFTRAG) == 0 ?
-			"sonst. Auftrag" : a->art);
+	GString *s = g_string_new(a->art);
 
 	if (a->fuer)
 		g_string_append_printf(s, " an %s", a->fuer);
@@ -274,7 +288,7 @@ static gchar* auftrag_text(SondBearbeiten *b, const SondAufgabe *a) {
 				sond_graph_node_get_property_string(grund, "typ") : NULL;
 
 		if (g_strcmp0(typ, "Frist") == 0) {
-			g_autofree gchar *satz = sond_aufgabe_grund_satz(grund, NULL);
+			g_autofree gchar *satz = sond_aufgabe_grund_satz(grund);
 
 			g_string_append_printf(s, " \302\267 wahrt %s", satz);
 		}
@@ -502,7 +516,7 @@ static void on_knopf(GtkButton *button, gpointer user_data) {
 
 		return;
 	}
-	if (g_object_get_data(G_OBJECT(button), "nehmen")) {
+	if (b->nehmen) {
 		g_autofree gchar *meldung = b->nehmen(b->nehmen_data);
 
 		if (meldung) {
@@ -603,26 +617,6 @@ void sond_bearbeiten_set_stapel(SondBearbeiten *b, gchar* (*nehmen)(gpointer), g
 	b->nehmen_data = data;
 }
 
-/* aus dem einen Knopf des Einstiegs werden zwei, beide speichern wie er */
-static void stapel_knoepfe(SondBearbeiten *b) {
-	GtkWidget *lassen = gtk_widget_get_first_child(b->leiste);
-	GtkWidget *nehmen = gtk_button_new_with_label("Meine Gründe erledigt");
-
-	if (!lassen)
-		return;
-	gtk_button_set_label(GTK_BUTTON(lassen), "Noch nicht erledigt");
-	gtk_widget_set_tooltip_text(lassen, "Speichern; was die Akte hergebracht hat, bleibt offen");
-	gtk_widget_remove_css_class(lassen, "suggested-action");
-	gtk_widget_set_tooltip_text(nehmen, "Speichern; was unter \"Warum liegt sie auf dem Stapel?\" steht, ist damit erledigt");
-	gtk_widget_add_css_class(nehmen, "suggested-action");
-	g_object_set_data(G_OBJECT(nehmen), "handlung",
-			g_object_get_data(G_OBJECT(lassen), "handlung"));
-	g_object_set_data(G_OBJECT(nehmen), "data", g_object_get_data(G_OBJECT(lassen), "data"));
-	g_object_set_data(G_OBJECT(nehmen), "nehmen", nehmen);
-	g_signal_connect(nehmen, "clicked", G_CALLBACK(on_knopf), b);
-	gtk_box_prepend(GTK_BOX(b->leiste), nehmen);
-}
-
 void sond_bearbeiten_knopf(SondBearbeiten *b, const gchar *text, const gchar *tooltip,
 		SondBearbeitenHandlung handlung, gpointer data) {
 	GtkWidget *button = gtk_button_new_with_label(text);
@@ -642,8 +636,6 @@ void sond_bearbeiten_zeigen(SondBearbeiten *b, GtkWindow *parent, const gchar *a
 	if (b->dokument_id > 0 && b->akte_id > 0)
 		auftraege_block(b);
 	sond_vorrat_anlass(b, b->client, b->akte_id, b->haken);
-	if (b->nehmen)
-		stapel_knoepfe(b);
 	if (gtk_widget_get_first_child(b->anlass))
 		gtk_box_append(GTK_BOX(b->box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
 	fristen_block(b);

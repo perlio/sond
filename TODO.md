@@ -488,6 +488,21 @@ In "Akte bearbeiten" steht bei einem Dokument "Aufträge zu diesem Dokument" (di
 Schreibtisch und "Warum liegt sie auf dem Stapel?" zeigen nur, was die Akte herbringt (30.12.2026,
 gebaut, nicht ausprobiert): ferne und weggelegte Fristen nicht mehr.
 
+Vereinfachung (gebaut 30.12.2026, am Bildschirm noch nicht geprüft; ersetzt, was oben zu den Auftragsarten,
+zur Durchschrift als Auftrag und zur Vorlage steht):
+- Nur eine Art Auftrag: Empfänger, Text, wahlweise Tondatei, Dokument, zu wahrende Fristen;
+  "Erledigt".
+- Vorlage ist eine Wiedervorlage mit Datum heute ("die Akte soll bei X liegen"), auch bei
+  "Zur Durchsicht" (mit dem Entwurf als Anlass). Dafür: Wiedervorlage heute zulassen; auf dem
+  Schreibtisch richtet sie sich nach "Vorlage an", nicht nach dem Sachbearbeiter der Akte.
+- Durchschrift ist eine Handlung am Dokument (Knopf "Durchschrift …" in E-Akte und
+  "Eingang/Dokument bearbeiten": an wen, E-Mail oder Post; beim Verfügen ein Haken "danach
+  Durchschrift an Mandant"; im Versandfenster "danach Durchschrift"). E-Mail sofort, Post: Anschreiben ausgefertigt, Versand über Büro "Ausgang". Beim Postweg druckt das Sekretariat aus dem
+  "Ausgang" ("Drucken …", dann "Versand vermerken …").
+- Beim Versand ist der Auftrag angehakt, aus dem das Schreiben entstand; beim direkten Senden
+  einer E-Mail wird danach gefragt. Unter "Stand" steht, wie weit das Schreiben ist.
+- Die Wiedervorlage ist heute zulässig und dafür vorbelegt.
+
 Büro "Aufträge" in Spalten (30.12.2026, gebaut, nicht ausprobiert): vorn "Erteilt", danach
 geordnet (ältester oben, Fälliges rot); "Erledigte anzeigen" nimmt die der letzten 30 Tage dazu.
 
@@ -503,8 +518,14 @@ Im Fristfenster "Ausgelöst durch" mit "Öffnen" und "Entfernen" (wirkt beim Spe
 Eingangskorb, mit "Verfügen" (30.12.2026, vorher blieb er "zu verfügen").
 
 "Akte vorlegen" ist weg (29.12.2026): Vorlegen ist ein Auftrag, "Neuer Auftrag …" geht dafür auch
-ohne Sperre der Akte. Die Knöpfe bei vorliegender Akte heißen "Meine Gründe erledigt" und "Noch
-nicht erledigt" (statt "Vom Stapel nehmen" / "Auf dem Stapel lassen").
+ohne Sperre der Akte.
+
+Keine Sammelknöpfe mehr bei vorliegender Akte (30.12.2026, gebaut, nicht ausprobiert): unter "Warum
+liegt sie auf dem Stapel?" je Zeile ein Haken, der beim Speichern wirkt. Unten nur "Speichern" bzw.
+"Verfügen" und "Abbrechen". Eine Wiedervorlage hat keinen Erledigt-Vermerk, sie besteht oder nicht:
+"löschen", angehakt bei denen, die beim Öffnen fällig sind (mit der Vorlage erfüllt), nicht bei im
+Fenster neu angelegten. Vortragen heißt neues Datum. Nahe Frist: "weglegen", nie vorausgewählt,
+ausgegraut ab zwei Arbeitstage vor Ablauf.
 
 Register der Akte (29.12.2026, gebaut, nicht ausprobiert): über der Liste, was Neues anlegt,
 darunter "Markiert:" mit dem, was die markierte Zeile betrifft (Beteiligte, Termine, E-Akte,

@@ -21,21 +21,14 @@
 #include <gio/gio.h>
 
 #include "../kalender/sond_kalender_hilfen.h"
-#include "../kontakt/sond_kontakt_daten.h"
 #include "../sond_akten.h"
 #include "../sond_import.h"
 #include "../../../sond_graph/sond_graph_db.h"
 #include "../../../sond_graph/sond_graph_edge.h"
 
-/* Durchschrift zuletzt: ohne Eingang fehlt sie in der Auswahl */
-typedef enum {
-	ART_DIKTAT, ART_SONSTIGES, ART_VORLAGE, ART_DURCHSCHRIFT
-} MaskenArt;
-
 typedef struct {
 	GtkWidget *box;
-	GtkWidget *art, *ton, *text, *dokument, *beteiligter, *durch, *wer;
-	guint eigenes;                  /* Vorgabe für eine Vorlage */
+	GtkWidget *ton, *text, *durch;
 	GtkWidget *fristen;             /* Box mit den Haken */
 	GPtrArray *haken;               /* je Frist einer */
 } Zeile;
@@ -43,14 +36,12 @@ typedef struct {
 struct _SondAuftragMaske {
 	SondClient *client;
 	gint64 akte_id, dokument_id;
-	gboolean ohne_durchschrift;
 	guint lfd_nr, year;
 	GtkWidget *widget, *zeilen_box;
 	GPtrArray *zeilen;
-	GtkStringList *personen, *beteiligte, *dokumente;
-	GArray *kontakte, *dokument_ids, *frist_ids;
+	GtkStringList *personen;
+	GArray *frist_ids;
 	GPtrArray *frist_texte;
-	guint mandant, eigenes;
 };
 
 static void zeile_free(gpointer data) {
@@ -66,10 +57,6 @@ void sond_auftrag_maske_free(SondAuftragMaske *m) {
 	g_clear_object(&m->client);
 	g_ptr_array_unref(m->zeilen);
 	g_clear_object(&m->personen);
-	g_clear_object(&m->beteiligte);
-	g_clear_object(&m->dokumente);
-	g_array_unref(m->kontakte);
-	g_array_unref(m->dokument_ids);
 	g_array_unref(m->frist_ids);
 	g_ptr_array_unref(m->frist_texte);
 	g_free(m);
@@ -156,40 +143,12 @@ static void on_ton(GtkButton *button, gpointer user_data) {
 
 /* ---- Zeilen ----------------------------------------------------------------------------------- */
 
-static void on_art(GObject *dd, GParamSpec *pspec, gpointer user_data) {
-	Zeile *z = user_data;
-	guint art = gtk_drop_down_get_selected(GTK_DROP_DOWN(dd));
-
-	gtk_widget_set_visible(z->ton, art == ART_DIKTAT);
-	gtk_widget_set_visible(z->text, art != ART_DURCHSCHRIFT);
-	gtk_entry_set_placeholder_text(GTK_ENTRY(z->text),
-			art == ART_DIKTAT ? "Stichwort, z. B. Klageerwiderung" :
-			art == ART_VORLAGE ? "was ist zu tun? (kann leer bleiben)" : "z. B. Mandant anrufen");
-	gtk_widget_set_visible(z->fristen, art == ART_DIKTAT || art == ART_SONSTIGES);
-	gtk_label_set_text(GTK_LABEL(z->wer), art == ART_VORLAGE ? "an" : "durch");
-	/* vorgelegt wird einem Anwalt, nicht dem Sekretariat */
-	if (art == ART_VORLAGE && !gtk_drop_down_get_selected(GTK_DROP_DOWN(z->durch)))
-		gtk_drop_down_set_selected(GTK_DROP_DOWN(z->durch), z->eigenes);
-	gtk_widget_set_visible(z->beteiligter, art == ART_DURCHSCHRIFT);
-	if (z->dokument)
-		gtk_widget_set_visible(z->dokument, art == ART_DURCHSCHRIFT);
-}
-
 static void on_entfernen(GtkButton *button, gpointer user_data) {
 	SondAuftragMaske *m = user_data;
 	Zeile *z = g_object_get_data(G_OBJECT(button), "zeile");
 
 	gtk_box_remove(GTK_BOX(m->zeilen_box), z->box);
 	g_ptr_array_remove(m->zeilen, z);
-}
-
-static GtkWidget* auswahl(GtkStringList *liste, guint vorwahl) {
-	GtkWidget *dd = gtk_drop_down_new(G_LIST_MODEL(g_object_ref(liste)), NULL);
-
-	if (vorwahl < g_list_model_get_n_items(G_LIST_MODEL(liste)))
-		gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), vorwahl);
-
-	return dd;
 }
 
 static void haken_fuellen(SondAuftragMaske *m, Zeile *z) {
@@ -205,39 +164,25 @@ static void haken_fuellen(SondAuftragMaske *m, Zeile *z) {
 
 static void on_mehr(GtkButton *button, gpointer user_data) {
 	SondAuftragMaske *m = user_data;
-	static const gchar *const mit[] = { "Diktat", "sonst. Auftrag", "Vorlage", "Durchschrift",
-			NULL };
-	static const gchar *const ohne[] = { "Diktat", "sonst. Auftrag", "Vorlage", NULL };
 	Zeile *z = g_new0(Zeile, 1);
 	GtkWidget *oben = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *weg = gtk_button_new_with_label("✕");
 
 	z->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 	z->haken = g_ptr_array_new();
-	z->art = gtk_drop_down_new_from_strings(
-			!m->ohne_durchschrift && (m->dokument_id > 0 || m->dokument_ids->len) ? mit : ohne);
-	z->ton = gtk_button_new_with_label("Tondatei …");
-	g_signal_connect(z->ton, "clicked", G_CALLBACK(on_ton), NULL);
 	z->text = gtk_entry_new();
 	gtk_widget_set_hexpand(z->text, TRUE);
-	z->beteiligter = auswahl(m->beteiligte, m->mandant);
-	gtk_widget_set_hexpand(z->beteiligter, TRUE);
-	if (m->dokument_id <= 0)
-		z->dokument = auswahl(m->dokumente, 0);
-	z->durch = auswahl(m->personen, 0);
-	z->eigenes = m->eigenes;
-	z->wer = gtk_label_new("durch");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(z->text), "was ist zu tun?");
+	z->ton = gtk_button_new_with_label("Tondatei …");
+	g_signal_connect(z->ton, "clicked", G_CALLBACK(on_ton), NULL);
+	z->durch = gtk_drop_down_new(G_LIST_MODEL(g_object_ref(m->personen)), NULL);
 	gtk_widget_set_tooltip_text(weg, "Auftrag entfernen");
 	g_object_set_data(G_OBJECT(weg), "zeile", z);
 	g_signal_connect(weg, "clicked", G_CALLBACK(on_entfernen), m);
 
-	gtk_box_append(GTK_BOX(oben), z->art);
-	gtk_box_append(GTK_BOX(oben), z->ton);
 	gtk_box_append(GTK_BOX(oben), z->text);
-	if (z->dokument)
-		gtk_box_append(GTK_BOX(oben), z->dokument);
-	gtk_box_append(GTK_BOX(oben), z->beteiligter);
-	gtk_box_append(GTK_BOX(oben), z->wer);
+	gtk_box_append(GTK_BOX(oben), z->ton);
+	gtk_box_append(GTK_BOX(oben), gtk_label_new("an"));
 	gtk_box_append(GTK_BOX(oben), z->durch);
 	gtk_box_append(GTK_BOX(oben), weg);
 	gtk_box_append(GTK_BOX(z->box), oben);
@@ -247,34 +192,8 @@ static void on_mehr(GtkButton *button, gpointer user_data) {
 	haken_fuellen(m, z);
 	gtk_box_append(GTK_BOX(z->box), z->fristen);
 
-	g_signal_connect(z->art, "notify::selected", G_CALLBACK(on_art), z);
-	on_art(G_OBJECT(z->art), NULL, z);
 	gtk_box_append(GTK_BOX(m->zeilen_box), z->box);
 	g_ptr_array_add(m->zeilen, z);
-}
-
-void sond_auftrag_maske_ohne_durchschrift(SondAuftragMaske *m) {
-	m->ohne_durchschrift = TRUE;
-}
-
-static void beteiligte_laden(SondAuftragMaske *m) {
-	GPtrArray *kanten = sond_client_load_edges(m->client, m->akte_id, "Beteiligter", FALSE,
-			NULL);
-
-	for (guint i = 0; kanten && i < kanten->len; i++) {
-		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
-		g_autofree gchar *rolle = kontakt_kante_wert(en->edge, "rolle");
-		g_autofree gchar *name = kontakt_wert(en->node, "name");
-		g_autofree gchar *vorname = kontakt_wert(en->node, "vorname");
-		g_autofree gchar *eintrag = g_strconcat(vorname, vorname[0] ? " " : "", name, NULL);
-		gint64 id = sond_graph_node_get_id(en->node);
-
-		if (m->mandant == GTK_INVALID_LIST_POSITION && g_str_has_prefix(rolle, "Mandant"))
-			m->mandant = i;
-		g_array_append_val(m->kontakte, id);
-		gtk_string_list_append(m->beteiligte, eintrag);
-	}
-	g_clear_pointer(&kanten, g_ptr_array_unref);
 }
 
 static gint nach_ende(gconstpointer a, gconstpointer b) {
@@ -302,7 +221,7 @@ static void fristen_laden(SondAuftragMaske *m) {
 		if (g_strcmp0(typ, "Frist") != 0 || am)
 			continue;
 		g_array_append_val(m->frist_ids, id);
-		g_ptr_array_add(m->frist_texte, sond_aufgabe_grund_satz(en->node, NULL));
+		g_ptr_array_add(m->frist_texte, sond_aufgabe_grund_satz(en->node));
 	}
 	g_ptr_array_unref(kanten);
 }
@@ -320,28 +239,16 @@ SondAuftragMaske* sond_auftrag_maske_new(SondClient *client, gint64 akte_id, gui
 	m->dokument_id = dokument_id;
 	m->zeilen = g_ptr_array_new_with_free_func(zeile_free);
 	m->personen = gtk_string_list_new(NULL);
-	m->beteiligte = gtk_string_list_new(NULL);
-	m->dokumente = gtk_string_list_new(NULL);
-	m->kontakte = g_array_new(FALSE, FALSE, sizeof(gint64));
-	m->dokument_ids = g_array_new(FALSE, FALSE, sizeof(gint64));
 	m->frist_ids = g_array_new(FALSE, FALSE, sizeof(gint64));
 	m->frist_texte = g_ptr_array_new_with_free_func(g_free);
-	m->mandant = GTK_INVALID_LIST_POSITION;
 
 	gtk_string_list_append(m->personen, KAL_ROLLE_SEKRETARIAT);
-	g_autofree gchar *eigenes = NULL;
-
-	kuerzel = kal_sb_laden(client, &eigenes, NULL, FALSE);
-	for (guint i = 0; i < kuerzel->len; i++) {
+	kuerzel = kal_sb_laden(client, NULL, NULL, FALSE);
+	for (guint i = 0; i < kuerzel->len; i++)
 		gtk_string_list_append(m->personen, g_ptr_array_index(kuerzel, i));
-		if (g_strcmp0(g_ptr_array_index(kuerzel, i), eigenes) == 0)
-			m->eigenes = i + 1;     /* vorn steht das Sekretariat */
-	}
 	g_ptr_array_unref(kuerzel);
-	if (akte_id > 0) {
-		beteiligte_laden(m);
+	if (akte_id > 0)
 		fristen_laden(m);
-	}
 
 	m->widget = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 	m->zeilen_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -387,87 +294,39 @@ void sond_auftrag_maske_fristen_neu(SondAuftragMaske *m) {
 	}
 }
 
-void sond_auftrag_maske_eingang(SondAuftragMaske *m, gint64 dokument_id, const gchar *name) {
-	g_array_append_val(m->dokument_ids, dokument_id);
-	gtk_string_list_append(m->dokumente, name);
-	/* schon gebaute Zeilen bekommen "Durchschrift" nachträglich; sie steht am Ende, die
-	 * gewählte Art bleibt */
-	if (m->dokument_ids->len != 1 || m->ohne_durchschrift || m->dokument_id > 0)
-		return;
-	for (guint i = 0; i < m->zeilen->len; i++) {
-		Zeile *z = g_ptr_array_index(m->zeilen, i);
-		GListModel *arten = gtk_drop_down_get_model(GTK_DROP_DOWN(z->art));
-
-		gtk_string_list_append(GTK_STRING_LIST(arten), "Durchschrift");
-	}
-}
-
 gboolean sond_auftrag_maske_sammeln(SondAuftragMaske *m, GPtrArray *aufgaben,
 		const gchar **fehler) {
 	for (guint i = 0; i < m->zeilen->len; i++) {
 		const Zeile *z = g_ptr_array_index(m->zeilen, i);
-		guint art = gtk_drop_down_get_selected(GTK_DROP_DOWN(z->art));
 		GtkStringObject *durch = gtk_drop_down_get_selected_item(GTK_DROP_DOWN(z->durch));
-		SondAufgabe *a = sond_aufgabe_new(art == ART_DIKTAT ? SOND_AUFGABE_DIKTAT :
-				art == ART_VORLAGE ? SOND_AUFGABE_VORLAGE :
-				art == ART_DURCHSCHRIFT ? SOND_AUFGABE_DURCHSCHRIFT : SOND_AUFGABE_AUFTRAG,
+		SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_AUFTRAG,
 				durch ? gtk_string_object_get_string(durch) : KAL_ROLLE_SEKRETARIAT);
+		g_autofree gchar *text = g_strstrip(g_strdup(
+				gtk_editable_get_text(GTK_EDITABLE(z->text))));
+		const gchar *pfad = g_object_get_data(G_OBJECT(z->ton), "pfad");
+		g_autoptr(GStrvBuilder) fristen = g_strv_builder_new();
 
 		a->akte_id = m->akte_id;
 		a->dokument_id = m->dokument_id;
 		g_ptr_array_add(aufgaben, a);
-		if (art == ART_DURCHSCHRIFT) {
-			guint an = gtk_drop_down_get_selected(GTK_DROP_DOWN(z->beteiligter));
+		if (!text[0] && !pfad) {
+			*fehler = "Was ist zu tun? Es fehlen Text und Tondatei.";
 
-			if (z->dokument) {
-				guint d = gtk_drop_down_get_selected(GTK_DROP_DOWN(z->dokument));
-
-				a->dokument_id = d < m->dokument_ids->len ?
-						g_array_index(m->dokument_ids, gint64, d) : 0;
-			}
-			if (an >= m->kontakte->len) {
-				*fehler = "An wen geht die Durchschrift? Die Akte hat keine Beteiligten.";
-
-				return FALSE;
-			}
-			if (a->dokument_id <= 0) {
-				*fehler = "Von welchem Dokument soll die Durchschrift gehen?";
-
-				return FALSE;
-			}
-			a->an_id = g_array_index(m->kontakte, gint64, an);
-			a->text = g_strdup(gtk_string_list_get_string(m->beteiligte, an));
-		} else {
-			g_autofree gchar *text = g_strstrip(g_strdup(
-					gtk_editable_get_text(GTK_EDITABLE(z->text))));
-			/* eine vor dem Wechsel der Art gewählte Tondatei zählt nicht */
-			const gchar *pfad = art == ART_DIKTAT ?
-					g_object_get_data(G_OBJECT(z->ton), "pfad") : NULL;
-
-			if (!text[0] && !pfad && art != ART_VORLAGE) {
-				*fehler = art == ART_DIKTAT ? "Was ist zu tun? Es fehlen Text und Tondatei." :
-						"Was ist zu tun? Es fehlt der Text.";
-
-				return FALSE;
-			}
-			a->text = text[0] ? g_strdup(text) : NULL;
-			a->tonquelle = g_strdup(pfad);
+			return FALSE;
 		}
-		if (art == ART_DIKTAT || art == ART_SONSTIGES) {
-			g_autoptr(GStrvBuilder) fristen = g_strv_builder_new();
+		a->text = text[0] ? g_strdup(text) : NULL;
+		a->tonquelle = g_strdup(pfad);
+		for (guint k = 0; k < z->haken->len; k++) {
+			g_autofree gchar *id = NULL;
 
-			for (guint k = 0; k < z->haken->len; k++) {
-				g_autofree gchar *id = NULL;
-
-				if (!gtk_check_button_get_active(
-						GTK_CHECK_BUTTON(g_ptr_array_index(z->haken, k))))
-					continue;
-				id = g_strdup_printf("%" G_GINT64_FORMAT,
-						g_array_index(m->frist_ids, gint64, k));
-				g_strv_builder_add(fristen, id);
-			}
-			a->gruende = g_strv_builder_end(fristen);
+			if (!gtk_check_button_get_active(
+					GTK_CHECK_BUTTON(g_ptr_array_index(z->haken, k))))
+				continue;
+			id = g_strdup_printf("%" G_GINT64_FORMAT,
+					g_array_index(m->frist_ids, gint64, k));
+			g_strv_builder_add(fristen, id);
 		}
+		a->gruende = g_strv_builder_end(fristen);
 	}
 
 	return TRUE;

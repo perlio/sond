@@ -65,9 +65,7 @@ gboolean sond_aufgabe_anlegen(SondClient *client, SondAufgabe *a, GError **error
 	a->id = sond_graph_node_get_id(node);
 	ok = kante(client, SOND_AUFGABE_KANTE_AKTE, a->akte_id, a->id, error)
 			&& (a->dokument_id <= 0 || kante(client, SOND_AUFGABE_KANTE_ANLASS,
-					a->id, a->dokument_id, error))
-			&& (a->an_id <= 0 || kante(client, SOND_AUFGABE_KANTE_AN, a->id, a->an_id,
-					error));
+					a->id, a->dokument_id, error));
 	for (guint i = 0; ok && a->gruende && a->gruende[i]; i++)
 		ok = kante(client, SOND_AUFGABE_KANTE_WAHRT, a->id,
 				g_ascii_strtoll(a->gruende[i], NULL, 10), error);
@@ -178,23 +176,40 @@ gboolean sond_aufgabe_server_grund_erledigen(SondClient *client, gint64 id, GErr
 		g_autofree gchar *typ = sond_graph_node_get_property_string(node, "typ");
 		g_autofree gchar *am = sond_graph_node_get_property_string(node, "erledigt_am");
 
-		if (!am) {
-			if (typ) {
-				sond_graph_node_set_property_string(node, "erledigt_am", wann);
-				sond_graph_node_set_property_string(node, "erledigt_von",
-						sond_client_get_user_id(client));
-			} else {
-				SondAufgabe *grund = sond_aufgabe_aus_knoten(node);
-
-				sond_aufgabe_erledigen(grund, wann, sond_client_get_user_id(client));
-				sond_aufgabe_in_knoten(grund, node);
-				sond_aufgabe_free(grund);
-			}
+		if (!am && typ) {
+			sond_graph_node_set_property_string(node, "erledigt_am", wann);
+			sond_graph_node_set_property_string(node, "erledigt_von",
+					sond_client_get_user_id(client));
 			ok = sond_client_save_node(client, node, error);
 		}
 		g_object_unref(node);
 	}
 	sond_client_unlock_node(client, id, NULL);
+
+	return ok;
+}
+
+gboolean sond_aufgabe_server_wv_loeschen(SondClient *client, gint64 id, GError **error) {
+	GError *local = NULL;
+	SondGraphNode *node = sond_client_load_node(client, id, &local);
+	gboolean ok = FALSE;
+
+	if (!node) {
+		/* inzwischen gelöscht */
+		g_clear_error(&local);
+
+		return TRUE;
+	}
+	g_object_unref(node);
+	if (!sond_client_lock_node(client, id, "Löschen", error))
+		return FALSE;
+	node = sond_client_load_node(client, id, error);
+	if (node) {
+		ok = sond_client_delete_node(client, node, error);
+		g_object_unref(node);
+	}
+	if (!ok)
+		sond_client_unlock_node(client, id, NULL);
 
 	return ok;
 }
@@ -233,7 +248,7 @@ gchar* sond_aufgabe_server_wahrende(SondClient *client, gint64 frist_id, GError 
 
 		if (a && sond_aufgabe_offen(a))
 			g_string_append_printf(text, "%s%s%s%s \342\200\223 %s", text->len ? "\n" : "",
-					g_strcmp0(a->art, SOND_AUFGABE_AUFTRAG) == 0 ? "sonst. Auftrag" : a->art,
+					a->art,
 					a->text ? ": " : "", a->text ? a->text : "", a->fuer ? a->fuer : "?");
 		sond_aufgabe_free(a);
 	}
@@ -491,6 +506,38 @@ gboolean sond_aufgabe_server_weitergeben(SondClient *client, gint64 id, const gc
 	sond_aufgabe_free(alt);
 	g_clear_object(&node);
 	sond_client_unlock_node(client, id, NULL);
+
+	return ok;
+}
+
+/* eine Wiedervorlage heute: die Akte liegt bei @kuerzel */
+gboolean sond_aufgabe_server_vorlegen(SondClient *client, gint64 akte_id, const gchar *kuerzel,
+		const gchar *grund, gint64 dokument_id, GError **error) {
+	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+	g_autofree gchar *heute = g_date_time_format(jetzt, "%Y-%m-%d");
+	g_autofree gchar *beginn = g_strconcat(heute, "T00:00", NULL);
+	g_autofree gchar *ende = g_strconcat(heute, "T23:59", NULL);
+	g_autoptr(SondGraphNode) node = sond_graph_node_new();
+	gint64 id = 0;
+	gboolean ok = FALSE;
+
+	sond_graph_node_set_label(node, "Termin");
+	sond_graph_node_set_property_string(node, "typ", "Wiedervorlage");
+	sond_graph_node_set_property_string(node, "beginn", beginn);
+	sond_graph_node_set_property_string(node, "ende", ende);
+	sond_graph_node_set_property_string(node, "grund", grund);
+	sond_graph_node_set_property(node, "sb", &kuerzel, 1);
+	sond_graph_node_set_property_string(node, "angelegt_von", sond_client_get_user_id(client));
+	if (!sond_client_create_and_lock_node(client, node, "Vorlegen", error))
+		return FALSE;
+	id = sond_graph_node_get_id(node);
+	ok = kante(client, "Termin", akte_id, id, error)
+			&& (dokument_id <= 0
+					|| kante(client, SOND_AUFGABE_KANTE_ANLASS, id, dokument_id, error));
+	if (ok)
+		sond_client_unlock_node(client, id, NULL);
+	else
+		sond_client_delete_node(client, node, NULL);
 
 	return ok;
 }
