@@ -25,6 +25,7 @@
 #include "sond_ausgang_fenster.h"
 #include "sond_drucken.h"
 #include "sond_mail_fenster.h"
+#include "sond_email_fenster.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../../../gtk4/sond_datum_feld.h"
 #include "../../../sond_graph/sond_graph_node.h"
@@ -37,7 +38,7 @@ typedef struct {
 	GtkWidget *offen, *buch;
 	GtkWidget *von, *bis;
 	GtkWidget *btn_oeffnen, *btn_versenden, *btn_zurueck, *btn_buch_oeffnen;
-	GtkWidget *btn_drucken;
+	GtkWidget *btn_drucken, *btn_ausfertigen;
 	GtkWidget *hinweis;
 	gboolean laedt;
 } Ausgang;
@@ -49,6 +50,9 @@ typedef struct {
 	guint lfd_nr, year;
 	gchar *datei;
 	gboolean versandt;      /* wenigstens an einen */
+	gboolean entwurf;
+	gboolean schreiben;     /* Entwurf, der auszufertigen ist */
+	gboolean mail;          /* E-Mail-Entwurf, öffnet sich zum Weiterschreiben */
 	gint64 an_id;           /* offener Weg der Zeile */
 	gchar *weg;             /* NULL: noch keiner festgelegt */
 } Zeile;
@@ -89,6 +93,13 @@ static Zeile* zeile_neu(const SondKorbEintrag *k, SondGraphNode *akte) {
 	z->akte_id = akte ? k->akte_id : 0;
 	z->datei = g_strdup(d->dateien ? d->dateien[0] : NULL);
 	z->versandt = sond_empfaenger_versandt_an_einen(d->empfaenger);
+	z->entwurf = g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0;
+	z->mail = sond_email_ist_entwurf(d);
+	z->schreiben = z->entwurf && !z->mail && sond_dokument_entwurf(d);
+	if (z->schreiben) {
+		g_free(z->datei);
+		z->datei = g_strdup(sond_dokument_entwurf(d));
+	}
 	/* regnr: Jahr, laufende Nummer */
 	if (regnr && regnr->len >= 2) {
 		z->year = (guint) g_ascii_strtoull(g_ptr_array_index(regnr, 0), NULL, 10);
@@ -114,7 +125,8 @@ static void offen_zeile(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akt
 		const SondEmpfaenger *e) {
 	const SondDokument *d = k->dokument;
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->ausgefertigt_am);
+	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->ausgefertigt_am ?
+			d->ausgefertigt_am : d->datum);
 	g_autofree gchar *akte_text = akte ? kal_akte_text(akte) : g_strdup("ohne Akte");
 	const gchar *name = e ? e->name : d->an_name;
 	g_autofree gchar *an = name ? g_strconcat("an ", name, NULL) : NULL;
@@ -125,11 +137,13 @@ static void offen_zeile(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akt
 		z->weg = g_strdup(e->weg);
 	}
 	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(z->weg ? z->weg : "", 8, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(z->entwurf ? "Entwurf" : "ausgefertigt", 12, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(z->mail ? "E-Mail" : z->weg ? z->weg : "", 8, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(an ? an : "", 28, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(akte_text, 24, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(sond_dokument_titel(d), 28, TRUE));
-	gtk_widget_set_tooltip_text(box, "Zeitpunkt der Ausfertigung");
+	gtk_widget_set_tooltip_text(box, z->entwurf ? "Datum des Entwurfs" :
+			"Zeitpunkt der Ausfertigung");
 	zeile_fertig(a->offen, box, z);
 }
 
@@ -140,7 +154,8 @@ static void offen_anhaengen(Ausgang *a, const SondKorbEintrag *k, SondGraphNode 
 	for (guint i = 0; d->empfaenger && i < d->empfaenger->len; i++) {
 		const SondEmpfaenger *e = g_ptr_array_index(d->empfaenger, i);
 
-		if (!sond_empfaenger_offen(e))
+		/* die Wege stehen erst mit der Ausfertigung fest */
+		if (!sond_empfaenger_offen(e) || g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0)
 			continue;
 		offen_zeile(a, k, akte, e);
 		offen = TRUE;
@@ -220,12 +235,12 @@ static void laden_jetzt(Ausgang *a) {
 
 		return;
 	}
-	offen = sond_schriftverkehr_zu_versenden(a->client, &error);
+	offen = sond_schriftverkehr_postausgang(a->client, &error);
 	if (offen)
 		buch = sond_schriftverkehr_ausgangsbuch(a->client, von, bis, &error);
 	if (!buch) {
 		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
-		g_autofree gchar *text = g_strdup_printf("Ausgang nicht geladen: %s", grund);
+		g_autofree gchar *text = g_strdup_printf("Postausgang nicht geladen: %s", grund);
 
 		gtk_label_set_text(GTK_LABEL(a->hinweis), text);
 		g_clear_error(&error);
@@ -249,7 +264,7 @@ static void laden_jetzt(Ausgang *a) {
 		buch_anhaengen(a, k, g_hash_table_lookup(akten, &k->akte_id), kuerzel);
 	}
 	if (!offen->len)
-		gtk_label_set_text(GTK_LABEL(a->hinweis), "Nichts zu versenden");
+		gtk_label_set_text(GTK_LABEL(a->hinweis), "Nichts im Postausgang");
 
 	g_hash_table_destroy(kuerzel);
 	g_hash_table_destroy(akten);
@@ -276,11 +291,11 @@ static void knoepfe(Ausgang *a) {
 	Zeile *o = gewaehlt(a->offen), *b = gewaehlt(a->buch);
 
 	gtk_widget_set_sensitive(a->btn_oeffnen, o && o->akte_id > 0 && o->datei);
-	gtk_widget_set_sensitive(a->btn_drucken, o && o->akte_id > 0);
-	gtk_widget_set_sensitive(a->btn_versenden, o != NULL);
-	gtk_button_set_label(GTK_BUTTON(a->btn_versenden), o && g_strcmp0(o->weg, "E-Mail") == 0 ?
-			"Senden …" : "Versand vermerken …");
-	gtk_widget_set_sensitive(a->btn_zurueck, o && o->akte_id > 0 && !o->versandt);
+	gtk_widget_set_sensitive(a->btn_ausfertigen, o && o->akte_id > 0 && o->schreiben);
+	gtk_widget_set_sensitive(a->btn_drucken, o && o->akte_id > 0 && !o->entwurf);
+	gtk_widget_set_sensitive(a->btn_versenden, o && !o->entwurf);
+	gtk_widget_set_sensitive(a->btn_zurueck,
+			o && o->akte_id > 0 && !o->entwurf && !o->versandt);
 	gtk_widget_set_sensitive(a->btn_buch_oeffnen, b && b->akte_id > 0 && b->datei);
 }
 
@@ -303,17 +318,13 @@ static void oeffnen(Ausgang *a, Zeile *z) {
 				z->datei);
 }
 
-static void on_oeffnen(GtkButton *button, gpointer user_data) {
-	Ausgang *a = user_data;
-
-	oeffnen(a, gewaehlt(a->offen));
-}
-
 static void on_buch_oeffnen(GtkButton *button, gpointer user_data) {
 	Ausgang *a = user_data;
 
 	oeffnen(a, gewaehlt(a->buch));
 }
+
+static void on_oeffnen(GtkButton *button, gpointer user_data);
 
 static void on_offen_aktiviert(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) {
 	on_oeffnen(NULL, user_data);
@@ -341,6 +352,32 @@ static SondDokument* dokument_laden(Ausgang *a, Zeile *z) {
 	}
 
 	return d;
+}
+
+static void on_oeffnen(GtkButton *button, gpointer user_data) {
+	Ausgang *a = user_data;
+	Zeile *z = gewaehlt(a->offen);
+	SondDokument *d = NULL;
+
+	if (!z || !z->mail) {
+		oeffnen(a, z);
+
+		return;
+	}
+	d = z->akte_id > 0 ? dokument_laden(a, z) : NULL;
+	if (d)
+		sond_email_fenster_zeigen(fenster_von(a), a->client, z->akte_id, d, geaendert,
+				g_object_ref(a->seite), g_object_unref);
+}
+
+static void on_ausfertigen(GtkButton *button, gpointer user_data) {
+	Ausgang *a = user_data;
+	Zeile *z = gewaehlt(a->offen);
+	SondDokument *d = z ? dokument_laden(a, z) : NULL;
+
+	if (d)
+		sond_ausfertigen_fenster_zeigen(fenster_von(a), a->client, d, z->akte_id, geaendert,
+				g_object_ref(a->seite), g_object_unref);
 }
 
 /* das Schreiben und seine Anlagen in einem Zug */
@@ -448,10 +485,10 @@ static GtkWidget* knopf(Ausgang *a, GtkWidget *leiste, const gchar *text, GCallb
 
 GtkWidget* sond_module_ausgang_new(SondClient *client) {
 	Ausgang *a = g_new0(Ausgang, 1);
-	GtkWidget *titel = gtk_label_new("Zu versenden");
+	GtkWidget *titel = gtk_label_new("Postausgang");
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *kopf = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	GtkWidget *titel2 = gtk_label_new("Ausgangsbuch");
+	GtkWidget *titel2 = gtk_label_new("Postausgangsbuch");
 	GtkWidget *leiste2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
 	g_autoptr(GDateTime) frueher = g_date_time_add_days(jetzt, -BUCH_TAGE);
@@ -470,8 +507,9 @@ GtkWidget* sond_module_ausgang_new(SondClient *client) {
 	gtk_box_append(GTK_BOX(a->seite), titel);
 	a->offen = liste_neu(a, G_CALLBACK(on_offen_aktiviert));
 	a->btn_oeffnen = knopf(a, leiste, "Öffnen", G_CALLBACK(on_oeffnen));
+	a->btn_ausfertigen = knopf(a, leiste, "Ausfertigen …", G_CALLBACK(on_ausfertigen));
 	a->btn_drucken = knopf(a, leiste, "Drucken …", G_CALLBACK(on_drucken));
-	a->btn_versenden = knopf(a, leiste, "Versand vermerken …", G_CALLBACK(on_versenden));
+	a->btn_versenden = knopf(a, leiste, "Versand …", G_CALLBACK(on_versenden));
 	a->btn_zurueck = knopf(a, leiste, "Zurücknehmen", G_CALLBACK(on_zurueck));
 	knopf(a, leiste, "Aktualisieren", G_CALLBACK(on_laden));
 	a->hinweis = gtk_label_new("");

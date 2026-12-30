@@ -953,24 +953,27 @@ static gboolean ausgang_ergaenzen(SondClient *client, GPtrArray *liste, GError *
 	return ok;
 }
 
-static gint ausfertigung_aelteste_zuerst(gconstpointer a, gconstpointer b) {
+/* ein Entwurf hat noch keine Ausfertigung */
+static gint postausgang_aelteste_zuerst(gconstpointer a, gconstpointer b) {
 	const SondDokument *x = (*(SondKorbEintrag* const*) a)->dokument;
 	const SondDokument *y = (*(SondKorbEintrag* const*) b)->dokument;
-	gint cmp = g_strcmp0(x->ausgefertigt_am, y->ausgefertigt_am);
+	gint cmp = g_strcmp0(x->ausgefertigt_am ? x->ausgefertigt_am : x->datum,
+			y->ausgefertigt_am ? y->ausgefertigt_am : y->datum);
 
 	return cmp ? cmp : (x->id > y->id) - (x->id < y->id);
 }
 
-GPtrArray* sond_schriftverkehr_zu_versenden(SondClient *client, GError **error) {
+GPtrArray* sond_schriftverkehr_postausgang(SondClient *client, GError **error) {
 	GPtrArray *liste = g_ptr_array_new_with_free_func((GDestroyNotify) sond_korb_eintrag_free);
 
-	if (!ausgang_suchen(client, SOND_DOKUMENT_AUSGEFERTIGT, liste, error)
+	if (!ausgang_suchen(client, SOND_DOKUMENT_ENTWURF, liste, error)
+			|| !ausgang_suchen(client, SOND_DOKUMENT_AUSGEFERTIGT, liste, error)
 			|| !ausgang_ergaenzen(client, liste, error)) {
 		g_ptr_array_unref(liste);
 
 		return NULL;
 	}
-	g_ptr_array_sort(liste, ausfertigung_aelteste_zuerst);
+	g_ptr_array_sort(liste, postausgang_aelteste_zuerst);
 
 	return liste;
 }

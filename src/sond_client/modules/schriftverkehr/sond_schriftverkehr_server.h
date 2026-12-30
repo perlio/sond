@@ -84,8 +84,9 @@ gboolean sond_schriftverkehr_versenden(SondClient *client, SondDokument *d, GPtr
 /* ein Dokument samt Empfängern (frisch) */
 SondDokument* sond_schriftverkehr_laden_dokument(SondClient *client, gint64 id, GError **error);
 
-/* ausgefertigt, aber noch nicht an alle versandt (element-type SondKorbEintrag), älteste zuerst */
-GPtrArray* sond_schriftverkehr_zu_versenden(SondClient *client, GError **error);
+/* Entwürfe und Ausgefertigtes, das noch nicht an alle versandt ist (element-type
+ * SondKorbEintrag), älteste zuerst */
+GPtrArray* sond_schriftverkehr_postausgang(SondClient *client, GError **error);
 
 /* Ausgangsbuch: je versandtem Empfänger ein Eintrag mit Datum in [@von, @bis], neueste zuerst */
 GPtrArray* sond_schriftverkehr_ausgangsbuch(SondClient *client, const gchar *von,

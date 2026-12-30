@@ -44,11 +44,6 @@ gchar* sond_schreiben_betreffzeilen(SondGraphEdge *edge);
 gchar* sond_schreiben_durchschrift(SondClient *client, gint64 akte_id, gint64 an_id,
 		const SondDokument *original, gint64 *neu_id, GError **error);
 
-/* wie oben; das Schreiben wird als Ergebnis der Aufgabe @aufgabe_id vermerkt (0: keine) */
-void sond_schreiben_fenster_zur_aufgabe(GtkWindow *parent, SondClient *client, gint64 akte_id,
-		gint64 an_id, const gchar *rolle, gint64 aufgabe_id, SondSchreibenFertig fertig,
-		gpointer user_data, GDestroyNotify frei);
-
 G_END_DECLS
 
 #endif

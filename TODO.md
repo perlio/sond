@@ -522,6 +522,13 @@ Vereinfacht (31.12.2026, gebaut, nicht ausprobiert; ersetzt, was oben und unten 
 - Das Aktenmodul zeigt "Akte liegt auf dem Stapel", mehr nicht.
 - Kein Import mehr aus der Akte, nur über Büro; damit auch kein automatisches "Verfügung".
 
+Postausgang und Aufträge (31.12.2026, gebaut, nicht ausprobiert; ersetzt, was dazu sonst steht):
+- Büro "Postausgang" zeigt jedes Schreiben ab dem Entwurf (Stand, "Ausfertigen …", "Versand …"),
+  darunter das Postausgangsbuch.
+- Aufträge haben keine Verbindung zu Schreiben: kein "Neu", keine Entwurfsliste, kein "Zur
+  Durchsicht"; beim Versenden und Senden wird nach keinem Auftrag gefragt. Erledigt ist ein
+  Auftrag nur mit "Erledigt".
+
 Auftragsfenster unten "Speichern" (speichert und schließt) und "Abbrechen" (verwirft); auch
 "E-Mail-Entwurf öffnen" speichert vorher (30.12.2026, gebaut, nicht ausprobiert).
 

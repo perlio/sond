@@ -86,15 +86,15 @@ static void test_diktat_gruende(void) {
     sond_aufgabe_free(b);
 }
 
-/* weitergegeben oder zurückgegeben ist nicht mehr offen, aber nicht erledigt */
+/* aufgehoben ist nicht mehr offen, aber nicht erledigt */
 static void test_abschliessen(void) {
     SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_AUFTRAG, "Sekretariat");
 
     g_assert_true(sond_aufgabe_offen(a));
-    g_assert_true(sond_aufgabe_abschliessen(a, SOND_AUFGABE_WEITERGEGEBEN, "2026-12-27T10:00",
+    g_assert_true(sond_aufgabe_abschliessen(a, SOND_AUFGABE_AUFGEHOBEN, "2026-12-27T10:00",
             "x"));
     g_assert_false(sond_aufgabe_offen(a));
-    g_assert_cmpstr(a->stand, ==, SOND_AUFGABE_WEITERGEGEBEN);
+    g_assert_cmpstr(a->stand, ==, SOND_AUFGABE_AUFGEHOBEN);
     g_assert_false(sond_aufgabe_erledigen(a, "2026-12-27T10:01", "y"));
     sond_aufgabe_free(a);
 }

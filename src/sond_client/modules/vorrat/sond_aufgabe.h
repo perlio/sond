@@ -33,8 +33,6 @@ G_BEGIN_DECLS
 #define SOND_AUFGABE_KANTE_AKTE "Aufgabe"       /* Akte -> Aufgabe */
 #define SOND_AUFGABE_KANTE_ANLASS "Anlass"      /* Frist -> Dokument */
 #define SOND_AUFGABE_KANTE_WAHRT "wahrt"        /* Aufgabe -> Frist, die sie wahren soll */
-#define SOND_AUFGABE_KANTE_FOLGE "Folge"        /* Aufgabe -> die, die an ihre Stelle tritt */
-#define SOND_AUFGABE_KANTE_ERGEBNIS "Ergebnis"  /* Aufgabe -> entstandenes Schreiben */
 
 #define SOND_AUFGABE_AUFTRAG "Auftrag"          /* die einzige Art */
 #define SOND_AUFGABE_DIKTATE "Diktate"          /* Ordner der Tondateien in der Library */
@@ -42,7 +40,6 @@ G_BEGIN_DECLS
 #define SOND_AUFGABE_OFFEN "offen"
 #define SOND_AUFGABE_ERLEDIGT "erledigt"
 /* auch abgeschlossen, nichts wird gelöscht */
-#define SOND_AUFGABE_WEITERGEGEBEN "weitergegeben"  /* der Entwurf liegt zur Durchsicht vor */
 #define SOND_AUFGABE_AUFGEHOBEN "aufgehoben"        /* der Eingang ist verschoben */
 
 typedef struct {
@@ -61,7 +58,6 @@ typedef struct {
 	gchar *tonquelle;       /* gewählte Datei vor dem Kopieren, wird nicht gespeichert */
 	/* nicht am Knoten, sondern Kanten */
 	gchar **gruende;        /* Knoten-IDs der Fristen, die sie wahren soll */
-	gchar **ergebnisse;     /* Knoten-IDs der entstandenen Schreiben */
 	gint64 akte_id;
 } SondAufgabe;
 

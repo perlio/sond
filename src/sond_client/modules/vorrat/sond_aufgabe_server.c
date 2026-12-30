@@ -312,9 +312,9 @@ static void id_anhaengen(gchar ***ids, gint64 id) {
 	(*ids)[n + 1] = NULL;
 }
 
-/* Fristen und Ergebnis aus den ausgehenden Kanten */
+/* die Fristen aus den ausgehenden Kanten */
 static gboolean ziele_zuordnen(SondClient *client, GPtrArray *aufgaben, GError **error) {
-	static const gchar *const LABELS[] = { SOND_AUFGABE_KANTE_WAHRT, SOND_AUFGABE_KANTE_ERGEBNIS };
+	static const gchar *const LABELS[] = { SOND_AUFGABE_KANTE_WAHRT };
 	GHashTable *nach_id = g_hash_table_new(g_int64_hash, g_int64_equal);
 	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
 	gboolean ok = TRUE;
@@ -343,7 +343,7 @@ static gboolean ziele_zuordnen(SondClient *client, GPtrArray *aufgaben, GError *
 
 				if (!a)
 					continue;
-				id_anhaengen(l == 0 ? &a->gruende : &a->ergebnisse, nach);
+				id_anhaengen(&a->gruende, nach);
 			}
 			g_ptr_array_unref(kanten);
 		}
@@ -469,41 +469,6 @@ SondAufgabe* sond_aufgabe_server_laden(SondClient *client, gint64 id, GError **e
 	return a;
 }
 
-gboolean sond_aufgabe_server_weitergeben(SondClient *client, gint64 id, const gchar *stand,
-		SondAufgabe *folge, GError **error) {
-	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
-	g_autofree gchar *wann = g_date_time_format(jetzt, "%Y-%m-%dT%H:%M");
-	SondGraphNode *node = NULL;
-	SondAufgabe *alt = NULL;
-	gboolean angelegt = FALSE, ok = FALSE;
-
-	if (!sond_client_lock_node(client, id, "Weitergeben", error))
-		return FALSE;
-	node = sond_client_load_node(client, id, error);
-	if (node) {
-		alt = sond_aufgabe_aus_knoten(node);
-		if (!sond_aufgabe_abschliessen(alt, stand, wann, sond_client_get_user_id(client)))
-			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-					"Die Aufgabe ist nicht mehr offen.");
-		else {
-			angelegt = folge && sond_aufgabe_anlegen(client, folge, error);
-			ok = !folge || (angelegt
-					&& kante(client, SOND_AUFGABE_KANTE_FOLGE, id, folge->id, error));
-			if (ok) {
-				sond_aufgabe_in_knoten(alt, node);
-				ok = sond_client_save_node(client, node, error);
-			}
-		}
-	}
-	if (!ok && angelegt)
-		sond_aufgabe_server_loeschen(client, folge->id, NULL);
-	sond_aufgabe_free(alt);
-	g_clear_object(&node);
-	sond_client_unlock_node(client, id, NULL);
-
-	return ok;
-}
-
 /* eine Wiedervorlage heute: die Akte liegt bei @kuerzel */
 gboolean sond_aufgabe_server_vorlegen(SondClient *client, gint64 akte_id, const gchar *kuerzel,
 		const gchar *grund, GError **error) {
@@ -530,18 +495,6 @@ gboolean sond_aufgabe_server_vorlegen(SondClient *client, gint64 akte_id, const 
 		sond_client_unlock_node(client, id, NULL);
 	else
 		sond_client_delete_node(client, node, NULL);
-
-	return ok;
-}
-
-gboolean sond_aufgabe_server_ergebnis(SondClient *client, gint64 id, gint64 dokument_id,
-		GError **error) {
-	gboolean ok = FALSE;
-
-	if (!sond_client_lock_node(client, id, "Ergebnis", error))
-		return FALSE;
-	ok = kante(client, SOND_AUFGABE_KANTE_ERGEBNIS, id, dokument_id, error);
-	sond_client_unlock_node(client, id, NULL);
 
 	return ok;
 }

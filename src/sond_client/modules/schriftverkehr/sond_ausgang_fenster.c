@@ -16,7 +16,6 @@
  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include "../vorrat/sond_aufgabe_server.h"
 #include "sond_ausgang_fenster.h"
 
 #include <string.h>
@@ -625,8 +624,6 @@ typedef struct {
 	gint64 akte_id;
 	GPtrArray *offen;       /* offene Empfänger, gehören d */
 	gchar *eml;             /* absoluter Pfad der wartenden E-Mail */
-	GPtrArray *diktate;     /* offene Aufträge (SondAufgabe) */
-	GPtrArray *diktate_haken;
 	GtkWidget *dd_weg;
 	GtkWidget *mail;        /* Empfänger und Betreff der E-Mail */
 	GtkWidget *angaben;     /* Versand von Hand */
@@ -644,8 +641,6 @@ static void versand_free(gpointer data) {
 	sond_dokument_free(v->d);
 	g_free(v->eml);
 	g_ptr_array_unref(v->offen);
-	g_ptr_array_unref(v->diktate);
-	g_ptr_array_unref(v->diktate_haken);
 	g_clear_pointer(&v->versand, g_ptr_array_unref);
 	g_free(v);
 }
@@ -688,7 +683,6 @@ static void schliessen(Versand *v) {
 /* die vorbereiteten Vermerke speichern, Aufgaben abhaken, Fenster schließen */
 static void versand_abschliessen(gpointer user_data) {
 	Versand *v = user_data;
-	g_autoptr(GString) offen = g_string_new(NULL);
 	GtkWindow *parent = gtk_window_get_transient_for(GTK_WINDOW(v->fenster));
 	GError *error = NULL;
 
@@ -698,27 +692,6 @@ static void versand_abschliessen(gpointer user_data) {
 		schliessen(v);
 
 		return;
-	}
-	for (guint i = 0; i < v->diktate->len; i++) {
-		SondAufgabe *a = g_ptr_array_index(v->diktate, i);
-
-		if (!gtk_check_button_get_active(
-				GTK_CHECK_BUTTON(g_ptr_array_index(v->diktate_haken, i))))
-			continue;
-		if (!sond_aufgabe_server_ausfuehren(v->client, a, &error)) {
-			g_autofree gchar *grund = error ? kal_fehlertext(error) :
-					g_strdup("unbekannter Fehler");
-
-			g_string_append_printf(offen, "\n%s: %s", a->art, grund);
-			g_clear_error(&error);
-		}
-	}
-	if (offen->len) {
-		GtkAlertDialog *dialog = gtk_alert_dialog_new(
-				"Der Versand ist vermerkt, diese Aufgaben sind noch offen:%s", offen->str);
-
-		gtk_alert_dialog_show(dialog, parent);
-		g_object_unref(dialog);
 	}
 	if (!v->durchschrift
 			|| !gtk_check_button_get_active(GTK_CHECK_BUTTON(v->durchschrift))) {
@@ -740,7 +713,6 @@ static void versand_abschliessen(gpointer user_data) {
 			danach.user_data, danach.frei);
 }
 
-/* die angekreuzten Aufgaben erledigt, der Weg vermerkt */
 static void on_versenden(GtkButton *button, gpointer user_data) {
 	Versand *v = user_data;
 	SondEmpfaenger *wahl = gewaehlter_weg(v);
@@ -852,46 +824,6 @@ static gchar* mail_angaben(const gchar *eml) {
 			betreff ? betreff : "", name);
 }
 
-/* offene Aufträge der Akte, je mit den Fristen, die damit erledigt wären; der, aus dem das
- * Schreiben entstanden ist, ist angehakt */
-static void diktate_laden(Versand *v, GtkWidget *box) {
-	GPtrArray *liste = sond_aufgabe_der_akte(v->client, v->akte_id, NULL);
-	GHashTable *konten = kal_sb_konten_laden(v->client);
-
-	for (guint i = 0; liste && i < liste->len; i++) {
-		SondAufgabe *a = g_ptr_array_index(liste, i);
-		g_autoptr(GString) text = NULL;
-		GtkWidget *haken = NULL;
-
-		if (!sond_aufgabe_offen(a))
-			continue;
-		text = g_string_new(NULL);
-		g_string_printf(text, "Auftrag \"%s\" erledigt%s", a->text ? a->text : "Diktat",
-				a->gruende && a->gruende[0] ? ", damit auch:" : "");
-		for (guint g = 0; a->gruende && a->gruende[g]; g++) {
-			SondGraphNode *node = sond_client_load_node(v->client,
-					g_ascii_strtoll(a->gruende[g], NULL, 10), NULL);
-
-			if (node) {
-				g_autofree gchar *satz = sond_aufgabe_grund_satz(node);
-
-				g_string_append_printf(text, "\n%s", satz);
-				g_object_unref(node);
-			}
-		}
-		haken = gtk_check_button_new_with_label(text->str);
-		for (guint e = 0; a->ergebnisse && a->ergebnisse[e]; e++)
-			if (g_ascii_strtoll(a->ergebnisse[e], NULL, 10) == v->d->id)
-				gtk_check_button_set_active(GTK_CHECK_BUTTON(haken), TRUE);
-		gtk_box_append(GTK_BOX(box), haken);
-		g_ptr_array_add(v->diktate, g_ptr_array_steal_index(liste, i));
-		g_ptr_array_add(v->diktate_haken, haken);
-		i--;
-	}
-	g_hash_table_destroy(konten);
-	g_clear_pointer(&liste, g_ptr_array_unref);
-}
-
 void sond_versand_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
 		gint64 akte_id, gint64 an_id, const gchar *weg, SondAusgangFertig fertig,
 		gpointer user_data, GDestroyNotify frei) {
@@ -931,8 +863,6 @@ void sond_versand_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDoku
 	v->danach = (Danach) { fertig, user_data, frei };
 	v->akte_id = akte_id;
 	v->offen = g_ptr_array_ref(offen);
-	v->diktate = g_ptr_array_new_with_free_func((GDestroyNotify) sond_aufgabe_free);
-	v->diktate_haken = g_ptr_array_new();
 	if (sond_dokument_mail(d) && akte_id > 0) {
 		g_autofree gchar *akte_dir = NULL, *vorlagen_dir = NULL;
 
@@ -1004,10 +934,6 @@ void sond_versand_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDoku
 		v->durchschrift = gtk_check_button_new_with_label("danach Durchschrift …");
 	if (v->durchschrift)
 		gtk_box_append(GTK_BOX(box), v->durchschrift);
-	if (akte_id > 0) {
-		diktate_laden(v, box);
-	}
-
 	v->fenster = fenster_bauen(parent, "Versand", box, "Vermerken", &v->status, &v->ja,
 			&v->nein);
 	g_object_set_data_full(G_OBJECT(v->fenster), "daten", v, versand_free);

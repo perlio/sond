@@ -67,7 +67,7 @@ GtkWidget* sond_module_buero_new(SondClient *client) {
 	const struct { GtkWidget *seite; const gchar *titel; } seiten[] = {
 		{ teilung, "Import" }, { korb, "Eingangskorb" },
 		{ stapel, "Schreibtisch" }, { sond_module_vorrat_auftraege(stapel), "Aufträge" },
-		{ sond_module_ausgang_new(client), "Ausgang" } };
+		{ sond_module_ausgang_new(client), "Postausgang" } };
 
 	gtk_paned_set_start_child(GTK_PANED(teilung),
 			quelle(client, SOND_POST_DATEIEN, "Dateien", korb));
