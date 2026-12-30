@@ -479,11 +479,20 @@ jedem Einstieg "Warum liegt sie auf dem Stapel?" mit "Vom Stapel nehmen" und "Au
 Fenster zum Erledigen eines Auftrags (29.12.2026, gebaut, nicht ausprobiert): Aktenzeile und
 Dokument wie in "Akte bearbeiten", Empfänger und Text änderbar ("Speichern"; "Schließen"
 verwirft), Fristen, Arbeitsknöpfe; unten "Erledigt" (nennt die Fristen, die mit erledigt werden),
-"Zurück in den Stapel", "Auftrag löschen", "Speichern", "Schließen". Offen: Vorlage ohne
+"Auftrag löschen", "Speichern", "Schließen". Offen: Vorlage ohne
 "Erledigt" (über den Stapel).
 
 In "Akte bearbeiten" steht bei einem Dokument "Aufträge zu diesem Dokument" (die offenen, Klick
 öffnet das Erledigungsfenster); eine Frist mit auslösendem Dokument nennt es: "(zu ...)".
+
+Schreibtisch und "Warum liegt sie auf dem Stapel?" zeigen nur, was die Akte herbringt (30.12.2026,
+gebaut, nicht ausprobiert): ferne und weggelegte Fristen nicht mehr.
+
+Büro "Aufträge" in Spalten (30.12.2026, gebaut, nicht ausprobiert): vorn "Erteilt", danach
+geordnet (ältester oben, Fälliges rot); "Erledigte anzeigen" nimmt die der letzten 30 Tage dazu.
+
+"Zurück in den Stapel" ist weg (30.12.2026): Ein Auftrag wird nicht zurück- oder weitergegeben;
+fehlt dem Empfänger etwas, muss er sich melden.
 
 Frist -> Dokument ("Anlass") bleibt (30.12.2026, gebaut, nicht ausprobiert): Das Fenster heißt
 "Eingang bearbeiten" bzw. "Dokument bearbeiten", ohne Dokument "Akte bearbeiten". Mit Dokument je

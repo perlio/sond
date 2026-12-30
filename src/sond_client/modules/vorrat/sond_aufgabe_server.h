@@ -59,6 +59,9 @@ gboolean sond_aufgabe_server_loeschen(SondClient *client, gint64 id, GError **er
 /* alle offenen mit Akte und Anlass, dringendste zuerst (element-type SondAufgabe) */
 GPtrArray* sond_aufgabe_offene(SondClient *client, GError **error);
 
+/* die seit @seit ("JJJJ-MM-TT") abgeschlossenen, mit Akte und Anlass, ungeordnet */
+GPtrArray* sond_aufgabe_abgeschlossene(SondClient *client, const gchar *seit, GError **error);
+
 /* alle einer Akte, auch erledigte, dringendste zuerst */
 GPtrArray* sond_aufgabe_der_akte(SondClient *client, gint64 akte_id, GError **error);
 

@@ -48,7 +48,6 @@ G_BEGIN_DECLS
 #define SOND_AUFGABE_ERLEDIGT "erledigt"
 /* auch abgeschlossen, nichts wird gelöscht */
 #define SOND_AUFGABE_WEITERGEGEBEN "weitergegeben"  /* der Entwurf liegt zur Durchsicht vor */
-#define SOND_AUFGABE_ZURUECKGEGEBEN "zurückgegeben"
 #define SOND_AUFGABE_AUFGEHOBEN "aufgehoben"        /* der Eingang ist verschoben */
 
 typedef struct {

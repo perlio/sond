@@ -63,8 +63,10 @@ typedef struct {
 	gboolean akte_modus;
 	gint64 akte_id;
 	GtkWidget *auch_erledigte, *btn_neuer;
-	GtkSizeGroup *spalten[6];       /* Kopf und Zeilen gleich breit */
+	GtkSizeGroup *spalten[8];       /* Kopf und Zeilen gleich breit */
 } Vorrat;
+
+#define ERLEDIGTE_TAGE 30       /* so lange zeigt das Büro abgeschlossene Aufträge */
 
 /* was eine Zeile über ihren Punkt weiß */
 typedef struct {
@@ -239,7 +241,7 @@ static gboolean termine_laden(Vorrat *v, SondStapelArt art, const gchar *heute,
 		g_autofree gchar *erledigt = sond_graph_node_get_property_string(node, "erledigt_am");
 		SondStapelPunkt *p = NULL;
 
-		/* auch ferne Fristen: sie erscheinen, wenn die Akte ohnehin im Stapel liegt */
+		/* Fristen erst alle: ob sie tragen, entscheidet sich beim Ordnen */
 		if (erledigt || !stichtag
 				|| (art != SOND_STAPEL_FRIST && !sond_stapel_faellig(art, stichtag, heute)))
 			continue;
@@ -444,26 +446,104 @@ static gchar* durchschrift_stand(Vorrat *v, const SondAufgabe *a) {
 	return g_strdup(stand);
 }
 
-/* "69/26 Kurz: Mandant anrufen - Sekretariat, seit 27.12.2026" */
+/* ---- Spalten der Auftragslisten --------------------------------------------------------------- */
+
+typedef struct {
+	const gchar *text;
+	gint breite;
+	gboolean dehnt;
+} Spalte;
+
+/* Büro: über alle Akten */
+static const Spalte BUERO_SPALTEN[] = { { "Erteilt", 10, FALSE }, { "Akte", 16, TRUE },
+		{ "Art", 12, FALSE }, { "Auftrag", 16, TRUE }, { "Dokument", 14, TRUE },
+		{ "Für", 10, FALSE }, { "Fällig", 10, FALSE }, { "Stand", 14, TRUE } };
+
+/* Seite "Aufträge" in der Akte */
+static const Spalte AKTE_SPALTEN[] = { { "Art", 13, FALSE }, { "Auftrag", 20, TRUE },
+		{ "Dokument", 20, TRUE }, { "Für", 12, FALSE }, { "Fällig", 10, FALSE },
+		{ "Stand", 24, FALSE } };
+
+/* eine Zeile, ohne @texte die Kopfzeile */
+static GtkWidget* spalten_zeile(Vorrat *v, const gchar *const *texte) {
+	const Spalte *spalten = v->akte_modus ? AKTE_SPALTEN : BUERO_SPALTEN;
+	guint n = v->akte_modus ? G_N_ELEMENTS(AKTE_SPALTEN) : G_N_ELEMENTS(BUERO_SPALTEN);
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+
+	for (guint i = 0; i < n; i++) {
+		GtkWidget *label = gtk_label_new(texte ? texte[i] : spalten[i].text);
+
+		gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+		gtk_label_set_width_chars(GTK_LABEL(label), spalten[i].breite);
+		gtk_label_set_max_width_chars(GTK_LABEL(label), spalten[i].breite);
+		gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+		gtk_widget_set_hexpand(label, spalten[i].dehnt);
+		if (!texte)
+			gtk_widget_add_css_class(label, "heading");
+		else
+			gtk_widget_set_tooltip_text(label, texte[i]);
+		/* die fette Kopfschrift wäre sonst breiter als die Zeilen */
+		gtk_size_group_add_widget(v->spalten[i], label);
+		gtk_box_append(GTK_BOX(box), label);
+	}
+
+	return box;
+}
+
+/* die Köpfe als eigene Liste, damit sie wie die Zeilen ausgerichtet sind */
+static void spalten_koepfe(Vorrat *v, GtkWidget *seite) {
+	GtkWidget *koepfe = gtk_list_box_new();
+	GtkWidget *kopf = NULL;
+
+	for (guint i = 0; i < G_N_ELEMENTS(v->spalten); i++)
+		v->spalten[i] = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
+	kopf = spalten_zeile(v, NULL);
+	gtk_widget_set_margin_start(kopf, 6);
+	gtk_widget_set_margin_end(kopf, 6);
+	gtk_list_box_set_selection_mode(GTK_LIST_BOX(koepfe), GTK_SELECTION_NONE);
+	gtk_list_box_append(GTK_LIST_BOX(koepfe), kopf);
+	gtk_list_box_row_set_activatable(gtk_list_box_get_row_at_index(GTK_LIST_BOX(koepfe), 0),
+			FALSE);
+	gtk_box_append(GTK_BOX(seite), koepfe);
+}
+
+/* Büro: nach dem Tag der Erteilung, ältester oben */
+static gint nach_erteilung(gconstpointer a, gconstpointer b) {
+	const SondAufgabe *x = *(SondAufgabe* const*) a;
+	const SondAufgabe *y = *(SondAufgabe* const*) b;
+	gint cmp = g_strcmp0(x->angelegt_am, y->angelegt_am);
+
+	return cmp ? cmp : (x->id > y->id) - (x->id < y->id);
+}
 static void auftrag_anhaengen(Vorrat *v, const SondAufgabe *a, const Akte *akte,
-		const gchar *heute) {
+		GHashTable *konten, const gchar *heute) {
 	SondDokument *d = anlass_laden(v, a->dokument_id);
+	gboolean offen = g_strcmp0(a->stand, SOND_AUFGABE_OFFEN) == 0;
 	g_autofree gchar *angelegt = kal_datum_anzeige(a->angelegt_am);
-	g_autofree gchar *was = g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) == 0 ?
-			g_strdup_printf("Durchschrift an %s", a->text ? a->text : "?") :
-			g_strcmp0(a->art, SOND_AUFGABE_DIKTAT) == 0 ?
-					g_strdup_printf("Diktat%s%s", a->text ? ": " : "",
-							a->text ? a->text : "") :
-					g_strdup_printf("%s%s", a->text ? a->text : a->art,
-							a->tondatei ? " (Diktat)" : "");
 	g_autofree gchar *frist = a->faellig ? kal_datum_anzeige(a->faellig) : NULL;
-	g_autofree gchar *eingang = eingang_hinweis(d);
-	g_autofree gchar *stand = durchschrift_stand(v, a);
-	g_autofree gchar *satz = g_strdup_printf("%s%s%s%s: %s%s%s \342\200\223 %s, seit %s",
-			frist ? "Frist bis " : "", frist ? frist : "", frist ? " \302\267 " : "",
-			akte ? akte->text : "ohne Akte", was, eingang, stand, a->fuer ? a->fuer : "?",
-			angelegt);
-	GtkWidget *box = NULL, *label = NULL;
+	g_autofree gchar *was = g_strdup_printf("%s%s%s",
+			g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) == 0 && a->text ? "an " : "",
+			a->text ? a->text : "", a->tondatei ? " (Tondatei)" : "");
+	g_autofree gchar *stand = NULL;
+
+	if (offen) {
+		g_autofree gchar *durchschrift = durchschrift_stand(v, a);
+
+		stand = g_strdup(g_strstrip(durchschrift));
+	} else {
+		const gchar *von = a->erledigt_von && konten ?
+				g_hash_table_lookup(konten, a->erledigt_von) : NULL;
+		g_autofree gchar *wann = sond_zeitpunkt_anzeige(a->erledigt_am);
+
+		stand = g_strdup_printf("%s %s%s%s", a->stand, wann ? wann : "?",
+				von ? " von " : "", von ? von : "");
+	}
+
+	const gchar *texte[] = { angelegt, akte ? akte->text : "ohne Akte",
+			g_strcmp0(a->art, SOND_AUFGABE_AUFTRAG) == 0 ? "sonst. Auftrag" : a->art, was,
+			d ? sond_dokument_titel(d) : "", a->fuer ? a->fuer : "", frist ? frist : "",
+			stand };
+	GtkWidget *box = spalten_zeile(v, texte);
 	Zeile *z = g_new0(Zeile, 1);
 
 	z->id = a->id;
@@ -473,9 +553,10 @@ static void auftrag_anhaengen(Vorrat *v, const SondAufgabe *a, const Akte *akte,
 	z->year = akte ? akte->year : 0;
 	z->art = g_strdup(a->art);
 	z->datei = g_strdup(d && d->dateien ? d->dateien[0] : NULL);
-	box = satz_zeile(satz, d, &label);
-	if (a->faellig && sond_stapel_faellig(SOND_STAPEL_FRIST, a->faellig, heute))
-		gtk_widget_add_css_class(label, "error");
+	if (!offen)
+		gtk_widget_add_css_class(box, "dim-label");
+	else if (a->faellig && sond_stapel_faellig(SOND_STAPEL_FRIST, a->faellig, heute))
+		gtk_widget_add_css_class(box, "error");
 	zeile_fertig(v->auftraege, box, 6, z);
 	sond_dokument_free(d);
 }
@@ -543,6 +624,45 @@ static void auftraege_zuordnen(GPtrArray *aufgaben, GPtrArray *punkte) {
 	}
 }
 
+/* die Liste im Büro: offene, auf Wunsch auch die der letzten 30 Tage abgeschlossenen */
+static void auftraege_zeigen(Vorrat *v, const GPtrArray *offene, GHashTable *akten,
+		const gchar *eigenes, const gchar *heute) {
+	g_autoptr(GPtrArray) alle = g_ptr_array_new();
+	g_autoptr(GPtrArray) zu = NULL;
+	GHashTable *konten = NULL;
+
+	for (guint i = 0; i < offene->len; i++)
+		g_ptr_array_add(alle, g_ptr_array_index((GPtrArray*) offene, i));
+	if (gtk_check_button_get_active(GTK_CHECK_BUTTON(v->auch_erledigte))) {
+		g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+		g_autoptr(GDateTime) damals = g_date_time_add_days(jetzt, -ERLEDIGTE_TAGE);
+		g_autofree gchar *seit = g_date_time_format(damals, "%Y-%m-%d");
+		GError *error = NULL;
+
+		zu = sond_aufgabe_abgeschlossene(v->client, seit, &error);
+		if (!zu) {
+			g_autofree gchar *grund = error ? kal_fehlertext(error) :
+					g_strdup("unbekannter Fehler");
+			g_autofree gchar *text = g_strdup_printf("Erledigte nicht geladen: %s", grund);
+
+			melden(v, text);
+			g_clear_error(&error);
+		}
+		for (guint i = 0; zu && i < zu->len; i++)
+			g_ptr_array_add(alle, g_ptr_array_index(zu, i));
+		konten = kal_sb_konten_laden(v->client);
+	}
+	g_ptr_array_sort(alle, nach_erteilung);
+	for (guint i = 0; i < alle->len; i++) {
+		SondAufgabe *a = g_ptr_array_index(alle, i);
+
+		if (g_strcmp0(a->art, SOND_AUFGABE_VORLAGE) != 0 && fuer_passt(v, a->fuer, eigenes))
+			auftrag_anhaengen(v, a, akte_holen(v, akten, a->akte_id), konten, heute);
+	}
+	if (konten)
+		g_hash_table_destroy(konten);
+}
+
 static void akte_laden_jetzt(Vorrat *v);
 
 static void laden_jetzt(Vorrat *v) {
@@ -594,15 +714,8 @@ static void laden_jetzt(Vorrat *v) {
 			g_ptr_array_add(punkte, sond_stapel_punkt_aus_vorlage(a));
 	}
 	auftraege_zuordnen(aufgaben, punkte);
-	/* Aufträge mit Frist zuerst */
-	for (guint runde = 0; !v->nur_akte && runde < 2; runde++)
-		for (guint i = 0; i < aufgaben->len; i++) {
-			SondAufgabe *a = g_ptr_array_index(aufgaben, i);
-
-			if (g_strcmp0(a->art, SOND_AUFGABE_VORLAGE) != 0 && (a->faellig == NULL) == runde
-					&& fuer_passt(v, a->fuer, eigenes))
-				auftrag_anhaengen(v, a, akte_holen(v, akten, a->akte_id), heute);
-		}
+	if (!v->nur_akte)
+		auftraege_zeigen(v, aufgaben, akten, eigenes, heute);
 
 	/* welche Akten liegen im Stapel? Eine Vorlage geht an den, dem vorgelegt wird, der Rest an
 	 * den Sachbearbeiter */
@@ -621,6 +734,11 @@ static void laden_jetzt(Vorrat *v) {
 			g_hash_table_add(im_stapel, &p->akte_id);
 	}
 
+	/* gezeigt wird nur, was eine Akte herbringt: keine ferne oder weggelegte Frist */
+	for (guint i = punkte->len; i > 0; i--)
+		if (!sond_stapel_traegt(g_ptr_array_index(punkte, i - 1), heute))
+			g_ptr_array_remove_index(punkte, i - 1);
+
 	konten = kal_sb_konten_laden(v->client);
 	sond_stapel_ordnen(punkte);
 	for (guint i = 0; i < punkte->len; i++) {
@@ -630,7 +748,7 @@ static void laden_jetzt(Vorrat *v) {
 		if (!g_hash_table_contains(im_stapel, &p->akte_id))
 			continue;
 		akte = akte_holen(v, akten, p->akte_id);
-		/* alle Fristen der Akte, fremde Vorlagen und Wiedervorlagen nicht */
+		/* fremde Vorlagen und Wiedervorlagen nicht */
 		if (p->art == SOND_STAPEL_VORLAGE ? !sond_sb_haken_hat(v->sb, p->fuer) :
 				p->art == SOND_STAPEL_WIEDERVORLAGE
 						&& !sond_sb_haken_passt(v->sb, akte ? akte->sb : NULL))
@@ -1094,44 +1212,6 @@ static void durchsicht(Vorrat *v, const Zeile *z) {
 		melden(v, meldung);
 }
 
-/* der Auftrag wird zur Vorlage an mich, die Akte liegt wieder im Stapel */
-static void zurueckholen(Vorrat *v, const Zeile *z) {
-	g_autofree gchar *eigenes = NULL;
-	g_autofree gchar *meldung = NULL;
-	SondAufgabe *auftrag = NULL;
-	GError *error = NULL;
-	gboolean ok = FALSE;
-
-	g_ptr_array_unref(kal_sb_kuerzel_laden(v->client, &eigenes));
-	if (!eigenes) {
-		melden(v, "Zurückholen kann nur, wer ein Kürzel als Sachbearbeiter hat.");
-
-		return;
-	}
-	auftrag = sond_aufgabe_server_laden(v->client, z->id, &error);
-	if (auftrag) {
-		SondAufgabe *a = sond_aufgabe_new(SOND_AUFGABE_VORLAGE, eigenes);
-
-		a->text = g_strdup(auftrag->text);
-		a->akte_id = auftrag->akte_id;
-		a->dokument_id = auftrag->dokument_id;
-		a->gruende = g_strdupv(auftrag->gruende);
-		ok = sond_aufgabe_server_weitergeben(v->client, z->id, SOND_AUFGABE_ZURUECKGEGEBEN, a,
-				&error);
-		sond_aufgabe_free(a);
-		sond_aufgabe_free(auftrag);
-	}
-	if (!ok) {
-		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
-
-		meldung = g_strdup_printf("Nicht zurückgeholt: %s", grund);
-	}
-	g_clear_error(&error);
-	laden(v);
-	if (meldung)
-		melden(v, meldung);
-}
-
 static void loeschen_jetzt(Vorrat *v, const Zeile *z) {
 	GError *error = NULL;
 	g_autofree gchar *meldung = NULL;
@@ -1343,7 +1423,6 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 
 	gboolean offen = g_strcmp0(a->stand, SOND_AUFGABE_OFFEN) == 0;
 	gboolean vorlage = g_strcmp0(a->art, SOND_AUFGABE_VORLAGE) == 0;
-	gboolean durchschrift = g_strcmp0(a->art, SOND_AUFGABE_DURCHSCHRIFT) == 0;
 
 	{
 		const gchar *von = a->angelegt_von ?
@@ -1454,8 +1533,6 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 			frage_knopf(w, leiste, "Erledigt", G_CALLBACK(on_erledigt_frage), TRUE);
 		else
 			vorlage_knopf(w, leiste, "Erledigt", erledigt, TRUE);
-		if (!durchschrift)
-			vorlage_knopf(w, leiste, "Zurück in den Stapel", zurueckholen, z->akte_id > 0);
 	}
 	if (offen) {
 		frage_knopf(w, leiste, "Auftrag löschen", G_CALLBACK(on_loeschen_frage), TRUE);
@@ -1814,6 +1891,12 @@ GtkWidget* sond_module_vorrat_new(SondClient *client) {
 	v->fuer = gtk_string_list_new(fest);
 	v->dd_fuer = gtk_drop_down_new(G_LIST_MODEL(v->fuer), NULL);
 	gtk_box_append(GTK_BOX(kopf), v->dd_fuer);
+	v->auch_erledigte = gtk_check_button_new_with_label("Erledigte anzeigen");
+	gtk_widget_set_tooltip_text(v->auch_erledigte,
+			"auch die der letzten 30 Tage; ältere stehen in der Akte");
+	g_signal_connect_swapped(v->auch_erledigte, "toggled", G_CALLBACK(on_haken), v);
+	gtk_box_append(GTK_BOX(kopf), v->auch_erledigte);
+	spalten_koepfe(v, v->auftragsseite);
 
 	v->auftraege = liste_bauen(v, v->auftragsseite, G_CALLBACK(on_auswahl_auftraege),
 			G_CALLBACK(on_aktiviert_auftraege));
@@ -1844,36 +1927,6 @@ GtkWidget* sond_module_vorrat_auftraege(GtkWidget *seite) {
 
 /* ---- Seite "Aufträge" in der Akte ------------------------------------------------------------- */
 
-static const struct {
-	const gchar *text;
-	gint breite;
-	gboolean dehnt;
-} AKTE_SPALTEN[] = { { "Art", 13, FALSE }, { "Auftrag", 20, TRUE }, { "Dokument", 20, TRUE },
-		{ "Für", 12, FALSE }, { "Fällig", 10, FALSE }, { "Stand", 24, FALSE } };
-
-static GtkWidget* akte_spalten(Vorrat *v, const gchar *const *texte) {
-	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-
-	for (guint i = 0; i < G_N_ELEMENTS(AKTE_SPALTEN); i++) {
-		GtkWidget *label = gtk_label_new(texte ? texte[i] : AKTE_SPALTEN[i].text);
-
-		gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
-		gtk_label_set_width_chars(GTK_LABEL(label), AKTE_SPALTEN[i].breite);
-		gtk_label_set_max_width_chars(GTK_LABEL(label), AKTE_SPALTEN[i].breite);
-		gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
-		gtk_widget_set_hexpand(label, AKTE_SPALTEN[i].dehnt);
-		if (!texte)
-			gtk_widget_add_css_class(label, "heading");
-		else
-			gtk_widget_set_tooltip_text(label, texte[i]);
-		/* die fette Kopfschrift wäre sonst breiter als die Zeilen */
-		gtk_size_group_add_widget(v->spalten[i], label);
-		gtk_box_append(GTK_BOX(box), label);
-	}
-
-	return box;
-}
-
 static void akte_zeile(Vorrat *v, const SondAufgabe *a, const Akte *akte, const gchar *heute) {
 	SondDokument *d = anlass_laden(v, a->dokument_id);
 	gboolean offen = g_strcmp0(a->stand, SOND_AUFGABE_OFFEN) == 0;
@@ -1890,7 +1943,7 @@ static void akte_zeile(Vorrat *v, const SondAufgabe *a, const Akte *akte, const 
 			g_strcmp0(a->art, SOND_AUFGABE_AUFTRAG) == 0 ? "sonst. Auftrag" : a->art, was,
 			d ? sond_dokument_titel(d) : "", a->fuer ? a->fuer : "", frist ? frist : "",
 			stand };
-	GtkWidget *box = akte_spalten(v, texte);
+	GtkWidget *box = spalten_zeile(v, texte);
 	Zeile *z = g_new0(Zeile, 1);
 
 	z->id = a->id;
@@ -1974,13 +2027,8 @@ static void on_neuer_auftrag(GtkButton *button, gpointer user_data) {
 GtkWidget* sond_aufgaben_akte_new(SondClient *client) {
 	Vorrat *v = g_new0(Vorrat, 1);
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	GtkWidget *koepfe = gtk_list_box_new();
-	GtkWidget *kopf = NULL;
 	GtkWidget *neu_laden = gtk_button_new_with_label("Aktualisieren");
 
-	for (guint i = 0; i < G_N_ELEMENTS(v->spalten); i++)
-		v->spalten[i] = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
-	kopf = akte_spalten(v, NULL);
 	v->client = g_object_ref(client);
 	v->akte_modus = TRUE;
 	v->seite = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
@@ -1988,14 +2036,7 @@ GtkWidget* sond_aufgaben_akte_new(SondClient *client) {
 	/* oben, was Neues anlegt; unten, was die markierte Zeile betrifft */
 	gtk_box_append(GTK_BOX(v->seite), leiste);
 
-	/* Köpfe als eigene Liste, damit sie wie die Zeilen ausgerichtet sind */
-	gtk_widget_set_margin_start(kopf, 6);
-	gtk_widget_set_margin_end(kopf, 6);
-	gtk_list_box_set_selection_mode(GTK_LIST_BOX(koepfe), GTK_SELECTION_NONE);
-	gtk_list_box_append(GTK_LIST_BOX(koepfe), kopf);
-	gtk_list_box_row_set_activatable(gtk_list_box_get_row_at_index(GTK_LIST_BOX(koepfe), 0),
-			FALSE);
-	gtk_box_append(GTK_BOX(v->seite), koepfe);
+	spalten_koepfe(v, v->seite);
 	v->auftraege = liste_bauen(v, v->seite, G_CALLBACK(on_auswahl_auftraege),
 			G_CALLBACK(on_aktiviert_auftraege));
 

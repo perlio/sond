@@ -377,6 +377,44 @@ GPtrArray* sond_aufgabe_offene(SondClient *client, GError **error) {
 	return liste;
 }
 
+
+/* nach dem Abschlussdatum lässt sich nicht suchen: alle laden, dann aussieben */
+GPtrArray* sond_aufgabe_abgeschlossene(SondClient *client, const gchar *seit, GError **error) {
+	SondGraphNodeSearchCriteria *criteria = sond_graph_node_search_criteria_new();
+	GPtrArray *liste = NULL;
+	GPtrArray *knoten = NULL;
+	GError *local = NULL;
+
+	criteria->label = g_strdup(SOND_AUFGABE_LABEL);
+	criteria->limit = 0;
+	knoten = sond_client_search_nodes(client, criteria, &local);
+	sond_graph_node_search_criteria_free(criteria);
+	if (!knoten && local) {
+		g_propagate_error(error, local);
+
+		return NULL;
+	}
+	liste = g_ptr_array_new_with_free_func((GDestroyNotify) sond_aufgabe_free);
+	for (guint i = 0; knoten && i < knoten->len; i++) {
+		SondAufgabe *a = sond_aufgabe_aus_knoten(g_ptr_array_index(knoten, i));
+
+		if (g_strcmp0(a->stand, SOND_AUFGABE_OFFEN) != 0 && g_strcmp0(a->erledigt_am, seit) >= 0)
+			g_ptr_array_add(liste, a);
+		else
+			sond_aufgabe_free(a);
+	}
+	if (knoten)
+		g_ptr_array_unref(knoten);
+	if (!quellen_zuordnen(client, liste, SOND_AUFGABE_KANTE_AKTE,
+					G_STRUCT_OFFSET(SondAufgabe, akte_id), error)
+			|| !ziele_zuordnen(client, liste, error)) {
+		g_ptr_array_unref(liste);
+
+		return NULL;
+	}
+
+	return liste;
+}
 GPtrArray* sond_aufgabe_der_akte(SondClient *client, gint64 akte_id, GError **error) {
 	GPtrArray *kanten = sond_client_load_edges(client, akte_id, SOND_AUFGABE_KANTE_AKTE, FALSE,
 			error);
