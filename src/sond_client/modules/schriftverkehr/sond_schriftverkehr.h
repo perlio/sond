@@ -33,9 +33,6 @@ GtkWidget* sond_schriftverkehr_new(void);
 /* Schreiben der Akte laden und anzeigen; @akte_id <= 0 leert die Liste */
 void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte_id);
 
-/* @knopf der Akte in die Leiste der E-Akte, neben "Neu"; freigeschaltet wird er vom Aufrufer */
-void sond_schriftverkehr_neben_neu(GtkWidget *seite, GtkWidget *knopf);
-
 /* FALSE sperrt "Neues Schreiben" (abgelegte Akte) */
 void sond_schriftverkehr_set_aenderbar(GtkWidget *seite, gboolean aenderbar);
 

@@ -17,7 +17,7 @@
  */
 
 /* Das Fenster "Akte bearbeiten": Anlass, Fristen und Wiedervorlagen, Aufträge. Alle Einstiege
- * (Verfügen, Stapel, E-Akte, Seite "Aufträge") nutzen es; sie füllen den Anlass und
+ * (Verfügen, Stapel, Seite "Aufträge") nutzen es; sie füllen den Anlass und
  * bestimmen die Knöpfe. Fristen werden sofort gespeichert, Aufträge erst mit einem Knopf. */
 
 #ifndef SOND_BEARBEITEN_FENSTER_H
@@ -38,7 +38,7 @@ typedef struct _SondBearbeiten SondBearbeiten;
 typedef gboolean (*SondBearbeitenHandlung)(SondBearbeiten *b, GPtrArray *aufgaben,
 		gpointer data, GError **error);
 
-/* @dokument_id > 0: das Dokument, um das es geht; Aufträge und neue Fristen beziehen sich darauf.
+/* @dokument_id > 0: das Dokument, um das es geht; neue Fristen beziehen sich darauf.
  * Oben stehen Aktenzeichen und Kurzbezeichnung, darunter @zusatz (nullable). Wird mit dem Fenster
  * freigegeben. */
 SondBearbeiten* sond_bearbeiten_new(SondClient *client, gint64 akte_id, guint lfd_nr,
@@ -49,13 +49,11 @@ GtkWindow* sond_bearbeiten_fenster(SondBearbeiten *b);
 GtkWidget* sond_bearbeiten_anlass(SondBearbeiten *b);
 SondAuftragMaske* sond_bearbeiten_maske(SondBearbeiten *b);
 
-/* zeigt das Dokument, um das es geht, als Anlass: Herkunft, Dateien zum Öffnen, bei einem
- * Eingang den Fristenvermerk und die Zustellung. @zustellung (nullable) ersetzt deren Text */
-void sond_bearbeiten_dokument(SondBearbeiten *b, const SondDokument *d, GtkWidget *zustellung);
-
 /* "12/26 Müller ./. Meier" (g_free) */
 gchar* sond_anlass_akte_zeile(SondClient *client, gint64 akte_id, guint lfd_nr, guint year);
-/* wie sond_bearbeiten_dokument, in eine beliebige @box; @oeffenbar: die Akte ist bekannt */
+/* zeigt das Dokument in @box: Herkunft, Dateien zum Öffnen, bei einem Eingang den
+ * Fristenvermerk und die Zustellung. @oeffenbar: die Akte ist bekannt; @zustellung (nullable)
+ * ersetzt den Zustellungstext */
 void sond_anlass_dokument(GtkWidget *box, SondClient *client, guint lfd_nr, guint year,
 		gboolean oeffenbar, const SondDokument *d, GtkWidget *zustellung);
 
@@ -75,8 +73,9 @@ void sond_bearbeiten_set_stapel(SondBearbeiten *b, gchar* (*nehmen)(gpointer), g
 void sond_bearbeiten_knopf(SondBearbeiten *b, const gchar *text, const gchar *tooltip,
 		SondBearbeitenHandlung handlung, gpointer data);
 
-/* @auftraege (nullable): Überschrift über der Maske */
-void sond_bearbeiten_zeigen(SondBearbeiten *b, GtkWindow *parent, const gchar *auftraege);
+/* @unten (nullable): tritt an die Stelle der Auftragsmaske, die er selbst einbaut; ohne ihn
+ * erscheint, warum die Akte vorliegt */
+void sond_bearbeiten_zeigen(SondBearbeiten *b, GtkWindow *parent, GtkWidget *unten);
 
 /* die Aufgaben samt Tondateien anlegen, alles oder nichts */
 gboolean sond_bearbeiten_anlegen(SondBearbeiten *b, GPtrArray *aufgaben, GError **error);

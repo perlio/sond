@@ -35,7 +35,8 @@ typedef struct {
 
 struct _SondAuftragMaske {
 	SondClient *client;
-	gint64 akte_id, dokument_id;
+	gint64 akte_id;
+	gchar *vorgabe;         /* nullable */
 	guint lfd_nr, year;
 	GtkWidget *widget, *zeilen_box;
 	GPtrArray *zeilen;
@@ -55,6 +56,7 @@ void sond_auftrag_maske_free(SondAuftragMaske *m) {
 	if (!m)
 		return;
 	g_clear_object(&m->client);
+	g_free(m->vorgabe);
 	g_ptr_array_unref(m->zeilen);
 	g_clear_object(&m->personen);
 	g_array_unref(m->frist_ids);
@@ -194,6 +196,11 @@ static void on_mehr(GtkButton *button, gpointer user_data) {
 
 	gtk_box_append(GTK_BOX(m->zeilen_box), z->box);
 	g_ptr_array_add(m->zeilen, z);
+	if (m->vorgabe) {
+		gtk_editable_set_text(GTK_EDITABLE(z->text), m->vorgabe);
+		gtk_entry_grab_focus_without_selecting(GTK_ENTRY(z->text));
+		gtk_editable_set_position(GTK_EDITABLE(z->text), -1);
+	}
 }
 
 static gint nach_ende(gconstpointer a, gconstpointer b) {
@@ -227,7 +234,7 @@ static void fristen_laden(SondAuftragMaske *m) {
 }
 
 SondAuftragMaske* sond_auftrag_maske_new(SondClient *client, gint64 akte_id, guint lfd_nr,
-		guint year, gint64 dokument_id) {
+		guint year) {
 	SondAuftragMaske *m = g_new0(SondAuftragMaske, 1);
 	GPtrArray *kuerzel = NULL;
 	GtkWidget *mehr = gtk_button_new_with_label("+ Auftrag");
@@ -236,7 +243,6 @@ SondAuftragMaske* sond_auftrag_maske_new(SondClient *client, gint64 akte_id, gui
 	m->akte_id = akte_id;
 	m->lfd_nr = lfd_nr;
 	m->year = year;
-	m->dokument_id = dokument_id;
 	m->zeilen = g_ptr_array_new_with_free_func(zeile_free);
 	m->personen = gtk_string_list_new(NULL);
 	m->frist_ids = g_array_new(FALSE, FALSE, sizeof(gint64));
@@ -259,6 +265,11 @@ SondAuftragMaske* sond_auftrag_maske_new(SondClient *client, gint64 akte_id, gui
 	gtk_box_append(GTK_BOX(m->widget), mehr);
 
 	return m;
+}
+
+void sond_auftrag_maske_set_vorgabe(SondAuftragMaske *m, const gchar *vorgabe) {
+	g_free(m->vorgabe);
+	m->vorgabe = g_strdup(vorgabe);
 }
 
 GtkWidget* sond_auftrag_maske_widget(SondAuftragMaske *m) {
@@ -307,9 +318,10 @@ gboolean sond_auftrag_maske_sammeln(SondAuftragMaske *m, GPtrArray *aufgaben,
 		g_autoptr(GStrvBuilder) fristen = g_strv_builder_new();
 
 		a->akte_id = m->akte_id;
-		a->dokument_id = m->dokument_id;
 		g_ptr_array_add(aufgaben, a);
-		if (!text[0] && !pfad) {
+		g_autofree gchar *leer = g_strstrip(g_strdup(m->vorgabe ? m->vorgabe : ""));
+
+		if ((!text[0] || g_strcmp0(text, leer) == 0) && !pfad) {
 			*fehler = "Was ist zu tun? Es fehlen Text und Tondatei.";
 
 			return FALSE;

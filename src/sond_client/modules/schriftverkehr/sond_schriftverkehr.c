@@ -19,7 +19,6 @@
 #include <string.h>
 #include "../../../gtk4/sond_datum_feld.h"
 #include "../../../sond_eingang_zettel.h"
-#include "sond_verfuegen_fenster.h"
 #include "sond_schriftverkehr.h"
 
 #include <stdio.h>
@@ -35,8 +34,6 @@
 #include "../sond_import.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "sond_verschieben_fenster.h"
-#include "../vorrat/sond_bearbeiten_fenster.h"
-#include "../vorrat/sond_aufgabe_server.h"
 #include "../../../sond_file_helper.h"
 
 /* Zustand an der Seite */
@@ -47,7 +44,7 @@ typedef struct {
 	gint64 akte_id;
 	gboolean aenderbar;
 	GtkWidget *btn_neu, *btn_oeffnen;
-	GtkWidget *btn_ausfertigen, *btn_versenden, *btn_zurueck, *btn_verschieben, *btn_auftrag, *btn_zugestellt, *btn_durchschrift;
+	GtkWidget *btn_ausfertigen, *btn_versenden, *btn_zurueck, *btn_verschieben, *btn_zugestellt, *btn_durchschrift;
 	GPtrArray *dokumente;   /* die angezeigten */
 } Stand;
 
@@ -79,7 +76,6 @@ static void knoepfe_aktualisieren(Stand *s) {
 	gtk_widget_set_sensitive(s->btn_oeffnen, d != NULL);
 	gtk_widget_set_sensitive(s->btn_verschieben,
 			s->aenderbar && d && g_strcmp0(d->richtung, "eingang") == 0);
-	gtk_widget_set_sensitive(s->btn_auftrag, s->aenderbar && d && s->akte_id > 0);
 	gtk_widget_set_sensitive(s->btn_durchschrift,
 			s->aenderbar && d && s->akte_id > 0 && sond_dokument_pdf(d));
 	gtk_widget_set_visible(s->btn_zugestellt, d && sond_dokument_eb_offen(d));
@@ -277,14 +273,11 @@ static GtkWidget* spalte_farbig(const gchar *text, const gchar *farbe, gint zeic
 	return label;
 }
 
-static void zeile_anhaengen(Stand *s, SondDokument *d, GPtrArray *punkte,
-		GHashTable *kuerzel, const gchar *heute) {
+static void zeile_anhaengen(Stand *s, SondDokument *d, GHashTable *kuerzel) {
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->datum);
 	gboolean eingang = g_strcmp0(d->richtung, "eingang") == 0;
-	gboolean ueberfaellig = FALSE;
-	g_autofree gchar *offen = sond_dokument_offen_text(d, punkte, heute, &ueberfaellig);
-	g_autofree gchar *verlauf = sond_dokument_verlauf(d, punkte, kuerzel);
+	g_autofree gchar *verlauf = sond_dokument_verlauf(d, NULL, kuerzel);
 	/* bei Eingängen der Weg und der Absender */
 	const gchar *art = eingang ? d->weg :
 			g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0 ? "Entwurf" :
@@ -295,15 +288,14 @@ static void zeile_anhaengen(Stand *s, SondDokument *d, GPtrArray *punkte,
 
 	gtk_box_append(GTK_BOX(box), zeichen(d));
 	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(art ? art : "", 11, FALSE));
+	/* ein offenes EB zeigen weder Zeichen noch Art */
+	gboolean eb = sond_dokument_eb_offen(d);
+	g_autofree gchar *art_eb = g_strconcat(art ? art : "",
+			eb && art ? " \302\267 " : "", eb ? "EB offen" : "", NULL);
+
+	gtk_box_append(GTK_BOX(box), spalte_farbig(art_eb, eb ? "#c01c28" : NULL, 18, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(sond_dokument_titel(d), 28, TRUE));
 	gtk_box_append(GTK_BOX(box), spalte(mit ? mit : "", 24, FALSE));
-	g_autofree gchar *stand = sond_dokument_eb_offen(d) ?
-			g_strconcat("EB offen", offen && *offen ? " · " : "", offen ? offen : "", NULL) :
-			g_strdup(offen ? offen : "");
-
-	gtk_box_append(GTK_BOX(box), spalte_farbig(stand,
-			ueberfaellig || sond_dokument_eb_offen(d) ? "#c01c28" : NULL, 40, TRUE));
 	gtk_widget_set_margin_start(box, 6);
 	gtk_widget_set_margin_end(box, 6);
 	gtk_widget_set_margin_top(box, 3);
@@ -337,23 +329,25 @@ void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte
 		return;
 	}
 	s->akte_id = akte_id;
-	if (!liste->len)
+	/* was noch nicht verfügt ist, ist noch nicht in der Akte */
+	guint im_korb = 0;
+
+	for (guint i = liste->len; i > 0; i--)
+		if (((SondDokument*) g_ptr_array_index(liste, i - 1))->neu) {
+			g_ptr_array_remove_index(liste, i - 1);
+			im_korb++;
+		}
+	if (im_korb) {
+		g_autofree gchar *text = g_strdup_printf(im_korb == 1 ?
+				"%u Eingang noch im Eingangskorb" : "%u Eingänge noch im Eingangskorb", im_korb);
+
+		hinweis(s, text);
+	} else if (!liste->len)
 		hinweis(s, "Keine Einträge");
-	GHashTable *verfuegungen = sond_schriftverkehr_verfuegungen(client, liste, NULL);
 	GHashTable *kuerzel = kal_sb_konten_laden(client);
-	g_autofree gchar *heute = kal_heute_iso();
 
-	/* sonst sähe alles erledigt aus */
-	if (!verfuegungen)
-		hinweis(s, "Offene Aufgaben nicht geladen");
-	for (guint i = 0; i < liste->len; i++) {
-		SondDokument *d = g_ptr_array_index(liste, i);
-
-		zeile_anhaengen(s, d, verfuegungen ? g_hash_table_lookup(verfuegungen, &d->id) : NULL,
-				kuerzel, heute);
-	}
-	if (verfuegungen)
-		g_hash_table_destroy(verfuegungen);
+	for (guint i = 0; i < liste->len; i++)
+		zeile_anhaengen(s, g_ptr_array_index(liste, i), kuerzel);
 	g_hash_table_destroy(kuerzel);
 	s->dokumente = liste;
 	knoepfe_aktualisieren(s);
@@ -575,54 +569,6 @@ static void on_zugestellt(GtkButton *button, gpointer user_data) {
 	gtk_window_present(GTK_WINDOW(z->fenster));
 }
 
-/* Aufträge zum markierten Dokument */
-static void on_auftrag_fenster_zu(gpointer data) {
-	nachladen(data);
-	nachladen_free(data);
-}
-
-static void on_auftrag(GtkButton *button, gpointer user_data) {
-	Stand *s = user_data;
-	SondDokument *d = gewaehlt(s);
-	SondBearbeiten *b = NULL;
-	guint lfd_nr = 0, year = 0;
-
-	if (!d || !sond_client_get_current_akte(s->client, &lfd_nr, &year))
-		return;
-	/* ein neuer Eingang wird auch von hier aus verfügt, wie im Eingangskorb */
-	if (d->neu) {
-		GError *error = NULL;
-		/* frisch laden; das Fenster übernimmt das Dokument */
-		SondDokument *frisch = sond_schriftverkehr_laden_dokument(s->client, d->id, &error);
-
-		if (!frisch) {
-			g_autofree gchar *text = g_strdup_printf("Eingang nicht geladen: %s",
-					error ? error->message : "unbekannter Fehler");
-			GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", text);
-
-			gtk_alert_dialog_show(dialog, fenster_von(s));
-			g_object_unref(dialog);
-			g_clear_error(&error);
-
-			return;
-		}
-		GtkWindow *fenster = sond_verfuegen_fenster_zeigen(fenster_von(s), s->client, frisch,
-				s->akte_id, lfd_nr, year, NULL, NULL);
-
-		sond_verfuegen_fenster_danach(fenster, nachladen, nachladen_neu(s), nachladen_free);
-		g_signal_connect_swapped(fenster, "destroy", G_CALLBACK(on_auftrag_fenster_zu),
-				nachladen_neu(s));
-
-		return;
-	}
-	b = sond_bearbeiten_new(s->client, s->akte_id, lfd_nr, year, d->id, NULL);
-	sond_bearbeiten_dokument(b, d, NULL);
-	g_signal_connect_swapped(sond_bearbeiten_fenster(b), "destroy",
-			G_CALLBACK(on_auftrag_fenster_zu), nachladen_neu(s));
-	sond_bearbeiten_knopf(b, "Speichern", "Aufträge anlegen", sond_bearbeiten_speichern, NULL);
-	sond_bearbeiten_zeigen(b, fenster_von(s), NULL);
-}
-
 static void on_durchschrift(GtkButton *button, gpointer user_data) {
 	Stand *s = user_data;
 	SondDokument *d = gewaehlt(s);
@@ -647,8 +593,8 @@ static GtkWidget* spaltenkoepfe(void) {
 		const gchar *text;
 		gint breite;
 		gboolean dehnt;
-	} koepfe[] = { { "Datum", 16, FALSE }, { "Art", 11, FALSE }, { "Dokument", 28, TRUE },
-			{ "Von / An", 24, FALSE }, { "Offen", 40, TRUE } };
+	} koepfe[] = { { "Datum", 16, FALSE }, { "Art", 18, FALSE }, { "Dokument", 28, TRUE },
+			{ "Von / An", 24, FALSE } };
 	GtkWidget *liste = gtk_list_box_new();
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	GtkWidget *platz = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -710,9 +656,6 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	gtk_box_append(GTK_BOX(leiste), s->btn_ausfertigen);
 	gtk_box_append(GTK_BOX(leiste), s->btn_versenden);
 	gtk_box_append(GTK_BOX(leiste), s->btn_zurueck);
-	s->btn_auftrag = gtk_button_new_with_label("Auftrag …");
-	g_signal_connect(s->btn_auftrag, "clicked", G_CALLBACK(on_auftrag), s);
-	gtk_box_append(GTK_BOX(leiste), s->btn_auftrag);
 	s->btn_durchschrift = gtk_button_new_with_label("Durchschrift …");
 	g_signal_connect(s->btn_durchschrift, "clicked", G_CALLBACK(on_durchschrift), s);
 	gtk_box_append(GTK_BOX(leiste), s->btn_durchschrift);
@@ -729,12 +672,6 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	knoepfe_aktualisieren(s);
 
 	return s->seite;
-}
-
-void sond_schriftverkehr_neben_neu(GtkWidget *seite, GtkWidget *knopf) {
-	Stand *s = stand(seite);
-
-	gtk_box_insert_child_after(GTK_BOX(gtk_widget_get_parent(s->btn_neu)), knopf, s->btn_neu);
 }
 
 void sond_schriftverkehr_set_aenderbar(GtkWidget *seite, gboolean aenderbar) {

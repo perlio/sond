@@ -56,10 +56,10 @@ void sond_eingang_fenster_zeigen(GtkWindow *parent, SondClient *client, const So
 		SondEingangFertig fertig, GObject *halter);
 
 /* Dateien bzw. Ordner (@ordner_waehlen) wählen und eine Auswahl nach der anderen im
- * Eingangsfenster importieren; ausgelassen wird nichts, nur "Abbrechen" beendet die Folge. @lfd_nr > 0 legt
- * diese Akte fest. @fertig nach jedem Import. */
+ * Eingangsfenster importieren; ausgelassen wird nichts, nur "Abbrechen" beendet die Folge.
+ * @fertig nach jedem Import. */
 void sond_eingang_waehlen(GtkWindow *parent, SondClient *client, gboolean ordner_waehlen,
-		guint lfd_nr, guint year, SondEingangFertig fertig, GObject *halter);
+		SondEingangFertig fertig, GObject *halter);
 
 G_END_DECLS
 

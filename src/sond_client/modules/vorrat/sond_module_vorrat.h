@@ -37,13 +37,12 @@ GtkWidget* sond_aufgaben_akte_new(SondClient *client);
 void sond_aufgaben_akte_laden(GtkWidget *seite, gint64 akte_id);
 void sond_aufgaben_akte_set_aenderbar(GtkWidget *seite, gboolean aenderbar);
 
+/* liegt die Akte im Stapel? */
+gboolean sond_vorrat_liegt_vor(SondClient *client, gint64 akte_id);
+
 /* für das Fenster "Akte bearbeiten": liegt die Akte im Stapel, kommen "Warum liegt sie auf dem Stapel?"
  * und das Vom-Stapel-Nehmen dazu. @haken (nullable): die der Stapel-Seite */
 void sond_vorrat_anlass(SondBearbeiten *b, SondClient *client, gint64 akte_id, GtkWidget *haken);
-
-/* das Erledigungsfenster zum Auftrag @id über @eltern; @nachher nach jeder Änderung daran */
-void sond_vorrat_auftrag_zeigen(GtkWindow *eltern, SondClient *client, gint64 akte_id,
-		guint lfd_nr, guint year, gint64 id, void (*nachher)(gpointer), gpointer data);
 
 G_END_DECLS
 

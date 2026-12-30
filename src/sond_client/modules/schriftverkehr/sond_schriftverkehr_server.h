@@ -47,11 +47,6 @@ gboolean sond_schriftverkehr_mail_speichern(SondClient *client, gint64 akte_id, 
 /* Die Schreiben der Akte, neueste zuerst (element-type SondDokument) */
 GPtrArray* sond_schriftverkehr_liste(SondClient *client, gint64 akte_id, GError **error);
 
-/* Verfügungspunkte zu den Dokumenten: Schlüssel gint64* (Dokument-ID), Wert GPtrArray mit
- * SondVerfuegung. NULL bei Fehler. */
-GHashTable* sond_schriftverkehr_verfuegungen(SondClient *client, GPtrArray *dokumente,
-		GError **error);
-
 /* den Eingang @d verfügen: @verfuegungen (SondVerfuegung) hält fest, was nichts auszuführen hat,
  * @aufgaben (SondAufgabe, mit akte_id) werden angelegt. Alles oder nichts; scheitert, wenn schon
  * verfügt. @d wird nachgeführt. */

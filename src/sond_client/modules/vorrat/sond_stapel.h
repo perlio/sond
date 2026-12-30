@@ -40,7 +40,6 @@ typedef struct {
 	SondStapelArt art;
 	gint64 id;              /* Termin */
 	gint64 akte_id;
-	gint64 dokument_id;     /* Anlass einer Wiedervorlage, 0 = keiner */
 	gchar *datum;           /* "JJJJ-MM-TT": Ende des Termins */
 	gchar *text;            /* Grund bzw. Text, darf fehlen */
 	GPtrArray *sb;          /* nur Wiedervorlage: an wen; NULL: Sachbearbeiter der Akte */

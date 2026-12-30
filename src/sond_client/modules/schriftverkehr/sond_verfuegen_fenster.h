@@ -27,14 +27,10 @@ G_BEGIN_DECLS
 
 typedef void (*SondVerfuegenFertig)(gpointer user_data);
 
-/* "Eingang bearbeiten": verfügt den neuen Eingang @d; übernimmt @d. @akte_id 0 = ohne Akte.
- * @fertig (nullable) nach dem Verfügen. */
+/* "Verfügung": verfügt den neuen Eingang @d; übernimmt @d. @akte_id 0 = ohne Akte. @fertig
+ * (nullable) nach dem Verfügen und wenn daraus eine Durchschrift angelegt ist. */
 GtkWindow* sond_verfuegen_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
 		gint64 akte_id, guint lfd_nr, guint year, SondVerfuegenFertig fertig, gpointer user_data);
-
-/* aufgerufen, wenn nach dem Verfügen aus @fenster eine Durchschrift angelegt ist */
-void sond_verfuegen_fenster_danach(GtkWindow *fenster, void (*danach)(gpointer), gpointer data,
-		GDestroyNotify frei);
 
 G_END_DECLS
 

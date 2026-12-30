@@ -503,6 +503,28 @@ zur Durchschrift als Auftrag und zur Vorlage steht):
   einer E-Mail wird danach gefragt. Unter "Stand" steht, wie weit das Schreiben ist.
 - Die Wiedervorlage ist heute zulässig und dafür vorbelegt.
 
+Verfügung (31.12.2026, gebaut, nicht ausprobiert; ersetzt, was unten zu Dokument und Auftrag
+steht):
+- Eingangskorb "Verfügen …" öffnet das Fenster "Verfügung": Dokument, Fristen (samt "zu diesem
+  Dokument"), "Durchschrift an" (Beteiligter, E-Mail oder Post), "Akte mit Eingang vorlegen an",
+  Aufträge. Nichts gewählt heißt abheften.
+- Zwischen Auftrag und Dokument gibt es keine Verbindung mehr; der Name des Eingangs steht als
+  änderbarer Text in Auftrag und Vorlagegrund. "Auftrag …" in der E-Akte ist weg.
+- Die E-Akte zeigt Unverfügtes nicht, nur "N Eingänge noch im Eingangskorb". Nach dem Import aus
+  der E-Akte öffnet sich die Verfügung (bei mehreren nach dem letzten, nacheinander).
+
+Vereinfacht (31.12.2026, gebaut, nicht ausprobiert; ersetzt, was oben und unten dazu steht):
+- Wiedervorlagen haben keine Verbindung zu Dokumenten; nur Fristen. Damit auf dem Stapel kein
+  "Öffnen"/"In andere Akte …" mehr; "Zur Durchsicht" nennt den Entwurf im Grundtext.
+- Die E-Akte hat keine Spalte "Offen" mehr und lädt keine Fristen ("EB offen" steht rot unter
+  "Art"). Das Dokument einer Frist sieht man im Fristfenster unter "Ausgelöst durch" und in
+  der Akte unter "Termine" ("· zu …", Knopf "Dokument öffnen").
+- Das Aktenmodul zeigt "Akte liegt auf dem Stapel", mehr nicht.
+- Kein Import mehr aus der Akte, nur über Büro; damit auch kein automatisches "Verfügung".
+
+Auftragsfenster unten "Speichern" (speichert und schließt) und "Abbrechen" (verwirft); auch
+"E-Mail-Entwurf öffnen" speichert vorher (30.12.2026, gebaut, nicht ausprobiert).
+
 Büro "Aufträge" in Spalten (30.12.2026, gebaut, nicht ausprobiert): vorn "Erteilt", danach
 geordnet (ältester oben, Fälliges rot); "Erledigte anzeigen" nimmt die der letzten 30 Tage dazu.
 

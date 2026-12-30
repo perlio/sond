@@ -63,9 +63,7 @@ gboolean sond_aufgabe_anlegen(SondClient *client, SondAufgabe *a, GError **error
 		return FALSE;
 	}
 	a->id = sond_graph_node_get_id(node);
-	ok = kante(client, SOND_AUFGABE_KANTE_AKTE, a->akte_id, a->id, error)
-			&& (a->dokument_id <= 0 || kante(client, SOND_AUFGABE_KANTE_ANLASS,
-					a->id, a->dokument_id, error));
+	ok = kante(client, SOND_AUFGABE_KANTE_AKTE, a->akte_id, a->id, error);
 	for (guint i = 0; ok && a->gruende && a->gruende[i]; i++)
 		ok = kante(client, SOND_AUFGABE_KANTE_WAHRT, a->id,
 				g_ascii_strtoll(a->gruende[i], NULL, 10), error);
@@ -269,7 +267,7 @@ gboolean sond_aufgabe_server_ausfuehren(SondClient *client, SondAufgabe *a, GErr
 	return sond_aufgabe_server_erledigen(client, a, error);
 }
 
-/* akte_id bzw. dokument_id aus den eingehenden Kanten @label */
+/* akte_id aus den eingehenden Kanten @label */
 static gboolean quellen_zuordnen(SondClient *client, GPtrArray *aufgaben, const gchar *label,
 		gsize offset, GError **error) {
 	GHashTable *nach_id = g_hash_table_new(g_int64_hash, g_int64_equal);
@@ -314,10 +312,9 @@ static void id_anhaengen(gchar ***ids, gint64 id) {
 	(*ids)[n + 1] = NULL;
 }
 
-/* Fristen, Ergebnis und Anlass aus den ausgehenden Kanten */
+/* Fristen und Ergebnis aus den ausgehenden Kanten */
 static gboolean ziele_zuordnen(SondClient *client, GPtrArray *aufgaben, GError **error) {
-	static const gchar *const LABELS[] = { SOND_AUFGABE_KANTE_WAHRT, SOND_AUFGABE_KANTE_ERGEBNIS,
-			SOND_AUFGABE_KANTE_ANLASS };
+	static const gchar *const LABELS[] = { SOND_AUFGABE_KANTE_WAHRT, SOND_AUFGABE_KANTE_ERGEBNIS };
 	GHashTable *nach_id = g_hash_table_new(g_int64_hash, g_int64_equal);
 	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
 	gboolean ok = TRUE;
@@ -346,10 +343,7 @@ static gboolean ziele_zuordnen(SondClient *client, GPtrArray *aufgaben, GError *
 
 				if (!a)
 					continue;
-				if (l == 2)
-					a->dokument_id = nach;
-				else
-					id_anhaengen(l == 0 ? &a->gruende : &a->ergebnisse, nach);
+				id_anhaengen(l == 0 ? &a->gruende : &a->ergebnisse, nach);
 			}
 			g_ptr_array_unref(kanten);
 		}
@@ -512,7 +506,7 @@ gboolean sond_aufgabe_server_weitergeben(SondClient *client, gint64 id, const gc
 
 /* eine Wiedervorlage heute: die Akte liegt bei @kuerzel */
 gboolean sond_aufgabe_server_vorlegen(SondClient *client, gint64 akte_id, const gchar *kuerzel,
-		const gchar *grund, gint64 dokument_id, GError **error) {
+		const gchar *grund, GError **error) {
 	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
 	g_autofree gchar *heute = g_date_time_format(jetzt, "%Y-%m-%d");
 	g_autofree gchar *beginn = g_strconcat(heute, "T00:00", NULL);
@@ -531,9 +525,7 @@ gboolean sond_aufgabe_server_vorlegen(SondClient *client, gint64 akte_id, const 
 	if (!sond_client_create_and_lock_node(client, node, "Vorlegen", error))
 		return FALSE;
 	id = sond_graph_node_get_id(node);
-	ok = kante(client, "Termin", akte_id, id, error)
-			&& (dokument_id <= 0
-					|| kante(client, SOND_AUFGABE_KANTE_ANLASS, id, dokument_id, error));
+	ok = kante(client, "Termin", akte_id, id, error);
 	if (ok)
 		sond_client_unlock_node(client, id, NULL);
 	else

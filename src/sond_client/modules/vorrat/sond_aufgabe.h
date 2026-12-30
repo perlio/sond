@@ -17,8 +17,7 @@
  */
 
 /*
- * Laufende Arbeit an einer Akte: Knoten "Aufgabe", Kante von der Akte; vom Dokument nur, wenn
- * es einen Anlass gibt. Ohne GTK.
+ * Laufende Arbeit an einer Akte: Knoten "Aufgabe", Kante von der Akte. Ohne GTK.
  */
 
 #ifndef SOND_AUFGABE_H
@@ -32,7 +31,7 @@ G_BEGIN_DECLS
 
 #define SOND_AUFGABE_LABEL "Aufgabe"
 #define SOND_AUFGABE_KANTE_AKTE "Aufgabe"       /* Akte -> Aufgabe */
-#define SOND_AUFGABE_KANTE_ANLASS "Anlass"      /* Aufgabe bzw. Termin -> Dokument */
+#define SOND_AUFGABE_KANTE_ANLASS "Anlass"      /* Frist -> Dokument */
 #define SOND_AUFGABE_KANTE_WAHRT "wahrt"        /* Aufgabe -> Frist, die sie wahren soll */
 #define SOND_AUFGABE_KANTE_FOLGE "Folge"        /* Aufgabe -> die, die an ihre Stelle tritt */
 #define SOND_AUFGABE_KANTE_ERGEBNIS "Ergebnis"  /* Aufgabe -> entstandenes Schreiben */
@@ -64,7 +63,6 @@ typedef struct {
 	gchar **gruende;        /* Knoten-IDs der Fristen, die sie wahren soll */
 	gchar **ergebnisse;     /* Knoten-IDs der entstandenen Schreiben */
 	gint64 akte_id;
-	gint64 dokument_id;     /* 0 = ohne Anlass */
 } SondAufgabe;
 
 /* offen, mit neuer Kennung */

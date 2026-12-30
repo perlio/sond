@@ -33,9 +33,18 @@ G_BEGIN_DECLS
 gchar* sond_durchschrift_mailtext(const gchar *vorlagen_dir, const gchar *anrede,
 		const SondDokument *original);
 
-/* "Durchschrift": an welchen Beteiligten, per E-Mail (die fertige Nachricht öffnet sich) oder per
- * Post (Anschreiben anlegen und ausfertigen). Nur von einer PDF. @fertig, wenn etwas angelegt
- * ist, @frei immer. */
+/* Auswahl "an wen": die Beteiligten der Akte, der Mandant vorgewählt. @kontakte bekommt ein
+ * GArray (gint64) passend zu den Einträgen. NULL mit @error: keiner da */
+GtkWidget* sond_durchschrift_empfaenger(SondClient *client, gint64 akte_id, GArray **kontakte,
+		GError **error);
+
+/* Durchschrift von @dokument_id an @an_id: per E-Mail das ausgefüllte E-Mail-Fenster, per Post
+ * das Anschreiben samt Ausfertigen. @fertig (nullable) lädt neu, @frei gibt @user_data frei */
+void sond_durchschrift_ausfuehren(GtkWindow *parent, SondClient *client, gint64 akte_id,
+		gint64 an_id, gint64 dokument_id, gboolean post, void (*fertig)(gpointer),
+		gpointer user_data, GDestroyNotify frei);
+
+/* fragt, an wen und auf welchem Weg */
 void sond_durchschrift_fenster(GtkWindow *parent, SondClient *client, gint64 akte_id,
 		gint64 dokument_id, void (*fertig)(gpointer), gpointer user_data, GDestroyNotify frei);
 

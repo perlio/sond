@@ -262,14 +262,14 @@ static void ordner_setzen(Feld *f, const gchar *ordner) {
 static void on_dateien(GtkButton *button, gpointer user_data) {
 	Feld *f = user_data;
 
-	sond_eingang_waehlen(fenster(f), f->client, FALSE, 0, 0, on_fremde_importiert,
+	sond_eingang_waehlen(fenster(f), f->client, FALSE, on_fremde_importiert,
 			G_OBJECT(f->seite));
 }
 
 static void on_ordnerquellen(GtkButton *button, gpointer user_data) {
 	Feld *f = user_data;
 
-	sond_eingang_waehlen(fenster(f), f->client, TRUE, 0, 0, on_fremde_importiert,
+	sond_eingang_waehlen(fenster(f), f->client, TRUE, on_fremde_importiert,
 			G_OBJECT(f->seite));
 }
 

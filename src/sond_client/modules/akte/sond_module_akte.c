@@ -30,10 +30,10 @@
 #include "../sond_akten_suche.h"
 #include "../sond_archiv_kandidaten.h"
 #include "../sond_import.h"
-#include "../schriftverkehr/sond_eingang_fenster.h"
 #include "../vorrat/sond_module_vorrat.h"
 #include "sond_akte_beteiligte.h"
 #include "../schriftverkehr/sond_schriftverkehr.h"
+#include "../schriftverkehr/sond_dokument.h"
 #include "../rvg/sond_rvg_fenster.h"
 #include "../kontakt/sond_kontakt_fenster.h"
 #include "../../sond_module.h"
@@ -68,7 +68,7 @@ typedef struct {
     gboolean sb_gefuellt;          /* nur dann wird "sb" beim Speichern geschrieben */
     
     GtkWidget *btn_neue_akte;
-    GtkWidget *btn_import;         /* Import in die gewählte Akte */
+    GtkWidget *stapel_hinweis;     /* "Akte liegt auf dem Stapel" */
     GtkWidget *btn_abrechnung;     /* auf der Seite "Abrechnung" */
     GtkWidget *btn_ok;
     GtkWidget *btn_speichern;
@@ -82,6 +82,7 @@ typedef struct {
     GtkWidget *btn_neue_wv;        /* Neue Wiedervorlage zur Akte */
     GtkWidget *btn_neue_frist;     /* Neue Frist zur Akte */
     GtkWidget *btn_termin;         /* den markierten Termin bearbeiten */
+    GtkWidget *btn_termin_dok;     /* das Dokument, das die markierte Frist ausgelöst hat */
     
     /* Ablage/Reaktivierung */
     GtkWidget *status_label;       /* Zeigt "Aktiv" oder "Abgelegt" */
@@ -374,8 +375,7 @@ static gboolean akte_bearbeitbar(SondModuleAktePrivate *priv) {
 /* Freischaltung der Knöpfe. Es gibt keinen Online-Zustand: Serverfunktionen
  * (Neue Akte, Bearbeiten, Speichern, Ablegen ...) sind bedienbar, wo sie
  * inhaltlich Sinn haben, und scheitern beim Klick mit einer Meldung, wenn der
- * Server nicht zu erreichen ist. Bei einer abgelegten Akte ist der Import gesperrt
- * (erst reaktivieren). */
+ * Server nicht zu erreichen ist. */
 static void update_action_widgets(SondModuleAktePrivate *priv) {
     gboolean gewaehlt = sond_client_get_current_akte(priv->client, NULL, NULL);
     gboolean arbeit = gewaehlt && !akte_ist_abgelegt(priv);
@@ -383,8 +383,6 @@ static void update_action_widgets(SondModuleAktePrivate *priv) {
 
     gtk_widget_set_sensitive(priv->btn_neue_akte, st == AKTE_STATE_INITIAL);
 
-    gtk_widget_set_sensitive(priv->btn_import,
-            arbeit && st != AKTE_STATE_CREATING);
     //abgerechnet werden kann auch eine abgelegte Akte
     gtk_widget_set_sensitive(priv->btn_abrechnung,
             gewaehlt && st != AKTE_STATE_CREATING);
@@ -909,8 +907,24 @@ static void on_termin_markiert(GtkListBox *liste, GtkListBoxRow *row, gpointer u
     SondModuleAktePrivate *priv = user_data;
 
     /* beim Schließen meldet die Liste noch eine Änderung */
-    if (gtk_widget_get_root(GTK_WIDGET(liste)) != NULL)
-        gtk_widget_set_sensitive(priv->btn_termin, row != NULL && akte_bearbeitbar(priv));
+    if (gtk_widget_get_root(GTK_WIDGET(liste)) == NULL)
+        return;
+    gtk_widget_set_sensitive(priv->btn_termin, row != NULL && akte_bearbeitbar(priv));
+    //ansehen geht auch ohne die Sperre
+    gtk_widget_set_sensitive(priv->btn_termin_dok, row != NULL
+            && g_object_get_data(G_OBJECT(gtk_list_box_row_get_child(row)), "datei") != NULL);
+}
+
+static void on_termin_dokument(GtkButton *button, gpointer user_data) {
+    SondModuleAktePrivate *priv = user_data;
+    GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(priv->termine_liste));
+    GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(button));
+    guint lfd_nr = 0, year = 0;
+
+    if (row && sond_client_get_current_akte(priv->client, &lfd_nr, &year))
+        sond_schriftverkehr_datei_oeffnen(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL,
+                priv->client, lfd_nr, year,
+                g_object_get_data(G_OBJECT(gtk_list_box_row_get_child(row)), "datei"));
 }
 
 static void termin_zeile_oeffnen(SondModuleAktePrivate *priv, GtkListBoxRow *row) {
@@ -944,6 +958,8 @@ static void termine_leeren(SondModuleAktePrivate *priv) {
 
     while ((child = gtk_widget_get_first_child(priv->termine_liste)) != NULL)
         gtk_list_box_remove(GTK_LIST_BOX(priv->termine_liste), child);
+    if (priv->btn_termin_dok)
+        gtk_widget_set_sensitive(priv->btn_termin_dok, FALSE);
 }
 
 /* "2026-01-15T09:30" -> "15.01.2026 09:30", "2026-01-15" und "...T23:59" -> "15.01.2026" */
@@ -992,8 +1008,9 @@ static gint termin_vergleich(gconstpointer a, gconstpointer b) {
     return cmp;
 }
 
+/* @datei (nullable): die des auslösenden Dokuments */
 static void termine_zeile_anhaengen(SondModuleAktePrivate *priv, const gchar *text,
-        gboolean gedaempft, gboolean kursiv, gint64 termin_id, gint art) {
+        gboolean gedaempft, gboolean kursiv, gint64 termin_id, gint art, const gchar *datei) {
     GtkWidget *label = gtk_label_new(text);
 
     gtk_label_set_xalign(GTK_LABEL(label), 0.0);
@@ -1013,7 +1030,63 @@ static void termine_zeile_anhaengen(SondModuleAktePrivate *priv, const gchar *te
         g_object_set_data(G_OBJECT(label), "termin-id", GSIZE_TO_POINTER((gsize)termin_id));
         g_object_set_data(G_OBJECT(label), "termin-art", GINT_TO_POINTER(art));
     }
+    if (datei)
+        g_object_set_data_full(G_OBJECT(label), "datei", g_strdup(datei), g_free);
     gtk_list_box_append(GTK_LIST_BOX(priv->termine_liste), label);
+}
+
+/* Termin-ID -> das Dokument, das die Frist ausgelöst hat */
+static GHashTable* ausloeser_laden(SondModuleAktePrivate *priv, const GPtrArray *termine) {
+    GHashTable *nach_id = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free,
+            (GDestroyNotify) sond_dokument_free);
+    g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+    guint alt = 0;
+
+    for (guint i = 0; i < termine->len; i++) {
+        SondClientEdgeNode *en = g_ptr_array_index((GPtrArray*) termine, i);
+        g_autofree gchar *typ = sond_graph_node_get_property_string(en->node, "typ");
+        gint64 id = sond_graph_node_get_id(en->node);
+
+        if (g_strcmp0(typ, "Frist") == 0)
+            g_array_append_val(ids, id);
+    }
+    alt = sond_client_set_io_timeout(priv->client, SERVER_KURZ_TIMEOUT);
+    for (guint i = 0; i < ids->len; i += 100) {
+        GPtrArray *kanten = sond_client_load_edges_multi(priv->client,
+                &g_array_index(ids, gint64, i), MIN(100, ids->len - i), "Anlass", FALSE, NULL);
+
+        for (guint k = 0; kanten && k < kanten->len; k++) {
+            SondClientEdgeNode *en = g_ptr_array_index(kanten, k);
+            SondDokument *d = en->node ? sond_dokument_aus_knoten(en->node) : NULL;
+            gint64 *termin = NULL;
+
+            if (!d)
+                continue;
+            termin = g_new(gint64, 1);
+            *termin = sond_graph_edge_get_source_id(en->edge);
+            g_hash_table_insert(nach_id, termin, d);
+        }
+        if (kanten)
+            g_ptr_array_unref(kanten);
+    }
+    sond_client_set_io_timeout(priv->client, alt);
+
+    return nach_id;
+}
+
+/* mehr als dass sie dort liegt, steht hier nicht; warum, zeigen die Register */
+static void stapel_hinweis_zeigen(SondModuleAktePrivate *priv) {
+    gboolean liegt = FALSE;
+
+    if (priv->current_node && sond_graph_node_get_id(priv->current_node) > 0) {
+        guint alt = sond_client_set_io_timeout(priv->client, SERVER_KURZ_TIMEOUT);
+
+        liegt = sond_vorrat_liegt_vor(priv->client,
+                sond_graph_node_get_id(priv->current_node));
+        sond_client_set_io_timeout(priv->client, alt);
+    }
+    if (priv->stapel_hinweis)
+        gtk_widget_set_visible(priv->stapel_hinweis, liegt);
 }
 
 /* Termine der Akte: Knoten, auf die die Akte mit einer Kante "Termin" zeigt */
@@ -1023,6 +1096,7 @@ static void termine_laden(SondModuleAktePrivate *priv) {
     GPtrArray *termine = NULL;
 
     termine_leeren(priv);
+    stapel_hinweis_zeigen(priv);
     if (!priv->termine_liste || !priv->current_node || sond_graph_node_get_id(priv->current_node) <= 0)
         return;
 
@@ -1033,17 +1107,18 @@ static void termine_laden(SondModuleAktePrivate *priv) {
     sond_client_set_io_timeout(priv->client, alt_timeout);
 
     if (!termine) {
-        termine_zeile_anhaengen(priv, "Termine konnten nicht geladen werden.", TRUE, FALSE, 0, 0);
+        termine_zeile_anhaengen(priv, "Termine konnten nicht geladen werden.", TRUE, FALSE, 0, 0, NULL);
         g_clear_error(&error);
         return;
     }
     if (termine->len == 0) {
-        termine_zeile_anhaengen(priv, "Keine Termine", TRUE, FALSE, 0, 0);
+        termine_zeile_anhaengen(priv, "Keine Termine", TRUE, FALSE, 0, 0, NULL);
         g_ptr_array_unref(termine);
         return;
     }
 
     g_ptr_array_sort(termine, termin_vergleich);
+    g_autoptr(GHashTable) ausloeser = ausloeser_laden(priv, termine);
 
     for (guint i = 0; i < termine->len; i++) {
         SondClientEdgeNode *en = g_ptr_array_index(termine, i);
@@ -1087,7 +1162,13 @@ static void termine_laden(SondModuleAktePrivate *priv) {
         else if (vorlaeufig)
             g_string_append(zeile, "   - vorläufig");
 
-        termine_zeile_anhaengen(priv, zeile->str, aufgehoben, vorlaeufig, sond_graph_node_get_id(en->node), art);
+        gint64 id = sond_graph_node_get_id(en->node);
+        const SondDokument *dok = g_hash_table_lookup(ausloeser, &id);
+
+        if (dok)
+            g_string_append_printf(zeile, "   \xC2\xB7 zu %s", sond_dokument_titel(dok));
+        termine_zeile_anhaengen(priv, zeile->str, aufgehoben, vorlaeufig, id, art,
+                dok && dok->dateien ? dok->dateien[0] : NULL);
 
         g_string_free(zeile, TRUE);
         g_string_free(sb, TRUE);
@@ -3189,66 +3270,10 @@ static void on_main_box_destroy(GtkWidget *widget, gpointer user_data) {
  * Anmelden, Import, zond
  * ======================================================================= */
 
-/* die E-Akte neu lesen, weil Eingänge oder Vorlagen dazugekommen sein können */
-static void e_akte_neu_laden(SondModuleAktePrivate *priv) {
-    if (priv->current_node) {
-        sond_schriftverkehr_laden(priv->schriftverkehr, priv->client,
-                sond_graph_node_get_id(priv->current_node));
-        sond_aufgaben_akte_laden(priv->auftraege,
-                sond_graph_node_get_id(priv->current_node));
-    }
-}
-
 /* ein Fenster "Akte bearbeiten" kann inzwischen Fristen angelegt haben */
 static void on_termine_zeigen(GtkWidget *seite, SondModuleAktePrivate *priv) {
     termine_laden(priv);
     update_action_widgets(priv);    /* das Laden sperrt die Knöpfe */
-}
-
-/* nur Hinweise melden: die bloße Erfolgszeile braucht kein Fenster */
-static void on_importiert(const SondPosten *posten, const SondEingangErgebnis *e,
-        gpointer halter) {
-    SondModuleAktePrivate *priv = g_object_get_data(G_OBJECT(halter), "akte-priv");
-
-    e_akte_neu_laden(priv);
-    if (strchr(e->meldung, '\n'))
-        show_error_dialog(priv->main_widget, "Import", e->meldung);
-}
-
-/* dieselbe Wahl und dasselbe Eingangsfenster wie unter "Büro" */
-static void on_import_wahl(GtkButton *button, SondModuleAktePrivate *priv) {
-    guint lfd_nr = 0;
-    guint year = 0;
-    gboolean ordner = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "ordner"));
-
-    gtk_popover_popdown(GTK_POPOVER(gtk_widget_get_ancestor(GTK_WIDGET(button),
-            GTK_TYPE_POPOVER)));
-    if (!sond_client_get_current_akte(priv->client, &lfd_nr, &year))
-        return;
-    g_object_set_data(G_OBJECT(priv->main_widget), "akte-priv", priv);
-    sond_eingang_waehlen(GTK_WINDOW(gtk_widget_get_root(priv->main_widget)), priv->client,
-            ordner, lfd_nr, year, on_importiert, G_OBJECT(priv->main_widget));
-}
-
-static GtkWidget* import_knopf(SondModuleAktePrivate *priv) {
-    static const gchar *const texte[] = { "Dateien …", "Ordner …" };
-    GtkWidget *knopf = gtk_menu_button_new();
-    GtkWidget *popover = gtk_popover_new();
-    GtkWidget *wahl = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-
-    for (guint i = 0; i < G_N_ELEMENTS(texte); i++) {
-        GtkWidget *eintrag = gtk_button_new_with_label(texte[i]);
-
-        gtk_button_set_has_frame(GTK_BUTTON(eintrag), FALSE);
-        g_object_set_data(G_OBJECT(eintrag), "ordner", GINT_TO_POINTER(i == 1));
-        g_signal_connect(eintrag, "clicked", G_CALLBACK(on_import_wahl), priv);
-        gtk_box_append(GTK_BOX(wahl), eintrag);
-    }
-    gtk_popover_set_child(GTK_POPOVER(popover), wahl);
-    gtk_menu_button_set_label(GTK_MENU_BUTTON(knopf), "Import");
-    gtk_menu_button_set_popover(GTK_MENU_BUTTON(knopf), popover);
-
-    return knopf;
 }
 
 /* ========================================================================
@@ -3418,6 +3443,10 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     g_signal_connect(priv->btn_termin, "clicked", G_CALLBACK(on_termin_bearbeiten), priv);
     gtk_box_append(GTK_BOX(termine_fuss), gtk_label_new("Markiert:"));
     gtk_box_append(GTK_BOX(termine_fuss), priv->btn_termin);
+    priv->btn_termin_dok = gtk_button_new_with_label("Dokument öffnen");
+    gtk_widget_set_sensitive(priv->btn_termin_dok, FALSE);
+    g_signal_connect(priv->btn_termin_dok, "clicked", G_CALLBACK(on_termin_dokument), priv);
+    gtk_box_append(GTK_BOX(termine_fuss), priv->btn_termin_dok);
     gtk_box_append(GTK_BOX(termine_box), termine_fuss);
 
     /* Status-Anzeige und Ablage/Reaktivierungs-Buttons (NICHT in akte_fields_box!) */
@@ -3438,13 +3467,12 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
 	/* Spacer */
     GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_hexpand(spacer, TRUE);
+    priv->stapel_hinweis = gtk_label_new("Akte liegt auf dem Stapel");
+    gtk_widget_add_css_class(priv->stapel_hinweis, "heading");
+    gtk_widget_set_visible(priv->stapel_hinweis, FALSE);
+    gtk_box_append(GTK_BOX(status_box), priv->stapel_hinweis);
     gtk_box_append(GTK_BOX(status_box), spacer);
     
-    priv->btn_import = import_knopf(priv);
-    gtk_widget_set_tooltip_text(priv->btn_import,
-            "Dokumente in die gewählte Akte importieren");
-    sond_schriftverkehr_neben_neu(priv->schriftverkehr, priv->btn_import);
-
     priv->btn_ablegen = gtk_button_new_with_label("Akte ablegen");
     g_signal_connect(priv->btn_ablegen, "clicked", G_CALLBACK(on_ablegen_clicked), priv);
     gtk_widget_set_visible(priv->btn_ablegen, FALSE);  /* Initial unsichtbar */

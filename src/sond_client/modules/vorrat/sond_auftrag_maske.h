@@ -31,10 +31,12 @@ G_BEGIN_DECLS
 
 typedef struct _SondAuftragMaske SondAuftragMaske;
 
-/* @dokument_id > 0: das Dokument, um das es geht */
 SondAuftragMaske* sond_auftrag_maske_new(SondClient *client, gint64 akte_id, guint lfd_nr,
-		guint year, gint64 dokument_id);
+		guint year);
 void sond_auftrag_maske_free(SondAuftragMaske *m);
+
+/* womit der Text neuer Zeilen beginnt, z.B. "Zu ...: "; ein solcher Text allein zählt nicht */
+void sond_auftrag_maske_set_vorgabe(SondAuftragMaske *m, const gchar *vorgabe);
 
 /* die Fristen der Akte haben sich geändert */
 void sond_auftrag_maske_fristen_neu(SondAuftragMaske *m);

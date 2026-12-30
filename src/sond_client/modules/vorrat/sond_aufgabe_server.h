@@ -77,9 +77,9 @@ gboolean sond_aufgabe_server_weitergeben(SondClient *client, gint64 id, const gc
 		SondAufgabe *folge, GError **error);
 
 /* das Schreiben @dokument_id als Ergebnis der Aufgabe @id vermerken */
-/* Wiedervorlage heute an @kuerzel, mit @dokument_id (0 = keines) als Anlass */
+/* Wiedervorlage heute an @kuerzel */
 gboolean sond_aufgabe_server_vorlegen(SondClient *client, gint64 akte_id, const gchar *kuerzel,
-		const gchar *grund, gint64 dokument_id, GError **error);
+		const gchar *grund, GError **error);
 
 gboolean sond_aufgabe_server_ergebnis(SondClient *client, gint64 id, gint64 dokument_id,
 		GError **error);

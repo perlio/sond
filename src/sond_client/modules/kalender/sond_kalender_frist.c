@@ -856,6 +856,7 @@ void kalender_wvfrist_dialog(GtkWindow *parent, SondClient *client, gint64 termi
 void kalender_wvfrist_dialog_anlass(GtkWindow *parent, SondClient *client, gboolean frist,
         gint64 akte_id, gint64 dokument_id, const gchar *zugestellt, GArray *neue,
         KalenderTerminFertig fertig, gpointer user_data) {
-    dialog_zeigen(parent, client, 0, frist, akte_id, dokument_id, neue, fertig, user_data,
-            zugestellt);
+    /* nur eine Frist bezieht sich auf ein Dokument */
+    dialog_zeigen(parent, client, 0, frist, akte_id, frist ? dokument_id : 0, neue, fertig,
+            user_data, zugestellt);
 }
