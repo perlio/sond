@@ -77,6 +77,7 @@ void sond_dokument_free(SondDokument *d) {
 	g_free(d->fristen_geprueft_von);
 	g_free(d->verschoben);
 	g_free(d->von_name);
+	g_free(d->begleitmail);
 	g_free(d->an_name);
 	g_free(d->anschrift);
 	if (d->empfaenger)
@@ -290,6 +291,46 @@ const gchar* sond_dokument_mail(const SondDokument *d) {
 	return mail;
 }
 
+SondDokument* sond_dokument_begleitmail(SondDokument *brief, const SondEmpfaenger *an,
+		const gchar *betreff) {
+	const gchar *mail = sond_dokument_mail(brief);
+	SondDokument *d = NULL;
+	SondGraphEdge *edge = NULL;
+	SondEmpfaenger *e = NULL;
+	guint n = 0;
+
+	if (!mail || !an)
+		return NULL;
+	d = sond_dokument_new();
+	g_free(d->stand);
+	d->stand = g_strdup(SOND_DOKUMENT_VERSANDT);
+	d->begleitmail = g_strdup("1");
+	d->betreff = g_strdup(betreff && betreff[0] ? betreff : brief->betreff);
+	d->datum = g_strdup(an->datum);
+	d->ausgefertigt_am = g_strdup(an->datum);
+	d->ausgefertigt_von = g_strdup(an->von);
+	d->an_id = an->an_id;
+	d->an_name = g_strdup(an->name);
+	/* eine eigene Kante "An", nicht die des Schreibens */
+	edge = sond_empfaenger_in_kante(an, 0);
+	e = sond_empfaenger_aus_kante(edge);
+	g_object_unref(edge);
+	e->kante_id = 0;
+	e->an_id = an->an_id;
+	d->empfaenger = g_ptr_array_new_with_free_func((GDestroyNotify) sond_empfaenger_free);
+	g_ptr_array_add(d->empfaenger, e);
+	sond_dokument_datei_anhaengen(d, mail);
+	/* beim Schreiben bleiben PDF und Entwurf */
+	for (guint i = 0; brief->dateien[i]; i++)
+		if (g_strcmp0(brief->dateien[i], d->dateien[0]) != 0)
+			brief->dateien[n++] = brief->dateien[i];
+		else
+			g_free(brief->dateien[i]);
+	brief->dateien[n] = NULL;
+
+	return d;
+}
+
 gboolean sond_dokument_mail_offen(const SondDokument *d) {
 	if (!sond_dokument_mail(d))
 		return FALSE;
@@ -469,6 +510,55 @@ guint sond_versandwege(const gchar *anschrift) {
 	return wege;
 }
 
+/* Nur eine Zeile, die so anfängt, wird aus der Anschrift genommen oder ersetzt: "Herrn Per
+ * Olsen" ist ein Name. */
+static gboolean ist_vermerkzeile(const gchar *zeile) {
+	static const gchar *const anfaenge[] = { "per ", "via ", "vorab ", "durch boten",
+			"einschreiben", "einwurf", "zustellungsurkunde" };
+	g_autofree gchar *klein = g_utf8_strdown(zeile, -1);
+
+	for (guint i = 0; i < G_N_ELEMENTS(anfaenge); i++)
+		if (g_str_has_prefix(klein, anfaenge[i]))
+			return TRUE;
+
+	return FALSE;
+}
+
+gchar* sond_anschrift_ohne_vermerk(const gchar *anschrift) {
+	g_autofree gchar *vermerk = sond_versandvermerk(anschrift);
+	const gchar *rest = NULL;
+
+	if (!vermerk || !ist_vermerkzeile(vermerk))
+		return g_strdup(anschrift ? anschrift : "");
+	rest = anschrift + strcspn(anschrift, "\n");
+	while (*rest == '\n' || *rest == '\r')
+		rest++;
+
+	return g_strdup(rest);
+}
+
+gchar* sond_vermerk_bilden(guint wege, const gchar *anschrift) {
+	static const struct {
+		guint weg;
+		const gchar *text;
+	} namen[] = { { SOND_WEG_BEA, "per beA" }, { SOND_WEG_FAX, "per Telefax" },
+			{ SOND_WEG_EMAIL, "per E-Mail" }, { SOND_WEG_UEBERGABE, "per Boten" } };
+	g_autofree gchar *alt = sond_versandvermerk(anschrift);
+	g_autoptr(GString) s = g_string_new(NULL);
+
+	/* die Wege des Vermerks in der Anschrift: sein Wortlaut bleibt ("per Einschreiben") */
+	if (alt && ist_vermerkzeile(alt) && wege == sond_versandwege(anschrift))
+		return g_steal_pointer(&alt);
+	for (guint i = 0; i < G_N_ELEMENTS(namen); i++)
+		if (wege & namen[i].weg)
+			g_string_append_printf(s, "%s%s", s->len ? " und " : "", namen[i].text);
+	/* neben der Post kommt das andere vorweg */
+	if (s->len && (wege & SOND_WEG_POST))
+		g_string_prepend(s, "vorab ");
+
+	return g_strdup(s->str);
+}
+
 gchar* sond_zeitpunkt_anzeige(const gchar *zeitpunkt) {
 	g_autofree gchar *tag = datum_deutsch(zeitpunkt);
 	gboolean mit_zeit = zeitpunkt && strlen(zeitpunkt) >= 16 && zeitpunkt[10] == 'T';
@@ -593,7 +683,9 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 			g_string_append_printf(s, "\n%s", zugestellt);
 		}
 	} else
-		g_string_append_printf(s, "Schreiben vom %s", datum);
+		g_string_append_printf(s, "%s vom %s", sond_dokument_mail(d)
+				&& !sond_dokument_entwurf(d) && !sond_dokument_pdf(d) ? "E-Mail" : "Schreiben",
+				datum);
 	if (d->ausgefertigt_am) {
 		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->ausgefertigt_am);
 		const gchar *wer = kuerzel_fuer(kuerzel, d->ausgefertigt_von);
@@ -671,7 +763,8 @@ static const Feld FELDER[] = {
 		{ "fristen_geprueft_am", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_am) },
 		{ "fristen_geprueft_von", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_von) },
 		{ "verschoben", G_STRUCT_OFFSET(SondDokument, verschoben) },
-		{ "von_name", G_STRUCT_OFFSET(SondDokument, von_name) } };
+		{ "von_name", G_STRUCT_OFFSET(SondDokument, von_name) },
+		{ "begleitmail", G_STRUCT_OFFSET(SondDokument, begleitmail) } };
 
 void sond_dokument_in_knoten(const SondDokument *d, SondGraphNode *node) {
 	sond_graph_node_set_label(node, SOND_DOKUMENT_LABEL);

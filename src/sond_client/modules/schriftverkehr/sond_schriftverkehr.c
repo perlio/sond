@@ -28,6 +28,7 @@
 #include "sond_schreiben_fenster.h"
 #include "sond_email_fenster.h"
 #include "sond_neu_knopf.h"
+#include "../../../sond_renderer.h"
 #include "sond_ausgang_fenster.h"
 #include "sond_durchschrift.h"
 #include "../sond_akten.h"
@@ -82,7 +83,11 @@ static void knoepfe_aktualisieren(Stand *s) {
 	gtk_widget_set_sensitive(s->btn_zugestellt, s->aenderbar);
 	gtk_widget_set_sensitive(s->btn_ausfertigen, entwurf && sond_dokument_entwurf(d));
 	gtk_widget_set_sensitive(s->btn_versenden,
-			fertig || (aus && g_strcmp0(d->stand, SOND_DOKUMENT_VERSANDT) == 0));
+			fertig || (aus && g_strcmp0(d->stand, SOND_DOKUMENT_VERSANDT) == 0
+					&& sond_dokument_pdf(d)));
+	gtk_button_set_label(GTK_BUTTON(s->btn_versenden),
+			d && g_strcmp0(d->stand, SOND_DOKUMENT_VERSANDT) == 0 && sond_dokument_pdf(d) ?
+					"Erneut versenden …" : "Versand …");
 	gtk_widget_set_sensitive(s->btn_zurueck,
 			fertig && !sond_empfaenger_versandt_an_einen(d->empfaenger));
 }
@@ -124,6 +129,23 @@ void sond_schriftverkehr_datei_oeffnen(GtkWindow *parent, SondClient *client, gu
 		g_clear_error(&error);
 
 		return;
+	}
+
+	/* E-Mails im eigenen Fenster */
+	{
+		g_autofree gchar *klein = g_ascii_strdown(pfad, -1);
+		gchar *inhalt = NULL;
+		gsize laenge = 0;
+
+		if (g_str_has_suffix(klein, ".eml")
+				&& g_file_get_contents(pfad, &inhalt, &laenge, NULL)) {
+			g_autoptr(GBytes) mail = g_bytes_new_take(inhalt, laenge);
+			g_autofree gchar *titel = g_path_get_basename(pfad);
+
+			if (!sond_render_mail(mail, titel, parent, &error))
+				return;
+			g_clear_error(&error);      /* dann das Programm des Systems */
+		}
 	}
 
 	GFile *file = g_file_new_for_path(pfad);
@@ -280,7 +302,8 @@ static void zeile_anhaengen(Stand *s, SondDokument *d, GHashTable *kuerzel) {
 	g_autofree gchar *verlauf = sond_dokument_verlauf(d, NULL, kuerzel);
 	/* bei Eingängen der Weg und der Absender */
 	const gchar *art = eingang ? d->weg :
-			g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0 ? "Entwurf" :
+			g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0 ?
+					(sond_dokument_entwurf(d) ? "Entwurf Schreiben" : "Entwurf E-Mail") :
 			g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0 ? "Ausfertigung" :
 			sond_dokument_mail(d) && !sond_dokument_entwurf(d) ? "E-Mail" : "Schreiben";
 	const gchar *wer = eingang ? d->von_name : d->an_name;

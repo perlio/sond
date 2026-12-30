@@ -59,15 +59,18 @@ gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 gboolean sond_schriftverkehr_verschieben(SondClient *client, gint64 dokument_id, gint64 alte_akte,
 		gint64 neue_akte, const gchar *const *dateien, const gchar *vermerk, GError **error);
 
-/* Entwurf -> ausgefertigt: @pdf (relativ zur Aktenbibliothek) wird erste Datei, @eml (nullable)
- * die wartende E-Mail, @datum ist das Briefdatum, @wege (Bits) werden offene Kanten "An".
- * @d wird nachgeführt. */
+/* Entwurf -> Ausfertigung: @pdf (relativ) wird die erste Datei, @datum "JJJJ-MM-TT", @wege
+ * (SOND_WEG_...) die vorgesehenen Versandwege */
 gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, const gchar *pdf,
-		const gchar *eml, const gchar *datum, guint wege, GError **error);
+		const gchar *datum, guint wege, GError **error);
 
-/* weitere Versandwege zu einem ausgefertigten oder versandten Schreiben; @eml wie oben */
-gboolean sond_schriftverkehr_wege(SondClient *client, SondDokument *d, guint wege,
+/* die noch zu sendende E-Mail (relativ) zum Schreiben legen; @d wird nachgeführt */
+gboolean sond_schriftverkehr_mail_anhaengen(SondClient *client, SondDokument *d,
 		const gchar *eml, GError **error);
+
+/* weitere Versandwege eines ausgefertigten oder versandten Schreibens */
+gboolean sond_schriftverkehr_wege(SondClient *client, SondDokument *d, guint wege,
+		GError **error);
 
 /* wieder Entwurf und ohne Wege; scheitert, wenn schon an jemanden versandt ist. PDF und E-Mail
  * löscht der Aufrufer. */
@@ -80,6 +83,11 @@ gboolean sond_schriftverkehr_loeschen(SondClient *client, gint64 dokument_id, GE
  * Empfänger. Danach "versandt", wenn an alle versandt ist. @d wird nachgeführt. */
 gboolean sond_schriftverkehr_versenden(SondClient *client, SondDokument *d, GPtrArray *versand,
 		GError **error);
+
+/* die gesendete E-Mail des Schreibens @d bekommt einen eigenen Eintrag der E-Akte; @d wird
+ * nachgeführt */
+gboolean sond_schriftverkehr_begleitmail(SondClient *client, gint64 akte_id, SondDokument *d,
+		const SondEmpfaenger *an, const gchar *betreff, GError **error);
 
 /* ein Dokument samt Empfängern (frisch) */
 SondDokument* sond_schriftverkehr_laden_dokument(SondClient *client, gint64 id, GError **error);

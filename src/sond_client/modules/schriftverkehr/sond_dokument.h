@@ -99,6 +99,7 @@ typedef struct {
 	gchar *fristen_geprueft_von;
 	gchar *verschoben;      /* je Umzug aus einer anderen Akte eine Zeile */
 	gchar *von_name;        /* Absender, freier Vermerk */
+	gchar *begleitmail;     /* "1": hat ein Schreiben übersandt, steht nicht im Ausgangsbuch */
 	gint64 an_id;           /* Empfänger */
 	gchar *an_name;
 	gchar *anschrift;       /* Anschriftfeld, mehrzeilig */
@@ -130,6 +131,10 @@ gchar* sond_dokument_zustellung_text(const SondDokument *d);
 /* die Wege, auf denen @zustellung (nullable) möglich ist, NULL-terminiert; NULL: jeder */
 const gchar* const* sond_zustellung_wege(const gchar *zustellung);
 void sond_dokument_datei_anhaengen(SondDokument *d, const gchar *pfad);
+/* die gesendete E-Mail zu @brief als eigener Eintrag an @an; sie geht von @brief an ihn über.
+ * NULL, wenn @brief keine E-Mail hat */
+SondDokument* sond_dokument_begleitmail(SondDokument *brief, const SondEmpfaenger *an,
+		const gchar *betreff);
 
 void sond_empfaenger_free(SondEmpfaenger *e);
 /* Kante "An" mit allen Angaben, von @dokument_id zum Empfänger */
@@ -177,6 +182,13 @@ guint sond_versandwege(const gchar *anschrift);
 
 /* der Vermerk selbst (g_free), NULL, wenn die erste Zeile keiner ist */
 gchar* sond_versandvermerk(const gchar *anschrift);
+
+/* der Vermerk zu den gewählten Wegen (SOND_WEG_...), "" bei reiner Post (g_free). Passen sie zu
+ * dem in @anschrift, bleibt dessen Wortlaut. */
+gchar* sond_vermerk_bilden(guint wege, const gchar *anschrift);
+
+/* der Anschriftblock ohne seine Vermerkzeile (g_free) */
+gchar* sond_anschrift_ohne_vermerk(const gchar *anschrift);
 
 /* Zeitpunkte sind Texte "JJJJ-MM-TTTHH:MM", ohne Uhrzeit "JJJJ-MM-TT"; sie ordnen sich als Text.
  * NULL ohne @datum, @zeit darf fehlen (g_free) */

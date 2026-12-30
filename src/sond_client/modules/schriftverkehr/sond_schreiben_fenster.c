@@ -26,6 +26,8 @@
 #include <string.h>
 #include <glib/gstdio.h>
 
+#include "sond_ausfertigen.h"
+
 #include "sond_dokument.h"
 #include "sond_schriftverkehr_server.h"
 #include "../sond_odt.h"
@@ -201,6 +203,13 @@ static gchar* anlegen(Fenster *f, SondDokument *d, const gchar *vorlage, Werte *
 	g_autofree gchar *dateiname = NULL, *relativ = NULL;
 	gchar *ziel = NULL;
 	SondOdtFuellung fuellung = { wert_fuer, NULL, NULL, NULL, werte };
+	g_autofree gchar *ohne = NULL;
+
+	/* eine Vorlage ohne {{vermerk}} behält den Vermerk in der Anschrift */
+	if (sond_ausfertigen_hat_feld(vorlage, "vermerk")) {
+		ohne = sond_anschrift_ohne_vermerk(werte->anschrift);
+		werte->anschrift = ohne;
+	}
 
 	if (!sond_import_ordner_anlegen(f->akte_dir, error)
 			|| !sond_mkdir_with_parents(ordner, error))
@@ -300,7 +309,7 @@ static gint namen_vergleich(gconstpointer a, gconstpointer b) {
 /* alle .ott im Ordner; ist keine da, wird eine einfache angelegt (@neu) */
 static gboolean vorlagen_laden(Fenster *f, gboolean *neu, GError **error) {
 	static const gchar *absaetze[] = { "Kanzlei – Briefkopf in dieser Vorlage anpassen", "",
-			"{{anschrift}}", "", "{{datum}}", "Unser Zeichen: {{unser_zeichen}}",
+			"{{vermerk}}", "{{anschrift}}", "", "{{datum}}", "Unser Zeichen: {{unser_zeichen}}",
 			"", "{{betreffzeilen}}", "", "{{anrede}}", "", "", "",
 			"Mit freundlichen Grüßen", "", "", "Rechtsanwalt" };
 	g_autoptr(GPtrArray) namen = g_ptr_array_new_with_free_func(g_free);
@@ -545,7 +554,7 @@ static void fenster_oeffnen(GtkWindow *parent, SondClient *client, gint64 akte_i
 /* legt die Vorlage für das Anschreiben an, wenn sie fehlt */
 static gboolean durchschrift_vorlage(const gchar *pfad, GError **error) {
 	static const gchar *absaetze[] = { "Kanzlei – Briefkopf in dieser Vorlage anpassen", "",
-			"{{anschrift}}", "", "{{datum}}", "Unser Zeichen: {{unser_zeichen}}", "",
+			"{{vermerk}}", "{{anschrift}}", "", "{{datum}}", "Unser Zeichen: {{unser_zeichen}}", "",
 			"{{betreffzeilen}}", "", "{{anrede}}", "",
 			"anbei erhalten Sie eine Durchschrift unseres Schreibens an {{durchschrift_an}} "
 			"vom {{durchschrift_vom}} zur Kenntnisnahme.", "", "Mit freundlichen Grüßen",
@@ -558,7 +567,7 @@ static gboolean durchschrift_vorlage(const gchar *pfad, GError **error) {
 /* dasselbe für ein eingegangenes Schreiben */
 static gboolean durchschrift_vorlage_eingang(const gchar *pfad, GError **error) {
 	static const gchar *absaetze[] = { "Kanzlei – Briefkopf in dieser Vorlage anpassen", "",
-			"{{anschrift}}", "", "{{datum}}", "Unser Zeichen: {{unser_zeichen}}", "",
+			"{{vermerk}}", "{{anschrift}}", "", "{{datum}}", "Unser Zeichen: {{unser_zeichen}}", "",
 			"{{betreffzeilen}}", "", "{{anrede}}", "",
 			"anbei erhalten Sie zur Kenntnisnahme eine Durchschrift des hier am "
 			"{{durchschrift_vom}} eingegangenen Schreibens ({{durchschrift_an}}).", "",

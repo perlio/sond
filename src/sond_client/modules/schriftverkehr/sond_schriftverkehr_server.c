@@ -724,7 +724,7 @@ static gboolean wege_speichern(SondClient *client, SondDokument *d, guint wege, 
 }
 
 gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, const gchar *pdf,
-		const gchar *eml, const gchar *datum, guint wege, GError **error) {
+		const gchar *datum, guint wege, GError **error) {
 	SondGraphNode *node = gesperrt_laden(client, d->id, "Ausfertigen", error);
 	SondDokument *neu = NULL;
 	const gchar *entwurf = NULL;
@@ -738,11 +738,10 @@ gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, co
 		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				"Das Schreiben ist kein Entwurf mehr.");
 	else {
-		gchar **dateien = g_new0(gchar*, 4);
+		gchar **dateien = g_new0(gchar*, 3);
 
 		dateien[0] = g_strdup(pdf);
 		dateien[1] = g_strdup(entwurf);
-		dateien[2] = g_strdup(eml);
 		g_strfreev(neu->dateien);
 		neu->dateien = dateien;
 		g_free(neu->stand);
@@ -766,8 +765,25 @@ gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, co
 	return ok;
 }
 
-gboolean sond_schriftverkehr_wege(SondClient *client, SondDokument *d, guint wege,
+gboolean sond_schriftverkehr_mail_anhaengen(SondClient *client, SondDokument *d,
 		const gchar *eml, GError **error) {
+	SondGraphNode *node = gesperrt_laden(client, d->id, "E-Mail ablegen", error);
+	SondDokument *neu = NULL;
+	gboolean ok = FALSE;
+
+	if (!node)
+		return FALSE;
+	neu = sond_dokument_aus_knoten(node);
+	sond_dokument_datei_anhaengen(neu, eml);
+	ok = stand_speichern(client, node, d, neu, error);
+	sond_dokument_free(neu);
+	freigeben(client, node);
+
+	return ok;
+}
+
+gboolean sond_schriftverkehr_wege(SondClient *client, SondDokument *d, guint wege,
+		GError **error) {
 	SondGraphNode *node = gesperrt_laden(client, d->id, "Versandweg", error);
 	SondDokument *neu = NULL;
 	gboolean ok = FALSE;
@@ -780,8 +796,6 @@ gboolean sond_schriftverkehr_wege(SondClient *client, SondDokument *d, guint weg
 		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				"Das Schreiben ist nicht ausgefertigt.");
 	else {
-		if (eml)
-			sond_dokument_datei_anhaengen(neu, eml);
 		g_free(neu->stand);
 		neu->stand = g_strdup(SOND_DOKUMENT_AUSGEFERTIGT);
 		ok = wege_speichern(client, d, wege, error)
@@ -921,6 +935,27 @@ ende:
 	return ok;
 }
 
+gboolean sond_schriftverkehr_begleitmail(SondClient *client, gint64 akte_id, SondDokument *d,
+		const SondEmpfaenger *an, const gchar *betreff, GError **error) {
+	SondGraphNode *node = gesperrt_laden(client, d->id, "E-Mail ablegen", error);
+	SondDokument *neu = NULL, *mail = NULL;
+	gboolean ok = TRUE;
+
+	if (!node)
+		return FALSE;
+	neu = sond_dokument_aus_knoten(node);
+	mail = sond_dokument_begleitmail(neu, an, betreff);
+	/* erst der neue Eintrag: scheitert er, bleibt die E-Mail beim Schreiben */
+	if (mail)
+		ok = sond_schriftverkehr_eintragen(client, akte_id, mail, error)
+				&& stand_speichern(client, node, d, neu, error);
+	sond_dokument_free(mail);
+	sond_dokument_free(neu);
+	freigeben(client, node);
+
+	return ok;
+}
+
 /* Dokumente eines Standes als Korbeinträge anhängen */
 static gboolean ausgang_suchen(SondClient *client, const gchar *stand, GPtrArray *liste,
 		GError **error) {
@@ -1008,6 +1043,9 @@ GPtrArray* sond_schriftverkehr_ausgangsbuch(SondClient *client, const gchar *von
 
 			g_autofree gchar *am = sond_zeitpunkt_tag(an->datum);
 
+			/* die Übersendung steht schon beim Schreiben */
+			if (e->dokument->begleitmail)
+				continue;
 			if (!am || g_strcmp0(am, von) < 0 || g_strcmp0(am, bis) > 0)
 				continue;
 

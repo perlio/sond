@@ -55,8 +55,33 @@ gboolean sond_ausfertigen_offen(const gchar *odt) {
 	return g_file_test(pfad, G_FILE_TEST_EXISTS);
 }
 
+typedef struct {
+	const gchar *datum, *vermerk;
+} Ausfuellen;
+
 static gchar* datum_wert(const gchar *name, gpointer data) {
-	return strcmp(name, "datum") == 0 ? g_strdup(data) : NULL;
+	const Ausfuellen *a = data;
+
+	if (strcmp(name, "datum") == 0)
+		return g_strdup(a->datum);
+	if (strcmp(name, "vermerk") == 0)
+		return g_strdup(a->vermerk ? a->vermerk : "");
+
+	return NULL;
+}
+
+typedef struct {
+	const gchar *name;
+	gboolean da;
+} Suche;
+
+static gchar* merken(const gchar *name, gpointer data) {
+	Suche *s = data;
+
+	if (strcmp(name, s->name) == 0)
+		s->da = TRUE;
+
+	return NULL;            /* alles bleibt stehen */
 }
 
 static gboolean kopieren(const gchar *von, const gchar *nach, GError **error) {
@@ -104,11 +129,26 @@ static void aufraeumen(const gchar *dir) {
 	g_rmdir(dir);
 }
 
-gboolean sond_ausfertigen_pdf(const gchar *odt, const gchar *datum, const gchar *ziel,
-		GError **error) {
+gboolean sond_ausfertigen_hat_feld(const gchar *odt, const gchar *name) {
+	Suche suche = { name, FALSE };
+	SondOdtFuellung fuellung = { merken, NULL, NULL, NULL, &suche };
+	g_autofree gchar *dir = g_dir_make_tmp("sond-feld-XXXXXX", NULL);
+	g_autofree gchar *kopie = dir ? g_build_filename(dir, "f.odt", NULL) : NULL;
+
+	if (!dir)
+		return FALSE;
+	sond_odt_erstellen(odt, kopie, &fuellung, NULL);
+	aufraeumen(dir);
+
+	return suche.da;
+}
+
+gboolean sond_ausfertigen_pdf(const gchar *odt, const gchar *datum, const gchar *vermerk,
+		const gchar *ziel, GError **error) {
 	g_autofree gchar *soffice = sond_ausfertigen_soffice();
 	g_autofree gchar *dir = NULL, *arbeit = NULL, *pdf = NULL;
-	SondOdtFuellung fuellung = { datum_wert, NULL, NULL, NULL, (gpointer) datum };
+	Ausfuellen werte = { datum, vermerk };
+	SondOdtFuellung fuellung = { datum_wert, NULL, NULL, NULL, &werte };
 	gboolean ok = FALSE;
 
 	if (!soffice) {

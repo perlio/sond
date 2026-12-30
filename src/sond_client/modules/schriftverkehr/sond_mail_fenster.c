@@ -279,7 +279,7 @@ static void fenster_bauen(Mail *m, GtkWindow *parent, const gchar *adresse, cons
 	leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_widget_set_halign(leiste, GTK_ALIGN_END);
 	abbrechen = gtk_button_new_with_label("Abbrechen");
-	erzeugen = gtk_button_new_with_label("E-Mail erzeugen");
+	erzeugen = gtk_button_new_with_label("Senden");
 	gtk_widget_add_css_class(erzeugen, "suggested-action");
 	gtk_box_append(GTK_BOX(leiste), abbrechen);
 	gtk_box_append(GTK_BOX(leiste), erzeugen);

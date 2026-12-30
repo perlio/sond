@@ -31,10 +31,14 @@ gchar* sond_ausfertigen_soffice(void);
 /* LibreOffice hat die Datei geöffnet (Sperrdatei daneben) */
 gboolean sond_ausfertigen_offen(const gchar *odt);
 
-/* @ziel darf noch nicht vorhanden sein; {{datum}} wird mit @datum ("TT.MM.JJJJ") gefüllt, der
- * Entwurf bleibt unverändert. Blockiert, bis LibreOffice fertig ist. */
-gboolean sond_ausfertigen_pdf(const gchar *odt, const gchar *datum, const gchar *ziel,
-		GError **error);
+/* TRUE: in @odt steht der Platzhalter {{@name}} */
+gboolean sond_ausfertigen_hat_feld(const gchar *odt, const gchar *name);
+
+/* @ziel darf noch nicht vorhanden sein; {{datum}} wird mit @datum ("TT.MM.JJJJ"), {{vermerk}} mit
+ * @vermerk (nullable) gefüllt, der Entwurf bleibt unverändert. Blockiert, bis LibreOffice fertig
+ * ist. */
+gboolean sond_ausfertigen_pdf(const gchar *odt, const gchar *datum, const gchar *vermerk,
+		const gchar *ziel, GError **error);
 
 G_END_DECLS
 

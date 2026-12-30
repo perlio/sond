@@ -374,13 +374,13 @@ static void test_ausfertigen(void) {
     g_assert_true(sond_ausfertigen_offen(odt));
     g_remove(sperre);
 
-    g_assert_true(sond_ausfertigen_pdf(odt, "26.12.2026", pdf, &error));
+    g_assert_true(sond_ausfertigen_pdf(odt, "26.12.2026", "per Telefax", pdf, &error));
     g_assert_no_error(error);
     g_assert_true(g_file_get_contents(pdf, &inhalt, &laenge, &error));
     g_assert_cmpuint(laenge, >, 100);
     g_assert_true(g_str_has_prefix(inhalt, "%PDF"));
     /* Vorhandenes wird nicht überschrieben */
-    g_assert_false(sond_ausfertigen_pdf(odt, "26.12.2026", pdf, &error));
+    g_assert_false(sond_ausfertigen_pdf(odt, "26.12.2026", "per Telefax", pdf, &error));
     g_assert_error(error, G_IO_ERROR, G_IO_ERROR_EXISTS);
     g_clear_error(&error);
 
@@ -515,9 +515,67 @@ static void test_versandwege(void) {
     g_assert_cmpstr(vermerk, ==, "per beA");
     g_assert_null(sond_versandvermerk("Herrn\nMax Muster"));
     g_assert_cmpuint(sond_versandwege(NULL), ==, SOND_WEG_POST);
+
+    /* Vermerk aus den Wegen; passt er zur Anschrift, bleibt ihr Wortlaut */
+    {
+        static const struct {
+            guint wege;
+            const gchar *anschrift, *vermerk;
+        } bilden[] = {
+            { SOND_WEG_POST, "Herrn\nOrt", "" },
+            { SOND_WEG_POST, "per Einschreiben\nHerrn", "per Einschreiben" },
+            { SOND_WEG_FAX | SOND_WEG_POST, "Herrn", "vorab per Telefax" },
+            { SOND_WEG_EMAIL, "Herrn", "per E-Mail" },
+            { SOND_WEG_UEBERGABE, "Herrn", "per Boten" },
+            { SOND_WEG_BEA | SOND_WEG_EMAIL, "Herrn", "per beA und per E-Mail" },
+            { SOND_WEG_POST, "per beA\nGericht", "" },
+        };
+        g_autofree gchar *ohne = sond_anschrift_ohne_vermerk("per beA\nGericht\nOrt");
+        g_autofree gchar *name = sond_anschrift_ohne_vermerk("Herrn Per Olsen\nOrt");
+
+        for (guint i = 0; i < G_N_ELEMENTS(bilden); i++) {
+            g_autofree gchar *v = sond_vermerk_bilden(bilden[i].wege, bilden[i].anschrift);
+
+            g_assert_cmpstr(v, ==, bilden[i].vermerk);
+        }
+        g_assert_cmpstr(ohne, ==, "Gericht\nOrt");
+        g_assert_cmpstr(name, ==, "Herrn Per Olsen\nOrt");
+    }
+}
+
+/* die gesendete E-Mail geht vom Schreiben an ihren eigenen Eintrag über */
+static void test_begleitmail(void) {
+    SondDokument *brief = sond_dokument_new(), *mail = NULL;
+    SondEmpfaenger an = { 0 };
+
+    brief->betreff = g_strdup("Klage");
+    sond_dokument_datei_anhaengen(brief, "Ausgang/k.pdf");
+    sond_dokument_datei_anhaengen(brief, "Entw\303\274rfe/k.odt");
+    g_assert_null(sond_dokument_begleitmail(brief, &an, NULL));
+    sond_dokument_datei_anhaengen(brief, "Ausgang/k.eml");
+    an.an_id = 7;
+    an.name = "M\303\274ller";
+    an.weg = "E-Mail";
+    an.datum = "2026-12-31T10:00";
+    an.von = "u";
+    mail = sond_dokument_begleitmail(brief, &an, "Bitte um R\303\274ckruf");
+
+    g_assert_cmpstr(mail->dateien[0], ==, "Ausgang/k.eml");
+    g_assert_null(mail->dateien[1]);
+    g_assert_cmpstr(mail->stand, ==, SOND_DOKUMENT_VERSANDT);
+    g_assert_cmpstr(mail->betreff, ==, "Bitte um R\303\274ckruf");
+    g_assert_cmpstr(mail->begleitmail, ==, "1");
+    g_assert_cmpint(mail->an_id, ==, 7);
+    g_assert_cmpuint(mail->empfaenger->len, ==, 1);
+    g_assert_cmpuint(g_strv_length(brief->dateien), ==, 2);
+    g_assert_null(sond_dokument_mail(brief));
+
+    sond_dokument_free(mail);
+    sond_dokument_free(brief);
 }
 
 void test_sond_dokument_register(void) {
+    g_test_add_func("/sond_dokument/begleitmail", test_begleitmail);
     g_test_add_func("/sond_dokument/ausfertigen", test_ausfertigen);
     g_test_add_func("/sond_dokument/planen", test_planen);
     g_test_add_func("/sond_dokument/offen", test_offen_und_verlauf);

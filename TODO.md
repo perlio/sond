@@ -529,6 +529,19 @@ Postausgang und Aufträge (31.12.2026, gebaut, nicht ausprobiert; ersetzt, was d
   Durchsicht"; beim Versenden und Senden wird nach keinem Auftrag gefragt. Erledigt ist ein
   Auftrag nur mit "Erledigt".
 
+Versandvermerk (31.12.2026, gebaut, nicht ausprobiert): Die Vorlagen haben {{vermerk}} über
+der Anschrift; "Ausfertigen" füllt ihn aus den angehakten Wegen (reine Post: leer). Ohne das Feld
+(eigene oder früher angelegte Vorlagen) bleibt der Vermerk in der Anschrift, und das Fenster warnt,
+wenn die Haken davon abweichen. Diese Vorlagen noch um {{vermerk}} ergänzen.
+
+Übersendungsmail (31.12.2026, gebaut, nicht ausprobiert): Wird die E-Mail eines Schreibens
+gesendet, bekommt sie einen eigenen Eintrag der E-Akte (Feld "begleitmail", nicht im
+Postausgangsbuch); beim Schreiben bleiben PDF und Entwurf. .eml öffnet sich im eigenen Betrachter.
+
+Ausfertigen und Versand (31.12.2026, gebaut, nicht ausprobiert): "Ausfertigen" erzeugt nur die
+PDF und öffnet das Versandfenster. Dort "Drucken …" (Post, Fax, Übergabe) und "E-Mail schreiben …"
+(Senden vermerkt). Statt "Weiterer Weg" heißt es in der E-Akte bei Versandtem "Erneut versenden …".
+
 Auftragsfenster unten "Speichern" (speichert und schließt) und "Abbrechen" (verwirft); auch
 "E-Mail-Entwurf öffnen" speichert vorher (30.12.2026, gebaut, nicht ausprobiert).
 

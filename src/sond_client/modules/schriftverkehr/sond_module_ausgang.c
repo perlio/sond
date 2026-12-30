@@ -137,8 +137,9 @@ static void offen_zeile(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akt
 		z->weg = g_strdup(e->weg);
 	}
 	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(z->entwurf ? "Entwurf" : "ausgefertigt", 12, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(z->mail ? "E-Mail" : z->weg ? z->weg : "", 8, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(!z->entwurf ? "ausgefertigt" :
+			sond_dokument_entwurf(d) ? "Entwurf Schreiben" : "Entwurf E-Mail", 18, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(z->weg ? z->weg : "", 8, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(an ? an : "", 28, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(akte_text, 24, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(sond_dokument_titel(d), 28, TRUE));
