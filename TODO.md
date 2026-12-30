@@ -542,6 +542,20 @@ Ausfertigen und Versand (31.12.2026, gebaut, nicht ausprobiert): "Ausfertigen" e
 PDF und öffnet das Versandfenster. Dort "Drucken …" (Post, Fax, Übergabe) und "E-Mail schreiben …"
 (Senden vermerkt). Statt "Weiterer Weg" heißt es in der E-Akte bei Versandtem "Erneut versenden …".
 
+beA (31.12.2026, gebaut, nicht ausprobiert): Versandfenster "Dateien bereitstellen" (PDF und
+Anlagen nach %TEMP%\\sond-beA\\<Name>) und "Eingangsbestätigung …" (je beA-Empfänger, Feld
+"bestaetigung" an der Kante "An"). Fehlt sie, zeigt die E-Akte "Bestätigung fehlt"; dort auch
+nachtragen. Der Postausgang führt je Empfänger eine Zeile "Bestätigung fehlt".
+
+Anlagen (31.12.2026, gebaut, nicht ausprobiert): Auswahl im Fenster "Ausfertigen" aus den
+Dokumenten der Akte mit PDF. Offen: Bezeichnung "K 1", "K 2" (Stempel auf der PDF, Dateiname).
+
+Briefbogen und Direktdruck (31.12.2026, gebaut, nicht am Drucker ausprobiert): Liegt
+Vorlagen/Briefbogen.pdf vor, erzeugt "Ausfertigen" "x.pdf" (mit Briefkopf auf Seite 1) und
+"x (ohne Briefkopf).pdf". "Drucken" druckt ohne Dialog, einseitig; bei Post/Übergabe die Fassung
+ohne Briefkopf mit Seite 1 aus dem Briefbogen-Behälter. Einstellungen je Arbeitsplatz:
+%LOCALAPPDATA%\\sond\\drucken.conf.
+
 Auftragsfenster unten "Speichern" (speichert und schließt) und "Abbrechen" (verwirft); auch
 "E-Mail-Entwurf öffnen" speichert vorher (30.12.2026, gebaut, nicht ausprobiert).
 

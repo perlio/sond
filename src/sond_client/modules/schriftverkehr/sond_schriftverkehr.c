@@ -45,7 +45,7 @@ typedef struct {
 	gint64 akte_id;
 	gboolean aenderbar;
 	GtkWidget *btn_neu, *btn_oeffnen;
-	GtkWidget *btn_ausfertigen, *btn_versenden, *btn_zurueck, *btn_verschieben, *btn_zugestellt, *btn_durchschrift;
+	GtkWidget *btn_ausfertigen, *btn_versenden, *btn_zurueck, *btn_verschieben, *btn_zugestellt, *btn_durchschrift, *btn_bestaetigung;
 	GPtrArray *dokumente;   /* die angezeigten */
 } Stand;
 
@@ -81,6 +81,15 @@ static void knoepfe_aktualisieren(Stand *s) {
 			s->aenderbar && d && s->akte_id > 0 && sond_dokument_pdf(d));
 	gtk_widget_set_visible(s->btn_zugestellt, d && sond_dokument_eb_offen(d));
 	gtk_widget_set_sensitive(s->btn_zugestellt, s->aenderbar);
+	{
+		gboolean offen = d && sond_dokument_bestaetigung_offen(d);
+
+		gtk_widget_set_visible(s->btn_bestaetigung,
+				offen || (d && sond_dokument_bestaetigung(d)));
+		gtk_widget_set_sensitive(s->btn_bestaetigung, !offen || s->aenderbar);
+		gtk_button_set_label(GTK_BUTTON(s->btn_bestaetigung),
+				offen ? "Eingangsbestätigung …" : "Bestätigung öffnen");
+	}
 	gtk_widget_set_sensitive(s->btn_ausfertigen, entwurf && sond_dokument_entwurf(d));
 	gtk_widget_set_sensitive(s->btn_versenden,
 			fertig || (aus && g_strcmp0(d->stand, SOND_DOKUMENT_VERSANDT) == 0
@@ -311,12 +320,14 @@ static void zeile_anhaengen(Stand *s, SondDokument *d, GHashTable *kuerzel) {
 
 	gtk_box_append(GTK_BOX(box), zeichen(d));
 	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
-	/* ein offenes EB zeigen weder Zeichen noch Art */
+	/* ein offenes EB und eine fehlende Eingangsbestätigung zeigen weder Zeichen noch Art */
 	gboolean eb = sond_dokument_eb_offen(d);
-	g_autofree gchar *art_eb = g_strconcat(art ? art : "",
-			eb && art ? " \302\267 " : "", eb ? "EB offen" : "", NULL);
+	gboolean best = sond_dokument_bestaetigung_offen(d) != NULL;
+	g_autofree gchar *art_eb = best ? g_strdup("Bestätigung fehlt") :
+			g_strconcat(art ? art : "", eb && art ? " \302\267 " : "", eb ? "EB offen" : "",
+					NULL);
 
-	gtk_box_append(GTK_BOX(box), spalte_farbig(art_eb, eb ? "#c01c28" : NULL, 18, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte_farbig(art_eb, eb || best ? "#c01c28" : NULL, 18, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(sond_dokument_titel(d), 28, TRUE));
 	gtk_box_append(GTK_BOX(box), spalte(mit ? mit : "", 24, FALSE));
 	gtk_widget_set_margin_start(box, 6);
@@ -592,6 +603,23 @@ static void on_zugestellt(GtkButton *button, gpointer user_data) {
 	gtk_window_present(GTK_WINDOW(z->fenster));
 }
 
+static void on_bestaetigung(GtkButton *button, gpointer user_data) {
+	Stand *s = user_data;
+	SondDokument *alt = gewaehlt(s), *d = NULL;
+
+	if (!alt)
+		return;
+	if (!sond_dokument_bestaetigung_offen(alt)) {
+		datei_oeffnen(s, sond_dokument_bestaetigung(alt));
+
+		return;
+	}
+	d = sond_schriftverkehr_laden_dokument(s->client, alt->id, NULL);
+	if (d)
+		sond_ausgang_bestaetigung(fenster_von(s), s->client, d, s->akte_id, 0, nachladen,
+				nachladen_neu(s), nachladen_free);
+}
+
 static void on_durchschrift(GtkButton *button, gpointer user_data) {
 	Stand *s = user_data;
 	SondDokument *d = gewaehlt(s);
@@ -688,6 +716,9 @@ GtkWidget* sond_schriftverkehr_new(void) {
 	s->btn_zugestellt = gtk_button_new_with_label("Zustelldatum …");
 	g_signal_connect(s->btn_zugestellt, "clicked", G_CALLBACK(on_zugestellt), s);
 	gtk_box_append(GTK_BOX(leiste), s->btn_zugestellt);
+	s->btn_bestaetigung = gtk_button_new_with_label("Eingangsbestätigung …");
+	g_signal_connect(s->btn_bestaetigung, "clicked", G_CALLBACK(on_bestaetigung), s);
+	gtk_box_append(GTK_BOX(leiste), s->btn_bestaetigung);
 	gtk_box_append(GTK_BOX(s->seite), leiste);
 
 	g_object_set_data_full(G_OBJECT(s->seite), "stand", s, stand_free);

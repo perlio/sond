@@ -59,14 +59,19 @@ gboolean sond_schriftverkehr_verfuegen(SondClient *client, SondDokument *d,
 gboolean sond_schriftverkehr_verschieben(SondClient *client, gint64 dokument_id, gint64 alte_akte,
 		gint64 neue_akte, const gchar *const *dateien, const gchar *vermerk, GError **error);
 
-/* Entwurf -> Ausfertigung: @pdf (relativ) wird die erste Datei, @datum "JJJJ-MM-TT", @wege
- * (SOND_WEG_...) die vorgesehenen Versandwege */
+/* Entwurf -> Ausfertigung: @pdf (relativ) wird die erste Datei, @pdf_ohne (nullable) die ohne
+ * Briefkopf, @datum "JJJJ-MM-TT", @wege
+ * (SOND_WEG_...) die vorgesehenen Versandwege; die Anlagen aus @d werden gespeichert */
 gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, const gchar *pdf,
-		const gchar *datum, guint wege, GError **error);
+		const gchar *pdf_ohne, const gchar *datum, guint wege, GError **error);
 
 /* die noch zu sendende E-Mail (relativ) zum Schreiben legen; @d wird nachgeführt */
 gboolean sond_schriftverkehr_mail_anhaengen(SondClient *client, SondDokument *d,
 		const gchar *eml, GError **error);
+
+/* die Eingangsbestätigung steht in @e; speichern */
+gboolean sond_schriftverkehr_bestaetigung(SondClient *client, gint64 dokument_id,
+		SondEmpfaenger *e, GError **error);
 
 /* weitere Versandwege eines ausgefertigten oder versandten Schreibens */
 gboolean sond_schriftverkehr_wege(SondClient *client, SondDokument *d, guint wege,
@@ -92,8 +97,8 @@ gboolean sond_schriftverkehr_begleitmail(SondClient *client, gint64 akte_id, Son
 /* ein Dokument samt Empfängern (frisch) */
 SondDokument* sond_schriftverkehr_laden_dokument(SondClient *client, gint64 id, GError **error);
 
-/* Entwürfe und Ausgefertigtes, das noch nicht an alle versandt ist (element-type
- * SondKorbEintrag), älteste zuerst */
+/* Entwürfe, Ausgefertigtes, das noch nicht an alle versandt ist, und Versandtes ohne
+ * beA-Eingangsbestätigung (element-type SondKorbEintrag), älteste zuerst */
 GPtrArray* sond_schriftverkehr_postausgang(SondClient *client, GError **error);
 
 /* Ausgangsbuch: je versandtem Empfänger ein Eintrag mit Datum in [@von, @bis], neueste zuerst */

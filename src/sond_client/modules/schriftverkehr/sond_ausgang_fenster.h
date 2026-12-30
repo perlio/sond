@@ -40,6 +40,17 @@ void sond_ausfertigen_fenster_zeigen(GtkWindow *parent, SondClient *client, Sond
 		gint64 akte_id, SondAusgangFertig fertig, gpointer user_data, GDestroyNotify frei);
 /* einen offenen Weg senden bzw. vermerken; @an_id (0) und @weg (NULL) wählen ihn vor. Ohne
  * offenen Weg wird nach einem weiteren gefragt. */
+/* die Eingangsbestätigung zum beA-Versand an @an_id (0: der erste ohne) nachtragen: Datei wählen
+ * und ablegen. Übernimmt @d. */
+void sond_ausgang_bestaetigung(GtkWindow *parent, SondClient *client, SondDokument *d,
+		gint64 akte_id, gint64 an_id, SondAusgangFertig fertig, gpointer user_data,
+		GDestroyNotify frei);
+
+/* PDF und Anlagen von @d drucken. @weg "Post"/"Übergabe": das Original, erste Seite auf den
+ * Briefbogen. @mit_auswahl: mit dem Druckdialog, sonst direkt. FALSE ohne @error: abgebrochen */
+gboolean sond_ausgang_drucken(GtkWindow *parent, SondClient *client, const SondDokument *d,
+		gint64 akte_id, const gchar *weg, gboolean mit_auswahl, GError **error);
+
 void sond_versand_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDokument *d,
 		gint64 akte_id, gint64 an_id, const gchar *weg, SondAusgangFertig fertig,
 		gpointer user_data, GDestroyNotify frei);

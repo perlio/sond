@@ -40,6 +40,11 @@ gboolean sond_ausfertigen_hat_feld(const gchar *odt, const gchar *name);
 gboolean sond_ausfertigen_pdf(const gchar *odt, const gchar *datum, const gchar *vermerk,
 		const gchar *ziel, GError **error);
 
+/* @pdf mit Seite 1 von @briefbogen unter seiner ersten Seite als @ziel (darf noch nicht
+ * vorhanden sein) */
+gboolean sond_ausfertigen_briefkopf(const gchar *pdf, const gchar *briefbogen,
+		const gchar *ziel, GError **error);
+
 G_END_DECLS
 
 #endif

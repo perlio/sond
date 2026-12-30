@@ -379,6 +379,14 @@ static void test_ausfertigen(void) {
     g_assert_true(g_file_get_contents(pdf, &inhalt, &laenge, &error));
     g_assert_cmpuint(laenge, >, 100);
     g_assert_true(g_str_has_prefix(inhalt, "%PDF"));
+    {
+        g_autofree gchar *kopf = g_build_filename(dir, "mit.pdf", NULL);
+
+        g_assert_true(sond_ausfertigen_briefkopf(pdf, pdf, kopf, &error));
+        g_assert_no_error(error);
+        g_assert_true(g_file_test(kopf, G_FILE_TEST_EXISTS));
+        g_remove(kopf);
+    }
     /* Vorhandenes wird nicht überschrieben */
     g_assert_false(sond_ausfertigen_pdf(odt, "26.12.2026", "per Telefax", pdf, &error));
     g_assert_error(error, G_IO_ERROR, G_IO_ERROR_EXISTS);
@@ -574,7 +582,31 @@ static void test_begleitmail(void) {
     sond_dokument_free(brief);
 }
 
+static void test_bestaetigung(void) {
+    SondDokument *d = sond_dokument_new();
+    SondEmpfaenger *e = g_new0(SondEmpfaenger, 1), *zurueck = NULL;
+    SondGraphEdge *edge = NULL;
+
+    d->empfaenger = g_ptr_array_new_with_free_func((GDestroyNotify) sond_empfaenger_free);
+    e->an_id = 7;
+    e->weg = g_strdup("beA");
+    g_ptr_array_add(d->empfaenger, e);
+    g_assert_null(sond_dokument_bestaetigung_offen(d));      /* noch nicht versandt */
+    e->datum = g_strdup("2026-12-31T10:00");
+    g_assert_true(sond_dokument_bestaetigung_offen(d) == e);
+    e->bestaetigung = g_strdup("Ausgang/b.zip");
+    g_assert_null(sond_dokument_bestaetigung_offen(d));
+    edge = sond_empfaenger_in_kante(e, 1);
+    zurueck = sond_empfaenger_aus_kante(edge);
+    g_assert_cmpstr(zurueck->bestaetigung, ==, "Ausgang/b.zip");
+
+    sond_empfaenger_free(zurueck);
+    g_object_unref(edge);
+    sond_dokument_free(d);
+}
+
 void test_sond_dokument_register(void) {
+    g_test_add_func("/sond_dokument/bestaetigung", test_bestaetigung);
     g_test_add_func("/sond_dokument/begleitmail", test_begleitmail);
     g_test_add_func("/sond_dokument/ausfertigen", test_ausfertigen);
     g_test_add_func("/sond_dokument/planen", test_planen);

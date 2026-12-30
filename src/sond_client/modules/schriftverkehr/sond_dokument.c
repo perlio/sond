@@ -128,7 +128,8 @@ static const Feld EMPFAENGER[] = {
 		{ "datum", G_STRUCT_OFFSET(SondEmpfaenger, datum) },
 		{ "von", G_STRUCT_OFFSET(SondEmpfaenger, von) },
 		{ "ausfertigungen", G_STRUCT_OFFSET(SondEmpfaenger, ausfertigungen) },
-		{ "abschriften", G_STRUCT_OFFSET(SondEmpfaenger, abschriften) } };
+		{ "abschriften", G_STRUCT_OFFSET(SondEmpfaenger, abschriften) },
+		{ "bestaetigung", G_STRUCT_OFFSET(SondEmpfaenger, bestaetigung) } };
 
 static gchar** feld(gconstpointer d, const Feld *f) {
 	return &G_STRUCT_MEMBER(gchar*, (gpointer) d, f->offset);
@@ -210,12 +211,42 @@ static const gchar* datei_mit_endung(const SondDokument *d, const gchar *endung)
 	return NULL;
 }
 
+SondEmpfaenger* sond_dokument_bestaetigung_offen(const SondDokument *d) {
+	for (guint i = 0; d->empfaenger && i < d->empfaenger->len; i++) {
+		SondEmpfaenger *e = g_ptr_array_index(d->empfaenger, i);
+
+		if (e->datum && !e->bestaetigung && g_strcmp0(e->weg, "beA") == 0)
+			return e;
+	}
+
+	return NULL;
+}
+
+const gchar* sond_dokument_bestaetigung(const SondDokument *d) {
+	for (guint i = 0; d->empfaenger && i < d->empfaenger->len; i++) {
+		SondEmpfaenger *e = g_ptr_array_index(d->empfaenger, i);
+
+		if (e->bestaetigung)
+			return e->bestaetigung;
+	}
+
+	return NULL;
+}
+
 const gchar* sond_dokument_entwurf(const SondDokument *d) {
 	return datei_mit_endung(d, ".odt");
 }
 
 const gchar* sond_dokument_pdf(const SondDokument *d) {
 	return datei_mit_endung(d, ".pdf");
+}
+
+const gchar* sond_dokument_pdf_ohne(const SondDokument *d) {
+	for (guint i = 0; d->dateien && d->dateien[i]; i++)
+		if (g_str_has_suffix(d->dateien[i], SOND_PDF_OHNE))
+			return d->dateien[i];
+
+	return NULL;
 }
 
 const gchar *const sond_weg_namen[] = { "beA", "Post", "Fax", "E-Mail", "Übergabe", NULL };
@@ -706,6 +737,8 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 		g_string_append_printf(s, "\nVersandt an %s%s%s am %s%s%s%s",
 				e->name ? e->name : "?", e->weg ? " per " : "", e->weg ? e->weg : "", tag,
 				wer ? " (" : "", wer ? wer : "", wer ? ")" : "");
+		if (e->bestaetigung)
+			g_string_append_printf(s, "\nEingangsbestätigung: %s", e->bestaetigung);
 	}
 	if (d->fristen_geprueft_am) {
 		g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->fristen_geprueft_am);

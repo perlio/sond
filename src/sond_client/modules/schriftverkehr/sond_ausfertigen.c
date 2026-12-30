@@ -16,6 +16,9 @@
  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
+
 #include "sond_ausfertigen.h"
 
 #include <string.h>
@@ -177,6 +180,116 @@ gboolean sond_ausfertigen_pdf(const gchar *odt, const gchar *datum, const gchar 
 			ok = kopieren(pdf, ziel, error);
 	}
 	aufraeumen(dir);
+
+	return ok;
+}
+
+/* die Inhalte von Seite 1 aus @bogen als Form-XObject in @doc */
+static pdf_obj* bogen_xobject(fz_context *ctx, pdf_document *doc, pdf_document *bogen) {
+	pdf_page *page = pdf_load_page(ctx, bogen, 0);
+	fz_buffer *buf = NULL;
+	pdf_obj *res = NULL, *xobj = NULL;
+
+	fz_var(buf);
+	fz_var(res);
+	fz_try(ctx) {
+		pdf_obj *inhalt = pdf_dict_get(ctx, page->obj, PDF_NAME(Contents));
+		gint n = pdf_is_array(ctx, inhalt) ? pdf_array_len(ctx, inhalt) : 1;
+
+		buf = fz_new_buffer(ctx, 1024);
+		for (gint i = 0; i < n; i++) {
+			fz_buffer *teil = pdf_load_stream(ctx,
+					pdf_is_array(ctx, inhalt) ? pdf_array_get(ctx, inhalt, i) : inhalt);
+
+			fz_append_buffer(ctx, buf, teil);
+			fz_append_byte(ctx, buf, '\n');
+			fz_drop_buffer(ctx, teil);
+		}
+		res = pdf_graft_object(ctx, doc, pdf_page_resources(ctx, page));
+		xobj = pdf_new_xobject(ctx, doc,
+				pdf_dict_get_inheritable_rect(ctx, page->obj, PDF_NAME(MediaBox)), fz_identity,
+				res, buf);
+	}
+	fz_always(ctx) {
+		pdf_drop_obj(ctx, res);
+		fz_drop_buffer(ctx, buf);
+		fz_drop_page(ctx, &page->super);
+	}
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+
+	return xobj;
+}
+
+/* @xobj unter den Inhalt von @page legen */
+static void unterlegen(fz_context *ctx, pdf_document *doc, pdf_page *page, pdf_obj *xobj) {
+	pdf_obj *alt_res = pdf_page_resources(ctx, page);
+	/* Kopien: die Ressourcen können mit anderen Seiten geteilt sein */
+	pdf_obj *res = alt_res ? pdf_copy_dict(ctx, alt_res) : pdf_new_dict(ctx, doc, 4);
+	pdf_obj *alt_xo = pdf_dict_get(ctx, res, PDF_NAME(XObject));
+	pdf_obj *xo = alt_xo ? pdf_copy_dict(ctx, alt_xo) : pdf_new_dict(ctx, doc, 1);
+	pdf_obj *inhalt = pdf_dict_get(ctx, page->obj, PDF_NAME(Contents));
+	pdf_obj *neu = pdf_new_array(ctx, doc, 4);
+	fz_buffer *buf = fz_new_buffer(ctx, 32);
+
+	pdf_dict_puts(ctx, xo, "SondBogen", xobj);
+	pdf_dict_put_drop(ctx, res, PDF_NAME(XObject), xo);
+	pdf_dict_put_drop(ctx, page->obj, PDF_NAME(Resources), res);
+	fz_append_string(ctx, buf, "q /SondBogen Do Q\n");
+	pdf_array_push_drop(ctx, neu, pdf_add_stream(ctx, doc, buf, NULL, 0));
+	fz_drop_buffer(ctx, buf);
+	if (pdf_is_array(ctx, inhalt))
+		for (gint i = 0; i < pdf_array_len(ctx, inhalt); i++)
+			pdf_array_push(ctx, neu, pdf_array_get(ctx, inhalt, i));
+	else if (inhalt)
+		pdf_array_push(ctx, neu, inhalt);
+	pdf_dict_put_drop(ctx, page->obj, PDF_NAME(Contents), neu);
+}
+
+gboolean sond_ausfertigen_briefkopf(const gchar *pdf, const gchar *briefbogen,
+		const gchar *ziel, GError **error) {
+	fz_context *ctx = NULL;
+	pdf_document *doc = NULL, *bogen = NULL;
+	pdf_page *page = NULL;
+	pdf_obj *xobj = NULL;
+	gboolean ok = FALSE;
+
+	if (g_file_test(ziel, G_FILE_TEST_EXISTS)) {
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_EXISTS, "%s gibt es schon", ziel);
+
+		return FALSE;
+	}
+	ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
+	if (!ctx) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "MuPDF nicht verfügbar");
+
+		return FALSE;
+	}
+	fz_var(doc);
+	fz_var(bogen);
+	fz_var(page);
+	fz_var(xobj);
+	fz_var(ok);
+	fz_try(ctx) {
+		bogen = pdf_open_document(ctx, briefbogen);
+		doc = pdf_open_document(ctx, pdf);
+		xobj = bogen_xobject(ctx, doc, bogen);
+		page = pdf_load_page(ctx, doc, 0);
+		unterlegen(ctx, doc, page, xobj);
+		pdf_save_document(ctx, doc, ziel, NULL);
+		ok = TRUE;
+	}
+	fz_always(ctx) {
+		pdf_drop_obj(ctx, xobj);
+		if (page)
+			fz_drop_page(ctx, &page->super);
+		pdf_drop_document(ctx, doc);
+		pdf_drop_document(ctx, bogen);
+	}
+	fz_catch(ctx)
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Briefkopf nicht eingesetzt: %s",
+				fz_caught_message(ctx));
+	fz_drop_context(ctx);
 
 	return ok;
 }

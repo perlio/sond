@@ -724,7 +724,7 @@ static gboolean wege_speichern(SondClient *client, SondDokument *d, guint wege, 
 }
 
 gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, const gchar *pdf,
-		const gchar *datum, guint wege, GError **error) {
+		const gchar *pdf_ohne, const gchar *datum, guint wege, GError **error) {
 	SondGraphNode *node = gesperrt_laden(client, d->id, "Ausfertigen", error);
 	SondDokument *neu = NULL;
 	const gchar *entwurf = NULL;
@@ -738,10 +738,11 @@ gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, co
 		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				"Das Schreiben ist kein Entwurf mehr.");
 	else {
-		gchar **dateien = g_new0(gchar*, 3);
+		gchar **dateien = g_new0(gchar*, 4);
 
 		dateien[0] = g_strdup(pdf);
 		dateien[1] = g_strdup(entwurf);
+		dateien[2] = g_strdup(pdf_ohne);
 		g_strfreev(neu->dateien);
 		neu->dateien = dateien;
 		g_free(neu->stand);
@@ -755,11 +756,28 @@ gboolean sond_schriftverkehr_ausfertigen(SondClient *client, SondDokument *d, co
 		neu->ausgefertigt_am = g_strdup(jetzt);
 		g_free(neu->ausgefertigt_von);
 		neu->ausgefertigt_von = g_strdup(sond_client_get_user_id(client));
-		/* erst die Wege: scheitert das, bleibt es ein Entwurf */
-		ok = wege_speichern(client, d, wege, error)
+		/* erst Anlagen und Wege: scheitert das, bleibt es ein Entwurf */
+		ok = kanten_loeschen(client, d->id, SOND_DOKUMENT_KANTE_ANLAGE, error);
+		for (guint i = 0; ok && d->anlagen && i < d->anlagen->len; i++)
+			ok = kante(client, SOND_DOKUMENT_KANTE_ANLAGE, d->id,
+					((SondAnlage*) g_ptr_array_index(d->anlagen, i))->id, NULL, NULL, error);
+		ok = ok && wege_speichern(client, d, wege, error)
 				&& stand_speichern(client, node, d, neu, error);
 	}
 	sond_dokument_free(neu);
+	freigeben(client, node);
+
+	return ok;
+}
+
+gboolean sond_schriftverkehr_bestaetigung(SondClient *client, gint64 dokument_id,
+		SondEmpfaenger *e, GError **error) {
+	SondGraphNode *node = gesperrt_laden(client, dokument_id, "Eingangsbestätigung", error);
+	gboolean ok = FALSE;
+
+	if (!node)
+		return FALSE;
+	ok = empfaenger_speichern(client, dokument_id, e, error);
 	freigeben(client, node);
 
 	return ok;
@@ -998,12 +1016,31 @@ static gint postausgang_aelteste_zuerst(gconstpointer a, gconstpointer b) {
 	return cmp ? cmp : (x->id > y->id) - (x->id < y->id);
 }
 
+/* versandt, aber zu einem beA-Versand fehlt die Eingangsbestätigung */
+static gboolean bestaetigung_suchen(SondClient *client, GPtrArray *liste, GError **error) {
+	GPtrArray *versandt = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_korb_eintrag_free);
+	gboolean ok = ausgang_suchen(client, SOND_DOKUMENT_VERSANDT, versandt, error)
+			&& ausgang_ergaenzen(client, versandt, error);
+
+	for (guint i = versandt->len; ok && i > 0; i--) {
+		SondKorbEintrag *k = g_ptr_array_index(versandt, i - 1);
+
+		if (sond_dokument_bestaetigung_offen(k->dokument))
+			g_ptr_array_add(liste, g_ptr_array_steal_index(versandt, i - 1));
+	}
+	g_ptr_array_unref(versandt);
+
+	return ok;
+}
+
 GPtrArray* sond_schriftverkehr_postausgang(SondClient *client, GError **error) {
 	GPtrArray *liste = g_ptr_array_new_with_free_func((GDestroyNotify) sond_korb_eintrag_free);
 
 	if (!ausgang_suchen(client, SOND_DOKUMENT_ENTWURF, liste, error)
 			|| !ausgang_suchen(client, SOND_DOKUMENT_AUSGEFERTIGT, liste, error)
-			|| !ausgang_ergaenzen(client, liste, error)) {
+			|| !ausgang_ergaenzen(client, liste, error)
+			|| !bestaetigung_suchen(client, liste, error)) {
 		g_ptr_array_unref(liste);
 
 		return NULL;

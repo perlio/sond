@@ -27,6 +27,16 @@ G_BEGIN_DECLS
  * Druckdialog des Systems. FALSE ohne @error: abgebrochen */
 gboolean sond_drucken(GtkWindow *parent, const gchar *const *dateien, GError **error);
 
+/* Direktdruck je Arbeitsplatz: Drucker und Behälter, nur unter Windows */
+gboolean sond_drucken_eingerichtet(void);
+
+/* wie sond_drucken, ohne Dialog, einseitig. Mit @briefbogen kommt die erste Seite der ersten
+ * Datei aus dem Briefbogen-Behälter. */
+gboolean sond_drucken_direkt(const gchar *const *dateien, gboolean briefbogen, GError **error);
+
+/* Fenster "Drucker einrichten" mit Probedruck */
+void sond_drucken_einstellungen(GtkWindow *parent);
+
 G_END_DECLS
 
 #endif

@@ -110,7 +110,7 @@ CFLAGS += $(shell pkg-config --cflags gtk4 libsoup-3.0 json-glib-1.0 libmariadb 
 	-DCONFIG_$(CONFIG)
 LDFLAGS += $(shell pkg-config --libs gtk4 libsoup-3.0 json-glib-1.0 libmariadb libmagic libxml-2.0 sqlite3 libcurl tesseract libzip gmime-3.0 mupdf zlib)
 ifneq ($(CONFIG), Debug_Linux)
-LDFLAGS += -lshlwapi -llexbor
+LDFLAGS += -lshlwapi -llexbor -lwinspool -lgdi32
 endif
 endif
 

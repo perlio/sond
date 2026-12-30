@@ -23,7 +23,6 @@
 #include "sond_schriftverkehr_server.h"
 #include "sond_schriftverkehr.h"
 #include "sond_ausgang_fenster.h"
-#include "sond_drucken.h"
 #include "sond_mail_fenster.h"
 #include "sond_email_fenster.h"
 #include "../kalender/sond_kalender_hilfen.h"
@@ -38,6 +37,7 @@ typedef struct {
 	GtkWidget *offen, *buch;
 	GtkWidget *von, *bis;
 	GtkWidget *btn_oeffnen, *btn_versenden, *btn_zurueck, *btn_buch_oeffnen;
+	GtkWidget *btn_drucken_auswahl;
 	GtkWidget *btn_drucken, *btn_ausfertigen;
 	GtkWidget *hinweis;
 	gboolean laedt;
@@ -53,6 +53,7 @@ typedef struct {
 	gboolean entwurf;
 	gboolean schreiben;     /* Entwurf, der auszufertigen ist */
 	gboolean mail;          /* E-Mail-Entwurf, öffnet sich zum Weiterschreiben */
+	gboolean bestaetigung;  /* versandt per beA, die Eingangsbestätigung fehlt */
 	gint64 an_id;           /* offener Weg der Zeile */
 	gchar *weg;             /* NULL: noch keiner festgelegt */
 } Zeile;
@@ -148,6 +149,27 @@ static void offen_zeile(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akt
 	zeile_fertig(a->offen, box, z);
 }
 
+static void bestaetigung_zeile(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akte,
+		const SondEmpfaenger *e) {
+	const SondDokument *d = k->dokument;
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	g_autofree gchar *datum = sond_zeitpunkt_anzeige(e->datum);
+	g_autofree gchar *akte_text = akte ? kal_akte_text(akte) : g_strdup("ohne Akte");
+	g_autofree gchar *an = e->name ? g_strconcat("an ", e->name, NULL) : NULL;
+	Zeile *z = zeile_neu(k, akte);
+
+	z->an_id = e->an_id;
+	z->bestaetigung = TRUE;
+	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte("Bestätigung fehlt", 18, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(e->weg, 8, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(an ? an : "", 28, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(akte_text, 24, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(sond_dokument_titel(d), 28, TRUE));
+	gtk_widget_set_tooltip_text(box, "Zeitpunkt des Versands");
+	zeile_fertig(a->offen, box, z);
+}
+
 static void offen_anhaengen(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akte) {
 	const SondDokument *d = k->dokument;
 	gboolean offen = FALSE;
@@ -161,7 +183,13 @@ static void offen_anhaengen(Ausgang *a, const SondKorbEintrag *k, SondGraphNode 
 		offen_zeile(a, k, akte, e);
 		offen = TRUE;
 	}
-	if (!offen)
+	for (guint i = 0; d->empfaenger && i < d->empfaenger->len; i++) {
+		const SondEmpfaenger *e = g_ptr_array_index(d->empfaenger, i);
+
+		if (e->datum && !e->bestaetigung && g_strcmp0(e->weg, "beA") == 0)
+			bestaetigung_zeile(a, k, akte, e);
+	}
+	if (!offen && g_strcmp0(d->stand, SOND_DOKUMENT_VERSANDT) != 0)
 		offen_zeile(a, k, akte, NULL);
 }
 
@@ -294,7 +322,11 @@ static void knoepfe(Ausgang *a) {
 	gtk_widget_set_sensitive(a->btn_oeffnen, o && o->akte_id > 0 && o->datei);
 	gtk_widget_set_sensitive(a->btn_ausfertigen, o && o->akte_id > 0 && o->schreiben);
 	gtk_widget_set_sensitive(a->btn_drucken, o && o->akte_id > 0 && !o->entwurf);
-	gtk_widget_set_sensitive(a->btn_versenden, o && !o->entwurf);
+	gtk_widget_set_sensitive(a->btn_drucken_auswahl, o && o->akte_id > 0 && !o->entwurf);
+	gtk_widget_set_sensitive(a->btn_versenden,
+			o && !o->entwurf && (!o->bestaetigung || o->akte_id > 0));
+	gtk_button_set_label(GTK_BUTTON(a->btn_versenden),
+			o && o->bestaetigung ? "Eingangsbestätigung …" : "Versand …");
 	gtk_widget_set_sensitive(a->btn_zurueck,
 			o && o->akte_id > 0 && !o->entwurf && !o->versandt);
 	gtk_widget_set_sensitive(a->btn_buch_oeffnen, b && b->akte_id > 0 && b->datei);
@@ -382,42 +414,34 @@ static void on_ausfertigen(GtkButton *button, gpointer user_data) {
 }
 
 /* das Schreiben und seine Anlagen in einem Zug */
-static void on_drucken(GtkButton *button, gpointer user_data) {
-	Ausgang *a = user_data;
+static void drucken(Ausgang *a, gboolean mit_auswahl) {
 	Zeile *z = gewaehlt(a->offen);
 	SondDokument *d = z ? dokument_laden(a, z) : NULL;
-	g_autofree gchar *akte_dir = NULL, *vorlagen_dir = NULL;
-	g_auto(GStrv) anlagen = NULL;
-	g_autoptr(GStrvBuilder) pfade = g_strv_builder_new();
-	g_auto(GStrv) dateien = NULL;
 	GError *error = NULL;
 
 	if (!d)
 		return;
 	gtk_label_set_text(GTK_LABEL(a->hinweis), "");
-	if (!sond_dokument_pdf(d)) {
-		gtk_label_set_text(GTK_LABEL(a->hinweis), "Das Schreiben hat keine PDF-Datei.");
-		sond_dokument_free(d);
+	if (!sond_ausgang_drucken(fenster_von(a), a->client, d, z->akte_id, z->weg, mit_auswahl,
+			&error)) {
+		if (error) {
+			g_autofree gchar *grund = kal_fehlertext(error);
+			g_autofree gchar *text = g_strdup_printf("Nicht gedruckt: %s", grund);
 
-		return;
-	}
-	if (sond_mail_verzeichnisse(a->client, z->akte_id, &akte_dir, &vorlagen_dir, &error))
-		anlagen = sond_mail_anlagen(a->client, d, &error);
-	if (anlagen) {
-		g_strv_builder_take(pfade, g_build_filename(akte_dir, sond_dokument_pdf(d), NULL));
-		g_strv_builder_addv(pfade, (const gchar**) anlagen);
-		dateien = g_strv_builder_end(pfade);
-	}
+			gtk_label_set_text(GTK_LABEL(a->hinweis), text);
+			g_clear_error(&error);
+		}
+	} else if (!mit_auswahl)
+		gtk_label_set_text(GTK_LABEL(a->hinweis), "An den Drucker gesendet.");
 	sond_dokument_free(d);
-	if (dateien)
-		sond_drucken(fenster_von(a), (const gchar* const*) dateien, &error);
-	if (error) {
-		g_autofree gchar *grund = kal_fehlertext(error);
-		g_autofree gchar *text = g_strdup_printf("Nicht gedruckt: %s", grund);
+}
 
-		gtk_label_set_text(GTK_LABEL(a->hinweis), text);
-		g_clear_error(&error);
-	}
+static void on_drucken(GtkButton *button, gpointer user_data) {
+	drucken(user_data, FALSE);
+}
+
+static void on_drucken_auswahl(GtkButton *button, gpointer user_data) {
+	drucken(user_data, TRUE);
 }
 
 static void on_versenden(GtkButton *button, gpointer user_data) {
@@ -425,7 +449,10 @@ static void on_versenden(GtkButton *button, gpointer user_data) {
 	Zeile *z = gewaehlt(a->offen);
 	SondDokument *d = z ? dokument_laden(a, z) : NULL;
 
-	if (d)
+	if (d && z->bestaetigung)
+		sond_ausgang_bestaetigung(fenster_von(a), a->client, d, z->akte_id, z->an_id,
+				geaendert, g_object_ref(a->seite), g_object_unref);
+	else if (d)
 		sond_versand_fenster_zeigen(fenster_von(a), a->client, d, z->akte_id, z->an_id, z->weg,
 				geaendert, g_object_ref(a->seite), g_object_unref);
 }
@@ -509,7 +536,9 @@ GtkWidget* sond_module_ausgang_new(SondClient *client) {
 	a->offen = liste_neu(a, G_CALLBACK(on_offen_aktiviert));
 	a->btn_oeffnen = knopf(a, leiste, "Öffnen", G_CALLBACK(on_oeffnen));
 	a->btn_ausfertigen = knopf(a, leiste, "Ausfertigen …", G_CALLBACK(on_ausfertigen));
-	a->btn_drucken = knopf(a, leiste, "Drucken …", G_CALLBACK(on_drucken));
+	a->btn_drucken = knopf(a, leiste, "Drucken", G_CALLBACK(on_drucken));
+	a->btn_drucken_auswahl = knopf(a, leiste, "Drucken mit Auswahl …",
+			G_CALLBACK(on_drucken_auswahl));
 	a->btn_versenden = knopf(a, leiste, "Versand …", G_CALLBACK(on_versenden));
 	a->btn_zurueck = knopf(a, leiste, "Zurücknehmen", G_CALLBACK(on_zurueck));
 	knopf(a, leiste, "Aktualisieren", G_CALLBACK(on_laden));

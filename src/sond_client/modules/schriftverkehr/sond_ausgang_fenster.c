@@ -198,6 +198,8 @@ typedef struct {
 	gint64 akte_id;
 	gchar *dir;
 	gchar *odt, *pdf, *pdf_relativ;
+	gchar *briefbogen;                      /* NULL: es gibt keinen */
+	gchar *ohne, *ohne_relativ;             /* die PDF ohne Briefkopf, mit Briefbogen */
 	gchar *iso, *deutsch;
 	guint wege;
 	GtkWidget *haken[SOND_WEGE];
@@ -205,6 +207,7 @@ typedef struct {
 	gchar *vermerk;                 /* der in den Brief kommt */
 	gboolean hat_feld;              /* der Entwurf hat {{vermerk}} */
 	GtkWidget *l_vermerk;
+	GPtrArray *anlagen, *anlage_haken;      /* was zum Ankreuzen steht */
 } Ausfertigen;
 
 static void ausfertigen_free(gpointer data) {
@@ -217,9 +220,14 @@ static void ausfertigen_free(gpointer data) {
 	g_free(a->odt);
 	g_free(a->pdf);
 	g_free(a->pdf_relativ);
+	g_free(a->briefbogen);
+	g_free(a->ohne);
+	g_free(a->ohne_relativ);
 	g_free(a->iso);
 	g_free(a->deutsch);
 	g_free(a->vermerk);
+	g_clear_pointer(&a->anlagen, g_ptr_array_unref);
+	g_clear_pointer(&a->anlage_haken, g_ptr_array_unref);
 	g_free(a);
 }
 
@@ -234,18 +242,31 @@ static void pdf_ziel(Ausfertigen *a) {
 	basis = g_strconcat(name, ".pdf", NULL);
 	g_clear_pointer(&a->pdf, g_free);
 	g_clear_pointer(&a->pdf_relativ, g_free);
+	g_clear_pointer(&a->ohne, g_free);
+	g_clear_pointer(&a->ohne_relativ, g_free);
 	for (guint i = 1; !a->pdf; i++) {
 		g_autofree gchar *datei = i == 1 ? g_strdup(basis) :
 				sond_filename_add_counter(basis, i, TRUE);
-		gchar *pfad = g_build_filename(a->dir, SOND_ORDNER_AUSGANG, datei, NULL);
+		g_autofree gchar *stamm = g_strndup(datei, strlen(datei) - 4);
+		g_autofree gchar *ohne = g_strconcat(stamm, SOND_PDF_OHNE, NULL);
+		g_autofree gchar *pfad = g_build_filename(a->dir, SOND_ORDNER_AUSGANG, datei, NULL);
+		g_autofree gchar *pfad_ohne = g_build_filename(a->dir, SOND_ORDNER_AUSGANG, ohne, NULL);
 
-		if (sond_exists(pfad))
-			g_free(pfad);
-		else {
-			a->pdf = pfad;
-			a->pdf_relativ = g_strconcat(SOND_ORDNER_AUSGANG, "/", datei, NULL);
+		if (sond_exists(pfad) || sond_exists(pfad_ohne))
+			continue;
+		a->pdf = g_steal_pointer(&pfad);
+		a->pdf_relativ = g_strconcat(SOND_ORDNER_AUSGANG, "/", datei, NULL);
+		if (a->briefbogen) {
+			a->ohne = g_steal_pointer(&pfad_ohne);
+			a->ohne_relativ = g_strconcat(SOND_ORDNER_AUSGANG, "/", ohne, NULL);
 		}
 	}
+}
+
+static void pdfs_loeschen(Ausfertigen *a) {
+	sond_remove(a->pdf, NULL);
+	if (a->ohne)
+		sond_remove(a->ohne, NULL);
 }
 
 /* LibreOffice braucht einige Sekunden: nicht im Hauptthread */
@@ -253,8 +274,15 @@ static void umwandeln_thread(GTask *task, gpointer source, gpointer data,
 		GCancellable *cancellable) {
 	Ausfertigen *a = data;
 	GError *error = NULL;
+	gboolean ok = sond_ausfertigen_pdf(a->odt, a->deutsch, a->vermerk,
+			a->ohne ? a->ohne : a->pdf, &error);
 
-	if (sond_ausfertigen_pdf(a->odt, a->deutsch, a->vermerk, a->pdf, &error))
+	if (ok && a->ohne) {
+		ok = sond_ausfertigen_briefkopf(a->ohne, a->briefbogen, a->pdf, &error);
+		if (!ok)
+			sond_remove(a->ohne, NULL);
+	}
+	if (ok)
 		g_task_return_boolean(task, TRUE);
 	else
 		g_task_return_error(task, error);
@@ -271,9 +299,9 @@ static void ausgefertigt(Ausfertigen *a) {
 	GError *error = NULL;
 
 	gesperrt(a, FALSE);
-	if (!sond_schriftverkehr_ausfertigen(a->client, a->d, a->pdf_relativ, a->iso, a->wege,
-			&error)) {
-		sond_remove(a->pdf, NULL);
+	if (!sond_schriftverkehr_ausfertigen(a->client, a->d, a->pdf_relativ, a->ohne_relativ,
+			a->iso, a->wege, &error)) {
+		pdfs_loeschen(a);
 		status_setzen(a->status, "Nicht ausgefertigt", &error);
 
 		return;
@@ -331,6 +359,60 @@ static void on_weg_haken(GtkCheckButton *haken, gpointer user_data) {
 	vermerk_zeigen(user_data);
 }
 
+static void anlage_frei(gpointer data) {
+	SondAnlage *an = data;
+
+	g_free(an->datei);
+	g_free(an);
+}
+
+static void anlage_anbieten(Ausfertigen *a, GtkWidget *box, gint64 id, const gchar *datei,
+		const gchar *titel, gboolean gewaehlt) {
+	SondAnlage *an = g_new0(SondAnlage, 1);
+	GtkWidget *haken = gtk_check_button_new_with_label(titel);
+
+	an->id = id;
+	an->datei = g_strdup(datei);
+	g_ptr_array_add(a->anlagen, an);
+	g_ptr_array_add(a->anlage_haken, haken);
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(haken), gewaehlt);
+	gtk_widget_set_tooltip_text(haken, datei);
+	gtk_box_append(GTK_BOX(box), haken);
+}
+
+/* die PDF-Dokumente der Akte zum Ankreuzen; schon Beigefügtes steht oben, angekreuzt */
+static gboolean anlagen_zeigen(Ausfertigen *a, GtkWidget *box, GError **error) {
+	g_autoptr(GPtrArray) liste = sond_schriftverkehr_liste(a->client, a->akte_id, error);
+
+	if (!liste)
+		return FALSE;
+	a->anlagen = g_ptr_array_new_with_free_func(anlage_frei);
+	a->anlage_haken = g_ptr_array_new();
+	for (guint i = 0; a->d->anlagen && i < a->d->anlagen->len; i++) {
+		const SondAnlage *an = g_ptr_array_index(a->d->anlagen, i);
+		g_autofree gchar *name = an->datei ? g_path_get_basename(an->datei) : g_strdup("?");
+
+		anlage_anbieten(a, box, an->id, an->datei, name, TRUE);
+	}
+	for (guint i = 0; i < liste->len; i++) {
+		SondDokument *d = g_ptr_array_index(liste, i);
+		const gchar *pdf = sond_dokument_pdf(d);
+		gboolean schon = !pdf || d->id == a->d->id;
+		g_autofree gchar *tag = NULL, *titel = NULL;
+
+		for (guint k = 0; !schon && k < a->anlagen->len; k++)
+			schon = ((SondAnlage*) g_ptr_array_index(a->anlagen, k))->id == d->id;
+		if (schon)
+			continue;
+		tag = sond_zeitpunkt_tag(d->datum);
+		titel = g_strdup_printf("%s%s%s", tag ? tag : "", tag ? "  " : "",
+				sond_dokument_titel(d));
+		anlage_anbieten(a, box, d->id, pdf, titel, FALSE);
+	}
+
+	return TRUE;
+}
+
 static void on_ausfertigen(GtkButton *button, gpointer user_data) {
 	Ausfertigen *a = user_data;
 	GError *error = NULL;
@@ -361,6 +443,14 @@ static void on_ausfertigen(GtkButton *button, gpointer user_data) {
 		return;
 	}
 	pdf_ziel(a);
+	g_clear_pointer(&a->d->anlagen, g_ptr_array_unref);
+	for (guint i = 0; i < a->anlage_haken->len; i++) {
+		const SondAnlage *an = g_ptr_array_index(a->anlagen, i);
+
+		if (gtk_check_button_get_active(GTK_CHECK_BUTTON(
+				g_ptr_array_index(a->anlage_haken, i))))
+			sond_dokument_anlage_anhaengen(a->d, an->id, an->datei);
+	}
 	g_clear_pointer(&a->vermerk, g_free);
 	{
 		SondEmpfaenger *erster = erster_empfaenger(a->d);
@@ -400,8 +490,14 @@ void sond_ausfertigen_fenster_zeigen(GtkWindow *parent, SondClient *client, Sond
 		return;
 	}
 
+	a->briefbogen = g_build_filename(vorlagen_dir, "Briefbogen.pdf", NULL);
+	if (!sond_exists(a->briefbogen))
+		g_clear_pointer(&a->briefbogen, g_free);
+
 	box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_box_append(GTK_BOX(box), text_label(entwurf));
+	gtk_box_append(GTK_BOX(box), text_label(a->briefbogen ? "Mit Briefbogen.pdf aus Vorlagen" :
+			"Ohne Briefkopf: in Vorlagen liegt keine Briefbogen.pdf"));
 	adressat_zeigen(d, box);
 	grid = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
@@ -424,6 +520,24 @@ void sond_ausfertigen_fenster_zeigen(GtkWindow *parent, SondClient *client, Sond
 		}
 	}
 	gtk_box_append(GTK_BOX(box), grid);
+	{
+		GtkWidget *haken_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+		GtkWidget *scroll = gtk_scrolled_window_new();
+
+		gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), haken_box);
+		gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(scroll), TRUE);
+		gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 140);
+		gtk_box_append(GTK_BOX(box), text_label("Anlagen"));
+		gtk_box_append(GTK_BOX(box), scroll);
+		if (!anlagen_zeigen(a, haken_box, &error)) {
+			melden(parent, "Ausfertigen nicht möglich", &error);
+			g_object_ref_sink(box);
+			g_object_unref(box);
+			ausfertigen_free(a);
+
+			return;
+		}
+	}
 	a->fenster = fenster_bauen(parent, "Ausfertigen", box, "Ausfertigen", &a->status, &a->ja,
 			&a->nein);
 	g_object_set_data_full(G_OBJECT(a->fenster), "daten", a, ausfertigen_free);
@@ -503,6 +617,129 @@ static void weg_fenster(GtkWindow *parent, SondClient *client, SondDokument *d, 
 	gtk_window_present(GTK_WINDOW(w->fenster));
 }
 
+/* ---- Eingangsbestätigung (beA) -------------------------------------------------------------- */
+
+/* @quelle nach Ausgang/ kopieren, nach der PDF benannt; relativ zur Aktenbibliothek (g_free) */
+static gchar* bestaetigung_ablegen(SondClient *client, gint64 akte_id, const SondDokument *d,
+		const gchar *quelle, GError **error) {
+	g_autofree gchar *akte_dir = NULL, *vorlagen_dir = NULL, *pdf = NULL, *basis = NULL;
+	g_autofree gchar *ordner = NULL;
+	const gchar *endung = strrchr(quelle, '.');
+
+	if (!sond_dokument_pdf(d)
+			|| !sond_mail_verzeichnisse(client, akte_id, &akte_dir, &vorlagen_dir, error))
+		return NULL;
+	pdf = g_path_get_basename(sond_dokument_pdf(d));
+	pdf[strlen(pdf) - 4] = '\0';
+	basis = g_strconcat(pdf, " Eingangsbest\303\244tigung", endung ? endung : "", NULL);
+	ordner = g_build_filename(akte_dir, SOND_ORDNER_AUSGANG, NULL);
+	if (!sond_import_ordner_anlegen(akte_dir, error))
+		return NULL;
+	for (guint i = 1;; i++) {
+		g_autofree gchar *name = i == 1 ? g_strdup(basis) :
+				sond_filename_add_counter(basis, i, TRUE);
+		g_autofree gchar *ziel = g_build_filename(ordner, name, NULL);
+
+		if (sond_exists(ziel))
+			continue;
+
+		return sond_copy(quelle, ziel, FALSE, error) ?
+				g_strconcat(SOND_ORDNER_AUSGANG, "/", name, NULL) : NULL;
+	}
+}
+
+typedef struct {
+	SondClient *client;
+	SondDokument *d;
+	gint64 akte_id, an_id;
+	GtkWindow *parent;
+	Danach danach;
+} Nachtrag;
+
+/* der Empfänger @an_id ohne Bestätigung, bei 0 der erste */
+static SondEmpfaenger* ohne_bestaetigung(const SondDokument *d, gint64 an_id) {
+	for (guint i = 0; an_id && d->empfaenger && i < d->empfaenger->len; i++) {
+		SondEmpfaenger *e = g_ptr_array_index(d->empfaenger, i);
+
+		if (e->an_id == an_id && e->datum && !e->bestaetigung && g_strcmp0(e->weg, "beA") == 0)
+			return e;
+	}
+
+	return sond_dokument_bestaetigung_offen(d);
+}
+
+static void on_nachtrag_gewaehlt(GObject *source, GAsyncResult *result, gpointer user_data) {
+	Nachtrag *n = user_data;
+	g_autoptr(GFile) file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), result, NULL);
+	SondEmpfaenger *e = ohne_bestaetigung(n->d, n->an_id);
+	GError *error = NULL;
+
+	if (file && e) {
+		g_autofree gchar *quelle = g_file_get_path(file);
+
+		e->bestaetigung = bestaetigung_ablegen(n->client, n->akte_id, n->d, quelle, &error);
+		if (!e->bestaetigung
+				|| !sond_schriftverkehr_bestaetigung(n->client, n->d->id, e, &error))
+			melden(n->parent, "Eingangsbest\303\244tigung nicht abgelegt", &error);
+		else if (n->danach.fertig)
+			n->danach.fertig(n->danach.user_data);
+	}
+	danach_ende(&n->danach);
+	g_clear_object(&n->client);
+	g_clear_object(&n->parent);
+	sond_dokument_free(n->d);
+	g_free(n);
+}
+
+void sond_ausgang_bestaetigung(GtkWindow *parent, SondClient *client, SondDokument *d,
+		gint64 akte_id, gint64 an_id, SondAusgangFertig fertig, gpointer user_data,
+		GDestroyNotify frei) {
+	g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
+	SondEmpfaenger *e = ohne_bestaetigung(d, an_id);
+	g_autofree gchar *titel = g_strdup_printf("Eingangsbest\303\244tigung: %s",
+			e && e->name ? e->name : "?");
+	Nachtrag *n = g_new0(Nachtrag, 1);
+
+	n->client = g_object_ref(client);
+	n->d = d;
+	n->akte_id = akte_id;
+	n->an_id = an_id;
+	n->parent = parent ? g_object_ref(parent) : NULL;
+	n->danach = (Danach) { fertig, user_data, frei };
+	gtk_file_dialog_set_title(dialog, titel);
+	gtk_file_dialog_open(dialog, parent, NULL, on_nachtrag_gewaehlt, n);
+}
+
+/* ---- Drucken -------------------------------------------------------------------------------- */
+
+gboolean sond_ausgang_drucken(GtkWindow *parent, SondClient *client, const SondDokument *d,
+		gint64 akte_id, const gchar *weg, gboolean mit_auswahl, GError **error) {
+	g_autofree gchar *akte_dir = NULL, *vorlagen_dir = NULL;
+	g_autoptr(GStrvBuilder) pfade = g_strv_builder_new();
+	g_auto(GStrv) anlagen = NULL, dateien = NULL;
+	/* das Original auf den Briefbogen; sonst die Fassung mit gedrucktem Briefkopf */
+	const gchar *ohne = g_strcmp0(weg, "Post") == 0 || g_strcmp0(weg, "Übergabe") == 0 ?
+			sond_dokument_pdf_ohne(d) : NULL;
+
+	if (!mit_auswahl && !sond_drucken_eingerichtet()) {
+		sond_drucken_einstellungen(parent);
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED,
+				"Bitte erst den Drucker einrichten.");
+
+		return FALSE;
+	}
+	if (!sond_mail_verzeichnisse(client, akte_id, &akte_dir, &vorlagen_dir, error)
+			|| !(anlagen = sond_mail_anlagen(client, d, error)))
+		return FALSE;
+	g_strv_builder_take(pfade, g_build_filename(akte_dir,
+			ohne ? ohne : sond_dokument_pdf(d), NULL));
+	g_strv_builder_addv(pfade, (const gchar**) anlagen);
+	dateien = g_strv_builder_end(pfade);
+
+	return mit_auswahl ? sond_drucken(parent, (const gchar* const*) dateien, error) :
+			sond_drucken_direkt((const gchar* const*) dateien, ohne != NULL, error);
+}
+
 /* ---- Versand ------------------------------------------------------------------------------- */
 
 typedef struct {
@@ -516,6 +753,8 @@ typedef struct {
 	GtkWidget *mail;        /* Empfänger und Betreff der E-Mail */
 	GtkWidget *angaben;     /* Versand von Hand */
 	GtkWidget *drucken;     /* nur bei Papier */
+	GtkWidget *bereit, *l_best, *k_best;   /* nur bei beA */
+	gchar *bestaetigung;    /* gewählte Datei, noch nicht abgelegt */
 	GtkWidget *durchschrift;       /* NULL: keine PDF zum Beifügen */
 	GtkWidget *fenster, *datum, *zeit, *ausfertigungen, *abschriften, *status, *ja, *nein;
 	/* was zu vermerken ist */
@@ -533,6 +772,7 @@ static void versand_free(gpointer data) {
 	g_ptr_array_unref(v->offen);
 	g_clear_pointer(&v->versand, g_ptr_array_unref);
 	g_free(v->gesendet_betreff);
+	g_free(v->bestaetigung);
 	g_free(v);
 }
 
@@ -725,15 +965,29 @@ static void mail_schreiben(Versand *v) {
 			(const gchar* const*) dateien, on_mail_erzeugt, v);
 }
 
-static void on_drucken(GtkButton *button, gpointer user_data) {
-	Versand *v = user_data;
-	g_autofree gchar *akte_dir = NULL, *vorlagen_dir = NULL;
-	g_auto(GStrv) dateien = versand_dateien(v, &akte_dir, &vorlagen_dir);
+static void versand_drucken(Versand *v, gboolean mit_auswahl) {
+	SondEmpfaenger *e = gewaehlter_weg(v);
 	GError *error = NULL;
 
-	if (dateien && !sond_drucken(GTK_WINDOW(v->fenster), (const gchar* const*) dateien, &error)
-			&& error)
-		status_setzen(v->status, "Nicht gedruckt", &error);
+	gtk_label_set_text(GTK_LABEL(v->status), "");
+	if (!sond_ausgang_drucken(GTK_WINDOW(v->fenster), v->client, v->d, v->akte_id,
+			e ? e->weg : NULL, mit_auswahl, &error)) {
+		if (error)
+			status_setzen(v->status, "Nicht gedruckt", &error);
+	} else if (!mit_auswahl)
+		gtk_label_set_text(GTK_LABEL(v->status), "An den Drucker gesendet.");
+}
+
+static void on_drucken(GtkButton *button, gpointer user_data) {
+	versand_drucken(user_data, FALSE);
+}
+
+static void on_drucken_auswahl(GtkButton *button, gpointer user_data) {
+	versand_drucken(user_data, TRUE);
+}
+
+static void on_drucker_einrichten(GtkButton *button, gpointer user_data) {
+	sond_drucken_einstellungen(GTK_WINDOW(((Versand*) user_data)->fenster));
 }
 
 static void on_versenden(GtkButton *button, gpointer user_data) {
@@ -768,6 +1022,16 @@ static void on_versenden(GtkButton *button, gpointer user_data) {
 		wahl->ausfertigungen = ausf[0] ? g_strdup(ausf) : NULL;
 		g_free(wahl->abschriften);
 		wahl->abschriften = abschr[0] ? g_strdup(abschr) : NULL;
+		if (v->bestaetigung && g_strcmp0(wahl->weg, "beA") == 0) {
+			g_free(wahl->bestaetigung);
+			wahl->bestaetigung = bestaetigung_ablegen(v->client, v->akte_id, v->d,
+					v->bestaetigung, &error);
+			if (!wahl->bestaetigung) {
+				status_setzen(v->status, "Eingangsbest\303\244tigung nicht abgelegt", &error);
+
+				return;
+			}
+		}
 		g_ptr_array_add(v->versand, wahl);
 		versand_abschliessen(v);
 
@@ -811,6 +1075,80 @@ static void on_versenden(GtkButton *button, gpointer user_data) {
 	versand_abschliessen(v);
 }
 
+/* PDF und Anlagen in einem Ordner, aus dem man sie in einem Zug ins beA zieht */
+static void on_bereitstellen(GtkButton *button, gpointer user_data) {
+	Versand *v = user_data;
+	g_autofree gchar *akte_dir = NULL, *vorlagen_dir = NULL, *name = NULL, *dir = NULL;
+	g_auto(GStrv) dateien = versand_dateien(v, &akte_dir, &vorlagen_dir);
+	g_autofree gchar *text = NULL;
+	GError *error = NULL;
+
+	if (!dateien)
+		return;
+	name = g_path_get_basename(sond_dokument_pdf(v->d));
+	name[strlen(name) - 4] = '\0';
+	dir = g_build_filename(g_get_tmp_dir(), "sond-beA", name, NULL);
+	/* was von früher darin liegt, ginge sonst mit hinaus */
+	if (sond_exists(dir) && !sond_rmdir_r(dir, &error)) {
+		status_setzen(v->status, "Ordner nicht geleert", &error);
+
+		return;
+	}
+	if (!sond_mkdir_with_parents(dir, &error)) {
+		status_setzen(v->status, "Ordner nicht angelegt", &error);
+
+		return;
+	}
+	for (guint i = 0; dateien[i]; i++) {
+		g_autofree gchar *datei = g_path_get_basename(dateien[i]);
+		g_autofree gchar *ziel = g_build_filename(dir, datei, NULL);
+
+		for (guint k = 2; sond_exists(ziel); k++) {
+			g_autofree gchar *anders = sond_filename_add_counter(datei, k, TRUE);
+
+			g_free(ziel);
+			ziel = g_build_filename(dir, anders, NULL);
+		}
+		if (!sond_copy(dateien[i], ziel, FALSE, &error)) {
+			status_setzen(v->status, "Nicht bereitgestellt", &error);
+
+			return;
+		}
+	}
+	text = g_strdup_printf("Die Dateien liegen in %s", dir);
+	gtk_label_set_text(GTK_LABEL(v->status), text);
+	{
+		g_autoptr(GFile) file = g_file_new_for_path(dir);
+		g_autoptr(GtkFileLauncher) starter = gtk_file_launcher_new(file);
+
+		gtk_file_launcher_launch(starter, GTK_WINDOW(v->fenster), NULL, NULL, NULL);
+	}
+}
+
+static void on_best_gewaehlt(GObject *source, GAsyncResult *result, gpointer user_data) {
+	GtkWindow *fenster = user_data;
+	g_autoptr(GFile) file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), result, NULL);
+	Versand *v = g_object_get_data(G_OBJECT(fenster), "daten");
+
+	if (file && v) {
+		g_autofree gchar *name = g_file_get_basename(file);
+
+		g_free(v->bestaetigung);
+		v->bestaetigung = g_file_get_path(file);
+		gtk_label_set_text(GTK_LABEL(v->l_best), name);
+	}
+	g_object_unref(fenster);
+}
+
+static void on_best_waehlen(GtkButton *button, gpointer user_data) {
+	Versand *v = user_data;
+	g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
+
+	gtk_file_dialog_set_title(dialog, "Eingangsbest\303\244tigung");
+	gtk_file_dialog_open(dialog, GTK_WINDOW(v->fenster), NULL, on_best_gewaehlt,
+			g_object_ref(v->fenster));
+}
+
 static void on_weg_gewaehlt(Versand *v) {
 	SondEmpfaenger *e = gewaehlter_weg(v);
 	gboolean mail = e && ist_mail(e);
@@ -823,6 +1161,14 @@ static void on_weg_gewaehlt(Versand *v) {
 	gtk_widget_set_visible(v->angaben, !mail);
 	gtk_widget_set_visible(v->drucken,
 			papier && v->akte_id > 0 && sond_dokument_pdf(v->d) != NULL);
+	{
+		gboolean bea = e && g_strcmp0(e->weg, "beA") == 0 && v->akte_id > 0
+				&& sond_dokument_pdf(v->d) != NULL;
+
+		gtk_widget_set_visible(v->bereit, bea);
+		gtk_widget_set_visible(v->k_best, bea);
+		gtk_widget_set_visible(v->l_best, bea);
+	}
 	gtk_button_set_label(GTK_BUTTON(v->ja), !mail ? "Vermerken" :
 			v->eml || !sond_dokument_pdf(v->d) ? "Senden" : "E-Mail schreiben …");
 }
@@ -906,9 +1252,25 @@ void sond_versand_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDoku
 		gtk_widget_set_visible(v->dd_weg, FALSE);
 		gtk_box_append(GTK_BOX(zeile_weg), nur);
 	}
-	v->drucken = gtk_button_new_with_label("Drucken …");
-	g_signal_connect(v->drucken, "clicked", G_CALLBACK(on_drucken), v);
+	v->drucken = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+	{
+		static const struct {
+			const gchar *text;
+			void (*auf)(GtkButton*, gpointer);
+		} knoepfe[] = { { "Drucken", on_drucken }, { "Mit Auswahl …", on_drucken_auswahl },
+				{ "Drucker …", on_drucker_einrichten } };
+
+		for (guint i = 0; i < G_N_ELEMENTS(knoepfe); i++) {
+			GtkWidget *knopf = gtk_button_new_with_label(knoepfe[i].text);
+
+			g_signal_connect(knopf, "clicked", G_CALLBACK(knoepfe[i].auf), v);
+			gtk_box_append(GTK_BOX(v->drucken), knopf);
+		}
+	}
 	gtk_box_append(GTK_BOX(zeile_weg), v->drucken);
+	v->bereit = gtk_button_new_with_label("Dateien bereitstellen");
+	g_signal_connect(v->bereit, "clicked", G_CALLBACK(on_bereitstellen), v);
+	gtk_box_append(GTK_BOX(zeile_weg), v->bereit);
 	gtk_box_append(GTK_BOX(box), zeile_weg);
 	for (guint i = 0; d->anlagen && i < d->anlagen->len; i++) {
 		const SondAnlage *anlage = g_ptr_array_index(d->anlagen, i);
@@ -942,6 +1304,12 @@ void sond_versand_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDoku
 	zeile(grid, 2, "Ausfertigungen", v->ausfertigungen);
 	v->abschriften = gtk_entry_new();
 	zeile(grid, 3, "Abschriften", v->abschriften);
+	v->k_best = gtk_button_new_with_label("Eingangsbest\303\244tigung \342\200\246");
+	gtk_widget_set_halign(v->k_best, GTK_ALIGN_START);
+	g_signal_connect(v->k_best, "clicked", G_CALLBACK(on_best_waehlen), v);
+	v->l_best = text_label("noch keine gew\303\244hlt");
+	gtk_grid_attach(GTK_GRID(grid), v->k_best, 0, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), v->l_best, 1, 4, 1, 1);
 	gtk_box_append(GTK_BOX(box), grid);
 	/* nur, wenn es eine PDF zum Beifügen gibt */
 	if (akte_id > 0 && sond_dokument_pdf(d))

@@ -68,6 +68,7 @@ typedef struct {
 	gchar *von;             /* Benutzer */
 	gchar *ausfertigungen;  /* nur Papier */
 	gchar *abschriften;
+	gchar *bestaetigung;    /* nur beA: die Eingangsbestätigung, relativ zur Aktenbibliothek */
 } SondEmpfaenger;
 
 /* ein beigefügtes Dokument (Kante "Anlage") */
@@ -144,9 +145,16 @@ SondEmpfaenger* sond_empfaenger_aus_kante(SondGraphEdge *edge);
 gboolean sond_empfaenger_alle_versandt(const GPtrArray *empfaenger);
 /* an wenigstens einen versandt */
 gboolean sond_empfaenger_versandt_an_einen(const GPtrArray *empfaenger);
+/* der erste beA-Empfänger, an den ohne Eingangsbestätigung versandt ist, oder NULL */
+SondEmpfaenger* sond_dokument_bestaetigung_offen(const SondDokument *d);
+/* die erste abgelegte Eingangsbestätigung oder NULL */
+const gchar* sond_dokument_bestaetigung(const SondDokument *d);
 /* die NULL-terminierte Dateiliste eines ausgefertigten Schreibens: PDF, dann Entwurf */
 const gchar* sond_dokument_entwurf(const SondDokument *d);  /* .odt, NULL = keiner */
 const gchar* sond_dokument_pdf(const SondDokument *d);      /* .pdf, NULL = keines */
+#define SOND_PDF_OHNE " (ohne Briefkopf).pdf"
+/* die Fassung zum Druck auf Briefbogen, NULL = keine */
+const gchar* sond_dokument_pdf_ohne(const SondDokument *d);
 /* ein eigenes Schreiben (mit Entwurf) oder eine wartende E-Mail, an niemanden versandt */
 gboolean sond_dokument_unversandt(const SondDokument *d);
 
