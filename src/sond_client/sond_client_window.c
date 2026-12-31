@@ -64,6 +64,7 @@ static void on_modul_gewechselt(GObject *stack, GParamSpec *pspec, gpointer user
 static void zustand_zeigen(SondClientWindow *self) {
     gboolean ohne = sond_client_ist_ohne_verbindung(self->client);
     gboolean angemeldet = sond_client_is_logged_in(self->client);
+    gboolean weg = !ohne && !sond_client_ist_verbunden(self->client);
     GListModel *seiten = G_LIST_MODEL(gtk_stack_get_pages(GTK_STACK(self->main_stack)));
     GtkWidget *knopf = gtk_widget_get_first_child(self->umschalter);
 
@@ -79,7 +80,15 @@ static void zustand_zeigen(SondClientWindow *self) {
     if (ohne)
         gtk_stack_set_visible_child_name(GTK_STACK(self->main_stack), "projekt");
 
-    if (angemeldet) {
+    if (weg) {
+        gtk_button_set_label(GTK_BUTTON(self->anmeldung), "Keine Verbindung");
+        gtk_widget_add_css_class(self->anmeldung, "error");
+    } else
+        gtk_widget_remove_css_class(self->anmeldung, "error");
+
+    if (weg)
+        ;
+    else if (angemeldet) {
         g_autofree gchar *text = g_strdup_printf("Angemeldet: %s",
                 sond_client_get_user_id(self->client));
 
@@ -87,7 +96,9 @@ static void zustand_zeigen(SondClientWindow *self) {
     } else
         gtk_button_set_label(GTK_BUTTON(self->anmeldung),
                 ohne ? "Ohne Verbindung – anmelden" : "Anmelden");
-    gtk_widget_set_sensitive(self->anmeldung, !angemeldet);
+    gtk_widget_set_tooltip_text(self->anmeldung,
+            weg ? "Der Server antwortet nicht. Klicken, um es sofort erneut zu versuchen." : NULL);
+    gtk_widget_set_sensitive(self->anmeldung, weg || !angemeldet);
 }
 
 static gboolean zustand_spaeter(gpointer user_data) {
@@ -104,7 +115,12 @@ static void on_zustand(SondClient *client, gpointer user_data) {
 }
 
 static void on_anmeldung_clicked(GtkButton *button, gpointer user_data) {
-    sond_client_verbinden(SOND_CLIENT_WINDOW(user_data)->client);
+    SondClient *client = SOND_CLIENT_WINDOW(user_data)->client;
+
+    if (!sond_client_ist_verbunden(client) && !sond_client_ist_ohne_verbindung(client))
+        sond_client_verbindung_pruefen(client);
+    else
+        sond_client_verbinden(client);
 }
 
 /* Schließen des Clients: alle Module führen ihr "Abbrechen" aus (s. sond_module.h) */

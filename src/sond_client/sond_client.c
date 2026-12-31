@@ -60,6 +60,12 @@ struct _SondClient {
 
     /* Anmeldefenster offen / dort "Ohne Verbindung arbeiten" gewählt */
     gboolean anmeldung_laeuft, ohne_verbindung;
+    /* die letzte Anfrage blieb ohne Antwort; dann wird regelmäßig nachgefragt */
+    gboolean keine_verbindung;
+    guint pruef_quelle;
+    SoupSession *pruef_session;
+    /* Anfragen, die auf dem Server etwas geändert haben oder haben können */
+    guint aenderungen;
     /* Kennung ist fest: nach der ersten Anmeldung die eigenen Sperren freigeben */
     gboolean freigeben;
 
@@ -83,6 +89,8 @@ struct _SondClient {
 };
 
 G_DEFINE_TYPE(SondClient, sond_client, G_TYPE_OBJECT)
+
+#define ANFRAGE_SEKUNDEN 30
 
 /* ========================================================================
  * SondClientError - Fehlerdomaene mit Zusatzdaten (fehlende IDs, Lock-Inhaber)
@@ -238,6 +246,9 @@ static SondClientErrorCode set_write_error(guint status, GBytes *response, GErro
 static void sond_client_finalize(GObject *object) {
     SondClient *self = SOND_CLIENT(object);
 
+    g_clear_handle_id(&self->pruef_quelle, g_source_remove);
+    g_clear_object(&self->pruef_session);
+
     if (self->held_locks) {
         g_hash_table_destroy(self->held_locks);
     }
@@ -378,6 +389,7 @@ SondClient* sond_client_new(const gchar *config_file, GError **error) {
     }
 
     client->session = soup_session_new();
+    soup_session_set_timeout(client->session, ANFRAGE_SEKUNDEN);
 
     return client;
 }
@@ -476,6 +488,152 @@ void sond_client_set_login_callback(SondClient *client,
     client->login_callback_user_data = user_data;
 }
 
+/* ========================================================================
+ * Verbindung zum Server: hier laufen alle Anfragen durch
+ * ======================================================================== */
+
+#define PRUEFEN_ALLE 15
+#define PRUEFEN_SEKUNDEN 5
+
+static void verbindung_setzen(SondClient *client, gboolean da);
+
+static gboolean anmelden(SondClient *client);
+static void add_auth_header(SondClient *client, SoupMessage *msg);
+
+static void on_geprueft(GObject *quelle, GAsyncResult *ergebnis, gpointer user_data) {
+    g_autoptr(SondClient) client = user_data;
+    GBytes *antwort = soup_session_send_and_read_finish(SOUP_SESSION(quelle), ergebnis, NULL);
+    SoupMessage *msg = soup_session_get_async_result_message(SOUP_SESSION(quelle), ergebnis);
+    guint status = msg ? soup_message_get_status(msg) : 0;
+    const gchar *token = msg ? g_object_get_data(G_OBJECT(msg), "token") : NULL;
+    gboolean abgelaufen = FALSE;
+
+    if (!antwort || (status >= 502 && status <= 504)) {
+        g_clear_pointer(&antwort, g_bytes_unref);
+        return;
+    }
+    g_bytes_unref(antwort);
+
+    /* die Sitzung hat den Ausfall nicht überlebt (Neustart des Servers, Ruhezeit) */
+    abgelaufen = status == 401 && token && !g_strcmp0(token, client->session_token);
+    if (abgelaufen) {
+        g_clear_pointer(&client->session_token, g_free);
+        g_clear_pointer(&client->username, g_free);
+    }
+    verbindung_setzen(client, TRUE);
+    if (abgelaufen && client->login_callback)
+        anmelden(client);
+}
+
+void sond_client_verbindung_pruefen(SondClient *client) {
+    g_return_if_fail(SOND_IS_CLIENT(client));
+
+    /* mit der Sitzung gefragt: so zeigt sich zugleich, ob sie noch gilt */
+    g_autofree gchar *url = g_strdup_printf("%s/auth/validate", client->server_url);
+    SoupMessage *msg = soup_message_new("GET", url);
+
+    if (!msg)
+        return;
+    if (!client->pruef_session) {
+        client->pruef_session = soup_session_new();
+        soup_session_set_timeout(client->pruef_session, PRUEFEN_SEKUNDEN);
+    }
+    add_auth_header(client, msg);
+    if (client->session_token)
+        g_object_set_data_full(G_OBJECT(msg), "token", g_strdup(client->session_token), g_free);
+    soup_session_send_and_read_async(client->pruef_session, msg, G_PRIORITY_DEFAULT, NULL,
+            on_geprueft, g_object_ref(client));
+    g_object_unref(msg);
+}
+
+static gboolean nachfragen(gpointer data) {
+    sond_client_verbindung_pruefen(data);
+
+    return G_SOURCE_CONTINUE;
+}
+
+static void verbindung_setzen(SondClient *client, gboolean da) {
+    if (client->keine_verbindung == !da)
+        return;
+    client->keine_verbindung = !da;
+    if (!da)
+        client->pruef_quelle = g_timeout_add_seconds(PRUEFEN_ALLE, nachfragen, client);
+    else
+        g_clear_handle_id(&client->pruef_quelle, g_source_remove);
+    g_signal_emit(client, client_signals[SIGNAL_ZUSTAND], 0);
+}
+
+gboolean sond_client_ist_verbunden(SondClient *client) {
+    g_return_val_if_fail(SOND_IS_CLIENT(client), FALSE);
+
+    return !client->keine_verbindung;
+}
+
+guint sond_client_get_aenderungen(SondClient *client) {
+    g_return_val_if_fail(SOND_IS_CLIENT(client), 0);
+
+    return client->aenderungen;
+}
+
+static void on_gesendet(SoupMessage *msg, gpointer user_data) {
+    *(gboolean*) user_data = TRUE;
+}
+
+/* ändert die Anfrage etwas auf dem Server? Sperren und Suchen tun das nicht */
+static gboolean aendert(SoupMessage *msg) {
+    const gchar *pfad = g_uri_get_path(soup_message_get_uri(msg));
+
+    return g_strcmp0(soup_message_get_method(msg), "GET") &&
+            !strstr(pfad, "/node/search") && !strstr(pfad, "/node/lock") &&
+            !strstr(pfad, "/node/unlock");
+}
+
+/* die Meldung, die der Nutzer statt der der Netzbibliothek sieht.
+ * @gesendet: die Anfrage kann beim Server angekommen sein */
+static void meldung_setzen(SoupMessage *msg, gboolean gesendet, GError **error) {
+    gboolean mail = strstr(g_uri_get_path(soup_message_get_uri(msg)), "/mail/") != NULL;
+    const gchar *text = "Keine Verbindung zum Server.";
+
+    if (aendert(msg)) {
+        if (!gesendet)
+            text = mail ? "Keine Verbindung zum Server. Nicht gesendet."
+                    : "Keine Verbindung zum Server. Nicht gespeichert.";
+        else
+            text = mail ? "Der Server hat nicht geantwortet. Ob die E-Mail gesendet wurde, "
+                    "ist unklar – bitte prüfen."
+                    : "Der Server hat nicht geantwortet. Ob gespeichert wurde, ist unklar – "
+                    "bitte prüfen.";
+    }
+    g_clear_error(error);
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, text);
+}
+
+/* Antwort eines Proxys, hinter dem der Server fehlt: wie keine Antwort */
+static gboolean antwort_fehlt(SoupMessage *msg) {
+    guint status = soup_message_get_status(msg);
+
+    return status >= 502 && status <= 504;
+}
+
+static GBytes* senden(SondClient *client, SoupMessage *msg, GError **error) {
+    gboolean gesendet = FALSE;
+    gulong id = g_signal_connect(msg, "wrote-headers", G_CALLBACK(on_gesendet), &gesendet);
+    GBytes *antwort = soup_session_send_and_read(client->session, msg, NULL, error);
+
+    g_signal_handler_disconnect(msg, id);
+    if (antwort && antwort_fehlt(msg)) {
+        gesendet = soup_message_get_status(msg) == 504;
+        g_clear_pointer(&antwort, g_bytes_unref);
+    }
+    if (aendert(msg) && (antwort ? soup_message_get_status(msg) == 200 : gesendet))
+        client->aenderungen++;
+    if (!antwort)
+        meldung_setzen(msg, gesendet, error);
+    verbindung_setzen(client, antwort != NULL);
+
+    return antwort;
+}
+
 /**
  * notify_node_conflict:
  *
@@ -542,6 +700,8 @@ static gboolean anmelden(SondClient *client) {
     ok = client->login_callback(client, client->login_callback_user_data);
     client->anmeldung_laeuft = FALSE;
     client->ohne_verbindung = !ok;
+    if (ok)
+        verbindung_setzen(client, TRUE);
     g_signal_emit(client, client_signals[SIGNAL_ZUSTAND], 0);
 
     return ok;
@@ -710,7 +870,7 @@ gboolean sond_client_create_and_lock_node(SondClient *client,
         soup_message_set_request_body_from_bytes(msg, "application/json",
             g_bytes_new(request_json, strlen(request_json)));
         
-        GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+        GBytes *response = senden(client, msg, error);
         
         if (!response) {
             g_object_unref(msg);
@@ -844,7 +1004,7 @@ static gboolean lock_node_impl(SondClient *client,
         soup_message_set_request_body_from_bytes(msg, "application/json",
             g_bytes_new(request_json, strlen(request_json)));
 
-        GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+        GBytes *response = senden(client, msg, error);
 
         if (!response) {
             g_object_unref(msg);
@@ -1021,7 +1181,7 @@ gboolean sond_client_unlock_node(SondClient *client,
         soup_message_set_request_body_from_bytes(msg, "application/json",
             g_bytes_new(request_json, strlen(request_json)));
         
-        GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+        GBytes *response = senden(client, msg, error);
         
         if (!response) {
             g_object_unref(msg);
@@ -1107,7 +1267,7 @@ gboolean sond_client_force_unlock_node(SondClient *client,
         soup_message_set_request_body_from_bytes(msg, "application/json",
             g_bytes_new(request_json, strlen(request_json)));
 
-        GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+        GBytes *response = senden(client, msg, error);
 
         if (!response) {
             g_object_unref(msg);
@@ -1180,7 +1340,7 @@ GPtrArray* sond_client_search_nodes(SondClient *client,
         soup_message_set_request_body_from_bytes(msg, "application/json",
             g_bytes_new(criteria_json, strlen(criteria_json)));
         
-        GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+        GBytes *response = senden(client, msg, error);
         
         if (!response) {
             g_object_unref(msg);
@@ -1328,7 +1488,7 @@ static GPtrArray* load_edges_url(SondClient *client, GString *url, GError **erro
 
         add_auth_header(client, msg);
 
-        GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+        GBytes *response = senden(client, msg, error);
         if (!response) {
             g_object_unref(msg);
             break;
@@ -1445,7 +1605,7 @@ gboolean sond_client_save_node(SondClient *client,
         soup_message_set_request_body_from_bytes(msg, "application/json",
             g_bytes_new(node_json, strlen(node_json)));
         
-        GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+        GBytes *response = senden(client, msg, error);
         
         if (!response) {
             g_object_unref(msg);
@@ -1544,7 +1704,7 @@ gboolean sond_client_delete_node(SondClient *client,
 
         add_auth_header(client, msg);
 
-        GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+        GBytes *response = senden(client, msg, error);
 
         if (!response) {
             g_object_unref(msg);
@@ -1600,7 +1760,7 @@ static GBytes* graph_anfrage(SondClient *client, const gchar *methode, const gch
             soup_message_set_request_body_from_bytes(msg, "application/json",
                     g_bytes_new(body, strlen(body)));
 
-        GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+        GBytes *response = senden(client, msg, error);
 
         if (!response) {
             g_object_unref(msg);
@@ -1842,7 +2002,7 @@ gchar* sond_client_create_seafile_library(SondClient *client,
         soup_message_set_request_body_from_bytes(msg, "application/json",
             g_bytes_new(request_json, strlen(request_json)));
         
-        GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+        GBytes *response = senden(client, msg, error);
         
         if (!response) {
             g_object_unref(msg);
@@ -1957,7 +2117,7 @@ gboolean sond_client_set_library_bezeichnung(SondClient *client,
         soup_message_set_request_body_from_bytes(msg, "application/json", body);
         g_bytes_unref(body);
 
-        response = soup_session_send_and_read(client->session, msg, NULL, error);
+        response = senden(client, msg, error);
         if (!response) {
             g_object_unref(msg);
             break;
@@ -2025,6 +2185,10 @@ gchar* sond_client_get_seafile_library_id(SondClient *client,
 
     /* Request senden */
     GInputStream *stream = soup_session_send(client->session, msg, NULL, error);
+
+    if (!stream)
+        meldung_setzen(msg, FALSE, error);
+    verbindung_setzen(client, stream != NULL);
 
     if (!stream) {
         g_object_unref(msg);
@@ -2296,7 +2460,7 @@ gboolean sond_client_ocr_start_job_ex(SondClient *client,
     /* Session-Token im Header */
     add_auth_header(client, msg);
 
-    GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+    GBytes *response = senden(client, msg, error);
 
     if (!response) {
         g_object_unref(msg);
@@ -2377,7 +2541,7 @@ gboolean sond_client_ocr_cancel_job(SondClient *client,
     g_free(url);
     add_auth_header(client, msg);
 
-    GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+    GBytes *response = senden(client, msg, error);
     if (!response) {
         g_object_unref(msg);
         return FALSE;
@@ -2443,7 +2607,7 @@ OcrStatus* sond_client_ocr_get_status(SondClient *client,
     /* Session-Token im Header */
     add_auth_header(client, msg);
 
-    GBytes *response = soup_session_send_and_read(client->session, msg, NULL, error);
+    GBytes *response = senden(client, msg, error);
 
     if (!response) {
         g_object_unref(msg);
@@ -2617,7 +2781,7 @@ static gboolean archiv_request(SondClient *client, const gchar *method,
             g_bytes_unref(body);
         }
 
-        response = soup_session_send_and_read(client->session, msg, NULL, error);
+        response = senden(client, msg, error);
         if (!response) {
             g_object_unref(msg);
 

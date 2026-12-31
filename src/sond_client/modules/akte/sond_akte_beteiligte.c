@@ -474,7 +474,8 @@ void sond_akte_beteiligte_laden(GtkWidget *liste, SondClient *client, gint64 akt
     GPtrArray *beteiligte = sond_client_load_edges(client, akte_id, "Beteiligter", FALSE, &error);
 
     if (beteiligte == NULL) {
-        hinweis(liste, "Beteiligte konnten nicht geladen werden.");
+        hinweis(liste, sond_client_ist_verbunden(client) ?
+                "Beteiligte konnten nicht geladen werden." : "Keine Verbindung zum Server.");
         g_clear_error(&error);
 
         return;
@@ -503,7 +504,9 @@ void sond_akte_beteiligte_laden(GtkWidget *liste, SondClient *client, gint64 akt
 
     if (!kontakt_umfeld_laden(u, client, ids, &error)) {
         /* Namen stehen trotzdem in der Liste, nur ohne Anschrift und Nummern */
-        hinweis(liste, "Anschriften und Nummern konnten nicht geladen werden.");
+        hinweis(liste, sond_client_ist_verbunden(client) ?
+                "Anschriften und Nummern konnten nicht geladen werden." :
+                "Keine Verbindung zum Server.");
         g_clear_error(&error);
     }
 

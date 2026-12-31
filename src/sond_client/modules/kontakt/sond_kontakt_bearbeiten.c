@@ -1588,9 +1588,9 @@ static void on_speichern_clicked(GtkButton *button, gpointer user_data) {
     }
 
     gboolean geschrieben = FALSE;
+    guint vorher = sond_client_get_aenderungen(b->client);
 
     if (ok) {
-        geschrieben = TRUE;
         if (angaben_uebernehmen(b))
             ok = sond_client_save_node(b->client, b->node, &error);
         if (ok)
@@ -1603,6 +1603,7 @@ static void on_speichern_clicked(GtkButton *button, gpointer user_data) {
             ok = oben_speichern(b, &error);
     }
 
+    geschrieben = sond_client_get_aenderungen(b->client) != vorher;
     for (guint i = 0; i < gesperrt->len; i++)
         sond_client_unlock_node(b->client, g_array_index(gesperrt, gint64, i), NULL);
     g_array_unref(gesperrt);

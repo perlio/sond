@@ -673,6 +673,15 @@ gboolean sond_client_verbinden(SondClient *client);
  * Zustand und an der Anmeldung meldet das Signal "zustand". */
 gboolean sond_client_ist_ohne_verbindung(SondClient *client);
 
+/* FALSE, solange die letzte Anfrage ohne Antwort blieb; der Client fragt dann von selbst nach
+ * und meldet die Änderung mit dem Signal "zustand" */
+gboolean sond_client_ist_verbunden(SondClient *client);
+/* sofort nachfragen, ohne zu warten */
+void sond_client_verbindung_pruefen(SondClient *client);
+/* zählt die Anfragen, die auf dem Server etwas geändert haben (können): vorher und nachher
+ * verglichen zeigt, ob ein gescheitertes Speichern schon etwas geschrieben hat */
+guint sond_client_get_aenderungen(SondClient *client);
+
 /* E-Mail über den Server senden; @nachricht ohne Absender. @gesendet: die fertige Nachricht */
 gboolean sond_client_mail_senden(SondClient *client, const gchar *empfaenger,
         GBytes *nachricht, GBytes **gesendet, GError **error);

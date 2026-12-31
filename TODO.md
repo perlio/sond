@@ -1483,3 +1483,20 @@ Gebaut, in der App noch nicht ausprobiert.
   Knopf in der Titelleiste.
 - Sitzung: session_inactivity_minutes=600 in SondServer.conf und SondServer.dev.conf.
 - Schreibberechtigung offline bleibt bei 48 Stunden.
+
+## #308 Verbindungsanzeige und Meldungen (31.12.2026)
+Gebaut, in der App noch nicht ausprobiert.
+- Alle Anfragen laufen in sond_client.c durch senden(): Zeitgrenze 30 s, einheitliche deutsche
+  Meldung ohne Verbindung (beim Speichern "Nicht gespeichert" bzw. "unklar").
+- Titelleiste "Keine Verbindung"; der Client fragt alle 15 s nach, Klick fragt sofort.
+- Eingabefenster bleiben bei gescheitertem Speichern offen (stichprobenartig im Code gesehen);
+  Kontakt: "nur ein Teil gespeichert" nur noch, wenn wirklich etwas geschrieben wurde.
+- Offen, nur vorgeschlagen: Kurzbez/Gegenstand der Akte als "nicht gespeichert" kenntlich
+  machen (akte_geaendert gibt es schon).
+
+## #309 Akte: ungespeicherte Änderungen sichtbar (31.12.2026)
+Gebaut, in der App noch nicht ausprobiert.
+- "Nicht gespeichert" neben den Knöpfen; "Speichern" nur dann aktiv und hervorgehoben
+  (Kurzbez, Gegenstand, SB, Stundensatz, vorgemerktes Ablegen/Reaktivieren).
+- #308 Nachtrag: Die Prüfung nach einem Ausfall schickt die Sitzung mit; ist sie ungültig,
+  kommt sofort das Anmeldefenster.

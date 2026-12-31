@@ -79,6 +79,7 @@ typedef struct {
     GtkWidget *btn_ok;
     GtkWidget *btn_speichern;
     GtkWidget *btn_abbrechen;
+    GtkWidget *ungespeichert;      /* "Nicht gespeichert" neben den Knöpfen */
     
     GtkWidget *akte_fields_box;    /* Container für Akte-Felder */
     GtkWidget *beteiligte_liste;   /* Beteiligte der Akte (sond_akte_beteiligte) */
@@ -122,6 +123,7 @@ typedef struct {
 
 /* Forward declarations */
 static void set_akte_state(SondModuleAktePrivate *priv, AkteState new_state);
+static void aenderung_zeigen(SondModuleAktePrivate *priv);
 static void finish_akte(SondModuleAktePrivate *priv);
 static void wh_beim_auswaehlen(SondModuleAktePrivate *priv);
 static void wiederherstellung_vormerkung_loeschen(SondModuleAktePrivate *priv);
@@ -162,6 +164,7 @@ static void sb_haken(SondModuleAktePrivate *priv, const gchar *kuerzel, gboolean
     GtkWidget *haken = gtk_check_button_new_with_label(kuerzel);
 
     gtk_check_button_set_active(GTK_CHECK_BUTTON(haken), an);
+    g_signal_connect_swapped(haken, "toggled", G_CALLBACK(aenderung_zeigen), priv);
     gtk_box_append(GTK_BOX(priv->sb_box), haken);
 }
 
@@ -183,6 +186,7 @@ static void sb_fuellen(SondModuleAktePrivate *priv, SondGraphNode *node) {
                 g_str_equal, NULL))
             sb_haken(priv, g_ptr_array_index(werte, i), TRUE);
     priv->sb_gefuellt = TRUE;
+    aenderung_zeigen(priv);
     g_ptr_array_unref(anwaelte);
     if (werte)
         g_ptr_array_unref(werte);
@@ -391,6 +395,7 @@ static void set_akte_state(SondModuleAktePrivate *priv, AkteState new_state) {
     if ((new_state == AKTE_STATE_CREATING || new_state == AKTE_STATE_EDITING) &&
             !priv->sb_gefuellt)
         sb_fuellen(priv, priv->current_node);
+    aenderung_zeigen(priv);
 }
 
 /* Die geladene Akte ist (gespeichert) abgelegt, auch wenn sie archiviert ist oder
@@ -1161,7 +1166,8 @@ static void termine_laden(SondModuleAktePrivate *priv) {
     sond_client_set_io_timeout(priv->client, alt_timeout);
 
     if (!termine) {
-        termine_zeile_anhaengen(priv, "Termine konnten nicht geladen werden.", TRUE, FALSE, 0, 0, NULL);
+        termine_zeile_anhaengen(priv, sond_client_ist_verbunden(priv->client) ?
+                "Termine konnten nicht geladen werden." : "Keine Verbindung zum Server.", TRUE, FALSE, 0, 0, NULL);
         g_clear_error(&error);
         return;
     }
@@ -1311,6 +1317,7 @@ static void update_ui_from_node(SondModuleAktePrivate *priv) {
         sond_client_set_io_timeout(priv->client, alt_timeout);
     }
     termine_laden(priv);
+    aenderung_zeigen(priv);
 }
 
 static SondGraphNode* search_node_by_regnr(SondModuleAktePrivate *priv,
@@ -1441,6 +1448,7 @@ static void on_client_node_conflict(SondClient *client, gint64 node_id, guint co
     wiederherstellung_vormerkung_loeschen(priv);
     set_akte_state(priv, AKTE_STATE_READONLY);
     priv->unsaved_conflict = TRUE;
+    aenderung_zeigen(priv);
 
     gchar *text;
     if (priv->locked_by_other) {
@@ -3168,6 +3176,24 @@ static gboolean akte_geaendert(SondModuleAktePrivate *priv) {
             satz_im_feld(priv) != satz_im_knoten(priv);
 }
 
+/* "Speichern" ist nur aktiv, wenn es etwas zu speichern gibt; dann steht es auch daneben */
+static void aenderung_zeigen(SondModuleAktePrivate *priv) {
+    gboolean bearbeitbar = priv->state == AKTE_STATE_CREATING ||
+            priv->state == AKTE_STATE_EDITING || priv->state == AKTE_STATE_ABGELEGT;
+    gboolean offen = priv->current_node && bearbeitbar && akte_geaendert(priv);
+
+    if (priv->state == AKTE_STATE_CREATING)
+        gtk_widget_set_sensitive(priv->btn_speichern, TRUE);
+    else
+        gtk_widget_set_sensitive(priv->btn_speichern, offen);
+    if (offen)
+        gtk_widget_add_css_class(priv->btn_speichern, "suggested-action");
+    else
+        gtk_widget_remove_css_class(priv->btn_speichern, "suggested-action");
+    /* nach einem Konflikt stehen die Eingaben noch da, ohne gespeichert zu sein */
+    gtk_widget_set_visible(priv->ungespeichert, offen || priv->unsaved_conflict);
+}
+
 static void on_ok_clicked(GtkButton *button, SondModuleAktePrivate *priv) {
     /* Nur ausgewählt (nichts gesperrt, nichts zu speichern): Auswahl beenden */
     if (priv->state == AKTE_STATE_AUSGEWAEHLT) {
@@ -3585,6 +3611,20 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     priv->btn_abbrechen = gtk_button_new_with_label("Abbrechen");
     g_signal_connect(priv->btn_abbrechen, "clicked", G_CALLBACK(on_abbrechen_clicked), priv);
     gtk_box_append(GTK_BOX(button_box), priv->btn_abbrechen);
+
+    priv->ungespeichert = gtk_label_new("Nicht gespeichert");
+    gtk_widget_add_css_class(priv->ungespeichert, "warning");
+    gtk_widget_add_css_class(priv->ungespeichert, "heading");
+    gtk_widget_set_margin_start(priv->ungespeichert, 12);
+    gtk_widget_set_visible(priv->ungespeichert, FALSE);
+    gtk_box_append(GTK_BOX(button_box), priv->ungespeichert);
+
+    g_signal_connect_swapped(priv->entry_kurzbezeichnung, "changed",
+            G_CALLBACK(aenderung_zeigen), priv);
+    g_signal_connect_swapped(priv->textview_gegenstand, "changed",
+            G_CALLBACK(aenderung_zeigen), priv);
+    g_signal_connect_swapped(priv->entry_stundensatz, "changed",
+            G_CALLBACK(aenderung_zeigen), priv);
 
     /* Private Daten am Widget speichern */
     g_object_set_data_full(G_OBJECT(main_box), "priv", priv, g_free);
