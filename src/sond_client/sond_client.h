@@ -634,6 +634,14 @@ void sond_client_hintergrund_beginn(SondClient *client);
 void sond_client_hintergrund_ende(SondClient *client);
 
 /**
+ * sond_client_set_kennung:
+ *
+ * Feste Kennung dieses Rechners statt einer je Programmlauf. Nach der ersten Anmeldung gibt der
+ * Server alle Sperren unter ihr frei (s. sond_client_kennung.h). NULL ändert nichts.
+ */
+void sond_client_set_kennung(SondClient *client, const gchar *kennung);
+
+/**
  * sond_client_set_io_timeout:
  * @client: SondClient
  * @seconds: Zeitgrenze für Verbindungsaufbau und Antworten, 0 = keine
@@ -652,11 +660,18 @@ guint sond_client_set_io_timeout(SondClient *client, guint seconds);
  * @error: (nullable): Fehler-Rückgabe
  *
  * Meldet am Server an (über den Login-Dialog), falls noch keine Anmeldung
- * besteht.
+ * besteht und nicht ohne Verbindung gearbeitet wird.
  *
  * Returns: TRUE, wenn der Client angemeldet ist
  */
 gboolean sond_client_login(SondClient *client, GError **error);
+
+/* Anmeldung auf Wunsch des Nutzers: hebt "ohne Verbindung" auf und fragt nach */
+gboolean sond_client_verbinden(SondClient *client);
+
+/* TRUE, seit im Anmeldefenster "Ohne Verbindung arbeiten" gewählt wurde. Änderungen an diesem
+ * Zustand und an der Anmeldung meldet das Signal "zustand". */
+gboolean sond_client_ist_ohne_verbindung(SondClient *client);
 
 /* E-Mail über den Server senden; @nachricht ohne Absender. @gesendet: die fertige Nachricht */
 gboolean sond_client_mail_senden(SondClient *client, const gchar *empfaenger,

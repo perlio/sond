@@ -34,6 +34,8 @@ struct _SondClientWindow {
     
     /* UI-Elemente */
     GtkWidget *main_stack;
+    GtkWidget *umschalter;
+    GtkWidget *anmeldung;       /* Zustand in der Titelleiste; Klick meldet an */
     
     /* Module */
     GtkWidget *module_akte;
@@ -58,12 +60,61 @@ static void on_modul_gewechselt(GObject *stack, GParamSpec *pspec, gpointer user
         sond_module_kontakte_focus_entry(window->module_kontakte);
 }
 
+/* ohne Verbindung ist nur "Projekt" nutzbar */
+static void zustand_zeigen(SondClientWindow *self) {
+    gboolean ohne = sond_client_ist_ohne_verbindung(self->client);
+    gboolean angemeldet = sond_client_is_logged_in(self->client);
+    GListModel *seiten = G_LIST_MODEL(gtk_stack_get_pages(GTK_STACK(self->main_stack)));
+    GtkWidget *knopf = gtk_widget_get_first_child(self->umschalter);
+
+    /* die Knöpfe des Umschalters stehen in der Reihenfolge der Seiten */
+    for (guint i = 0; knopf; i++, knopf = gtk_widget_get_next_sibling(knopf)) {
+        GtkStackPage *seite = g_list_model_get_item(seiten, i);
+
+        gtk_widget_set_sensitive(knopf,
+                !ohne || !g_strcmp0(gtk_stack_page_get_name(seite), "projekt"));
+        g_object_unref(seite);
+    }
+    g_object_unref(seiten);
+    if (ohne)
+        gtk_stack_set_visible_child_name(GTK_STACK(self->main_stack), "projekt");
+
+    if (angemeldet) {
+        g_autofree gchar *text = g_strdup_printf("Angemeldet: %s",
+                sond_client_get_user_id(self->client));
+
+        gtk_button_set_label(GTK_BUTTON(self->anmeldung), text);
+    } else
+        gtk_button_set_label(GTK_BUTTON(self->anmeldung),
+                ohne ? "Ohne Verbindung – anmelden" : "Anmelden");
+    gtk_widget_set_sensitive(self->anmeldung, !angemeldet);
+}
+
+static gboolean zustand_spaeter(gpointer user_data) {
+    if (gtk_window_get_child(GTK_WINDOW(user_data)))
+        zustand_zeigen(SOND_CLIENT_WINDOW(user_data));
+
+    return G_SOURCE_REMOVE;
+}
+
+/* kommt mitten aus einer Anfrage eines Moduls: erst danach umschalten */
+static void on_zustand(SondClient *client, gpointer user_data) {
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, zustand_spaeter, g_object_ref(user_data),
+            g_object_unref);
+}
+
+static void on_anmeldung_clicked(GtkButton *button, gpointer user_data) {
+    sond_client_verbinden(SOND_CLIENT_WINDOW(user_data)->client);
+}
+
 /* Schließen des Clients: alle Module führen ihr "Abbrechen" aus (s. sond_module.h) */
 static gboolean on_close_request(GtkWindow *window, gpointer user_data) {
     SondClientWindow *self = SOND_CLIENT_WINDOW(window);
 
     (void) user_data;
 
+    /* beim Beenden wird nicht mehr nach der Anmeldung gefragt */
+    sond_client_hintergrund_beginn(self->client);
     sond_module_abort_stack(GTK_STACK(self->main_stack));
 
     return FALSE;   //Schließen fortsetzen
@@ -95,8 +146,14 @@ static void sond_client_window_init(SondClientWindow *self) {
 
     /* Modul-Umschalter in der Titelleiste; zeigt die Seiten mit Titel */
     GtkWidget *umschalter = gtk_stack_switcher_new();
+    self->umschalter = umschalter;
     gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(umschalter), GTK_STACK(self->main_stack));
     gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), umschalter);
+
+    self->anmeldung = gtk_button_new_with_label("Anmelden");
+    gtk_button_set_has_frame(GTK_BUTTON(self->anmeldung), FALSE);
+    g_signal_connect(self->anmeldung, "clicked", G_CALLBACK(on_anmeldung_clicked), self);
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(header), self->anmeldung);
     
     /* Platzhalter für leere Ansicht */
     GtkWidget *welcome = gtk_label_new("Bitte wählen Sie ein Modul aus.");
@@ -138,6 +195,8 @@ SondClientWindow* sond_client_window_new(GtkApplication *app, SondClient *client
     gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_verwaltung, "verwaltung", "Verwaltung");
 
     sond_fristwarnung_starten(GTK_WINDOW(window), client);
+    g_signal_connect_object(client, "zustand", G_CALLBACK(on_zustand), window,
+            G_CONNECT_DEFAULT);
 
     return window;
 }

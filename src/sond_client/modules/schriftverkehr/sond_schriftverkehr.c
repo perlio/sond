@@ -97,8 +97,11 @@ static void knoepfe_aktualisieren(Stand *s) {
 	gtk_button_set_label(GTK_BUTTON(s->btn_versenden),
 			d && g_strcmp0(d->stand, SOND_DOKUMENT_VERSANDT) == 0 && sond_dokument_pdf(d) ?
 					"Erneut versenden …" : "Versand …");
+	gtk_button_set_label(GTK_BUTTON(s->btn_zurueck),
+			entwurf ? "Verwerfen …" : "Zurücknehmen");
 	gtk_widget_set_sensitive(s->btn_zurueck,
-			fertig && !d->rechnung && !sond_empfaenger_versandt_an_einen(d->empfaenger));
+			entwurf || (fertig && !d->rechnung
+					&& !sond_empfaenger_versandt_an_einen(d->empfaenger)));
 }
 
 static void on_auswahl(GtkListBox *liste, gpointer user_data) {

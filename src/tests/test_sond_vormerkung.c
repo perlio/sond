@@ -23,6 +23,8 @@
 #include "../sond_client/modules/rvg/sond_vormerkung.h"
 #include "../sond_client/modules/rvg/sond_rvg.h"
 #include "../sond_client/modules/rvg/sond_rvg_konto.h"
+#include "../sond_client/modules/rvg/sond_rvg_posten.h"
+#include "../sond_client/modules/rvg/sond_rvg_datei.h"
 #include "../sond_client/modules/rvg/sond_rvg_odt.h"
 
 static SondVormerkung* zeit(const gchar *von, const gchar *bis) {
@@ -290,7 +292,107 @@ static void test_konto_knoten(void) {
 	sond_rechnung_free(a);
 }
 
+static SondVormerkung* posten(gint64 id, const gchar *art, const gchar *datum, gint64 menge) {
+	SondVormerkung *v = sond_vormerkung_new(art);
+
+	v->id = id;
+	g_free(v->datum);
+	v->datum = g_strdup(datum);
+	v->menge = menge;
+
+	return v;
+}
+
+static SondVormerkung* zeitposten(gint64 id, const gchar *von, const gchar *bis, gint64 satz) {
+	SondVormerkung *v = posten(id, SOND_VORMERKUNG_ZEIT, "2026-12-12", 0);
+
+	v->von = g_strdup(von);
+	v->bis = g_strdup(bis);
+	v->satz = satz;
+
+	return v;
+}
+
+static void test_takt(void) {
+	g_assert_cmpint(sond_rvg_takt_minuten(1, 5), ==, 5);
+	g_assert_cmpint(sond_rvg_takt_minuten(5, 5), ==, 5);
+	g_assert_cmpint(sond_rvg_takt_minuten(6, 5), ==, 10);
+	g_assert_cmpint(sond_rvg_takt_minuten(75, 1), ==, 75);
+	g_assert_cmpint(sond_rvg_takt_minuten(61, 15), ==, 75);
+	g_assert_cmpint(sond_rvg_zeitbetrag(75, 25000), ==, 31250);
+	g_assert_cmpint(sond_rvg_zeitbetrag(5, 25000), ==, 2083);
+	g_assert_cmpint(sond_rvg_zeitbetrag(10, 25000), ==, 4167);
+}
+
+/* alle Arten übernehmen, rechnen, speichern, laden, nicht doppelt */
+static void test_posten(void) {
+	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
+	SondRvgAngelegenheit *ang = sond_rvg_angelegenheit_new(abr, NULL);
+	GPtrArray *liste = g_ptr_array_new_with_free_func((GDestroyNotify) sond_vormerkung_free);
+	GError *error = NULL;
+	SondRvgErgebnis *erg = NULL;
+	SondRvgDatei *d = NULL;
+	g_autofree gchar *json = NULL;
+	g_autoptr(GArray) ids = NULL;
+	SondRvgPosition *p = NULL;
+
+	g_ptr_array_add(liste, zeitposten(1, "09:00", "10:13", 25000));
+	g_ptr_array_add(liste, posten(2, SOND_VORMERKUNG_KILOMETER, "2026-12-12", 100));
+	g_ptr_array_add(liste, posten(3, SOND_VORMERKUNG_KILOMETER, "2026-12-13", 20));
+	g_ptr_array_add(liste, posten(4, SOND_VORMERKUNG_KOPIEN, "2026-12-13", 40));
+	g_ptr_array_add(liste, posten(5, SOND_VORMERKUNG_KOPIEN, "2026-12-14", 30));
+	g_ptr_array_add(liste, posten(6, SOND_VORMERKUNG_ABWESENHEIT, "2026-12-12", 1));
+	g_ptr_array_add(liste, posten(7, SOND_VORMERKUNG_ABWESENHEIT, "2026-12-13", 2));
+	g_ptr_array_add(liste, posten(8, SOND_VORMERKUNG_ABWESENHEIT, "2026-12-14", 3));
+
+	/* ohne Takt: nichts übernommen */
+	g_assert_false(sond_rvg_posten_uebernehmen(abr, ang, liste, 0, &error));
+	g_assert_nonnull(error);
+	g_clear_error(&error);
+	g_assert_cmpuint(ang->positionen->len, ==, 0);
+
+	g_assert_true(sond_rvg_posten_uebernehmen(abr, ang, liste, 5, &error));
+	g_assert_cmpuint(ang->positionen->len, ==, 6);    /* Zeit, km, Kopien, 3 x Abwesenheit */
+	p = g_ptr_array_index(ang->positionen, 0);
+	g_assert_cmpstr(p->text, ==, "Zeitvergütung 12.12.2026: 1:15 Std. zu 250,00 €");
+	g_assert_cmpint(p->betrag, ==, 31250);
+	p = g_ptr_array_index(ang->positionen, 1);
+	g_assert_cmpuint(p->menge, ==, 120);
+	g_assert_cmpstr(p->posten, ==, "2,3");
+
+	erg = sond_rvg_berechnen(abr, &error);
+	g_assert_no_error(error);
+	/* 312,50 + 120 km 50,40 + 50 x 0,50 + 20 x 0,15 = 28,00 + 30 + 50 + 80; keine Pauschale */
+	g_assert_cmpint(erg->netto, ==, 31250 + 5040 + 2800 + 3000 + 5000 + 8000);
+	sond_rvg_ergebnis_free(erg);
+
+	/* dieselben noch einmal: nichts doppelt */
+	g_assert_true(sond_rvg_posten_uebernehmen(abr, ang, liste, 5, &error));
+	g_assert_cmpuint(ang->positionen->len, ==, 6);
+
+	/* mit den Eingaben gespeichert und wieder gelesen */
+	json = sond_rvg_datei_text(abr, NULL, NULL);
+	d = sond_rvg_datei_aus_text(json, &error);
+	g_assert_no_error(error);
+	ids = sond_rvg_posten_ids(d->abr);
+	g_assert_cmpuint(ids->len, ==, 8);
+	for (gint64 i = 1; i <= 8; i++)
+		g_assert_true(sond_rvg_posten_enthalten(d->abr, i));
+	g_assert_false(sond_rvg_posten_enthalten(d->abr, 9));
+
+	/* Position entfernt: ihre Posten sind wieder frei */
+	sond_rvg_position_entfernen(abr, ang, g_ptr_array_index(ang->positionen, 1));
+	g_assert_false(sond_rvg_posten_enthalten(abr, 2));
+	g_assert_false(sond_rvg_posten_enthalten(abr, 3));
+
+	sond_rvg_datei_free(d);
+	g_ptr_array_unref(liste);
+	sond_rvg_abrechnung_free(abr);
+}
+
 void test_sond_vormerkung_register(void) {
+	g_test_add_func("/sond_vormerkung/takt", test_takt);
+	g_test_add_func("/sond_vormerkung/posten", test_posten);
 	g_test_add_func("/sond_vormerkung/konto", test_konto);
 	g_test_add_func("/sond_vormerkung/konto_betrag", test_konto_betrag);
 	g_test_add_func("/sond_vormerkung/konto_knoten", test_konto_knoten);

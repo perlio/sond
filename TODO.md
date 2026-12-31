@@ -319,6 +319,13 @@ Schritt 1 gebaut (30.12.2026, nicht in der App ausprobiert): Seite "Vormerkung" 
 (Neu, Ändern, Löschen; Knoten "Vormerkung", Kante von der Akte), Feld "Stundensatz €" an der
 Akte. Geht wie die Aufträge auch ohne Sperre auf die Akte.
 
+Die Seite heißt jetzt "Kostenblatt" (31.12.2026). Vorgewählt ist der Sachbearbeiter der Akte.
+Übernahme in die Rechnung (31.12.2026, nicht in der App ausprobiert): im Abrechnungsfenster
+"Aus Kostenblatt …"; Kilometer und Kopien zusammengezählt, Abwesenheiten einzeln, Zeiten als
+freie Position "Zeitvergütung", je Eintrag auf den frei einzugebenden Takt aufgerundet.
+Beim Ausfertigen entsteht die Kante "berechnet" von der Rechnung zum Posten; abgerechnet ist,
+was eine nicht stornierte Rechnung berechnet.
+
 Schritt 2 gebaut (30.12.2026, nicht in der App ausprobiert): Seite "Aktenkonto" ersetzt
 "Abrechnung". Jede Rechnung wird als Knoten "Rechnung" an der Akte gebucht. Im Dialog "Rechnung
 erstellen" werden frühere Rechnungen angehakt, je mit "noch offen €" (Pflichtfeld). Stornieren
@@ -1458,3 +1465,21 @@ Status: Idee
 ```text
  #233 Viewer: Rummalen (13.10.2026, Nutzer).
 ```
+
+## #306 Anmeldung abbrechen, Programmende, liegengebliebene Sperren (31.12.2026)
+Gebaut, in der App noch nicht ausprobiert; der Server muss in WSL neu gebaut werden.
+- X im Anmeldefenster wirkt wie "Abbrechen" (vorher lief der Prozess unsichtbar weiter). Nach
+  "Abbrechen" kein neues Fenster für die übrigen Anfragen derselben Aktion.
+- Beim Beenden wird nicht nach der Anmeldung gefragt.
+- Feste Kennung je Benutzer und Rechner (%LOCALAPPDATA%/sond/client_id); nach der ersten
+  Anmeldung POST /node/unlock_mine. Nur ein Prozess bekommt die Kennung.
+- Offen: Ohne Anmeldung beendet, bleiben die Sperren bis zum nächsten Start bestehen.
+
+## #307 Anmeldung beim Start, Arbeiten ohne Verbindung (31.12.2026)
+Gebaut, in der App noch nicht ausprobiert.
+- Anmeldefenster beim Programmstart. Es prüft zuerst, ob der Server antwortet (5 s), und bietet
+  immer "Ohne Verbindung arbeiten" an (auch X), bei totem Server "Erneut versuchen".
+- Ohne Verbindung ist nur "Projekt" wählbar; kein Fenster mehr von selbst. Anmelden über den
+  Knopf in der Titelleiste.
+- Sitzung: session_inactivity_minutes=600 in SondServer.conf und SondServer.dev.conf.
+- Schreibberechtigung offline bleibt bei 48 Stunden.

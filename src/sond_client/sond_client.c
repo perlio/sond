@@ -58,6 +58,11 @@ struct _SondClient {
     /* >0: ein Timer arbeitet, kein Anmeldedialog (s. sond_client_hintergrund_beginn) */
     gint hintergrund;
 
+    /* Anmeldefenster offen / dort "Ohne Verbindung arbeiten" gewählt */
+    gboolean anmeldung_laeuft, ohne_verbindung;
+    /* Kennung ist fest: nach der ersten Anmeldung die eigenen Sperren freigeben */
+    gboolean freigeben;
+
     /* Lazy-Login Callback */
     gboolean (*login_callback)(SondClient *client, gpointer user_data);
     gpointer login_callback_user_data;
@@ -259,6 +264,7 @@ static void sond_client_finalize(GObject *object) {
 
 enum {
     SIGNAL_NODE_CONFLICT,
+    SIGNAL_ZUSTAND,
     N_SIGNALS
 };
 static guint client_signals[N_SIGNALS] = { 0 };
@@ -275,6 +281,14 @@ static void sond_client_class_init(SondClientClass *klass) {
                      0, NULL, NULL, NULL,
                      G_TYPE_NONE, 4,
                      G_TYPE_INT64, G_TYPE_UINT, G_TYPE_STRING, G_TYPE_STRING);
+
+    /* "zustand": Anmeldung oder "ohne Verbindung" hat sich geändert */
+    client_signals[SIGNAL_ZUSTAND] =
+        g_signal_new("zustand",
+                     G_TYPE_FROM_CLASS(klass),
+                     G_SIGNAL_RUN_LAST,
+                     0, NULL, NULL, NULL,
+                     G_TYPE_NONE, 0);
 }
 
 static void sond_client_init(SondClient *self) {
@@ -393,6 +407,23 @@ const gchar* sond_client_get_user_token(SondClient *client) {
     return client->seafile_token;
 }
 
+static GBytes* graph_anfrage(SondClient *client, const gchar *methode, const gchar *pfad,
+        const gchar *body, GError **error);
+
+/* was unter der Kennung dieses Rechners noch gesperrt ist, stammt aus einem früheren Lauf */
+static void eigene_sperren_freigeben(SondClient *client) {
+    GError *error = NULL;
+    GBytes *antwort = graph_anfrage(client, "POST", "/node/unlock_mine", "{}", &error);
+
+    if (!antwort) {
+        LOG_WARN("Alte Sperren nicht freigegeben: %s\n", error ? error->message : "unbekannt");
+        g_clear_error(&error);
+
+        return;
+    }
+    g_bytes_unref(antwort);
+}
+
 void sond_client_set_auth(SondClient *client,
                           const gchar *username,
                           const gchar *session_token,
@@ -409,6 +440,22 @@ void sond_client_set_auth(SondClient *client,
     client->session_token = g_strdup(session_token);
     client->seafile_token = g_strdup(seafile_token);
     client->seafile_url = g_strdup(seafile_url);
+
+    /* nur beim ersten Mal: später hält dieser Prozess selbst Sperren */
+    if (client->freigeben && client->session_token) {
+        client->freigeben = FALSE;
+        eigene_sperren_freigeben(client);
+    }
+}
+
+void sond_client_set_kennung(SondClient *client, const gchar *kennung) {
+    g_return_if_fail(SOND_IS_CLIENT(client));
+
+    if (!kennung || !kennung[0])
+        return;
+    g_free(client->client_id);
+    client->client_id = g_strdup(kennung);
+    client->freigeben = TRUE;
 }
 
 void sond_client_set_auth_failed_callback(SondClient *client,
@@ -484,6 +531,40 @@ static void add_auth_header(SondClient *client, SoupMessage *msg) {
     }
 }
 
+/* Fragt nach der Anmeldung. Wird dort "Ohne Verbindung arbeiten" gewählt, scheitern alle
+ * weiteren Anfragen ohne Fenster, bis sond_client_verbinden() gerufen wird */
+static gboolean anmelden(SondClient *client) {
+    gboolean ok = FALSE;
+
+    if (client->anmeldung_laeuft || client->ohne_verbindung)
+        return FALSE;
+    client->anmeldung_laeuft = TRUE;
+    ok = client->login_callback(client, client->login_callback_user_data);
+    client->anmeldung_laeuft = FALSE;
+    client->ohne_verbindung = !ok;
+    g_signal_emit(client, client_signals[SIGNAL_ZUSTAND], 0);
+
+    return ok;
+}
+
+gboolean sond_client_verbinden(SondClient *client) {
+    g_return_val_if_fail(SOND_IS_CLIENT(client), FALSE);
+
+    if (sond_client_is_logged_in(client))
+        return TRUE;
+    if (!client->login_callback)
+        return FALSE;
+    client->ohne_verbindung = FALSE;
+
+    return anmelden(client);
+}
+
+gboolean sond_client_ist_ohne_verbindung(SondClient *client) {
+    g_return_val_if_fail(SOND_IS_CLIENT(client), FALSE);
+
+    return client->ohne_verbindung;
+}
+
 static gboolean ensure_authenticated(SondClient *client, GError **error) {
     if (client->session_token && client->username) {
         return TRUE;
@@ -501,9 +582,9 @@ static gboolean ensure_authenticated(SondClient *client, GError **error) {
         return FALSE;
     }
     
-    if (!client->login_callback(client, client->login_callback_user_data)) {
+    if (!anmelden(client)) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
-                   "Login failed or cancelled");
+                   "Ohne Verbindung zum Server");
         return FALSE;
     }
     
@@ -523,6 +604,7 @@ static gboolean handle_auth_error(SondClient *client, GError **error) {
     g_free(client->username);
     client->session_token = NULL;
     client->username = NULL;
+    g_signal_emit(client, client_signals[SIGNAL_ZUSTAND], 0);
     
     if (client->auth_failed_callback) {
         client->auth_failed_callback(client, client->auth_failed_user_data);
@@ -543,10 +625,10 @@ static gboolean handle_auth_error(SondClient *client, GError **error) {
     
     LOG_INFO("=== Attempting re-login... ===\n");
     
-    if (!client->login_callback(client, client->login_callback_user_data)) {
+    if (!anmelden(client)) {
         LOG_ERROR("=== Re-login callback returned FALSE ===\n");
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
-                   "Re-login failed or cancelled");
+                   "Ohne Verbindung zum Server");
         return FALSE;
     }
     

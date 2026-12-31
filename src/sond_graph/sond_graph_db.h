@@ -645,6 +645,9 @@ gboolean sond_graph_db_lock_node(MYSQL *conn,
                                   const gchar *reason,
                                   GError **error);
 
+/* alle Sperren unter der Kennung @client_id aufheben */
+gboolean sond_graph_db_unlock_client(MYSQL *conn, const gchar *client_id, GError **error);
+
 /**
  * sond_graph_db_unlock_node:
  * @conn: MySQL-Verbindung

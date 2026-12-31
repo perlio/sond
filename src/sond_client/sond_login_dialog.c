@@ -126,10 +126,91 @@ typedef struct {
     GtkWidget *username_entry;
     GtkWidget *password_entry;
     GtkWidget *error_label;
+    GtkWidget *grid, *anmelden, *erneut;
     const gchar *server_url;
+    const gchar *meldung;       /* vom Aufrufer, sobald der Server erreichbar ist */
+    SoupSession *pruefung;
+    GCancellable *abbruch;
     LoginResult *result;
     GMainLoop *loop;
+    gboolean weg;
 } LoginDialogData;
+
+typedef enum { SERVER_PRUEFEN, SERVER_DA, SERVER_WEG } ServerStand;
+
+#define PRUEFEN_SEKUNDEN 5
+#define ANMELDEN_SEKUNDEN 15
+
+/* @grund: nur bei SERVER_WEG */
+static void stand_zeigen(LoginDialogData *data, ServerStand stand, const gchar *grund) {
+    g_autofree gchar *text = NULL;
+
+    if (stand == SERVER_PRUEFEN)
+        text = g_strdup("Verbindung zum Server wird geprüft …");
+    else if (stand == SERVER_WEG)
+        text = g_strdup_printf("Der Server ist nicht erreichbar.\n%s", grund);
+    else
+        text = g_strdup(data->meldung ? data->meldung : "");
+    gtk_label_set_text(GTK_LABEL(data->error_label), text);
+    gtk_widget_set_visible(data->grid, stand == SERVER_DA);
+    gtk_widget_set_visible(data->anmelden, stand == SERVER_DA);
+    gtk_widget_set_visible(data->erneut, stand == SERVER_WEG);
+
+    if (stand == SERVER_DA) {
+        const gchar *name = gtk_editable_get_text(GTK_EDITABLE(data->username_entry));
+
+        gtk_widget_grab_focus(*name ? data->password_entry : data->username_entry);
+    }
+}
+
+static void on_geprueft(GObject *quelle, GAsyncResult *ergebnis, gpointer user_data) {
+    GError *error = NULL;
+    GBytes *antwort = soup_session_send_and_read_finish(SOUP_SESSION(quelle), ergebnis, &error);
+    SoupMessage *msg = NULL;
+    guint status = 0;
+    LoginDialogData *data = user_data;
+
+    /* das Fenster ist schon zu: data gilt nicht mehr */
+    if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+        g_clear_error(&error);
+        return;
+    }
+    if (!antwort) {
+        stand_zeigen(data, SERVER_WEG, error ? error->message : "Unbekannter Fehler");
+        g_clear_error(&error);
+        return;
+    }
+    g_bytes_unref(antwort);
+
+    msg = soup_session_get_async_result_message(SOUP_SESSION(quelle), ergebnis);
+    status = soup_message_get_status(msg);
+    /* ein Proxy antwortet auch, wenn der Server dahinter fehlt */
+    if (status >= 502 && status <= 504) {
+        g_autofree gchar *grund = g_strdup_printf("HTTP %u", status);
+
+        stand_zeigen(data, SERVER_WEG, grund);
+    } else
+        stand_zeigen(data, SERVER_DA, NULL);
+}
+
+/* irgendeine Antwort genügt: angemeldet wird erst mit "Anmelden" */
+static void server_pruefen(LoginDialogData *data) {
+    g_autofree gchar *url = g_strdup_printf("%s/auth/validate", data->server_url);
+    SoupMessage *msg = soup_message_new("GET", url);
+
+    if (!msg) {
+        stand_zeigen(data, SERVER_WEG, "Die Adresse des Servers ist ungültig.");
+        return;
+    }
+    stand_zeigen(data, SERVER_PRUEFEN, NULL);
+    soup_session_send_and_read_async(data->pruefung, msg, G_PRIORITY_DEFAULT,
+            data->abbruch, on_geprueft, data);
+    g_object_unref(msg);
+}
+
+static void on_erneut_clicked(GtkButton *button, LoginDialogData *data) {
+    server_pruefen(data);
+}
 
 static void on_login_clicked(GtkButton *button, LoginDialogData *data) {
     const gchar *username = gtk_editable_get_text(GTK_EDITABLE(data->username_entry));
@@ -151,6 +232,8 @@ static void on_login_clicked(GtkButton *button, LoginDialogData *data) {
     gchar *url = g_strdup_printf("%s/auth/login", data->server_url);
     
     SoupSession *session = soup_session_new();
+
+    soup_session_set_timeout(session, ANMELDEN_SEKUNDEN);
     SoupMessage *msg = soup_message_new("POST", url);
     g_free(url);
     
@@ -175,10 +258,7 @@ static void on_login_clicked(GtkButton *button, LoginDialogData *data) {
     GBytes *response = soup_session_send_and_read(session, msg, NULL, &error);
     
     if (!response) {
-        gchar *err_msg = g_strdup_printf("Verbindungsfehler: %s",
-                                        error ? error->message : "Unbekannt");
-        gtk_label_set_text(GTK_LABEL(data->error_label), err_msg);
-        g_free(err_msg);
+        stand_zeigen(data, SERVER_WEG, error ? error->message : "Unbekannter Fehler");
         if (error) g_error_free(error);
         json_node_free(root);
         g_object_unref(generator);
@@ -269,10 +349,23 @@ static void on_login_clicked(GtkButton *button, LoginDialogData *data) {
 }
 
 static void on_cancel_clicked(GtkButton *button, LoginDialogData *data) {
-    /* Abbruch → Ergebnis bleibt NULL */
+    /* ohne Verbindung → Ergebnis bleibt NULL */
     if (data->loop) {
         g_main_loop_quit(data->loop);
     }
+}
+
+/* X wirkt wie "Ohne Verbindung arbeiten": zerstört wird nach der Schleife */
+static gboolean on_dialog_schliessen(GtkWindow *fenster, LoginDialogData *data) {
+    g_main_loop_quit(data->loop);
+
+    return TRUE;
+}
+
+/* mit dem Hauptfenster untergegangen: nicht weiter warten */
+static void on_dialog_weg(GtkWidget *fenster, LoginDialogData *data) {
+    data->weg = TRUE;
+    g_main_loop_quit(data->loop);
 }
 
 LoginResult* sond_login_dialog_show(GtkWindow *parent,
@@ -281,6 +374,10 @@ LoginResult* sond_login_dialog_show(GtkWindow *parent,
     LoginDialogData data = {0};
     data.server_url = server_url;
     data.result = NULL;
+    data.meldung = error_message;
+    data.abbruch = g_cancellable_new();
+    data.pruefung = soup_session_new();
+    soup_session_set_timeout(data.pruefung, PRUEFEN_SEKUNDEN);
     
     /* Dialog erstellen */
     GtkWidget *dialog = gtk_window_new();
@@ -290,6 +387,7 @@ LoginResult* sond_login_dialog_show(GtkWindow *parent,
     
     if (parent) {
         gtk_window_set_transient_for(GTK_WINDOW(dialog), parent);
+        gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
     }
     
     /* Content Box */
@@ -305,14 +403,16 @@ LoginResult* sond_login_dialog_show(GtkWindow *parent,
     gtk_label_set_markup(GTK_LABEL(title), "<span size='large' weight='bold'>Anmelden</span>");
     gtk_box_append(GTK_BOX(vbox), title);
     
-    /* Fehlermeldung (falls vorhanden) */
-    data.error_label = gtk_label_new(error_message ? error_message : "");
+    /* Stand der Verbindung bzw. Fehlermeldung */
+    data.error_label = gtk_label_new("");
+    gtk_label_set_max_width_chars(GTK_LABEL(data.error_label), 40);
     gtk_label_set_wrap(GTK_LABEL(data.error_label), TRUE);
     gtk_widget_add_css_class(data.error_label, "error");
     gtk_box_append(GTK_BOX(vbox), data.error_label);
     
     /* Grid für Felder */
     GtkWidget *grid = gtk_grid_new();
+    data.grid = grid;
     gtk_grid_set_row_spacing(GTK_GRID(grid), 10);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
     gtk_box_append(GTK_BOX(vbox), grid);
@@ -327,7 +427,6 @@ LoginResult* sond_login_dialog_show(GtkWindow *parent,
     
     /* Letzten Username laden und vorschlagen */
     gchar *last_username = load_last_username();
-    gboolean username_vorbelegt = last_username && *last_username;
     if (last_username) {
         gtk_editable_set_text(GTK_EDITABLE(data.username_entry), last_username);
         g_free(last_username);
@@ -350,11 +449,17 @@ LoginResult* sond_login_dialog_show(GtkWindow *parent,
     gtk_widget_set_halign(button_box, GTK_ALIGN_END);
     gtk_box_append(GTK_BOX(vbox), button_box);
     
-    GtkWidget *cancel_button = gtk_button_new_with_label("Abbrechen");
+    GtkWidget *cancel_button = gtk_button_new_with_label("Ohne Verbindung arbeiten");
     g_signal_connect(cancel_button, "clicked", G_CALLBACK(on_cancel_clicked), &data);
     gtk_box_append(GTK_BOX(button_box), cancel_button);
     
+    data.erneut = gtk_button_new_with_label("Erneut versuchen");
+    gtk_widget_add_css_class(data.erneut, "suggested-action");
+    g_signal_connect(data.erneut, "clicked", G_CALLBACK(on_erneut_clicked), &data);
+    gtk_box_append(GTK_BOX(button_box), data.erneut);
+
     GtkWidget *login_button = gtk_button_new_with_label("Anmelden");
+    data.anmelden = login_button;
     gtk_widget_add_css_class(login_button, "suggested-action");
     g_signal_connect(login_button, "clicked", G_CALLBACK(on_login_clicked), &data);
     gtk_box_append(GTK_BOX(button_box), login_button);
@@ -363,27 +468,35 @@ LoginResult* sond_login_dialog_show(GtkWindow *parent,
     g_signal_connect_swapped(data.password_entry, "activate",
                              G_CALLBACK(gtk_widget_activate), login_button);
     
+    data.loop = g_main_loop_new(NULL, FALSE);
+    g_signal_connect(dialog, "close-request", G_CALLBACK(on_dialog_schliessen), &data);
+    g_signal_connect(dialog, "destroy", G_CALLBACK(on_dialog_weg), &data);
+
     /* Dialog zeigen */
     gtk_window_present(GTK_WINDOW(dialog));
 
-    /* Ist der Benutzername schon vorgeschlagen, fehlt nur noch das Passwort */
-    gtk_widget_grab_focus(username_vorbelegt ? data.password_entry : data.username_entry);
+    server_pruefen(&data);
 
     /* Modal Event Loop */
-    data.loop = g_main_loop_new(NULL, FALSE);
     g_main_loop_run(data.loop);
     g_main_loop_unref(data.loop);
+    g_cancellable_cancel(data.abbruch);
+    g_object_unref(data.abbruch);
+    g_object_unref(data.pruefung);
     
-    /* Fokus explizit wegnehmen, BEVOR der Dialog zerstört wird: Nach
-     * Enter im Passwort-Feld (oder Klick auf "Anmelden") hält i.d.R.
-     * noch das password_entry (bzw. der Button) den Fokus. Wird das
-     * Fenster mit einem fokussierten Widget zerstört, synthetisiert
-     * GTK4 dafür kein korrektes focus-out-Event ("GtkText - did not
-     * receive a focus-out event"-Warnung). */
-    gtk_window_set_focus(GTK_WINDOW(dialog), NULL);
+    if (!data.weg) {
+        g_signal_handlers_disconnect_by_data(dialog, &data);
+        /* Fokus explizit wegnehmen, BEVOR der Dialog zerstört wird: Nach
+         * Enter im Passwort-Feld (oder Klick auf "Anmelden") hält i.d.R.
+         * noch das password_entry (bzw. der Button) den Fokus. Wird das
+         * Fenster mit einem fokussierten Widget zerstört, synthetisiert
+         * GTK4 dafür kein korrektes focus-out-Event ("GtkText - did not
+         * receive a focus-out event"-Warnung). */
+        gtk_window_set_focus(GTK_WINDOW(dialog), NULL);
     
-    /* Dialog schließen */
-    gtk_window_destroy(GTK_WINDOW(dialog));
+        /* Dialog schließen */
+        gtk_window_destroy(GTK_WINDOW(dialog));
+    }
     
     /* Verarbeite Events damit Dialog wirklich verschwindet */
     while (g_main_context_pending(NULL)) {

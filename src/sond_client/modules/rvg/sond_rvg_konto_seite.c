@@ -317,7 +317,7 @@ static GtkWidget* knopf(Konto *k, GtkWidget *leiste, const gchar *text, GCallbac
 GtkWidget* sond_rvg_konto_seite_new(SondClient *client, GtkWidget *abrechnung) {
 	static const gchar *const koepfe[SPALTEN] = { "Datum", "Text", "Honorar €", "Auslagen €",
 			"Fremdgeld €" };
-	static const gchar *const leer[SPALTEN] = { "", "Saldo (Minus: uns steht etwas zu)", "", "",
+	static const gchar *const leer[SPALTEN] = { "", "Saldo", "", "",
 			"" };
 	Konto *k = g_new0(Konto, 1);
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);

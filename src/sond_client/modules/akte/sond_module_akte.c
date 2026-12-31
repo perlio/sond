@@ -67,7 +67,7 @@ typedef struct {
     GtkWidget *regnr_entry;        /* Format: "23/26" */
     GtkWidget *entry_kurzbezeichnung;
     GtkWidget *entry_stundensatz;
-    GtkWidget *vormerkung;         /* Seite "Vormerkung" */
+    GtkWidget *vormerkung;         /* Seite "Kostenblatt" */
     GtkWidget *konto;              /* Seite "Aktenkonto" */
     GtkWidget *textview_gegenstand;
     GtkWidget *sb_box;             /* je Anwalt ein Haken */
@@ -3482,8 +3482,9 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     priv->auftraege = sond_aufgaben_akte_new(priv->client);
     gtk_stack_add_titled(GTK_STACK(stack), priv->auftraege, "auftraege", "Aufträge");
 
-    priv->vormerkung = sond_vormerkung_seite_new(priv->client, priv->entry_stundensatz);
-    gtk_stack_add_titled(GTK_STACK(stack), priv->vormerkung, "vormerkung", "Vormerkung");
+    priv->vormerkung = sond_vormerkung_seite_new(priv->client, priv->entry_stundensatz,
+            priv->sb_box);
+    gtk_stack_add_titled(GTK_STACK(stack), priv->vormerkung, "vormerkung", "Kostenblatt");
 
     priv->btn_abrechnung = gtk_button_new_with_label("Abrechnung nach RVG ...");
     gtk_widget_set_halign(priv->btn_abrechnung, GTK_ALIGN_START);

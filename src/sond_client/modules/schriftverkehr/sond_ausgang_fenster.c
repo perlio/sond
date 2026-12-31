@@ -1358,7 +1358,7 @@ void sond_versand_fenster_zeigen(GtkWindow *parent, SondClient *client, SondDoku
 	gtk_window_present(GTK_WINDOW(v->fenster));
 }
 
-/* ---- Zurücknehmen -------------------------------------------------------------------------- */
+/* ---- Zurücknehmen und Verwerfen ------------------------------------------------------------- */
 
 typedef struct {
 	SondClient *client;
@@ -1366,6 +1366,7 @@ typedef struct {
 	Danach danach;
 	gint64 akte_id;
 	GtkWindow *parent;
+	gboolean verwerfen;     /* ein Entwurf: samt Dateien weg */
 } Zurueck;
 
 static void zurueck_free(Zurueck *z) {
@@ -1376,16 +1377,16 @@ static void zurueck_free(Zurueck *z) {
 	g_free(z);
 }
 
-/* was beim Zurücknehmen gelöscht wird: alles außer dem Entwurf */
-static gboolean wird_geloescht(const SondDokument *d, const gchar *datei) {
-	return g_strcmp0(datei, sond_dokument_entwurf(d)) != 0;
+/* was gelöscht wird: beim Verwerfen alles, beim Zurücknehmen alles außer dem Entwurf */
+static gboolean wird_geloescht(const SondDokument *d, const gchar *datei, gboolean verwerfen) {
+	return verwerfen || g_strcmp0(datei, sond_dokument_entwurf(d)) != 0;
 }
 
 static void on_zurueck_antwort(GObject *source, GAsyncResult *result, gpointer user_data) {
 	Zurueck *z = user_data;
 	GError *error = NULL;
 	g_auto(GStrv) dateien = g_strdupv(z->d->dateien);
-	g_autofree gchar *entwurf = g_strdup(sond_dokument_entwurf(z->d));
+	g_autofree gchar *entwurf = z->verwerfen ? NULL : g_strdup(sond_dokument_entwurf(z->d));
 	g_autofree gchar *dir = NULL, *vorlagen_dir = NULL;
 	gboolean ok = FALSE;
 
@@ -1396,11 +1397,26 @@ static void on_zurueck_antwort(GObject *source, GAsyncResult *result, gpointer u
 	}
 	/* erst die Datenbank: scheitert sie, bleiben die Dateien. Eine E-Mail ohne Entwurf wird
 	 * ganz verworfen. */
-	if (sond_mail_verzeichnisse(z->client, z->akte_id, &dir, &vorlagen_dir, &error))
-		ok = entwurf ? sond_schriftverkehr_zuruecknehmen(z->client, z->d, &error) :
-				sond_schriftverkehr_loeschen(z->client, z->d->id, &error);
+	if (sond_mail_verzeichnisse(z->client, z->akte_id, &dir, &vorlagen_dir, &error)) {
+		/* ein in LibreOffice offener Entwurf ließe sich nicht löschen */
+		for (guint i = 0; z->verwerfen && dateien && dateien[i] && !error; i++) {
+			g_autofree gchar *pfad = g_build_filename(dir, dateien[i], NULL);
+
+			if (sond_ausfertigen_offen(pfad))
+				g_set_error(&error, G_IO_ERROR, G_IO_ERROR_FAILED,
+						"Bitte zuerst schließen: %s", dateien[i]);
+		}
+		if (!error) {
+			/* eine vom gescheiterten Ausfertigen behaltene Nummer geht möglichst zurück */
+			if (z->verwerfen && z->d->rechnungsnummer)
+				sond_rvg_beleg_nummer_zurueck(z->client, z->akte_id, z->d,
+						(guint) g_ascii_strtoull(z->d->rechnungsnummer, NULL, 10));
+			ok = entwurf ? sond_schriftverkehr_zuruecknehmen(z->client, z->d, &error) :
+					sond_schriftverkehr_loeschen(z->client, z->d->id, &error);
+		}
+	}
 	if (!ok) {
-		melden(z->parent, "Nicht zurückgenommen", &error);
+		melden(z->parent, z->verwerfen ? "Nicht verworfen" : "Nicht zurückgenommen", &error);
 		zurueck_free(z);
 
 		return;
@@ -1419,12 +1435,14 @@ static void on_zurueck_antwort(GObject *source, GAsyncResult *result, gpointer u
 
 void sond_ausgang_zuruecknehmen(GtkWindow *parent, SondClient *client, SondDokument *d,
 		gint64 akte_id, SondAusgangFertig fertig, gpointer user_data, GDestroyNotify frei) {
-	static const gchar *knoepfe[] = { "Abbrechen", "Zurücknehmen", NULL };
+	static const gchar *zurueck[] = { "Abbrechen", "Zurücknehmen", NULL };
+	static const gchar *weg[] = { "Abbrechen", "Verwerfen", NULL };
 	Zurueck *z = g_new0(Zurueck, 1);
+	gboolean verwerfen = g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0;
 	gboolean entwurf = sond_dokument_entwurf(d) != NULL;
 
 	/* gebucht: dafür gibt es nur das Storno */
-	if (d->rechnung) {
+	if (d->rechnung && !verwerfen) {
 		sond_dokument_free(d);
 		g_free(z);
 		if (frei)
@@ -1432,22 +1450,26 @@ void sond_ausgang_zuruecknehmen(GtkWindow *parent, SondClient *client, SondDokum
 
 		return;
 	}
-	GtkAlertDialog *dialog = gtk_alert_dialog_new(entwurf ? "Ausfertigung zurücknehmen?" :
-			"E-Mail verwerfen?");
-	g_autoptr(GString) text = g_string_new(entwurf ?
-			"Das Schreiben ist dann wieder Entwurf. Gelöscht wird:" :
+	GtkAlertDialog *dialog = gtk_alert_dialog_new(verwerfen ? "Entwurf verwerfen?" :
+			entwurf ? "Ausfertigung zurücknehmen?" : "E-Mail verwerfen?");
+	g_autoptr(GString) text = g_string_new(verwerfen ? "Gelöscht wird:" :
+			entwurf ? "Das Schreiben ist dann wieder Entwurf. Gelöscht wird:" :
 			"Die E-Mail ist noch nicht versandt. Gelöscht wird:");
 
 	for (guint i = 0; d->dateien && d->dateien[i]; i++)
-		if (wird_geloescht(d, d->dateien[i]))
+		if (wird_geloescht(d, d->dateien[i], verwerfen))
 			g_string_append_printf(text, "\n%s", d->dateien[i]);
+	if (verwerfen && d->rechnungsnummer)
+		g_string_append_printf(text, "\n\nDie Nummer %s ist schon vergeben. Ist inzwischen eine "
+				"weitere vergeben, bleibt sie unbenutzt.", d->rechnungsnummer);
+	z->verwerfen = verwerfen;
 	z->client = g_object_ref(client);
 	z->d = d;
 	z->danach = (Danach) { fertig, user_data, frei };
 	z->akte_id = akte_id;
 	z->parent = parent ? g_object_ref(parent) : NULL;
 	gtk_alert_dialog_set_detail(dialog, text->str);
-	gtk_alert_dialog_set_buttons(dialog, knoepfe);
+	gtk_alert_dialog_set_buttons(dialog, verwerfen ? weg : zurueck);
 	gtk_alert_dialog_set_cancel_button(dialog, 0);
 	gtk_alert_dialog_choose(dialog, parent, NULL, on_zurueck_antwort, z);
 	g_object_unref(dialog);

@@ -43,6 +43,7 @@ void sond_vormerkung_free(SondVormerkung *v) {
 	g_free(v->datum);
 	g_free(v->bearbeiter);
 	g_free(v->text);
+	g_free(v->rechnung);
 	g_free(v->von);
 	g_free(v->bis);
 	g_free(v);

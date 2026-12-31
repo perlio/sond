@@ -2113,6 +2113,24 @@ gboolean sond_graph_db_lock_node(MYSQL *conn,
     return TRUE;
 }
 
+gboolean sond_graph_db_unlock_client(MYSQL *conn, const gchar *client_id, GError **error) {
+    g_return_val_if_fail(conn != NULL, FALSE);
+    g_return_val_if_fail(client_id != NULL, FALSE);
+
+    g_autofree gchar *sicher = g_malloc(strlen(client_id) * 2 + 1);
+    g_autofree gchar *query = NULL;
+
+    mysql_real_escape_string(conn, sicher, client_id, strlen(client_id));
+    query = g_strdup_printf("DELETE FROM node_locks WHERE locked_client = '%s'", sicher);
+    if (mysql_query(conn, query)) {
+        g_set_error(error, SOND_GRAPH_DB_ERROR, SOND_GRAPH_DB_ERROR_QUERY,
+                    "%s: %s", __func__, mysql_error(conn));
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
 /**
  * sond_graph_db_unlock_node:
  */

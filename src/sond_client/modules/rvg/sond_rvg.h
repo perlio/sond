@@ -118,6 +118,7 @@ struct _SondRvgPosition {
 	gint64 erhoehung_wert;      /* 1008 Anm. Abs. 2; 0 = wert */
 	gchar *text;                /* freie Position bzw. Zusatz */
 	gboolean ohne_ust;          /* durchlaufender Posten */
+	gchar *posten;              /* ids aus dem Kostenblatt ("12,15"), NULL = keine */
 	GPtrArray *anrechnungen;    /* SondRvgAnrechnung* */
 };
 

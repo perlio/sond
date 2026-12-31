@@ -26,16 +26,17 @@
 #include "sond_rvg.h"
 #include "sond_vormerkung_server.h"
 
-#define SPALTEN 5
+#define SPALTEN 6
 
 typedef struct {
 	SondClient *client;
 	GtkWidget *satz;        /* Stundensatz der Akte */
+	GtkWidget *sb_box;      /* Haken der Sachbearbeiter der Akte */
 	GtkWidget *seite, *liste, *hinweis;
 	GtkWidget *btn_neu, *btn_aendern, *btn_loeschen;
 	GtkSizeGroup *spalten[SPALTEN - 1];
 	gint64 akte_id;
-	gboolean geladen, aenderbar;
+	gboolean aenderbar;
 } Seite;
 
 static void seite_free(gpointer data) {
@@ -86,7 +87,9 @@ static SondVormerkung* gewaehlt(Seite *s) {
 }
 
 static void knoepfe(Seite *s) {
-	gboolean da = s->aenderbar && gewaehlt(s);
+	SondVormerkung *v = gewaehlt(s);
+	/* Abgerechnetes bleibt, wie es in der Rechnung steht */
+	gboolean da = s->aenderbar && v && !v->rechnung;
 
 	gtk_widget_set_sensitive(s->btn_neu, s->aenderbar);
 	gtk_widget_set_sensitive(s->btn_aendern, da);
@@ -100,7 +103,6 @@ static void laden(Seite *s) {
 
 	gtk_list_box_remove_all(GTK_LIST_BOX(s->liste));
 	melden(s, "");
-	s->geladen = TRUE;
 	if (s->akte_id <= 0 || !sond_client_login(s->client, NULL)) {
 		knoepfe(s);
 
@@ -120,20 +122,21 @@ static void laden(Seite *s) {
 		g_autofree gchar *datum = v->datum ? kal_datum_anzeige(v->datum) : NULL;
 		g_autofree gchar *angabe = sond_vormerkung_angabe(v);
 		const gchar *texte[SPALTEN] = { datum ? datum : "", v->bearbeiter ? v->bearbeiter : "",
-				v->art ? v->art : "", angabe, v->text ? v->text : "" };
+				v->art ? v->art : "", angabe, v->rechnung ? v->rechnung : "",
+				v->text ? v->text : "" };
 		GtkWidget *row = gtk_list_box_row_new();
 
 		gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), zeile_bauen(s, texte));
 		g_object_set_data_full(G_OBJECT(row), "vormerkung", v,
 				(GDestroyNotify) sond_vormerkung_free);
 		gtk_list_box_append(GTK_LIST_BOX(s->liste), row);
-		if (g_strcmp0(v->art, SOND_VORMERKUNG_ZEIT) == 0)
+		if (!v->rechnung && g_strcmp0(v->art, SOND_VORMERKUNG_ZEIT) == 0)
 			minuten += MAX(sond_vormerkung_minuten(v), 0);
 	}
 	if (!liste->len)
-		melden(s, "Nichts vorgemerkt");
+		melden(s, "Noch kein Posten");
 	else if (minuten) {
-		g_autofree gchar *summe = g_strdup_printf("Zeit zusammen: %d:%02d Std.", minuten / 60,
+		g_autofree gchar *summe = g_strdup_printf("Offene Zeit: %d:%02d Std.", minuten / 60,
 				minuten % 60);
 
 		melden(s, summe);
@@ -256,11 +259,32 @@ static void text_setzen(GtkWidget *feld, const gchar *text) {
 	gtk_editable_set_text(GTK_EDITABLE(feld), text ? text : "");
 }
 
-/* die Kürzel; vorgewählt @wahl, sonst das eigene */
+/* der Sachbearbeiter der Akte; bei mehreren der Angemeldete, sonst der erste; NULL ohne */
+static const gchar* akte_sb(GtkWidget *sb_box, const gchar *eigenes) {
+	const gchar *erster = NULL;
+
+	for (GtkWidget *kind = gtk_widget_get_first_child(sb_box); kind;
+			kind = gtk_widget_get_next_sibling(kind)) {
+		const gchar *kuerzel = NULL;
+
+		if (!GTK_IS_CHECK_BUTTON(kind) || !gtk_check_button_get_active(GTK_CHECK_BUTTON(kind)))
+			continue;
+		kuerzel = gtk_check_button_get_label(GTK_CHECK_BUTTON(kind));
+		if (g_strcmp0(kuerzel, eigenes) == 0)
+			return kuerzel;
+		if (!erster)
+			erster = kuerzel;
+	}
+
+	return erster;
+}
+
+/* die Kürzel; vorgewählt @wahl, sonst der Sachbearbeiter der Akte, sonst das eigene */
 static GtkWidget* bearbeiter_liste(Seite *s, const gchar *wahl) {
 	gchar *eigenes = NULL;
 	GPtrArray *kuerzel = kal_sb_kuerzel_laden(s->client, &eigenes);
-	const gchar *gesucht = wahl ? wahl : eigenes;
+	const gchar *sb = akte_sb(s->sb_box, eigenes);
+	const gchar *gesucht = wahl ? wahl : sb ? sb : eigenes;
 	GtkStringList *liste = gtk_string_list_new(NULL);
 	guint nr = GTK_INVALID_LIST_POSITION;
 	GtkWidget *dd = NULL;
@@ -299,7 +323,7 @@ static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
 	e->seite = g_object_ref(s->seite);
 	e->id = alt ? alt->id : 0;
 	e->fenster = gtk_window_new();
-	gtk_window_set_title(GTK_WINDOW(e->fenster), alt ? "Vormerkung ändern" : "Vormerken");
+	gtk_window_set_title(GTK_WINDOW(e->fenster), alt ? "Posten ändern" : "Neuer Posten");
 	gtk_window_set_default_size(GTK_WINDOW(e->fenster), 420, -1);
 	gtk_window_set_transient_for(GTK_WINDOW(e->fenster),
 			GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL);
@@ -393,7 +417,9 @@ static void on_aendern(GtkButton *button, gpointer user_data) {
 static void on_aktiviert(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) {
 	Seite *s = user_data;
 
-	if (s->aenderbar)
+	SondVormerkung *v = gewaehlt(s);
+
+	if (s->aenderbar && v && !v->rechnung)
 		on_aendern(NULL, s);
 }
 
@@ -435,7 +461,7 @@ static void on_loeschen(GtkButton *button, gpointer user_data) {
 	l = g_new0(Loeschen, 1);
 	l->seite = g_object_ref(s->seite);
 	l->id = v->id;
-	dialog = gtk_alert_dialog_new("Vormerkung löschen?");
+	dialog = gtk_alert_dialog_new("Posten aus dem Kostenblatt löschen?");
 	gtk_alert_dialog_set_detail(dialog, detail);
 	gtk_alert_dialog_set_buttons(dialog, wahl);
 	gtk_alert_dialog_set_default_button(dialog, 1);
@@ -449,11 +475,11 @@ static void on_auswahl(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data
 	knoepfe(user_data);
 }
 
+/* jedes Mal neu laden: abgerechnet wird auf einer anderen Seite */
 static void on_map(GtkWidget *widget, gpointer user_data) {
 	Seite *s = user_data;
 
-	if (!s->geladen)
-		laden(s);
+	laden(s);
 }
 
 static GtkWidget* knopf(Seite *s, GtkWidget *leiste, const gchar *text, GCallback cb) {
@@ -465,8 +491,8 @@ static GtkWidget* knopf(Seite *s, GtkWidget *leiste, const gchar *text, GCallbac
 	return b;
 }
 
-GtkWidget* sond_vormerkung_seite_new(SondClient *client, GtkWidget *satz) {
-	static const gchar *const koepfe[SPALTEN] = { "Datum", "Bearbeiter", "Art", "Angabe", "Text" };
+GtkWidget* sond_vormerkung_seite_new(SondClient *client, GtkWidget *satz, GtkWidget *sb_box) {
+	static const gchar *const koepfe[SPALTEN] = { "Datum", "Bearbeiter", "Art", "Angabe", "Abgerechnet", "Text" };
 	Seite *s = g_new0(Seite, 1);
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -475,6 +501,7 @@ GtkWidget* sond_vormerkung_seite_new(SondClient *client, GtkWidget *satz) {
 
 	s->client = g_object_ref(client);
 	s->satz = satz;
+	s->sb_box = sb_box;
 	for (guint i = 0; i < SPALTEN - 1; i++)
 		s->spalten[i] = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
 	s->seite = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
@@ -517,7 +544,6 @@ void sond_vormerkung_seite_laden(GtkWidget *seite, gint64 akte_id) {
 	Seite *s = g_object_get_data(G_OBJECT(seite), "seite");
 
 	s->akte_id = akte_id;
-	s->geladen = FALSE;
 	gtk_list_box_remove_all(GTK_LIST_BOX(s->liste));
 	melden(s, "");
 	if (gtk_widget_get_mapped(seite))

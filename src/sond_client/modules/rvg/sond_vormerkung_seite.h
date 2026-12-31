@@ -25,8 +25,9 @@
 
 G_BEGIN_DECLS
 
-/* Seite "Vormerkung" der Akte: Zeiten und Auslagentatbestände. @satz: Feld mit dem Stundensatz der Akte */
-GtkWidget* sond_vormerkung_seite_new(SondClient *client, GtkWidget *satz);
+/* Seite "Kostenblatt" der Akte: Zeiten und Auslagentatbestände. @satz: Feld mit dem Stundensatz der
+ * Akte; @sb_box: ihre Haken für die Sachbearbeiter */
+GtkWidget* sond_vormerkung_seite_new(SondClient *client, GtkWidget *satz, GtkWidget *sb_box);
 
 /* @akte_id 0 = keine Akte; geladen wird, sobald die Seite zu sehen ist */
 void sond_vormerkung_seite_laden(GtkWidget *seite, gint64 akte_id);

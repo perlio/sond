@@ -461,6 +461,7 @@ static void position_free(gpointer data) {
 	SondRvgPosition *p = data;
 
 	g_free(p->text);
+	g_free(p->posten);
 	g_ptr_array_unref(p->anrechnungen);
 	g_free(p);
 }

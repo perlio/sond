@@ -29,6 +29,8 @@ G_BEGIN_DECLS
  * Auslagen kommen nicht hierher, sondern aus dem Journal. */
 #define SOND_VORMERKUNG_LABEL "Vormerkung"
 #define SOND_VORMERKUNG_KANTE "Vormerkung"    /* Akte -> Vormerkung */
+/* Rechnung -> Vormerkung. Abgerechnet ist, was eine nicht stornierte Rechnung berechnet */
+#define SOND_VORMERKUNG_BERECHNET "berechnet"
 
 #define SOND_VORMERKUNG_ZEIT        "Zeit"
 #define SOND_VORMERKUNG_KILOMETER   "Kilometer"
@@ -49,6 +51,7 @@ typedef struct {
 	gchar *von, *bis;       /* Zeit: "HH:MM" */
 	gint64 satz;            /* Zeit: Stundensatz in Cent */
 	gint64 menge;           /* Kilometer, Seiten oder Stufe */
+	gchar *rechnung;        /* abgerechnet mit dieser Nummer, aus den Kanten; NULL = offen */
 } SondVormerkung;
 
 SondVormerkung* sond_vormerkung_new(const gchar *art);

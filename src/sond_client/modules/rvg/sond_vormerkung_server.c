@@ -20,6 +20,7 @@
 
 #include "../../../sond_graph/sond_graph_db.h"
 #include "../../../sond_graph/sond_graph_edge.h"
+#include "sond_rvg_konto_server.h"
 
 /* neuestes Datum oben, am selben Tag nach Uhrzeit und Anlage */
 static gint ordnen(gconstpointer a, gconstpointer b) {
@@ -30,6 +31,51 @@ static gint ordnen(gconstpointer a, gconstpointer b) {
 		c = g_strcmp0(x->von, y->von);
 
 	return c ? c : (x->id > y->id) - (x->id < y->id);
+}
+
+/* an den Posten vermerken, welche gültige Rechnung sie berechnet */
+static gboolean rechnungen_zuordnen(SondClient *client, gint64 akte_id, GPtrArray *liste,
+		GError **error) {
+	g_autoptr(GPtrArray) rechnungen = NULL;
+	g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+	g_autoptr(GHashTable) nummern = g_hash_table_new(g_int64_hash, g_int64_equal);
+	GPtrArray *kanten = NULL;
+
+	if (!liste->len)
+		return TRUE;
+	rechnungen = sond_rvg_konto_liste(client, akte_id, error);
+	if (!rechnungen)
+		return FALSE;
+	for (guint i = 0; i < rechnungen->len; i++) {
+		SondRechnung *r = g_ptr_array_index(rechnungen, i);
+
+		if (!sond_rechnung_abziehbar(r))
+			continue;
+		g_array_append_val(ids, r->id);
+		g_hash_table_insert(nummern, &r->id, r->nummer);
+	}
+	if (!ids->len)
+		return TRUE;
+	kanten = sond_client_load_edges_multi(client, (const gint64*) ids->data, ids->len,
+			SOND_VORMERKUNG_BERECHNET, FALSE, error);
+	if (!kanten)
+		return FALSE;
+	for (guint i = 0; i < kanten->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+		gint64 von = sond_graph_edge_get_source_id(en->edge);
+		gint64 zu = sond_graph_edge_get_target_id(en->edge);
+		const gchar *nummer = g_hash_table_lookup(nummern, &von);
+
+		for (guint k = 0; nummer && k < liste->len; k++) {
+			SondVormerkung *v = g_ptr_array_index(liste, k);
+
+			if (v->id == zu && !v->rechnung)
+				v->rechnung = g_strdup(nummer);
+		}
+	}
+	g_ptr_array_unref(kanten);
+
+	return TRUE;
 }
 
 GPtrArray* sond_vormerkung_liste(SondClient *client, gint64 akte_id, GError **error) {
@@ -47,6 +93,8 @@ GPtrArray* sond_vormerkung_liste(SondClient *client, gint64 akte_id, GError **er
 	}
 	g_ptr_array_unref(kanten);
 	g_ptr_array_sort(liste, ordnen);
+	if (!rechnungen_zuordnen(client, akte_id, liste, error))
+		g_clear_pointer(&liste, g_ptr_array_unref);
 
 	return liste;
 }
@@ -111,6 +159,46 @@ gboolean sond_vormerkung_loeschen(SondClient *client, gint64 id, GError **error)
 	if (!ok)
 		sond_client_unlock_node(client, id, NULL);
 	g_clear_object(&node);
+
+	return ok;
+}
+
+gboolean sond_vormerkung_abrechnen(SondClient *client, gint64 akte_id, GArray *ids,
+		gint64 rechnung_id, GError **error) {
+	g_autoptr(GPtrArray) liste = NULL;
+	g_autoptr(GArray) offen = g_array_new(FALSE, FALSE, sizeof(gint64));
+	gboolean ok = TRUE;
+
+	if (!ids->len)
+		return TRUE;
+	liste = sond_vormerkung_liste(client, akte_id, error);
+	if (!liste)
+		return FALSE;
+	for (guint i = 0; i < liste->len; i++) {
+		const SondVormerkung *v = g_ptr_array_index(liste, i);
+
+		for (guint k = 0; !v->rechnung && k < ids->len; k++) {
+			if (g_array_index(ids, gint64, k) != v->id)
+				continue;
+			g_array_append_val(offen, v->id);
+			break;
+		}
+	}
+	if (!offen->len)
+		return TRUE;
+	/* für die Kanten genügt die Sperre auf der Rechnung */
+	if (!sond_client_lock_node(client, rechnung_id, "Abrechnen", error))
+		return FALSE;
+	for (guint i = 0; ok && i < offen->len; i++) {
+		SondGraphEdge *edge = sond_graph_edge_new();
+
+		sond_graph_edge_set_label(edge, SOND_VORMERKUNG_BERECHNET);
+		sond_graph_edge_set_source_id(edge, rechnung_id);
+		sond_graph_edge_set_target_id(edge, g_array_index(offen, gint64, i));
+		ok = sond_client_save_edge(client, edge, error);
+		g_object_unref(edge);
+	}
+	sond_client_unlock_node(client, rechnung_id, NULL);
 
 	return ok;
 }

@@ -1447,6 +1447,39 @@ static void handle_node_create_and_lock(SoupServer *soup_server,
 }
 
 /**
+ * handle_node_unlock_mine:
+ * POST /node/unlock_mine
+ *
+ * Gibt alle Sperren unter der Kennung des anfragenden Clients frei (Header X-Sond-Client-Id).
+ * Der Client ruft das nach dem Start auf: was er dann noch hält, ist liegengeblieben.
+ */
+static void handle_node_unlock_mine(SoupServer *soup_server, SoupServerMessage *msg,
+                                    const char *path, GHashTable *query, gpointer user_data) {
+    SondServer *server = SOND_SERVER(user_data);
+    const gchar *client_id = get_request_client_id(msg);
+    GError *error = NULL;
+    const gchar *username = NULL;
+
+    if (strcmp(soup_server_message_get_method(msg), "POST") != 0) {
+        send_error_response(msg, SOUP_STATUS_METHOD_NOT_ALLOWED, "Only POST allowed");
+        return;
+    }
+    if (!sond_server_check_authorization(server, msg, &username))
+        return;
+    if (!client_id || !client_id[0]) {
+        send_error_response(msg, SOUP_STATUS_BAD_REQUEST, "Missing client id");
+        return;
+    }
+    if (!sond_graph_db_unlock_client(server->db_conn, client_id, &error)) {
+        send_error_response(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR,
+                            error ? error->message : "unknown");
+        g_clear_error(&error);
+        return;
+    }
+    send_success_response(msg, NULL);
+}
+
+/**
  * handle_node_unlock:
  * POST /node/unlock/{id}
  *
@@ -1905,6 +1938,8 @@ static gboolean sond_server_prepare(SondServer*server,
                            handle_node_create_and_lock, server, NULL);
     soup_server_add_handler(server->soup_server, "/node/lock",
                            handle_node_lock, server, NULL);
+    soup_server_add_handler(server->soup_server, "/node/unlock_mine",
+                           handle_node_unlock_mine, server, NULL);
     soup_server_add_handler(server->soup_server, "/node/unlock",
                            handle_node_unlock, server, NULL);
     soup_server_add_handler(server->soup_server, "/mail/send",

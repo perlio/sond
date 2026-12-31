@@ -333,8 +333,10 @@ static void knoepfe(Ausgang *a) {
 			o && !o->entwurf && (!o->bestaetigung || o->akte_id > 0));
 	gtk_button_set_label(GTK_BUTTON(a->btn_versenden),
 			o && o->bestaetigung ? "Eingangsbestätigung …" : "Versand …");
+	gtk_button_set_label(GTK_BUTTON(a->btn_zurueck),
+			o && o->entwurf ? "Verwerfen …" : "Zurücknehmen");
 	gtk_widget_set_sensitive(a->btn_zurueck,
-			o && o->akte_id > 0 && !o->entwurf && !o->versandt && !o->rechnung);
+			o && o->akte_id > 0 && !o->versandt && (o->entwurf || !o->rechnung));
 	gtk_widget_set_sensitive(a->btn_buch_oeffnen, b && b->akte_id > 0 && b->datei);
 }
 

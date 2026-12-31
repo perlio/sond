@@ -75,6 +75,7 @@ static void position_schreiben(JsonBuilder *b, const SondRvgAbrechnung *abr,
 	zahl(b, "weitere_auftraggeber", p->weitere_auftraggeber);
 	zahl(b, "erhoehung_wert", p->erhoehung_wert);
 	text(b, "text", p->text);
+	text(b, "posten", p->posten);
 	ja(b, "ohne_ust", p->ohne_ust);
 	ja(b, "abgewaehlt", abgewaehlt && g_hash_table_contains(abgewaehlt, p));
 
@@ -199,6 +200,7 @@ static gboolean position_lesen(SondRvgDatei *d, SondRvgAngelegenheit *ang, JsonO
 	g_free(p->text);
 	p->text = text_lesen(o, "text");
 	p->ohne_ust = ja_lesen(o, "ohne_ust");
+	p->posten = text_lesen(o, "posten");
 	if (ja_lesen(o, "abgewaehlt"))
 		g_hash_table_add(d->abgewaehlt, p);
 

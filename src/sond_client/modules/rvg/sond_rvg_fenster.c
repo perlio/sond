@@ -33,6 +33,7 @@
 #include "../schriftverkehr/sond_dokument.h"
 #include "sond_rvg_konto_server.h"
 #include "../kalender/sond_kalender_hilfen.h"
+#include "sond_rvg_kostenblatt.h"
 #include "../../../gtk4/sond_datum_feld.h"
 
 typedef struct {
@@ -1086,6 +1087,17 @@ static void on_verwerfen_antwort(GObject *quelle, GAsyncResult *res, gpointer us
 	g_object_unref(fenster);
 }
 
+static void kostenblatt_uebernommen(gpointer data) {
+	eingaben_aufbauen(data);
+}
+
+static void on_kostenblatt_clicked(GtkButton *button, gpointer user_data) {
+	Fenster *f = user_data;
+
+	sond_rvg_kostenblatt_fenster(f->fenster, f->client, f->akte_id, f->abr,
+			kostenblatt_uebernommen, f);
+}
+
 static void on_rechnung_clicked(GtkButton *button, gpointer user_data) {
 	Fenster *f = user_data;
 
@@ -1377,6 +1389,11 @@ void sond_rvg_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_
 
 	g_signal_connect(laden, "clicked", G_CALLBACK(on_laden_clicked), f);
 	gtk_box_append(GTK_BOX(fuss), laden);
+
+	GtkWidget *kostenblatt = gtk_button_new_with_label("Aus Kostenblatt …");
+
+	g_signal_connect(kostenblatt, "clicked", G_CALLBACK(on_kostenblatt_clicked), f);
+	gtk_box_append(GTK_BOX(fuss), kostenblatt);
 
 	GtkWidget *rechnung = gtk_button_new_with_label("Rechnung …");
 

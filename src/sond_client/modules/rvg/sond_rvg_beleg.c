@@ -33,6 +33,9 @@
 #include "../schriftverkehr/sond_schriftverkehr_server.h"
 #include "sond_rvg_konto_server.h"
 #include "sond_rvg_nummer.h"
+#include "sond_vormerkung_server.h"
+#include "sond_rvg_posten.h"
+#include "sond_rvg_datei.h"
 
 static gboolean fehler(GError **error, const gchar *text) {
 	g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, text);
@@ -348,6 +351,20 @@ gboolean sond_rvg_beleg_buchen(SondClient *client, gint64 akte_id, const SondDok
 			ok = sond_rvg_konto_storniert(client, alt->id, r->nummer, error);
 			sond_client_unlock_node(client, alt->id, NULL);
 		}
+	}
+
+	/* das Kostenblatt: die Rechnung an ihre Posten hängen */
+	if (ok && !r->bezug && r->eingaben) {
+		const SondRechnung *da = mit_nummer(alle, r->nummer);
+		SondRvgDatei *eingaben = sond_rvg_datei_aus_text(r->eingaben, error);
+
+		ok = eingaben != NULL;
+		if (ok) {
+			g_autoptr(GArray) ids = sond_rvg_posten_ids(eingaben->abr);
+
+			ok = sond_vormerkung_abrechnen(client, akte_id, ids, da ? da->id : r->id, error);
+		}
+		sond_rvg_datei_free(eingaben);
 	}
 
 ende:
