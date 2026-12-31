@@ -27,22 +27,23 @@
 #include "sond_rvg_beleg.h"
 #include "sond_rvg_konto_server.h"
 
-#define SPALTEN 7
+#define SPALTEN 5           /* Datum, Text, Honorar, Auslagen, Fremdgeld */
+#define SPALTE_TEXT 1
 
 typedef struct {
 	SondClient *client;
 	GtkWidget *seite, *liste, *hinweis, *btn_oeffnen, *btn_storno;
-	GtkSizeGroup *spalten[SPALTEN - 1];
+	GtkSizeGroup *spalten[SPALTEN];
+	GtkWidget *saldo[3];    /* Honorar, Auslagen, Fremdgeld */
 	gint64 akte_id;
 	gchar *akte;
-	gboolean geladen;
 	GtkWindow *fenster;     /* auf dessen Aktivwerden neu geladen wird */
 } Konto;
 
 static void konto_free(gpointer data) {
 	Konto *k = data;
 
-	for (guint i = 0; i < SPALTEN - 1; i++)
+	for (guint i = 0; i < SPALTEN; i++)
 		g_object_unref(k->spalten[i]);
 	g_object_unref(k->client);
 	g_free(k->akte);
@@ -68,18 +69,30 @@ static GtkWidget* zeile_bauen(Konto *k, const gchar *const *texte) {
 		GtkWidget *label = gtk_label_new(texte[i]);
 
 		/* die Beträge rechtsbündig */
-		gtk_label_set_xalign(GTK_LABEL(label), i >= 2 && i <= 4 ? 1.0f : 0.0f);
-		gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
-		if (i < SPALTEN - 1)
-			gtk_size_group_add_widget(k->spalten[i], label);
-		else
+		gtk_label_set_xalign(GTK_LABEL(label), i > SPALTE_TEXT ? 1.0f : 0.0f);
+		gtk_label_set_yalign(GTK_LABEL(label), 0.0f);
+		if (i == SPALTE_TEXT) {
+			/* umbrechen: auch das Ende ("storniert durch …") muss zu lesen sein */
+			gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+			gtk_label_set_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
+			gtk_label_set_width_chars(GTK_LABEL(label), 20);
 			gtk_widget_set_hexpand(label, TRUE);
+		} else {
+			gtk_label_set_width_chars(GTK_LABEL(label), i ? 13 : 10);
+			gtk_size_group_add_widget(k->spalten[i], label);
+		}
 		gtk_box_append(GTK_BOX(box), label);
 	}
 	gtk_widget_set_margin_start(box, 6);
 	gtk_widget_set_margin_end(box, 6);
 
 	return box;
+}
+
+/* Kopf und Salden stehen außerhalb der Liste: deren Zeilen sind beidseits 2 px eingerückt */
+static void wie_listenzeile(GtkWidget *zeile) {
+	gtk_widget_set_margin_start(zeile, gtk_widget_get_margin_start(zeile) + 2);
+	gtk_widget_set_margin_end(zeile, gtk_widget_get_margin_end(zeile) + 2);
 }
 
 static SondRechnung* gewaehlt(Konto *k) {
@@ -95,55 +108,65 @@ static void knoepfe(Konto *k) {
 	gtk_widget_set_sensitive(k->btn_storno, r && sond_rechnung_abziehbar(r));
 }
 
+/* die Salden unter der Liste; @zeilen NULL: leer */
+static void saldo_zeigen(Konto *k, GPtrArray *zeilen) {
+	gint64 summen[3] = { 0 };
+
+	if (zeilen)
+		sond_konto_saldo(zeilen, &summen[0], &summen[1], &summen[2]);
+	for (guint i = 0; i < 3; i++) {
+		g_autofree gchar *text = zeilen ? sond_konto_betrag_text(summen[i]) : g_strdup("");
+
+		gtk_label_set_text(GTK_LABEL(k->saldo[i]), text);
+	}
+}
+
+/* @liste (element-type SondRechnung) wird geleert: die Rechnungen gehören dann den Zeilen */
+static void zeigen(Konto *k, GPtrArray *liste) {
+	g_autoptr(GPtrArray) zeilen = sond_konto_zeilen(liste);
+
+	for (guint i = 0; i < zeilen->len; i++) {
+		const SondKontoZeile *z = g_ptr_array_index(zeilen, i);
+		g_autofree gchar *datum = kal_datum_anzeige(z->datum);
+		g_autofree gchar *honorar = z->rechnung || z->honorar ?
+				sond_konto_betrag_text(z->honorar) : g_strdup("");
+		g_autofree gchar *auslagen = z->auslagen ?
+				sond_konto_betrag_text(z->auslagen) : g_strdup("");
+		g_autofree gchar *fremdgeld = z->fremdgeld ?
+				sond_konto_betrag_text(z->fremdgeld) : g_strdup("");
+		const gchar *texte[SPALTEN] = { datum, z->text, honorar, auslagen, fremdgeld };
+		GtkWidget *row = gtk_list_box_row_new();
+
+		gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), zeile_bauen(k, texte));
+		if (z->rechnung)
+			g_object_set_data_full(G_OBJECT(row), "rechnung", (SondRechnung*) z->rechnung,
+					(GDestroyNotify) sond_rechnung_free);
+		gtk_list_box_append(GTK_LIST_BOX(k->liste), row);
+	}
+	saldo_zeigen(k, zeilen);
+	if (!zeilen->len)
+		melden(k, "Noch keine Buchung");
+	g_ptr_array_set_free_func(liste, NULL);
+	g_ptr_array_set_size(liste, 0);
+}
+
 static void laden(Konto *k) {
 	GError *error = NULL;
-	GPtrArray *liste = NULL;
-	gint64 summe = 0;
+	g_autoptr(GPtrArray) liste = NULL;
 
 	gtk_list_box_remove_all(GTK_LIST_BOX(k->liste));
+	saldo_zeigen(k, NULL);
 	melden(k, "");
-	k->geladen = TRUE;
 	if (k->akte_id <= 0 || !sond_client_login(k->client, NULL)) {
 		knoepfe(k);
 
 		return;
 	}
 	liste = sond_rvg_konto_liste(k->client, k->akte_id, &error);
-	if (!liste) {
+	if (!liste)
 		fehler_melden(k, "Nicht geladen", &error);
-		knoepfe(k);
-
-		return;
-	}
-	g_ptr_array_set_free_func(liste, NULL);   /* gehören dann den Zeilen */
-	for (guint i = 0; i < liste->len; i++) {
-		SondRechnung *r = g_ptr_array_index(liste, i);
-		g_autofree gchar *datum = kal_datum_anzeige(r->datum);
-		g_autofree gchar *netto = sond_rvg_betrag_text(r->netto);
-		g_autofree gchar *ust = sond_rvg_betrag_text(r->ust);
-		g_autofree gchar *brutto = sond_rvg_betrag_text(sond_rechnung_brutto(r));
-		g_autofree gchar *stand = r->bezug ? g_strdup_printf("Storno zu %s", r->bezug) :
-				r->storniert ? g_strdup_printf("storniert (%s)", r->storniert) : g_strdup("");
-		g_autofree gchar *wer = g_strndup(r->empfaenger ? r->empfaenger : "",
-				r->empfaenger ? strcspn(r->empfaenger, "\n") : 0);
-		const gchar *texte[SPALTEN] = { datum, r->nummer ? r->nummer : "", netto, ust, brutto,
-				stand, wer };
-		GtkWidget *row = gtk_list_box_row_new();
-
-		gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), zeile_bauen(k, texte));
-		g_object_set_data_full(G_OBJECT(row), "rechnung", r, (GDestroyNotify) sond_rechnung_free);
-		gtk_list_box_append(GTK_LIST_BOX(k->liste), row);
-		summe += sond_rechnung_brutto(r);
-	}
-	if (!liste->len)
-		melden(k, "Noch keine Rechnung");
-	else {
-		g_autofree gchar *betrag = sond_rvg_betrag_text(summe);
-		g_autofree gchar *text = g_strdup_printf("Berechnet zusammen: %s € brutto", betrag);
-
-		melden(k, text);
-	}
-	g_ptr_array_unref(liste);
+	else
+		zeigen(k, liste);
 	knoepfe(k);
 }
 
@@ -264,13 +287,13 @@ static void on_fenster_aktiv(GObject *fenster, GParamSpec *pspec, gpointer user_
 		laden(k);
 }
 
+/* jedes Mal neu laden: ausgefertigt wird auf einer anderen Seite */
 static void on_map(GtkWidget *widget, gpointer user_data) {
 	Konto *k = user_data;
 
 	if (!k->fenster && (k->fenster = fenster_von(k)))
 		g_signal_connect(k->fenster, "notify::is-active", G_CALLBACK(on_fenster_aktiv), k);
-	if (!k->geladen)
-		laden(k);
+	laden(k);
 }
 
 /* die Seite verschwindet vor dem Fenster */
@@ -292,8 +315,10 @@ static GtkWidget* knopf(Konto *k, GtkWidget *leiste, const gchar *text, GCallbac
 }
 
 GtkWidget* sond_rvg_konto_seite_new(SondClient *client, GtkWidget *abrechnung) {
-	static const gchar *const koepfe[SPALTEN] = { "Datum", "Nummer", "Netto €", "USt €",
-			"Brutto €", "Stand", "Empfänger" };
+	static const gchar *const koepfe[SPALTEN] = { "Datum", "Text", "Honorar €", "Auslagen €",
+			"Fremdgeld €" };
+	static const gchar *const leer[SPALTEN] = { "", "Saldo (Minus: uns steht etwas zu)", "", "",
+			"" };
 	Konto *k = g_new0(Konto, 1);
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -301,7 +326,7 @@ GtkWidget* sond_rvg_konto_seite_new(SondClient *client, GtkWidget *abrechnung) {
 	GtkWidget *kopf = NULL;
 
 	k->client = g_object_ref(client);
-	for (guint i = 0; i < SPALTEN - 1; i++)
+	for (guint i = 0; i < SPALTEN; i++)
 		k->spalten[i] = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
 	k->seite = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 
@@ -314,6 +339,7 @@ GtkWidget* sond_rvg_konto_seite_new(SondClient *client, GtkWidget *abrechnung) {
 	gtk_box_append(GTK_BOX(k->seite), leiste);
 
 	kopf = zeile_bauen(k, koepfe);
+	wie_listenzeile(kopf);
 	gtk_widget_add_css_class(kopf, "dim-label");
 	gtk_box_append(GTK_BOX(k->seite), kopf);
 
@@ -327,6 +353,19 @@ GtkWidget* sond_rvg_konto_seite_new(SondClient *client, GtkWidget *abrechnung) {
 	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), k->liste);
 	gtk_widget_set_vexpand(scroll, TRUE);
 	gtk_box_append(GTK_BOX(k->seite), scroll);
+
+	gtk_box_append(GTK_BOX(k->seite), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+	kopf = zeile_bauen(k, leer);
+	wie_listenzeile(kopf);
+	gtk_widget_add_css_class(kopf, "heading");
+	{
+		GtkWidget *label = gtk_widget_get_first_child(kopf);
+
+		for (guint i = 0; i < SPALTEN; i++, label = gtk_widget_get_next_sibling(label))
+			if (i > SPALTE_TEXT)
+				k->saldo[i - SPALTE_TEXT - 1] = label;
+	}
+	gtk_box_append(GTK_BOX(k->seite), kopf);
 
 	gtk_box_append(GTK_BOX(fuss), gtk_label_new("Markiert:"));
 	k->btn_oeffnen = knopf(k, fuss, "Öffnen", G_CALLBACK(on_oeffnen));
@@ -347,7 +386,6 @@ void sond_rvg_konto_seite_laden(GtkWidget *seite, gint64 akte_id, const gchar *a
 	k->akte_id = akte_id;
 	g_free(k->akte);
 	k->akte = g_strdup(akte ? akte : "");
-	k->geladen = FALSE;
 	gtk_list_box_remove_all(GTK_LIST_BOX(k->liste));
 	melden(k, "");
 	if (gtk_widget_get_mapped(seite))

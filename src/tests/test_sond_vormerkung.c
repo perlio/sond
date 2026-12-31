@@ -185,7 +185,115 @@ static void test_entwurf(void) {
 	g_ptr_array_unref(alle);
 }
 
+static SondRechnung* gebucht(gint64 id, const gchar *nummer, const gchar *datum, gint64 netto,
+		gint64 ust) {
+	SondRechnung *r = rechnung(nummer, NULL);
+
+	r->id = id;
+	g_free(r->datum);
+	r->datum = g_strdup(datum);
+	r->netto = netto;
+	r->ust = ust;
+
+	return r;
+}
+
+static const SondKontoZeile* konto_zeile(GPtrArray *zeilen, guint i) {
+	return g_ptr_array_index(zeilen, i);
+}
+
+/* Vorschuss, Schlussrechnung mit Abzug, Storno: Reihenfolge, Vorzeichen, Saldo */
+static void test_konto(void) {
+	GPtrArray *r = g_ptr_array_new_with_free_func((GDestroyNotify) sond_rechnung_free);
+	SondRechnung *a = gebucht(10, "2026-0001", "2026-11-01", 100000, 19000);
+	SondRechnung *b = gebucht(11, "2026-0002", "2026-12-31", 50000, 9500);
+	SondRechnung *c = gebucht(12, "2026-0003", "2026-12-31", -50000, -9500);
+	GPtrArray *zeilen = NULL;
+	gint64 h = 1, aus = 1, fremd = 1;
+
+	b->durchlaufend = 1200;
+	c->durchlaufend = -1200;
+	g_free(a->empfaenger);
+	a->empfaenger = g_strdup("per E-Mail: m@example.org\nManfred Muster\nWeg 1");
+	g_free(b->empfaenger);
+	b->empfaenger = g_strdup("Erika Muster\nWeg 2");
+	g_free(b->abgezogen);
+	b->abgezogen = g_strdup("2026-0001\n");
+	g_free(b->storniert);
+	b->storniert = g_strdup("2026-0003");
+	g_free(c->bezug);
+	c->bezug = g_strdup("2026-0002");
+
+	/* unsortiert, wie es kommen mag */
+	g_ptr_array_add(r, c);
+	g_ptr_array_add(r, a);
+	g_ptr_array_add(r, b);
+	zeilen = sond_konto_zeilen(r);
+	g_assert_cmpuint(zeilen->len, ==, 3);
+	g_assert_true(konto_zeile(zeilen, 0)->rechnung == a);
+	g_assert_true(konto_zeile(zeilen, 1)->rechnung == b);
+	g_assert_true(konto_zeile(zeilen, 2)->rechnung == c);
+	g_assert_cmpstr(konto_zeile(zeilen, 0)->text, ==, "Rechnung 2026-0001 an Manfred Muster");
+	g_assert_cmpstr(konto_zeile(zeilen, 1)->text, ==, "Rechnung 2026-0002 an Erika Muster "
+			"(abzüglich 2026-0001) – storniert durch 2026-0003");
+	g_assert_true(g_str_has_prefix(konto_zeile(zeilen, 2)->text,
+			"Stornorechnung 2026-0003 zu 2026-0002"));
+	g_assert_cmpint(konto_zeile(zeilen, 0)->honorar, ==, -119000);
+	g_assert_cmpint(konto_zeile(zeilen, 1)->honorar, ==, -60700);
+	g_assert_cmpint(konto_zeile(zeilen, 2)->honorar, ==, 60700);
+	/* Storno hebt genau auf: es bleibt die erste Rechnung */
+	sond_konto_saldo(zeilen, &h, &aus, &fremd);
+	g_assert_cmpint(h, ==, -119000);
+	g_assert_cmpint(aus, ==, 0);
+	g_assert_cmpint(fremd, ==, 0);
+	g_ptr_array_unref(zeilen);
+
+	/* leeres Konto */
+	g_ptr_array_set_size(r, 0);
+	zeilen = sond_konto_zeilen(r);
+	sond_konto_saldo(zeilen, &h, &aus, &fremd);
+	g_assert_cmpuint(zeilen->len, ==, 0);
+	g_assert_cmpint(h, ==, 0);
+	g_ptr_array_unref(zeilen);
+	g_ptr_array_unref(r);
+}
+
+static void test_konto_betrag(void) {
+	static const struct {
+		gint64 cent;
+		const gchar *text;
+	} faelle[] = { { 103244, "+1.032,44" }, { -43800, "-438,00" }, { 0, "0,00" },
+			{ 5, "+0,05" }, { -5, "-0,05" }, { -123456789, "-1.234.567,89" } };
+
+	for (guint i = 0; i < G_N_ELEMENTS(faelle); i++) {
+		g_autofree gchar *text = sond_konto_betrag_text(faelle[i].cent);
+
+		g_assert_cmpstr(text, ==, faelle[i].text);
+	}
+}
+
+/* Zeilen aus dem, was im Knoten steht: so, wie die Seite sie bekommt */
+static void test_konto_knoten(void) {
+	GPtrArray *r = g_ptr_array_new_with_free_func((GDestroyNotify) sond_rechnung_free);
+	SondRechnung *a = gebucht(7, "2026-0001", "2026-12-31", 86760, 16484);
+	SondGraphNode *node = sond_graph_node_new();
+	GPtrArray *zeilen = NULL;
+
+	sond_rechnung_in_knoten(a, node);
+	g_ptr_array_add(r, sond_rechnung_aus_knoten(node));
+	zeilen = sond_konto_zeilen(r);
+	g_assert_cmpint(konto_zeile(zeilen, 0)->honorar, ==, -103244);
+	g_assert_cmpstr(konto_zeile(zeilen, 0)->datum, ==, "2026-12-31");
+	g_ptr_array_unref(zeilen);
+	g_ptr_array_unref(r);
+	g_object_unref(node);
+	sond_rechnung_free(a);
+}
+
 void test_sond_vormerkung_register(void) {
+	g_test_add_func("/sond_vormerkung/konto", test_konto);
+	g_test_add_func("/sond_vormerkung/konto_betrag", test_konto_betrag);
+	g_test_add_func("/sond_vormerkung/konto_knoten", test_konto_knoten);
 	g_test_add_func("/sond_vormerkung/entwurf", test_entwurf);
 	g_test_add_func("/sond_vormerkung/dateien", test_dateien);
 	g_test_add_func("/sond_vormerkung/abzug", test_abzug);

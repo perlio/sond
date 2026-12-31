@@ -19,6 +19,9 @@
 
 #include "sond_rvg_konto.h"
 
+#include "../schriftverkehr/sond_dokument.h"
+#include "sond_rvg.h"
+
 void sond_rechnung_free(SondRechnung *r) {
 	if (!r)
 		return;
@@ -179,4 +182,98 @@ SondRechnung* sond_rechnung_aus_entwurf(const gchar *text, gchar **stand) {
 		*stand = g_key_file_get_string(kf, GRUPPE, "stand", NULL);
 
 	return r;
+}
+
+static void zeile_free(gpointer data) {
+	SondKontoZeile *z = data;
+
+	g_free(z->datum);
+	g_free(z->text);
+	g_free(z);
+}
+
+/* die erste Zeile der Anschrift, die kein Versandvermerk ist */
+static gchar* name_aus(const gchar *anschrift) {
+	g_auto(GStrv) zeilen = NULL;
+	g_autofree gchar *vermerk = NULL;
+
+	if (!anschrift)
+		return NULL;
+	zeilen = g_strsplit(anschrift, "\n", -1);
+	vermerk = sond_versandvermerk(anschrift);
+	for (guint i = vermerk ? 1 : 0; zeilen[i]; i++)
+		if (zeilen[i][0])
+			return g_strdup(zeilen[i]);
+
+	return NULL;
+}
+
+static gchar* text_zu(const SondRechnung *r) {
+	GString *s = g_string_new(NULL);
+	g_autofree gchar *name = name_aus(r->empfaenger);
+
+	if (r->bezug)
+		g_string_append_printf(s, "Stornorechnung %s zu %s", r->nummer ? r->nummer : "",
+				r->bezug);
+	else
+		g_string_append_printf(s, "Rechnung %s", r->nummer ? r->nummer : "");
+	if (name)
+		g_string_append_printf(s, " an %s", name);
+	if (r->abgezogen && r->abgezogen[0] && !r->bezug) {
+		g_auto(GStrv) nummern = g_strsplit(r->abgezogen, "\n", -1);
+		g_autoptr(GString) liste = g_string_new(NULL);
+
+		for (guint i = 0; nummern[i]; i++)
+			if (nummern[i][0])
+				g_string_append_printf(liste, "%s%s", liste->len ? ", " : "", nummern[i]);
+		g_string_append_printf(s, " (abzüglich %s)", liste->str);
+	}
+	if (r->storniert)
+		g_string_append_printf(s, " – storniert durch %s", r->storniert);
+
+	return g_string_free(s, FALSE);
+}
+
+/* nach Datum, am selben Tag in der Reihenfolge der Buchung */
+static gint aelteste_zuerst(gconstpointer a, gconstpointer b) {
+	const SondKontoZeile *x = *(SondKontoZeile* const*) a, *y = *(SondKontoZeile* const*) b;
+	gint c = g_strcmp0(x->datum, y->datum);
+	gint64 i = x->rechnung ? x->rechnung->id : 0, j = y->rechnung ? y->rechnung->id : 0;
+
+	return c ? c : (i > j) - (i < j);
+}
+
+GPtrArray* sond_konto_zeilen(GPtrArray *rechnungen) {
+	GPtrArray *zeilen = g_ptr_array_new_with_free_func(zeile_free);
+
+	for (guint i = 0; i < rechnungen->len; i++) {
+		const SondRechnung *r = g_ptr_array_index(rechnungen, i);
+		SondKontoZeile *z = g_new0(SondKontoZeile, 1);
+
+		z->rechnung = r;
+		z->datum = g_strdup(r->datum);
+		z->text = text_zu(r);
+		z->honorar = -sond_rechnung_brutto(r);
+		g_ptr_array_add(zeilen, z);
+	}
+	g_ptr_array_sort(zeilen, aelteste_zuerst);
+
+	return zeilen;
+}
+
+void sond_konto_saldo(GPtrArray *zeilen, gint64 *honorar, gint64 *auslagen, gint64 *fremdgeld) {
+	*honorar = *auslagen = *fremdgeld = 0;
+	for (guint i = 0; i < zeilen->len; i++) {
+		const SondKontoZeile *z = g_ptr_array_index(zeilen, i);
+
+		*honorar += z->honorar;
+		*auslagen += z->auslagen;
+		*fremdgeld += z->fremdgeld;
+	}
+}
+
+gchar* sond_konto_betrag_text(gint64 cent) {
+	g_autofree gchar *betrag = sond_rvg_betrag_text(cent);
+
+	return g_strconcat(cent > 0 ? "+" : "", betrag, NULL);
 }

@@ -351,6 +351,8 @@ Geändert am 31.12.2026 (nicht in der App ausprobiert):
   ergänzen.
   Anrede, Betreffzeilen und Zeichen wie beim Schreiben; IBAN/Steuernummer in Vorlage oder
   Briefbogen.
+- Der Rechnungsdialog hat "In die E-Akte legen" und "Abbrechen", keinen Vor-Entwurf mehr (die
+  Vorschau reicht); nach dem Ablegen schließen Dialog und Abrechnungsfenster.
 - Die erfassten Positionen stehen als Property am Dokument ("rechnungseingaben") und am
   gebuchten Rechnungsknoten ("eingaben"), keine JSON-Datei mehr. "Laden …" bietet die
   Entwürfe und Rechnungen der Akte an (nicht mehr aus anderen Akten).
@@ -407,6 +409,9 @@ Im Graphen:
   Dateien (ODT und JSON in der Bibliothek) und den Knoten "Rechnungszaehler".
 - Konten: Knoten (Nummer, Name, Spalte im Aktenkonto: Honorar/Auslagen/Fremdgeld/keine,
   Steuersatz).
+
+Schritt A gebaut (31.12.2026): die Seite zeigt Datum, Text, Honorar, Auslagen, Fremdgeld mit
+Saldo, bisher nur mit den Rechnungen. Schritt B (Journal, Konten, Buchungsmaske) folgt.
 
 Aktenkonto: Rechnungen der Akte und ihre Journalzeilen nach Datum, Spalten Honorar, Auslagen,
 Fremdgeld, je Spalte ein Saldo. Rechnungen mit Minus in Honorar; negativer Saldo = uns steht

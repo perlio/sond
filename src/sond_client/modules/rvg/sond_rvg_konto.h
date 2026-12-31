@@ -66,6 +66,22 @@ gchar* sond_rechnung_entwurf_text(const SondRechnung *r, const gchar *stand);
 /* NULL bei unlesbarem Text */
 SondRechnung* sond_rechnung_aus_entwurf(const gchar *text, gchar **stand);
 
+/* Eine Zeile des Aktenkontos. Minus: uns steht etwas zu; Plus: Geld liegt bei uns. */
+typedef struct {
+	const SondRechnung *rechnung;       /* geborgt; NULL: keine Rechnung */
+	gchar *datum;                       /* "JJJJ-MM-TT" */
+	gchar *text;
+	gint64 honorar, auslagen, fremdgeld;        /* Cent */
+} SondKontoZeile;
+
+/* die Zeilen zu @rechnungen (element-type SondRechnung), älteste zuerst; eine Rechnung steht
+ * mit Minus im Honorar, ein Storno mit Plus */
+GPtrArray* sond_konto_zeilen(GPtrArray *rechnungen);
+void sond_konto_saldo(GPtrArray *zeilen, gint64 *honorar, gint64 *auslagen, gint64 *fremdgeld);
+
+/* "+1.032,44", "-438,00", "0,00" (g_free) */
+gchar* sond_konto_betrag_text(gint64 cent);
+
 G_END_DECLS
 
 #endif

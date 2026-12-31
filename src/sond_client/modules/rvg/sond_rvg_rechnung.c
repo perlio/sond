@@ -83,11 +83,11 @@ static void melden(Dialog *d, const gchar *text) {
 	gtk_label_set_text(GTK_LABEL(d->status), text);
 }
 
-static void oeffnen(Dialog *d, const gchar *pfad) {
+static void oeffnen(GtkWindow *parent, const gchar *pfad) {
 	GFile *file = g_file_new_for_path(pfad);
 	GtkFileLauncher *launcher = gtk_file_launcher_new(file);
 
-	gtk_file_launcher_launch(launcher, d->fenster, NULL, NULL, NULL);
+	gtk_file_launcher_launch(launcher, parent, NULL, NULL, NULL);
 	g_object_unref(launcher);
 	g_object_unref(file);
 }
@@ -199,23 +199,21 @@ static gint64 kontakt_gewaehlt(Dialog *d) {
 	return i < d->kontakte->len ? g_array_index(d->kontakte, gint64, i) : 0;
 }
 
-/* @ansehen: nur eine Datei zum Ansehen, sonst der Entwurf in die E-Akte */
-static void erstellen(Dialog *d, gboolean ansehen) {
+/* der Entwurf in die E-Akte; danach ist die Abrechnung erledigt, beide Fenster schließen */
+static void erstellen(Dialog *d) {
 	GError *error = NULL;
 	SondRvgErgebnis *erg = NULL;
 	GtkTextBuffer *puffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(d->empfaenger));
 	GtkTextIter a, b;
-	g_autofree gchar *empfaenger = NULL, *vorlage = NULL, *akte_dir = NULL, *tmp = NULL,
-			*datei = NULL, *stand = NULL, *heute = NULL;
-	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+	g_autofree gchar *empfaenger = NULL, *vorlage = NULL, *akte_dir = NULL,
+			*datei = NULL, *stand = NULL;
 	g_autoptr(GString) abgezogen = g_string_new(NULL);
 	SondRvgRechnung r = { 0 };
 	gboolean neu = FALSE;
 
 	gtk_text_buffer_get_bounds(puffer, &a, &b);
 	empfaenger = g_strstrip(gtk_text_buffer_get_text(puffer, &a, &b, FALSE));
-	heute = g_date_time_format(jetzt, "%d.%m.%Y");
-	if (!ansehen && !empfaenger[0]) {
+	if (!empfaenger[0]) {
 		melden(d, "Der Empfänger fehlt.");
 
 		return;
@@ -230,7 +228,7 @@ static void erstellen(Dialog *d, gboolean ansehen) {
 	if (!frueher_abziehen(d, erg, abgezogen))
 		goto ende;
 	/* mehr abgezogen als berechnet: meist fehlen die alten Positionen */
-	if (!ansehen && erg->abzuege->len && erg->brutto < 0
+	if (erg->abzuege->len && erg->brutto < 0
 			&& !gtk_check_button_get_active(GTK_CHECK_BUTTON(d->guthaben))) {
 		gtk_widget_set_visible(d->guthaben, TRUE);
 		melden(d, "Abgezogen wird mehr, als diese Rechnung berechnet. Sind die Positionen der "
@@ -245,22 +243,6 @@ static void erstellen(Dialog *d, gboolean ansehen) {
 	r = (SondRvgRechnung) { .empfaenger = empfaenger, .akte = d->akte,
 			.zeitraum = gtk_editable_get_text(GTK_EDITABLE(d->zeitraum)) };
 
-	if (ansehen) {
-		g_autofree gchar *probe = NULL;
-
-		r.nummer = "ENTWURF";
-		r.datum = heute;
-		tmp = g_dir_make_tmp("sond-rvg-XXXXXX", &error);
-		if (!tmp)
-			goto fehler;
-		probe = g_build_filename(tmp, "Rechnung-Entwurf.odt", NULL);
-		if (!sond_rvg_odt_erstellen(vorlage, probe, &r, d->abr, erg, &error))
-			goto fehler;
-		oeffnen(d, probe);
-		melden(d, "Zum Ansehen geöffnet; in der E-Akte liegt noch nichts.");
-		goto ende;
-	}
-
 	stand = sond_rechnung_stand(d->rechnungen, NULL);
 	{
 		SondRechnung beleg = { .empfaenger = empfaenger, .an_id = kontakt_gewaehlt(d),
@@ -269,17 +251,27 @@ static void erstellen(Dialog *d, gboolean ansehen) {
 				.ust_prozent = d->abr->ust_prozent };
 
 		g_autofree gchar *eingaben = sond_rvg_datei_text(d->abr, d->abgewaehlt, &r);
-		g_autofree gchar *text = g_strdup_printf("Der Entwurf liegt in der E-Akte. Nummer und "
-				"Buchung folgen beim Ausfertigen.%s", neu ? "\nIm Ordner \"Vorlagen\" wurde "
-				SOND_BRIEFVORLAGE " neu angelegt: bitte anpassen (dann den Entwurf neu "
-				"erstellen)." : "");
-
 		if (!sond_rvg_beleg_entwurf(d->client, d->akte_id, vorlage, akte_dir, &beleg, stand, &r,
 				d->abr, erg, eingaben, &datei, &error))
 			goto fehler;
-		g_object_set_data_full(G_OBJECT(d->parent), "rvg-rechnung", g_strdup(datei), g_free);
-		oeffnen(d, datei);
-		melden(d, text);
+	}
+	{
+		GtkWindow *abrechnung = d->parent;
+		GtkWindow *haupt = gtk_window_get_transient_for(abrechnung);
+
+		/* damit das Schließen nicht nachfragt */
+		g_object_set_data(G_OBJECT(abrechnung), "rvg-rechnung", GINT_TO_POINTER(TRUE));
+		oeffnen(haupt, datei);
+		if (neu) {
+			GtkAlertDialog *hinweis = gtk_alert_dialog_new("Im Ordner \"Vorlagen\" wurde "
+					SOND_BRIEFVORLAGE " neu angelegt: bitte anpassen und den Entwurf neu "
+					"erstellen.");
+
+			gtk_alert_dialog_show(hinweis, haupt);
+			g_object_unref(hinweis);
+		}
+		gtk_window_close(d->fenster);      /* gibt @d frei */
+		gtk_window_close(abrechnung);
 	}
 	goto ende;
 
@@ -295,36 +287,8 @@ ende:
 	sond_rvg_ergebnis_free(erg);
 }
 
-static void on_entwurf(GtkButton *button, gpointer user_data) {
-	erstellen(user_data, TRUE);
-}
-
-static void on_nochmal_antwort(GObject *quelle, GAsyncResult *res, gpointer user_data) {
-	GtkWindow *fenster = user_data;
-	Dialog *d = g_object_get_data(G_OBJECT(fenster), "rechnung");
-
-	if (d && gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(quelle), res, NULL) == 1)
-		erstellen(d, FALSE);
-	g_object_unref(fenster);
-}
-
 static void on_erstellen(GtkButton *button, gpointer user_data) {
-	Dialog *d = user_data;
-	const gchar *knoepfe[] = { "Zurück", "Noch einen anlegen", NULL };
-	GtkAlertDialog *frage = NULL;
-
-	if (!g_object_get_data(G_OBJECT(d->parent), "rvg-rechnung")) {
-		erstellen(d, FALSE);
-
-		return;
-	}
-
-	frage = gtk_alert_dialog_new("Aus diesem Fenster liegt schon ein Entwurf in der E-Akte.");
-	gtk_alert_dialog_set_buttons(frage, knoepfe);
-	gtk_alert_dialog_set_cancel_button(frage, 0);
-	gtk_alert_dialog_set_default_button(frage, 0);
-	gtk_alert_dialog_choose(frage, d->fenster, NULL, on_nochmal_antwort, g_object_ref(d->fenster));
-	g_object_unref(frage);
+	erstellen(user_data);
 }
 
 static void on_schliessen(GtkButton *button, gpointer user_data) {
@@ -515,9 +479,8 @@ void sond_rvg_rechnung_dialog(GtkWindow *parent, SondClient *client, const SondR
 	gtk_box_append(GTK_BOX(box), d->status);
 
 	gtk_widget_set_halign(fuss, GTK_ALIGN_END);
-	knopf(fuss, "Entwurf ansehen", G_CALLBACK(on_entwurf), d);
 	knopf(fuss, "In die E-Akte legen", G_CALLBACK(on_erstellen), d);
-	knopf(fuss, "Schließen", G_CALLBACK(on_schliessen), d);
+	knopf(fuss, "Abbrechen", G_CALLBACK(on_schliessen), d);
 	gtk_box_append(GTK_BOX(box), fuss);
 
 	gtk_widget_set_margin_start(box, 12);
