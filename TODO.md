@@ -397,25 +397,61 @@ Die Seite "Abrechnung" der Akte wird zur Seite "Aktenkonto"; die Abrechnung geh�
 Gebucht werden die Zahlungsflüsse (z. B. Versicherung zahlt, Fremdgeld wird ausgekehrt,
 Mandant zahlt Gerichtskostenvorschuss zur Weiterleitung).
 
-Journal: eigene Tabelle auf dem Server, die einzige Ausnahme vom Graphen (steuerlich sauber).
-- Spalten: ID, Unter-ID, Datum, Konto, Gegenkonto (je vierstellig), Betrag, Akte (darf NULL
-  sein), Text; dazu Erfasst am und Erfasst von, vom Server gesetzt.
+Journal (31.12.2026, Nutzer; ersetzt die eigene Tabelle vom 27.12.): Buchungen sind Knoten im
+Graphen, ohne Änderungsschutz im Server. Der Server bleibt inhaltsblind.
+- Angaben: Buchungsnummer (Zähler wie bei den Rechnungen), Unter-ID, Datum, Konto, Gegenkonto
+  (je vierstellig), Betrag (brutto), USt-Satz (#301), Akte (Kante, darf fehlen), Text, Erfasst
+  am und von (setzt der Client).
 - Konto = Bank, Kasse, "Umbuchungen"; Gegenkonto = Sachkonto. Vorzeichen aus Sicht des Kontos:
   500 abgebucht = -500.
 - Unter-ID: mehrere Zeilen eines Belegs (Aufteilung einer Zahlung; Verrechnung Fremdgeld mit
   Honorar als zwei Zeilen auf "Umbuchungen").
 - Nur Geldbewegungen und Umbuchungen, keine Rechnungen (Ist-Versteuerung).
-- Nur neue Zeilen, kein Ändern oder Löschen. Storno ist eine Gegenbuchung (automatisch erzeugt,
-  der Text nennt die ID).
-- Keine Spalten für Rechnungsnummer oder "Storno von"; eine Zahlung auf eine bestimmte Rechnung
+- Der Client bietet kein Ändern und kein Löschen an, nur das Storno als Gegenbuchung (der Text
+  nennt die Buchungsnummer).
+- Keine Angaben für Rechnungsnummer oder "Storno von"; eine Zahlung auf eine bestimmte Rechnung
   steht im Text.
+
+Oberfläche (31.12.2026, Plan, noch nichts gebaut): eigenes Modul "Buchhaltung" im Hauptfenster.
+- Register "Buchen" (je Konto), "Journal" (Filter Zeitraum, Konto, Akte; Storno, Berichtigen),
+  "Konten" (Kontenplan, Saldo je Konto). Das Aktenkonto der Akte zeigt nur an.
+- Eingegeben werden Bruttobetrag und USt-Satz wie auf Auszug und Beleg; Netto und Steuer rechnet
+  sond, keine eigenen Zeilen für Vorsteuer und Umsatzsteuer.
+- Bank: je Kontoauszug (Knoten "Auszug": Konto, Nummer, Datum, Anfangs- und Endsaldo).
+  Anfangssaldo = Endsaldo des vorigen, Endsaldo wird abgetippt, "Buchen" erst bei Differenz 0,00.
+  Der Auszug wird als Ganzes gespeichert (Knoten "Auszug" zuletzt). Eine Zeile lässt sich auf
+  mehrere Gegenkonten oder Akten aufteilen. Abbrechen mit erfassten Zeilen warnt.
+- Kasse: wie Bank mit gezähltem Bestand, nie negativ. Umbuchungen: ohne Endsaldo, Summe 0.
+  Anfangsbestand je Geldkonto einmal beim Anlegen.
+- Akte ist Pflicht bei Konten mit Spalte im Aktenkonto. Bei weiterberechenbaren Konten nach dem
+  Buchen Frage, ob ins Kostenblatt (netto).
+- Berichtigen = Storno und Neubuchung in einem Schritt; bei Geldkonten in Summe 0.
+- Reihenfolge: 1. Konten, 2. Buchen mit Auszug, 3. Journal mit Storno und Berichtigen,
+  4. Buchungen im Aktenkonto, offene Rechnungen. Später möglich: Auszüge als CAMT/CSV einlesen.
+
+Kontenplan (31.12.2026): in der Datenbank, je Konto ein Knoten "Konto".
+- Nummer (eindeutig), Name, Art (Bank, Kasse, Umbuchung, Sachkonto), Spalte im Aktenkonto
+  (Honorar, Auslagen, Fremdgeld, keine), USt-Satz als Vorschlag, weiterberechenbar,
+  Anfangsbestand mit Datum (Bank, Kasse).
+- Ist der Plan leer, "Vorschlag SKR03 anlegen" (Liste im Programm); ein neuer Programmstand
+  überschreibt nichts.
+- Sobald bebucht, setzt der Client durch: Nummer, Art und Spalte bleiben, kein Löschen (nur
+  ausblenden), Name änderbar.
+- Vorschlag: 1000 Kasse, 1200 Bank, 1360 Geldtransit, 1592 Fremdgeld (Spalte Fremdgeld), 1590
+  Durchlaufende Posten (Auslagen), 8400, 8300, 8100, 8336, 8338 Erlöse (Honorar), 1780
+  USt-Vorauszahlungen, 1800 und 1890 Privat, 4120, 4130 Personal, 4210, 4360, 4380, 4806, 4530,
+  4600, 4670, 4910, 4920, 4930, 4940, 4945, 4950, 4955, 4970 Kosten, 0420, 0480 Anschaffungen.
+- Mit dem Steuerberater klären: freie Nummer für "Umbuchungen", Nummer des Anderkontos.
+
+Schritt 1 gebaut (31.12.2026, nicht in der App ausprobiert): Modul "Buchhaltung" mit Register
+"Konten" (buch/); "Vorschlag SKR03 anlegen" bei leerem Plan, "Umbuchungen" vorläufig 1399.
+Die Sperren für bebuchte Konten und der Saldo je Konto folgen mit den Buchungen (Schritt 2).
 
 Im Graphen:
 - Rechnung: Knoten (Nummer, Datum, Netto, USt, Brutto, Datei), Kante zur Akte, angelegt bei der
   Vergabe der Nummer; wird nicht geändert, sondern storniert. Heute gibt es Rechnungen nur als
   Dateien (ODT und JSON in der Bibliothek) und den Knoten "Rechnungszaehler".
-- Konten: Knoten (Nummer, Name, Spalte im Aktenkonto: Honorar/Auslagen/Fremdgeld/keine,
-  Steuersatz).
+- Konten: Knoten, siehe "Kontenplan".
 
 Schritt A gebaut (31.12.2026): die Seite zeigt Datum, Text, Honorar, Auslagen, Fremdgeld mit
 Saldo, bisher nur mit den Rechnungen. Schritt B (Journal, Konten, Buchungsmaske) folgt.
@@ -1396,7 +1432,8 @@ CTag = MD5 über alle ETags. Schreibende Methoden: 403. Zeiten als Europe/Berlin
 Erproben: Thunderbird (Neuer Kalender, Im Netzwerk, CalDAV, URL http://host:8008/), DAVx5 (Basis-URL
 http://host:8008/). Für Telefone alle_schnittstellen=true und TLS davor (Reverse-Proxy), Basic im Klartext
 nur im Test.
-Offen: Schreiben (PUT/DELETE, Sperren, Statuslogik), sync-collection, VTODO, TLS in der Brücke, Outlook.
+Offen: sync-collection, VTODO, TLS in der Brücke, Outlook. Schreiben über CalDAV wird nicht
+gebraucht (31.12.2026).
 
 ## Ideen
 

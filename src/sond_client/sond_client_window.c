@@ -24,6 +24,7 @@
 #include "modules/kalender/sond_module_kalender.h"
 #include "modules/kontakt/sond_module_kontakte.h"
 #include "modules/sond_module_buero.h"
+#include "modules/buch/sond_module_buch.h"
 #include "modules/vorrat/sond_fristwarnung.h"
 #include "../sond_log_and_error.h"
 
@@ -193,6 +194,9 @@ SondClientWindow* sond_client_window_new(GtkApplication *app, SondClient *client
     /* Akte-Modul erstellen */
     window->module_akte = sond_module_akte_new(client);
     gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_akte, "akte", "Akte");
+
+    gtk_stack_add_titled(GTK_STACK(window->main_stack), sond_module_buch_new(client), "buch",
+            "Buchhaltung");
 
     /* Kalender-Modul erstellen */
     window->module_kalender = sond_module_kalender_new(client);

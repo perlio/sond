@@ -51,6 +51,7 @@ void test_akten_merkliste_register(void);
 void test_fileparts_root_register(void);
 void test_sond_rvg_register(void);
 void test_sond_vormerkung_register(void);
+void test_sond_konto_register(void);
 void test_sond_kontakt_adresse_register(void);
 void test_sond_dokument_register(void);
 void test_sond_aufgabe_register(void);
@@ -89,6 +90,7 @@ main(int argc, char *argv[])
     test_fileparts_root_register();
     test_sond_rvg_register();
     test_sond_vormerkung_register();
+    test_sond_konto_register();
     test_sond_kontakt_adresse_register();
     test_sond_dokument_register();
     test_sond_aufgabe_register();
