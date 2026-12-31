@@ -1500,3 +1500,10 @@ Gebaut, in der App noch nicht ausprobiert.
   (Kurzbez, Gegenstand, SB, Stundensatz, vorgemerktes Ablegen/Reaktivieren).
 - #308 Nachtrag: Die Prüfung nach einem Ausfall schickt die Sitzung mit; ist sie ungültig,
   kommt sofort das Anmeldefenster.
+
+## #310 Beteiligte: Kontakt wählen, neu erfassen, wechseln (31.12.2026)
+Gebaut, in der App noch nicht ausprobiert.
+- Kontaktsuche: "Auswählen" (Doppelklick bleibt), "Abbrechen"; "Neuer Kontakt …" statt "Anlegen"
+  öffnet das Kontaktfenster mit den Angaben der Suche, angelegt wird erst mit "Speichern".
+- Beteiligtenfenster: "Kontakt bearbeiten …" und "Anderer Kontakt …". Ein Wechsel legt eine neue
+  Kante an und löscht die alte.

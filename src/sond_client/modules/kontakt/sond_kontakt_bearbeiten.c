@@ -137,7 +137,9 @@ struct _Bearbeiten {
     GtkWidget *oben_waehlen;
     GtkWidget *btn_speichern;
     void (*fertig)(gpointer);
+    KontaktGewaehlt angelegt;   /* statt @fertig bei einem neuen Kontakt (id 0 bis zum Speichern) */
     gpointer user_data;
+    gboolean art_fest;
 };
 
 static void nummer_zeile_free(gpointer data) {
@@ -735,8 +737,8 @@ static const gchar* art_pruefen(Bearbeiten *b) {
     }
     if (b->oben > 0)
         return "Eine Person gehört zu keiner Organisation als Teil: bitte \"gehört zu\" lösen.";
-    if (b->art_alt != 0)
-        return NULL;    /* Art steht fest */
+    if (b->art_alt != 0 || b->id == 0)
+        return NULL;    /* Art steht fest bzw. noch nichts da, was dazugehören könnte */
 
     GPtrArray *einheiten = sond_client_load_edges(b->client, b->id, "Teil von", TRUE, NULL);
     gboolean hat = einheiten == NULL || einheiten->len > 0;
@@ -1591,7 +1593,15 @@ static void on_speichern_clicked(GtkButton *button, gpointer user_data) {
     guint vorher = sond_client_get_aenderungen(b->client);
 
     if (ok) {
-        if (angaben_uebernehmen(b))
+        if (b->id == 0) {
+            angaben_uebernehmen(b);
+            ok = sond_client_save_node(b->client, b->node, &error);
+            if (ok) {
+                b->id = sond_graph_node_get_id(b->node);
+                /* wie beim Bearbeiten: scheitert gleich etwas, geht es unter Sperre weiter */
+                ok = sond_client_lock_node(b->client, b->id, LOCK_GRUND, &error);
+            }
+        } else if (angaben_uebernehmen(b))
             ok = sond_client_save_node(b->client, b->node, &error);
         if (ok)
             ok = nummern_speichern(b, &error);
@@ -1625,10 +1635,27 @@ static void on_speichern_clicked(GtkButton *button, gpointer user_data) {
     }
 
     void (*fertig)(gpointer) = b->fertig;
+    KontaktGewaehlt angelegt = b->angelegt;
     gpointer daten = b->user_data;
+    gint64 id = b->id;
+    g_autofree gchar *voll = NULL;
+
+    if (angelegt != NULL) {
+        g_autofree gchar *titel = kontakt_wert(b->node, "titel");
+        g_autofree gchar *vorname = kontakt_wert(b->node, "vorname");
+        g_autofree gchar *name = kontakt_wert(b->node, "name");
+        GString *s = g_string_new(NULL);
+
+        kontakt_teil_anhaengen(s, " ", titel);
+        kontakt_teil_anhaengen(s, " ", vorname);
+        kontakt_teil_anhaengen(s, " ", name);
+        voll = g_string_free(s, FALSE);
+    }
 
     gtk_window_destroy(b->fenster);     /* gibt b frei und die Sperre zurück */
-    if (fertig != NULL)
+    if (angelegt != NULL)
+        angelegt(id, voll, daten);
+    else if (fertig != NULL)
         fertig(daten);
 }
 
@@ -1645,7 +1672,8 @@ static void on_abbrechen_clicked(GtkButton *button, gpointer user_data) {
 static void on_destroy(GtkWidget *widget, gpointer user_data) {
     Bearbeiten *b = user_data;
 
-    sond_client_unlock_node(b->client, b->id, NULL);
+    if (b->id > 0)
+        sond_client_unlock_node(b->client, b->id, NULL);
     if (b->art_alt != 0)
         g_object_unref(b->dd_art);
     for (guint i = 0; i < G_N_ELEMENTS(FELDER); i++)
@@ -1669,12 +1697,17 @@ static void angaben_bauen(Bearbeiten *b, GtkWidget *box) {
     gchar *art = kontakt_wert(b->node, "art");
 
     b->dd_art = gtk_drop_down_new_from_strings(ART_NAMEN);
+    guint wahl = 0;
+
     for (guint i = 1; i < G_N_ELEMENTS(ART_KUERZEL); i++) {
         if (strcmp(art, ART_KUERZEL[i]) == 0)
-            b->art_alt = i;
+            wahl = i;
     }
     g_free(art);
-    gtk_drop_down_set_selected(GTK_DROP_DOWN(b->dd_art), b->art_alt);
+    if (b->id > 0)
+        b->art_alt = wahl;
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(b->dd_art), wahl);
+    gtk_widget_set_sensitive(b->dd_art, !b->art_fest);
     gtk_widget_set_halign(b->dd_art, GTK_ALIGN_START);
     gtk_grid_attach(GTK_GRID(grid), beschriftung("Art"), 0, 0, 1, 1);
     if (b->art_alt == 0)
@@ -1710,6 +1743,127 @@ static void angaben_bauen(Bearbeiten *b, GtkWidget *box) {
     }
     gtk_box_append(GTK_BOX(box), ueberschrift("Angaben"));
     gtk_box_append(GTK_BOX(box), grid);
+}
+
+/* b->client, id, node und kanten stehen */
+static void fenster_bauen(Bearbeiten *b, GtkWindow *parent) {
+    GtkWidget *aussen = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *scroll = gtk_scrolled_window_new();
+    GtkWidget *knoepfe = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *abbrechen = gtk_button_new_with_label("Abbrechen");
+    GtkWidget *neu_nummer = gtk_button_new_with_label("Nummer hinzufügen");
+    GtkWidget *neu_anschrift = gtk_button_new_with_label("Anschrift hinzufügen");
+    GtkWidget *notiz_scroll = gtk_scrolled_window_new();
+
+    b->nummern = g_ptr_array_new_with_free_func(nummer_zeile_free);
+    b->anschriften = g_ptr_array_new_with_free_func(anschrift_zeile_free);
+    b->taetig = g_ptr_array_new_with_free_func(taetig_zeile_free);
+    b->fenster = GTK_WINDOW(gtk_window_new());
+    gtk_window_set_title(b->fenster, b->id > 0 ? "Kontakt bearbeiten" : "Neuer Kontakt");
+    gtk_window_set_default_size(b->fenster, 680, 720);
+    gtk_window_set_transient_for(b->fenster, parent);
+    gtk_window_set_modal(b->fenster, TRUE);
+    gtk_window_set_destroy_with_parent(b->fenster, TRUE);
+
+    angaben_bauen(b, box);
+
+    gtk_box_append(GTK_BOX(box), ueberschrift("Rufnummern"));
+    b->nummern_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_box_append(GTK_BOX(box), b->nummern_box);
+    gtk_widget_set_halign(neu_nummer, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(box), neu_nummer);
+    nummern_fuellen(b);
+    b->nummern_alt = nummern_signatur(b);
+
+    gtk_box_append(GTK_BOX(box), ueberschrift("Anschriften"));
+    b->anschriften_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_box_append(GTK_BOX(box), b->anschriften_box);
+    for (guint i = 0; i < b->kanten->len; i++) {
+        SondClientEdgeNode *en = g_ptr_array_index(b->kanten, i);
+
+        if (g_strcmp0(sond_graph_edge_get_label(en->edge), "Anschrift") == 0)
+            anschrift_anhaengen(b, en);
+    }
+    gtk_widget_set_halign(neu_anschrift, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(box), neu_anschrift);
+
+    GtkWidget *neu_taetig = gtk_button_new_with_label("Weg hinzufügen");
+    GtkWidget *oben_zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *oben_waehlen = gtk_button_new_with_label("Wählen");
+    GtkWidget *oben_loesen = gtk_button_new_with_label("Lösen");
+
+    b->taetig_abschnitt = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_box_append(GTK_BOX(box), b->taetig_abschnitt);
+    gtk_box_append(GTK_BOX(b->taetig_abschnitt), ueberschrift("Erreichbar über"));
+    b->taetig_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_box_append(GTK_BOX(b->taetig_abschnitt), b->taetig_box);
+    for (guint i = 0; i < b->kanten->len; i++) {
+        SondClientEdgeNode *en = g_ptr_array_index(b->kanten, i);
+
+        if (g_strcmp0(sond_graph_edge_get_label(en->edge), "erreichbar über") == 0)
+            taetig_anhaengen(b, en, sond_graph_node_get_id(en->node));
+        else if (g_strcmp0(sond_graph_edge_get_label(en->edge), "Teil von") == 0)
+            b->oben = b->oben_alt = sond_graph_node_get_id(en->node);
+    }
+    gtk_widget_set_halign(neu_taetig, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(b->taetig_abschnitt), neu_taetig);
+    b->neu_taetig = neu_taetig;
+
+    b->oben_abschnitt = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_box_append(GTK_BOX(box), b->oben_abschnitt);
+    gtk_box_append(GTK_BOX(b->oben_abschnitt), ueberschrift("Gehört zu (Teil einer Behörde oder Firma)"));
+    b->oben_label = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(b->oben_label), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(b->oben_label), TRUE);
+    gtk_widget_set_hexpand(b->oben_label, TRUE);
+    gtk_box_append(GTK_BOX(oben_zeile), b->oben_label);
+    gtk_box_append(GTK_BOX(oben_zeile), oben_waehlen);
+    gtk_box_append(GTK_BOX(oben_zeile), oben_loesen);
+    gtk_box_append(GTK_BOX(b->oben_abschnitt), oben_zeile);
+    b->oben_waehlen = oben_waehlen;
+    oben_zeigen(b);
+    art_anwenden(b);
+    g_signal_connect(b->dd_art, "notify::selected", G_CALLBACK(on_art_gewaehlt), b);
+
+    gtk_box_append(GTK_BOX(box), ueberschrift("Notiz"));
+    b->notiz = gtk_text_view_new();
+    b->notiz_alt = kontakt_wert(b->node, "notiz");
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(b->notiz), GTK_WRAP_WORD_CHAR);
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(b->notiz)), b->notiz_alt, -1);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(notiz_scroll), b->notiz);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(notiz_scroll), 100);
+    gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(notiz_scroll), TRUE);
+    gtk_box_append(GTK_BOX(box), notiz_scroll);
+
+    gtk_widget_set_margin_end(box, 8);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), box);
+    gtk_widget_set_vexpand(scroll, TRUE);
+
+    b->btn_speichern = gtk_button_new_with_label("Speichern");
+    gtk_widget_add_css_class(b->btn_speichern, "suggested-action");
+    gtk_widget_set_halign(knoepfe, GTK_ALIGN_END);
+    gtk_box_append(GTK_BOX(knoepfe), abbrechen);
+    gtk_box_append(GTK_BOX(knoepfe), b->btn_speichern);
+
+    gtk_widget_set_margin_top(aussen, 12);
+    gtk_widget_set_margin_bottom(aussen, 12);
+    gtk_widget_set_margin_start(aussen, 12);
+    gtk_widget_set_margin_end(aussen, 12);
+    gtk_box_append(GTK_BOX(aussen), scroll);
+    gtk_box_append(GTK_BOX(aussen), knoepfe);
+    gtk_window_set_child(b->fenster, aussen);
+
+    g_signal_connect(neu_taetig, "clicked", G_CALLBACK(on_taetig_neu), b);
+    g_signal_connect(oben_waehlen, "clicked", G_CALLBACK(on_oben_waehlen), b);
+    g_signal_connect(oben_loesen, "clicked", G_CALLBACK(on_oben_loesen), b);
+    g_signal_connect(neu_nummer, "clicked", G_CALLBACK(on_nummer_neu), b);
+    g_signal_connect(neu_anschrift, "clicked", G_CALLBACK(on_anschrift_neu), b);
+    g_signal_connect(abbrechen, "clicked", G_CALLBACK(on_abbrechen_clicked), b);
+    g_signal_connect(b->btn_speichern, "clicked", G_CALLBACK(on_speichern_clicked), b);
+    g_signal_connect(b->fenster, "destroy", G_CALLBACK(on_destroy), b);
+    gtk_window_present(b->fenster);
 }
 
 void sond_kontakt_bearbeiten(GtkWindow *parent, SondClient *client, gint64 kontakt_id,
@@ -1749,14 +1903,6 @@ void sond_kontakt_bearbeiten(GtkWindow *parent, SondClient *client, gint64 konta
     }
 
     Bearbeiten *b = g_new0(Bearbeiten, 1);
-    GtkWidget *aussen = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    GtkWidget *scroll = gtk_scrolled_window_new();
-    GtkWidget *knoepfe = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *abbrechen = gtk_button_new_with_label("Abbrechen");
-    GtkWidget *neu_nummer = gtk_button_new_with_label("Nummer hinzufügen");
-    GtkWidget *neu_anschrift = gtk_button_new_with_label("Anschrift hinzufügen");
-    GtkWidget *notiz_scroll = gtk_scrolled_window_new();
 
     b->client = g_object_ref(client);
     b->id = kontakt_id;
@@ -1764,112 +1910,25 @@ void sond_kontakt_bearbeiten(GtkWindow *parent, SondClient *client, gint64 konta
     b->kanten = kanten;
     b->fertig = fertig;
     b->user_data = user_data;
-    b->nummern = g_ptr_array_new_with_free_func(nummer_zeile_free);
-    b->anschriften = g_ptr_array_new_with_free_func(anschrift_zeile_free);
-    b->taetig = g_ptr_array_new_with_free_func(taetig_zeile_free);
-    b->fenster = GTK_WINDOW(gtk_window_new());
-    gtk_window_set_title(b->fenster, "Kontakt bearbeiten");
-    gtk_window_set_default_size(b->fenster, 680, 720);
-    gtk_window_set_transient_for(b->fenster, parent);
-    gtk_window_set_modal(b->fenster, TRUE);
-    gtk_window_set_destroy_with_parent(b->fenster, TRUE);
+    fenster_bauen(b, parent);
+}
 
-    angaben_bauen(b, box);
+void sond_kontakt_anlegen(GtkWindow *parent, SondClient *client, const gchar *art, gboolean art_fest,
+        const gchar *titel, const gchar *vorname, const gchar *name, KontaktGewaehlt angelegt,
+        gpointer user_data) {
+    Bearbeiten *b = g_new0(Bearbeiten, 1);
+    const struct { const gchar *key, *wert; } vorgaben[] = { { "art", art }, { "titel", titel },
+            { "vorname", vorname }, { "name", name } };
 
-    gtk_box_append(GTK_BOX(box), ueberschrift("Rufnummern"));
-    b->nummern_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_box_append(GTK_BOX(box), b->nummern_box);
-    gtk_widget_set_halign(neu_nummer, GTK_ALIGN_START);
-    gtk_box_append(GTK_BOX(box), neu_nummer);
-    nummern_fuellen(b);
-    b->nummern_alt = nummern_signatur(b);
-
-    gtk_box_append(GTK_BOX(box), ueberschrift("Anschriften"));
-    b->anschriften_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_box_append(GTK_BOX(box), b->anschriften_box);
-    for (guint i = 0; i < kanten->len; i++) {
-        SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
-
-        if (g_strcmp0(sond_graph_edge_get_label(en->edge), "Anschrift") == 0)
-            anschrift_anhaengen(b, en);
-    }
-    gtk_widget_set_halign(neu_anschrift, GTK_ALIGN_START);
-    gtk_box_append(GTK_BOX(box), neu_anschrift);
-
-    GtkWidget *neu_taetig = gtk_button_new_with_label("Weg hinzufügen");
-    GtkWidget *oben_zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *oben_waehlen = gtk_button_new_with_label("Wählen");
-    GtkWidget *oben_loesen = gtk_button_new_with_label("Lösen");
-
-    b->taetig_abschnitt = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_box_append(GTK_BOX(box), b->taetig_abschnitt);
-    gtk_box_append(GTK_BOX(b->taetig_abschnitt), ueberschrift("Erreichbar über"));
-    b->taetig_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_box_append(GTK_BOX(b->taetig_abschnitt), b->taetig_box);
-    for (guint i = 0; i < kanten->len; i++) {
-        SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
-
-        if (g_strcmp0(sond_graph_edge_get_label(en->edge), "erreichbar über") == 0)
-            taetig_anhaengen(b, en, sond_graph_node_get_id(en->node));
-        else if (g_strcmp0(sond_graph_edge_get_label(en->edge), "Teil von") == 0)
-            b->oben = b->oben_alt = sond_graph_node_get_id(en->node);
-    }
-    gtk_widget_set_halign(neu_taetig, GTK_ALIGN_START);
-    gtk_box_append(GTK_BOX(b->taetig_abschnitt), neu_taetig);
-    b->neu_taetig = neu_taetig;
-
-    b->oben_abschnitt = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_box_append(GTK_BOX(box), b->oben_abschnitt);
-    gtk_box_append(GTK_BOX(b->oben_abschnitt), ueberschrift("Gehört zu (Teil einer Behörde oder Firma)"));
-    b->oben_label = gtk_label_new("");
-    gtk_label_set_xalign(GTK_LABEL(b->oben_label), 0.0f);
-    gtk_label_set_wrap(GTK_LABEL(b->oben_label), TRUE);
-    gtk_widget_set_hexpand(b->oben_label, TRUE);
-    gtk_box_append(GTK_BOX(oben_zeile), b->oben_label);
-    gtk_box_append(GTK_BOX(oben_zeile), oben_waehlen);
-    gtk_box_append(GTK_BOX(oben_zeile), oben_loesen);
-    gtk_box_append(GTK_BOX(b->oben_abschnitt), oben_zeile);
-    b->oben_waehlen = oben_waehlen;
-    oben_zeigen(b);
-    art_anwenden(b);
-    g_signal_connect(b->dd_art, "notify::selected", G_CALLBACK(on_art_gewaehlt), b);
-
-    gtk_box_append(GTK_BOX(box), ueberschrift("Notiz"));
-    b->notiz = gtk_text_view_new();
-    b->notiz_alt = kontakt_wert(node, "notiz");
-    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(b->notiz), GTK_WRAP_WORD_CHAR);
-    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(b->notiz)), b->notiz_alt, -1);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(notiz_scroll), b->notiz);
-    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(notiz_scroll), 100);
-    gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(notiz_scroll), TRUE);
-    gtk_box_append(GTK_BOX(box), notiz_scroll);
-
-    gtk_widget_set_margin_end(box, 8);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), box);
-    gtk_widget_set_vexpand(scroll, TRUE);
-
-    b->btn_speichern = gtk_button_new_with_label("Speichern");
-    gtk_widget_add_css_class(b->btn_speichern, "suggested-action");
-    gtk_widget_set_halign(knoepfe, GTK_ALIGN_END);
-    gtk_box_append(GTK_BOX(knoepfe), abbrechen);
-    gtk_box_append(GTK_BOX(knoepfe), b->btn_speichern);
-
-    gtk_widget_set_margin_top(aussen, 12);
-    gtk_widget_set_margin_bottom(aussen, 12);
-    gtk_widget_set_margin_start(aussen, 12);
-    gtk_widget_set_margin_end(aussen, 12);
-    gtk_box_append(GTK_BOX(aussen), scroll);
-    gtk_box_append(GTK_BOX(aussen), knoepfe);
-    gtk_window_set_child(b->fenster, aussen);
-
-    g_signal_connect(neu_taetig, "clicked", G_CALLBACK(on_taetig_neu), b);
-    g_signal_connect(oben_waehlen, "clicked", G_CALLBACK(on_oben_waehlen), b);
-    g_signal_connect(oben_loesen, "clicked", G_CALLBACK(on_oben_loesen), b);
-    g_signal_connect(neu_nummer, "clicked", G_CALLBACK(on_nummer_neu), b);
-    g_signal_connect(neu_anschrift, "clicked", G_CALLBACK(on_anschrift_neu), b);
-    g_signal_connect(abbrechen, "clicked", G_CALLBACK(on_abbrechen_clicked), b);
-    g_signal_connect(b->btn_speichern, "clicked", G_CALLBACK(on_speichern_clicked), b);
-    g_signal_connect(b->fenster, "destroy", G_CALLBACK(on_destroy), b);
-    gtk_window_present(b->fenster);
+    b->client = g_object_ref(client);
+    b->node = sond_graph_node_new();
+    sond_graph_node_set_label(b->node, "Kontakt");
+    for (guint i = 0; i < G_N_ELEMENTS(vorgaben); i++)
+        if (vorgaben[i].wert != NULL && vorgaben[i].wert[0] != '\0')
+            sond_graph_node_set_property_string(b->node, vorgaben[i].key, vorgaben[i].wert);
+    b->kanten = g_ptr_array_new_with_free_func((GDestroyNotify) sond_client_edge_node_free);
+    b->angelegt = angelegt;
+    b->user_data = user_data;
+    b->art_fest = art_fest;
+    fenster_bauen(b, parent);
 }

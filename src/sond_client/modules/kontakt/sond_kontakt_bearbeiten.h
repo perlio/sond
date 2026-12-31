@@ -21,12 +21,19 @@
 
 #include <gtk/gtk.h>
 #include "../../sond_client.h"
+#include "sond_kontakt_suche.h"
 
 G_BEGIN_DECLS
 
 /* Kontakt sperren und bearbeiten; @fertig nach erfolgreichem Speichern */
 void sond_kontakt_bearbeiten(GtkWindow *parent, SondClient *client, gint64 kontakt_id,
         void (*fertig)(gpointer user_data), gpointer user_data);
+
+/* Neuen Kontakt erfassen, mit Art ("P", "O" oder ""), Titel, Vorname und Name vorbelegt; @art_fest:
+ * die Art ist nicht wählbar. Angelegt wird erst mit "Speichern", dann folgt @angelegt. */
+void sond_kontakt_anlegen(GtkWindow *parent, SondClient *client, const gchar *art, gboolean art_fest,
+        const gchar *titel, const gchar *vorname, const gchar *name, KontaktGewaehlt angelegt,
+        gpointer user_data);
 
 G_END_DECLS
 

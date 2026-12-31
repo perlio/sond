@@ -18,6 +18,8 @@
 
 #include "sond_akte_beteiligte_fenster.h"
 #include "../kontakt/sond_kontakt_daten.h"
+#include "../kontakt/sond_kontakt_suche.h"
+#include "../kontakt/sond_kontakt_bearbeiten.h"
 #include "../kontakt/sond_kontakt_adresse.h"
 #include "../kalender/sond_kalender_hilfen.h"
 
@@ -171,13 +173,16 @@ typedef struct {
     SondClient *client;
     gint64 akte_id;
     gint64 kontakt_id;
+    gint64 kontakt_alt;         /* laut gespeicherter Kante */
+    gboolean orga;
+    GtkWidget *l_name, *box_partner;
     SondGraphEdge *edge;        /* NULL: neu */
     BeteiligterFertig fertig;
     gpointer user_data;
     GDestroyNotify frei;
     GtkWidget *fenster;
     GtkWidget *e_rolle, *e_betreff[3], *e_vermerk, *e_zusatz, *tv_adressat, *tv_anrede;
-    GtkWidget *dd_anschrift;    /* NULL bei höchstens einer Anschrift */
+    GtkWidget *dd_anschrift;    /* sichtbar nur bei mehreren Anschriften */
     GArray *anschrift_ids;      /* zur Auswahl, Index 0 = keine Festlegung */
     gchar *anschrift_alt;
     gchar *anrede_standard;
@@ -344,7 +349,7 @@ gboolean sond_akte_beteiligte_anschreiben(SondClient *client, gint64 kontakt_id,
 /* Anschriftenblock und vorgeschlagene Briefanrede nach den Eingaben */
 static void vorschau_fuellen(Bearbeiten *b) {
     const KontaktErreichbarkeit *weg = NULL;
-    g_autofree gchar *name = b->e_partner != NULL ? g_strstrip(g_strdup(text_von(b->e_partner))) : NULL;
+    g_autofree gchar *name = b->orga ? g_strstrip(g_strdup(text_von(b->e_partner))) : NULL;
     g_autofree gchar *adressat = view_text(b->tv_adressat);
     g_autofree gchar *block = NULL;
     gchar *standard = NULL;
@@ -352,13 +357,13 @@ static void vorschau_fuellen(Bearbeiten *b) {
     Angaben an = { text_von(b->e_vermerk), adressat, text_von(b->e_zusatz), NULL, name,
             gtk_check_button_get_active(GTK_CHECK_BUTTON(b->cb_postfach)) };
 
-    if (b->e_partner != NULL) {
+    if (b->orga) {
         guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(b->dd_partner));
 
         an.ap_geschlecht = i < G_N_ELEMENTS(AP_GESCHLECHT) ? AP_GESCHLECHT[i] : "";
     }
     if (b->wege->len > 0) {
-        guint i = b->dd_anschrift != NULL ? gtk_drop_down_get_selected(GTK_DROP_DOWN(b->dd_anschrift)) : 0;
+        guint i = b->wege->len > 1 ? gtk_drop_down_get_selected(GTK_DROP_DOWN(b->dd_anschrift)) : 0;
 
         /* "nicht festgelegt": die erste */
         weg = g_ptr_array_index(b->wege, i > 0 && i <= b->wege->len ? i - 1 : 0);
@@ -384,10 +389,13 @@ static void on_geaendert(Bearbeiten *b) {
 static void on_speichern(GtkButton *button, gpointer user_data) {
     Bearbeiten *b = user_data;
     static const gchar *betreff_keys[] = { "betreff1", "betreff2", "betreff3" };
-    SondGraphEdge *edge = b->edge != NULL ? g_object_ref(b->edge) : sond_graph_edge_new();
+    /* ein anderer Kontakt braucht eine neue Kante, die bisherige fällt weg */
+    gboolean umhaengen = b->edge != NULL && b->kontakt_id != b->kontakt_alt;
+    gboolean neu_kante = b->edge == NULL || umhaengen;
+    SondGraphEdge *edge = neu_kante ? sond_graph_edge_new() : g_object_ref(b->edge);
     GError *error = NULL;
 
-    if (b->edge == NULL) {
+    if (neu_kante) {
         sond_graph_edge_set_label(edge, "Beteiligter");
         sond_graph_edge_set_source_id(edge, b->akte_id);
         sond_graph_edge_set_target_id(edge, b->kontakt_id);
@@ -401,7 +409,7 @@ static void on_speichern(GtkButton *button, gpointer user_data) {
     g_autofree gchar *anrede = view_text(b->tv_anrede);
 
     setzen(edge, "adressat", adressat);
-    if (b->e_partner != NULL) {
+    if (b->orga) {
         guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(b->dd_partner));
 
         setzen(edge, "ansprechpartner", text_von(b->e_partner));
@@ -411,7 +419,7 @@ static void on_speichern(GtkButton *button, gpointer user_data) {
     setzen(edge, "postfach", gtk_check_button_get_active(GTK_CHECK_BUTTON(b->cb_postfach)) ? "" : "nein");
     /* die erzeugte Anrede wird nicht gespeichert */
     setzen(edge, "briefanrede", g_strcmp0(anrede, b->anrede_standard) == 0 ? "" : anrede);
-    if (b->dd_anschrift != NULL) {
+    if (b->wege->len > 1) {
         guint wahl = gtk_drop_down_get_selected(GTK_DROP_DOWN(b->dd_anschrift));
         gint64 id = wahl < b->anschrift_ids->len ? g_array_index(b->anschrift_ids, gint64, wahl) : 0;
         g_autofree gchar *neu = id > 0 ? g_strdup_printf("%" G_GINT64_FORMAT, id) : g_strdup("");
@@ -428,6 +436,9 @@ static void on_speichern(GtkButton *button, gpointer user_data) {
 
         return;
     }
+    if (umhaengen && !sond_client_delete_edge(b->client, sond_graph_edge_get_id(b->edge), &error))
+        fehler_melden(gtk_window_get_transient_for(GTK_WINDOW(b->fenster)),
+                "Gespeichert, aber der bisherige Beteiligte ließ sich nicht entfernen", &error);
     if (b->fertig != NULL)
         b->fertig(b->user_data);
     gtk_window_destroy(GTK_WINDOW(b->fenster));
@@ -441,6 +452,7 @@ static GtkWidget* eingabezeile(GtkWidget *grid, gint zeile, const gchar *name, G
     gtk_grid_attach(GTK_GRID(grid), label, 0, zeile, 1, 1);
     gtk_widget_set_hexpand(widget, TRUE);
     gtk_grid_attach(GTK_GRID(grid), widget, 1, zeile, 1, 1);
+    g_object_set_data(G_OBJECT(widget), "beschriftung", label);
 
     return widget;
 }
@@ -455,6 +467,103 @@ static GtkWidget* entry_mit(const gchar *text) {
 
 static gchar* wert_oder(SondGraphEdge *edge, const gchar *key, const gchar *sonst) {
     return edge != NULL ? kontakt_kante_wert(edge, key) : g_strdup(sonst != NULL ? sonst : "");
+}
+
+static void zeile_sichtbar(GtkWidget *widget, gboolean sichtbar) {
+    gtk_widget_set_visible(widget, sichtbar);
+    gtk_widget_set_visible(g_object_get_data(G_OBJECT(widget), "beschriftung"), sichtbar);
+}
+
+/* alles, was vom Kontakt abhängt: Überschrift, Anschriftenwahl, Ansprechpartner; b->u steht */
+static void kontakt_anzeigen(Bearbeiten *b) {
+    GArray *kette = kontakt_kette(b->u, b->kontakt_id);
+    g_autofree gchar *name = kontakt_name(b->u, kette);
+    g_autofree gchar *art = kontakt_wert(kontakt_knoten(b->u, b->kontakt_id), "art");
+    GtkStringList *namen = gtk_string_list_new(NULL);
+    gint64 keine = 0;
+    guint gewaehlt = 0;
+
+    gtk_label_set_text(GTK_LABEL(b->l_name), name);
+    g_clear_pointer(&b->wege, g_ptr_array_unref);
+    b->wege = kontakt_erreichbarkeiten(b->u, kette, 0);
+    g_array_set_size(b->anschrift_ids, 0);
+    gtk_string_list_append(namen, "nicht festgelegt");
+    g_array_append_val(b->anschrift_ids, keine);
+    for (guint i = 0; i < b->wege->len; i++) {
+        const KontaktErreichbarkeit *e = g_ptr_array_index(b->wege, i);
+        gint64 id = sond_graph_node_get_id(e->anschrift);
+        g_autofree gchar *text = erreichbarkeit_text(e);
+        g_autofree gchar *id_text = g_strdup_printf("%" G_GINT64_FORMAT, id);
+
+        gtk_string_list_append(namen, text);
+        g_array_append_val(b->anschrift_ids, id);
+        if (strcmp(id_text, b->anschrift_alt) == 0)
+            gewaehlt = b->anschrift_ids->len - 1;
+    }
+    gtk_drop_down_set_model(GTK_DROP_DOWN(b->dd_anschrift), G_LIST_MODEL(namen));
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(b->dd_anschrift), gewaehlt);
+    g_object_unref(namen);
+    zeile_sichtbar(b->dd_anschrift, b->wege->len > 1);
+
+    b->orga = strcmp(art, "O") == 0;
+    zeile_sichtbar(b->box_partner, b->orga);
+    gtk_widget_set_size_request(b->tv_anrede, -1, b->orga ? 40 : 22);
+    g_array_unref(kette);
+}
+
+/* den gewählten bzw. eben geänderten Kontakt neu laden */
+static void kontakt_wechseln(Bearbeiten *b, gint64 id) {
+    GError *error = NULL;
+    KontaktUmfeld *u = umfeld_laden(b->client, &id, 1, &error);
+
+    if (u == NULL) {
+        fehler_melden(GTK_WINDOW(b->fenster), "Kontakt nicht geladen", &error);
+
+        return;
+    }
+    if (id != b->kontakt_id) {
+        /* Anschrift und eigene Anrede galten dem bisherigen */
+        g_free(b->anschrift_alt);
+        b->anschrift_alt = g_strdup("");
+        view_setzen(b->tv_anrede, b->anrede_standard);
+    } else {
+        /* die noch nicht gespeicherte Wahl behalten */
+        guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(b->dd_anschrift));
+
+        g_free(b->anschrift_alt);
+        b->anschrift_alt = i > 0 && i < b->anschrift_ids->len ?
+                g_strdup_printf("%" G_GINT64_FORMAT, g_array_index(b->anschrift_ids, gint64, i)) : g_strdup("");
+    }
+    g_clear_pointer(&b->wege, g_ptr_array_unref);    /* zeigt in das alte Umfeld */
+    kontakt_umfeld_free(b->u);
+    b->u = u;
+    b->kontakt_id = id;
+    kontakt_anzeigen(b);
+    vorschau_fuellen(b);
+}
+
+static void on_kontakt_gespeichert(gpointer user_data) {
+    Bearbeiten *b = user_data;
+
+    kontakt_wechseln(b, b->kontakt_id);
+    if (b->fertig != NULL)
+        b->fertig(b->user_data);    /* die Liste der Akte zeigt den Namen */
+}
+
+static void on_kontakt_bearbeiten(GtkButton *button, gpointer user_data) {
+    Bearbeiten *b = user_data;
+
+    sond_kontakt_bearbeiten(GTK_WINDOW(b->fenster), b->client, b->kontakt_id, on_kontakt_gespeichert, b);
+}
+
+static void on_anderer_gewaehlt(gint64 kontakt_id, const gchar *name, gpointer user_data) {
+    kontakt_wechseln(user_data, kontakt_id);
+}
+
+static void on_anderer_kontakt(GtkButton *button, gpointer user_data) {
+    Bearbeiten *b = user_data;
+
+    sond_kontakt_suche(GTK_WINDOW(b->fenster), b->client, "Anderer Kontakt", NULL, on_anderer_gewaehlt, b);
 }
 
 void sond_akte_beteiligte_bearbeiten(GtkWindow *parent, SondClient *client, gint64 akte_id, gint64 kontakt_id,
@@ -472,8 +581,6 @@ void sond_akte_beteiligte_bearbeiten(GtkWindow *parent, SondClient *client, gint
     }
 
     Bearbeiten *b = g_new0(Bearbeiten, 1);
-    GArray *kette = kontakt_kette(u, kontakt_id);
-    g_autofree gchar *name = kontakt_name(u, kette);
     GtkWidget *box = NULL;
     GtkWidget *grid = gtk_grid_new();
     gint zeile = 0;
@@ -481,6 +588,7 @@ void sond_akte_beteiligte_bearbeiten(GtkWindow *parent, SondClient *client, gint
     b->client = g_object_ref(client);
     b->akte_id = akte_id;
     b->kontakt_id = kontakt_id;
+    b->kontakt_alt = kontakt_id;
     b->edge = edge != NULL ? g_object_ref(edge) : NULL;
     b->fertig = fertig;
     b->user_data = user_data;
@@ -490,10 +598,20 @@ void sond_akte_beteiligte_bearbeiten(GtkWindow *parent, SondClient *client, gint
     b->fenster = fenster_neu(parent, edge != NULL ? "Beteiligten bearbeiten" : "Beteiligten hinzufügen", 560, &box);
     g_object_set_data_full(G_OBJECT(b->fenster), "daten", b, bearbeiten_free);
 
-    GtkWidget *kopf = gtk_label_new(name);
+    GtkWidget *kopf = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *ansehen = gtk_button_new_with_label("Kontakt bearbeiten …");
+    GtkWidget *anderer = gtk_button_new_with_label("Anderer Kontakt …");
 
-    gtk_label_set_xalign(GTK_LABEL(kopf), 0.0f);
-    gtk_widget_add_css_class(kopf, "heading");
+    b->l_name = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(b->l_name), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(b->l_name), TRUE);
+    gtk_widget_set_hexpand(b->l_name, TRUE);
+    gtk_widget_add_css_class(b->l_name, "heading");
+    gtk_box_append(GTK_BOX(kopf), b->l_name);
+    gtk_box_append(GTK_BOX(kopf), ansehen);
+    gtk_box_append(GTK_BOX(kopf), anderer);
+    g_signal_connect(ansehen, "clicked", G_CALLBACK(on_kontakt_bearbeiten), b);
+    g_signal_connect(anderer, "clicked", G_CALLBACK(on_anderer_kontakt), b);
     gtk_box_append(GTK_BOX(box), kopf);
     gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
@@ -536,31 +654,9 @@ void sond_akte_beteiligte_bearbeiten(GtkWindow *parent, SondClient *client, gint
 
     b->e_zusatz = eingabezeile(grid, zeile++, "Zusatzzeile", entry_mit(w_zusatz));
 
-    b->wege = kontakt_erreichbarkeiten(u, kette, 0);
-
     b->anschrift_alt = wert_oder(edge, "anschrift", "");
-    if (b->wege->len > 1) {
-        GtkStringList *namen = gtk_string_list_new(NULL);
-        gint64 keine = 0;
-        guint gewaehlt = 0;
-
-        gtk_string_list_append(namen, "nicht festgelegt");
-        g_array_append_val(b->anschrift_ids, keine);
-        for (guint i = 0; i < b->wege->len; i++) {
-            const KontaktErreichbarkeit *e = g_ptr_array_index(b->wege, i);
-            gint64 id = sond_graph_node_get_id(e->anschrift);
-            g_autofree gchar *text = erreichbarkeit_text(e);
-            g_autofree gchar *id_text = g_strdup_printf("%" G_GINT64_FORMAT, id);
-
-            gtk_string_list_append(namen, text);
-            g_array_append_val(b->anschrift_ids, id);
-            if (strcmp(id_text, b->anschrift_alt) == 0)
-                gewaehlt = b->anschrift_ids->len - 1;
-        }
-        b->dd_anschrift = gtk_drop_down_new(G_LIST_MODEL(namen), NULL);
-        gtk_drop_down_set_selected(GTK_DROP_DOWN(b->dd_anschrift), gewaehlt);
-        eingabezeile(grid, zeile++, "Anschrift", b->dd_anschrift);
-    }
+    b->dd_anschrift = gtk_drop_down_new(NULL, NULL);
+    eingabezeile(grid, zeile++, "Anschrift", b->dd_anschrift);
 
     g_autofree gchar *w_adressat = wert_oder(edge, "adressat", "");
     GtkWidget *rahmen = gtk_frame_new(NULL);
@@ -572,32 +668,27 @@ void sond_akte_beteiligte_bearbeiten(GtkWindow *parent, SondClient *client, gint
     gtk_frame_set_child(GTK_FRAME(rahmen), b->tv_adressat);
     eingabezeile(grid, zeile++, "Adressat", rahmen);
 
-    g_autofree gchar *kontaktart = kontakt_wert(kontakt_knoten(u, kontakt_id), "art");
-    gboolean orga = strcmp(kontaktart, "O") == 0;
+    GtkWidget *partner_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    g_autofree gchar *w_name = wert_oder(edge, "ansprechpartner", "");
+    g_autofree gchar *w_ap = wert_oder(edge, "ansprechpartner_anrede", "");
 
-    if (orga) {
-        GtkWidget *partner_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-        g_autofree gchar *w_name = wert_oder(edge, "ansprechpartner", "");
-        g_autofree gchar *w_ap = wert_oder(edge, "ansprechpartner_anrede", "");
-
-        b->dd_partner = gtk_drop_down_new_from_strings(AP_ANREDEN);
-        for (guint i = 1; AP_ANREDEN[i] != NULL; i++)
-            if (strcmp(w_ap, AP_ANREDEN[i]) == 0)
-                gtk_drop_down_set_selected(GTK_DROP_DOWN(b->dd_partner), i);
-        b->e_partner = entry_mit(w_name);
-        gtk_entry_set_placeholder_text(GTK_ENTRY(b->e_partner), "Name");
-        gtk_widget_set_hexpand(b->e_partner, TRUE);
-        gtk_box_append(GTK_BOX(partner_box), b->dd_partner);
-        gtk_box_append(GTK_BOX(partner_box), b->e_partner);
-        eingabezeile(grid, zeile++, "Ansprechpartner", partner_box);
-    }
+    b->dd_partner = gtk_drop_down_new_from_strings(AP_ANREDEN);
+    for (guint i = 1; AP_ANREDEN[i] != NULL; i++)
+        if (strcmp(w_ap, AP_ANREDEN[i]) == 0)
+            gtk_drop_down_set_selected(GTK_DROP_DOWN(b->dd_partner), i);
+    b->e_partner = entry_mit(w_name);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(b->e_partner), "Name");
+    gtk_widget_set_hexpand(b->e_partner, TRUE);
+    gtk_box_append(GTK_BOX(partner_box), b->dd_partner);
+    gtk_box_append(GTK_BOX(partner_box), b->e_partner);
+    b->box_partner = partner_box;
+    eingabezeile(grid, zeile++, "Ansprechpartner", partner_box);
 
     g_autofree gchar *w_anrede = wert_oder(edge, "briefanrede", "");
     g_autofree gchar *w_postfach = wert_oder(edge, "postfach", "");
     GtkWidget *anrede_rahmen = gtk_frame_new(NULL);
 
     b->tv_anrede = gtk_text_view_new();
-    gtk_widget_set_size_request(b->tv_anrede, -1, orga ? 40 : 22);
     gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(b->tv_anrede), FALSE);
     view_setzen(b->tv_anrede, w_anrede);
     gtk_frame_set_child(GTK_FRAME(anrede_rahmen), b->tv_anrede);
@@ -618,6 +709,7 @@ void sond_akte_beteiligte_bearbeiten(GtkWindow *parent, SondClient *client, gint
     gtk_frame_set_child(GTK_FRAME(block_rahmen), b->l_block);
     eingabezeile(grid, zeile++, "Anschriftfeld", block_rahmen);
 
+    kontakt_anzeigen(b);
     vorschau_fuellen(b);
     /* ohne gespeicherte Anrede steht die vorgeschlagene da */
     if (w_anrede[0] == '\0')
@@ -627,18 +719,14 @@ void sond_akte_beteiligte_bearbeiten(GtkWindow *parent, SondClient *client, gint
     g_signal_connect_swapped(gtk_text_view_get_buffer(GTK_TEXT_VIEW(b->tv_adressat)), "changed",
             G_CALLBACK(on_geaendert), b);
     g_signal_connect_swapped(b->cb_postfach, "toggled", G_CALLBACK(on_geaendert), b);
-    if (b->dd_anschrift != NULL)
-        g_signal_connect_swapped(b->dd_anschrift, "notify::selected", G_CALLBACK(on_geaendert), b);
-    if (b->e_partner != NULL) {
-        g_signal_connect_swapped(b->dd_partner, "notify::selected", G_CALLBACK(on_geaendert), b);
-        g_signal_connect_swapped(b->e_partner, "changed", G_CALLBACK(on_geaendert), b);
-    }
+    g_signal_connect_swapped(b->dd_anschrift, "notify::selected", G_CALLBACK(on_geaendert), b);
+    g_signal_connect_swapped(b->dd_partner, "notify::selected", G_CALLBACK(on_geaendert), b);
+    g_signal_connect_swapped(b->e_partner, "changed", G_CALLBACK(on_geaendert), b);
 
     GtkWidget *leiste = knopfleiste(box);
 
     knopf(leiste, "Abbrechen", G_CALLBACK(schliessen), NULL);
     gtk_widget_add_css_class(knopf(leiste, "Speichern", G_CALLBACK(on_speichern), b), "suggested-action");
 
-    g_array_unref(kette);
     gtk_window_present(GTK_WINDOW(b->fenster));
 }
