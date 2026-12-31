@@ -350,7 +350,13 @@ static void berechnen(Fenster *f) {
 		gchar *satz = z->satz ? sond_rvg_satz_text(z->satz) : NULL;
 		gchar *betrag = sond_rvg_betrag_text(z->betrag);
 
-		if (z->angelegenheit != angelegenheit || i == 0) {
+		if (sond_rvg_zeile_ist_auslage(z) || z->ohne_ust) {
+			g_free(wert);
+			g_free(satz);
+			g_free(betrag);
+			continue;
+		}
+		if (z->angelegenheit != angelegenheit) {
 			gchar *kopf = NULL;
 
 			angelegenheit = z->angelegenheit;
@@ -360,7 +366,7 @@ static void berechnen(Fenster *f) {
 			zelle(grid, kopf, 0, reihe++, 6, FALSE, "heading");
 			g_free(kopf);
 		}
-		if (z->position && !sond_rvg_zeile_in_anlage(f->abr, z)) {
+		if (z->position) {
 			gchar *pos = g_strdup_printf("%u.%u", z->angelegenheit + 1, z->position);
 
 			zelle(grid, pos, 0, reihe, 1, FALSE, NULL);
@@ -378,11 +384,38 @@ static void berechnen(Fenster *f) {
 
 	gtk_grid_attach(GTK_GRID(grid), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), 0, reihe++,
 			6, 1);
-	summenzeile(grid, "Netto", erg->netto, reihe++, NULL);
+	summenzeile(grid, "Gesamt Gebühren netto", erg->gebuehren, reihe++, "heading");
+	{
+		g_autoptr(GPtrArray) auslagen = sond_rvg_auslagen(f->abr, erg);
+
+		for (guint i = 0; i < auslagen->len; i++) {
+			const SondRvgAuslage *a = g_ptr_array_index(auslagen, i);
+			g_autofree gchar *text = g_strconcat(a->text,
+					a->anlage ? " (siehe Anlage)" : "", NULL);
+			g_autofree gchar *betrag = sond_rvg_betrag_text(a->betrag);
+
+			if (a->nummer)
+				zelle(grid, a->nummer, 1, reihe, 1, FALSE, NULL);
+			zelle(grid, text, 2, reihe, 3, FALSE, NULL);
+			zelle(grid, betrag, 5, reihe++, 1, TRUE, NULL);
+		}
+		if (auslagen->len) {
+			summenzeile(grid, "Gesamt Auslagen netto", erg->netto_voll - erg->gebuehren,
+					reihe++, "heading");
+			summenzeile(grid, "Netto", erg->netto, reihe++, NULL);
+		}
+	}
 	if (f->abr->ust_prozent)
 		summenzeile(grid, "Umsatzsteuer 19 % (VV 7008)", erg->ust, reihe++, NULL);
-	if (erg->durchlaufend)
-		summenzeile(grid, "Durchlaufende Posten", erg->durchlaufend, reihe++, NULL);
+	for (guint i = 0; i < erg->zeilen->len; i++) {
+		const SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i);
+		g_autofree gchar *text = NULL;
+
+		if (!z->ohne_ust)
+			continue;
+		text = g_strdup_printf("%s (ohne USt)", z->text);
+		summenzeile(grid, text, z->betrag, reihe++, NULL);
+	}
 	summenzeile(grid, "Gesamtbetrag", erg->brutto, reihe++, "heading");
 	if (f->abr->vorschuss) {
 		summenzeile(grid, "abzüglich Zahlungen ohne Rechnung", -f->abr->vorschuss, reihe++, NULL);

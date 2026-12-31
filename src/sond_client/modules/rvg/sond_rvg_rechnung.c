@@ -247,6 +247,7 @@ static void erstellen(Dialog *d) {
 	{
 		SondRechnung beleg = { .empfaenger = empfaenger, .an_id = kontakt_gewaehlt(d),
 				.abgezogen = abgezogen->str, .netto = erg->netto, .ust = erg->ust,
+				.gebuehren = erg->gebuehren,
 				.durchlaufend = erg->durchlaufend, .akonto = d->abr->vorschuss,
 				.ust_prozent = d->abr->ust_prozent };
 

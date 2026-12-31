@@ -41,6 +41,7 @@ typedef struct {
 	gchar *storniert;           /* Nummer der Stornorechnung */
 	gchar *abgezogen;           /* Nummern der abgezogenen Rechnungen, je Zeile eine */
 	gint64 netto, ust, durchlaufend;    /* was diese Rechnung berechnet, Cent */
+	gint64 gebuehren;           /* laut Aufstellung, ohne Auslagen, vor den Abzügen (§ 58 RVG) */
 	gint64 akonto;              /* abgezogene Zahlungen ohne Rechnung */
 	gint ust_prozent;
 } SondRechnung;

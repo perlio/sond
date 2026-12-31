@@ -1516,11 +1516,13 @@ Gebaut, in der App noch nicht ausprobiert.
   den Aktenwechsel behandeln.
 - Nicht enthalten: bezahlt/offen (Zahlungen werden noch nicht gebucht).
 
-## #312 Rechnung: Auslagen ohne Angelegenheit, Anlage (31.12.2026)
+## #312 Rechnung: erst Gebühren, dann Auslagen, Anlage (31.12.2026)
 Gebaut, in der App noch nicht ausprobiert.
 - "Aus Kostenblatt": Fahrten und Abwesenheiten einzeln in einen Block "Auslagen (Anlage)",
   Zeiten und Kopien in die gewählte Angelegenheit (Staffel der Nr. 7000 je Angelegenheit).
-- Dokument: "Gesamt Gebühren netto" (mit 7001/7002), eine Zeile "Auslagen Nr. ... (siehe
-  Anlage)", am Ende auf eigener Seite die Aufstellung nach VV-Nummer. Auch von Hand erfasste
-  7003-7006 kommen in die Anlage.
-- Die Vorschau im RVG-Fenster zeigt weiter "Netto" und die Auslagen als eigenen Block.
+- Dokument und Vorschau: Gebühren je Angelegenheit, "Gesamt Gebühren netto" (mit
+  Zeitvergütung und freien Positionen), je VV-Nummer eine Auslagenzeile, "Gesamt Auslagen
+  netto". Anlage: 7003-7006 je Posten, 7000-7002 und 7007 nur bei mehreren, dann mit
+  Angelegenheit.
+- Die Gebührensumme steht an der Rechnung (Eigenschaft "gebuehren", vor den Abzügen), für
+  spätere Festsetzungsanträge (§ 58 RVG).

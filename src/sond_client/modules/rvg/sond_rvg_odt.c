@@ -107,57 +107,23 @@ static void spalten_anlegen(xmlNodePtr t) {
 	}
 }
 
-static gint nach_nummer(gconstpointer a, gconstpointer b) {
-	const SondRvgZeile *x = *(const SondRvgZeile *const *) a;
-	const SondRvgZeile *y = *(const SondRvgZeile *const *) b;
-
-	return g_strcmp0(x->nummer, y->nummer);
+/* "Angelegenheit 2: Berufung" bzw. "Gesamtmandat" */
+static gchar* zugehoerigkeit(const Fuellen *f, guint i) {
+	return i == SOND_RVG_GESAMTMANDAT ? g_strdup("Gesamtmandat") : ueberschrift(f->abr, i);
 }
 
-/* die Zeilen der Anlage, nach VV-Nummer, innerhalb in der Reihenfolge der Erfassung */
-static GPtrArray* anlage_zeilen(const Fuellen *f, gint64 *summe_cent) {
-	GPtrArray *zeilen = g_ptr_array_new();
-
-	*summe_cent = 0;
-	for (guint i = 0; i < f->erg->zeilen->len; i++) {
-		SondRvgZeile *z = g_ptr_array_index(f->erg->zeilen, i);
-
-		if (!sond_rvg_zeile_in_anlage(f->abr, z))
-			continue;
-		g_ptr_array_add(zeilen, z);
-		*summe_cent += z->betrag;
-	}
-	g_ptr_array_sort(zeilen, nach_nummer);    /* stabil */
-
-	return zeilen;
-}
-
-/* "7003, 7005" */
-static gchar* anlage_nummern(GPtrArray *zeilen) {
-	GString *s = g_string_new(NULL);
-	const gchar *vorige = NULL;
-
-	for (guint i = 0; i < zeilen->len; i++) {
-		const SondRvgZeile *z = g_ptr_array_index(zeilen, i);
-
-		if (!z->nummer || g_strcmp0(z->nummer, vorige) == 0)
-			continue;
-		g_string_append_printf(s, "%s%s", s->len ? ", " : "", z->nummer);
-		vorige = z->nummer;
-	}
-
-	return g_string_free(s, FALSE);
-}
-
-/* die Aufstellung auf eigener Seite am Ende des Dokuments */
+/* die Aufschlüsselung auf eigener Seite am Ende des Dokuments */
 static void anlage_bauen(const Fuellen *f, xmlNodePtr bei) {
-	gint64 gesamt = 0, gruppe = 0;
-	g_autoptr(GPtrArray) zeilen = anlage_zeilen(f, &gesamt);
+	g_autoptr(GPtrArray) auslagen = sond_rvg_auslagen(f->abr, f->erg);
+	gint64 gesamt = 0;
+	gboolean noetig = FALSE;
 	xmlNodePtr rumpf = bei->parent;
 	xmlNodePtr p = NULL, t = NULL, r = NULL;
 	g_autofree gchar *kopf = NULL;
 
-	if (!zeilen->len)
+	for (guint i = 0; i < auslagen->len; i++)
+		noetig |= ((SondRvgAuslage*) g_ptr_array_index(auslagen, i))->anlage;
+	if (!noetig)
 		return;
 	while (rumpf && !sond_odt_ist(rumpf, SOND_ODT_NS_OFFICE, "text"))
 		rumpf = rumpf->parent;
@@ -180,27 +146,34 @@ static void anlage_bauen(const Fuellen *f, xmlNodePtr bei) {
 	zelle(r, "rvg_linie_unten", "rvg_fett", "Auslage", SPALTEN - 3);
 	zelle(r, "rvg_linie_unten", "rvg_rechts_fett", "Betrag €", 1);
 
-	for (guint i = 0; i < zeilen->len; i++) {
-		const SondRvgZeile *z = g_ptr_array_index(zeilen, i);
-		const SondRvgZeile *naechste = i + 1 < zeilen->len ?
-				g_ptr_array_index(zeilen, i + 1) : NULL;
-		g_autofree gchar *betrag = sond_rvg_betrag_text(z->betrag);
+	for (guint i = 0; i < auslagen->len; i++) {
+		const SondRvgAuslage *a = g_ptr_array_index(auslagen, i);
 
-		r = reihe(t);
-		zelle(r, "rvg_zelle", "rvg_text", z->nummer, 2);
-		zelle(r, "rvg_zelle", "rvg_text", z->text, SPALTEN - 3);
-		zelle(r, "rvg_zelle", "rvg_rechts", betrag, 1);
-		gruppe += z->betrag;
-		if (naechste && g_strcmp0(naechste->nummer, z->nummer) == 0)
+		if (!a->anlage)
 			continue;
-		if (z->nummer) {
-			g_autofree gchar *text = g_strdup_printf("Summe Nr. %s", z->nummer);
+		for (guint k = 0; k < a->zeilen->len; k++) {
+			const SondRvgZeile *z = g_ptr_array_index(a->zeilen, k);
+			g_autofree gchar *betrag = sond_rvg_betrag_text(z->betrag);
+			g_autofree gchar *wozu = NULL, *text = NULL;
 
-			summe(t, text, gruppe, FALSE, "rvg_linie_oben");
+			/* nur was zu einer von mehreren Angelegenheiten gehört, wird benannt */
+			if (sond_rvg_anzahl(f->abr) > 1 && (z->angelegenheit == SOND_RVG_GESAMTMANDAT
+					|| z->angelegenheit < sond_rvg_anzahl(f->abr)))
+				wozu = zugehoerigkeit(f, z->angelegenheit);
+			text = wozu ? g_strdup_printf("%s – %s", wozu, z->text) : g_strdup(z->text);
+			r = reihe(t);
+			zelle(r, "rvg_zelle", "rvg_text", z->nummer, 2);
+			zelle(r, "rvg_zelle", "rvg_text", text, SPALTEN - 3);
+			zelle(r, "rvg_zelle", "rvg_rechts", betrag, 1);
 		}
-		gruppe = 0;
+		if (a->nummer) {
+			g_autofree gchar *text = g_strdup_printf("Summe Nr. %s", a->nummer);
+
+			summe(t, text, a->betrag, FALSE, "rvg_linie_oben");
+		}
+		gesamt += a->betrag;
 	}
-	summe(t, "Auslagen gesamt", gesamt, TRUE, "rvg_linie_oben");
+	summe(t, "Summe der Anlage", gesamt, TRUE, "rvg_linie_oben");
 }
 
 static xmlNodePtr tabelle_bauen(const Fuellen *f, xmlNodePtr bei) {
@@ -224,7 +197,8 @@ static xmlNodePtr tabelle_bauen(const Fuellen *f, xmlNodePtr bei) {
 	for (guint i = 0; i < erg->zeilen->len; i++) {
 		const SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i);
 
-		if (sond_rvg_zeile_in_anlage(f->abr, z))
+		/* erst die Gebühren; Auslagen und Durchlaufendes folgen */
+		if (sond_rvg_zeile_ist_auslage(z) || z->ohne_ust)
 			continue;
 
 		gchar *pos = z->position ?
@@ -256,17 +230,27 @@ static xmlNodePtr tabelle_bauen(const Fuellen *f, xmlNodePtr bei) {
 		g_free(betrag);
 	}
 
-	gint64 anlage = 0;
-	g_autoptr(GPtrArray) angehaengt = anlage_zeilen(f, &anlage);
+	g_autoptr(GPtrArray) auslagen = sond_rvg_auslagen(f->abr, erg);
 
-	summe(t, "Gesamt Gebühren netto", erg->netto_voll - anlage, FALSE, "rvg_linie_oben");
-	if (angehaengt->len) {
-		g_autofree gchar *nummern = anlage_nummern(angehaengt);
-		g_autofree gchar *text = g_strdup_printf("Auslagen%s%s%s (siehe Anlage)",
-				nummern[0] ? " Nr. " : "", nummern, nummern[0] ? " VV RVG" : "");
+	/* die Stornorechnung nennt nur einen Nettobetrag */
+	if (!f->abr->angelegenheiten->len)
+		summe(t, "Netto", erg->netto_voll, FALSE, "rvg_linie_oben");
+	else
+		summe(t, "Gesamt Gebühren netto", erg->gebuehren, TRUE, "rvg_linie_oben");
+	for (guint i = 0; i < auslagen->len; i++) {
+		const SondRvgAuslage *a = g_ptr_array_index(auslagen, i);
+		g_autofree gchar *text = g_strconcat(a->text, a->anlage ? " (siehe Anlage)" : "", NULL);
+		g_autofree gchar *betrag = sond_rvg_betrag_text(a->betrag);
 
-		summe(t, text, anlage, FALSE, "rvg_zelle");
+		r = reihe(t);
+		zelle(r, "rvg_zelle", "rvg_text", NULL, 1);
+		zelle(r, "rvg_zelle", "rvg_text", a->nummer, 1);
+		zelle(r, "rvg_zelle", "rvg_text", text, SPALTEN - 3);
+		zelle(r, "rvg_zelle", "rvg_rechts", betrag, 1);
 	}
+	if (auslagen->len)
+		summe(t, "Gesamt Auslagen netto", erg->netto_voll - erg->gebuehren, TRUE,
+				"rvg_linie_oben");
 	for (guint i = 0; i < erg->abzuege->len; i++) {
 		const SondRvgAbzug *z = g_ptr_array_index(erg->abzuege, i);
 		gchar *netto = sond_rvg_betrag_text(z->netto);
@@ -279,7 +263,7 @@ static xmlNodePtr tabelle_bauen(const Fuellen *f, xmlNodePtr bei) {
 		g_free(ust);
 		g_free(netto);
 	}
-	if (erg->abzuege->len || angehaengt->len)
+	if (erg->abzuege->len || auslagen->len)
 		summe(t, "Zwischensumme netto", erg->netto, FALSE, "rvg_linie_oben");
 	if (f->abr->ust_prozent) {
 		gchar *text = g_strdup_printf("Umsatzsteuer %d %% (VV 7008)", f->abr->ust_prozent);
@@ -287,8 +271,15 @@ static xmlNodePtr tabelle_bauen(const Fuellen *f, xmlNodePtr bei) {
 		summe(t, text, erg->ust, FALSE, "rvg_zelle");
 		g_free(text);
 	}
-	if (erg->durchlaufend)
-		summe(t, "Durchlaufende Posten", erg->durchlaufend, FALSE, "rvg_zelle");
+	for (guint i = 0; i < erg->zeilen->len; i++) {
+		const SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i);
+		g_autofree gchar *text = NULL;
+
+		if (!z->ohne_ust)
+			continue;
+		text = g_strdup_printf("%s (ohne USt)", z->text);
+		summe(t, text, z->betrag, FALSE, "rvg_zelle");
+	}
 	summe(t, "Gesamtbetrag", erg->brutto, TRUE, "rvg_zelle");
 	if (f->abr->vorschuss)
 		summe(t, "abzüglich Zahlungen ohne Rechnung", -f->abr->vorschuss, FALSE, "rvg_zelle");

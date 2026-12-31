@@ -1647,14 +1647,61 @@ SondRvgErgebnis* sond_rvg_storno(const gchar *text, gint64 netto, gint64 ust,
 	return erg;
 }
 
-gboolean sond_rvg_zeile_in_anlage(const SondRvgAbrechnung *abr, const SondRvgZeile *z) {
-	static const gchar *nummern[] = { "7003", "7004", "7005", "7006", NULL };
+gboolean sond_rvg_zeile_ist_auslage(const SondRvgZeile *z) {
+	return z->art == SOND_RVG_ZEILE_AUSLAGE && !z->ohne_ust;
+}
 
-	if (z->angelegenheit < abr->angelegenheiten->len && ((SondRvgAngelegenheit*)
-			g_ptr_array_index(abr->angelegenheiten, z->angelegenheit))->anlage)
-		return TRUE;
+static void auslage_free(gpointer data) {
+	SondRvgAuslage *a = data;
 
-	return z->art == SOND_RVG_ZEILE_AUSLAGE && z->nummer && g_strv_contains(nummern, z->nummer);
+	g_ptr_array_unref(a->zeilen);
+	g_free(a);
+}
+
+static gint nach_nummer(gconstpointer a, gconstpointer b) {
+	const SondRvgAuslage *x = *(const SondRvgAuslage *const *) a;
+	const SondRvgAuslage *y = *(const SondRvgAuslage *const *) b;
+
+	return g_strcmp0(x->nummer, y->nummer);
+}
+
+GPtrArray* sond_rvg_auslagen(const SondRvgAbrechnung *abr, const SondRvgErgebnis *erg) {
+	static const gchar *reise[] = { "7003", "7004", "7005", "7006", NULL };
+	GPtrArray *auslagen = g_ptr_array_new_with_free_func(auslage_free);
+
+	for (guint i = 0; i < erg->zeilen->len; i++) {
+		SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i);
+		SondRvgAuslage *a = NULL;
+
+		if (!sond_rvg_zeile_ist_auslage(z))
+			continue;
+		for (guint k = 0; k < auslagen->len && !a; k++) {
+			SondRvgAuslage *da = g_ptr_array_index(auslagen, k);
+
+			if (g_strcmp0(da->nummer, z->nummer) == 0)
+				a = da;
+		}
+		if (!a) {
+			a = g_new0(SondRvgAuslage, 1);
+			a->nummer = z->nummer;
+			a->zeilen = g_ptr_array_new();
+			g_ptr_array_add(auslagen, a);
+		}
+		g_ptr_array_add(a->zeilen, z);
+		a->betrag += z->betrag;
+	}
+	for (guint i = 0; i < auslagen->len; i++) {
+		SondRvgAuslage *a = g_ptr_array_index(auslagen, i);
+		const SondRvgVV *vv = a->nummer ? sond_rvg_vv_suchen(a->nummer) : NULL;
+		const SondRvgZeile *erste = g_ptr_array_index(a->zeilen, 0);
+
+		a->anlage = a->zeilen->len > 1 || sond_rvg_anzahl(abr) > 1
+				|| (a->nummer && g_strv_contains(reise, a->nummer));
+		a->text = vv && (a->zeilen->len > 1 || a->anlage) ? vv->text : erste->text;
+	}
+	g_ptr_array_sort(auslagen, nach_nummer);
+
+	return auslagen;
 }
 
 SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error) {
@@ -1689,6 +1736,12 @@ SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error
 	}
 	erg->ust = anteil(erg->netto, abr->ust_prozent, 100);
 	erg->netto_voll = erg->netto;
+	for (guint i = 0; i < erg->zeilen->len; i++) {
+		SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i);
+
+		if (!z->ohne_ust && !sond_rvg_zeile_ist_auslage(z))
+			erg->gebuehren += z->betrag;
+	}
 	erg->brutto = erg->netto + erg->ust + erg->durchlaufend;
 	erg->zahlbetrag = erg->brutto - abr->vorschuss;
 

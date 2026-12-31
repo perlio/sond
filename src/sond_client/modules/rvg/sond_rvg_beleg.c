@@ -196,7 +196,8 @@ gboolean sond_rvg_beleg_storno(SondClient *client, gint64 akte_id, const gchar *
 	SondRvgErgebnis *erg = NULL;
 	SondRvgRechnung kopf = { .empfaenger = alt->empfaenger, .akte = akte, .storno = TRUE };
 	SondRechnung r = { .empfaenger = alt->empfaenger, .an_id = alt->an_id, .bezug = alt->nummer,
-			.netto = -alt->netto, .ust = -alt->ust, .durchlaufend = -alt->durchlaufend,
+			.netto = -alt->netto, .ust = -alt->ust,
+			.gebuehren = -alt->gebuehren, .durchlaufend = -alt->durchlaufend,
 			.ust_prozent = alt->ust_prozent };
 	gboolean neu = FALSE, ok = FALSE;
 

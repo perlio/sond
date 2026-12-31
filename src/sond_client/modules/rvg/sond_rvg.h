@@ -238,11 +238,23 @@ typedef struct {
 	/* netto, ust, durchlaufend, brutto sind nach den Abzügen */
 	GPtrArray *abzuege;         /* SondRvgAbzug* */
 	gint64 netto_voll;          /* netto vor den Abzügen */
+	gint64 gebuehren;           /* davon Gebühren und Vergütung, ohne Auslagen */
 	gint64 offen;               /* noch offen aus abgezogenen Rechnungen */
 } SondRvgErgebnis;
 
-/* steht die Zeile der Berechnung in der Anlage? Alles aus deren Block und die Nrn. 7003-7006 */
-gboolean sond_rvg_zeile_in_anlage(const SondRvgAbrechnung *abr, const SondRvgZeile *z);
+/* die Auslagen einer Berechnung, je VV-Nummer zusammengefasst */
+typedef struct {
+	const gchar *nummer;
+	const gchar *text;          /* bei nur einer Zeile deren Text, sonst der des VV */
+	gint64 betrag;
+	gboolean anlage;            /* aufgeschlüsselt: 7003-7006 immer, sonst bei mehreren */
+	GPtrArray *zeilen;          /* SondRvgZeile*, gehören der Berechnung */
+} SondRvgAuslage;
+
+/* Auslagenzeile, die nicht durchlaufend ist */
+gboolean sond_rvg_zeile_ist_auslage(const SondRvgZeile *z);
+/* Returns: SondRvgAuslage*, nach Nummer geordnet; gilt nur, solange @erg besteht */
+GPtrArray* sond_rvg_auslagen(const SondRvgAbrechnung *abr, const SondRvgErgebnis *erg);
 
 /* Returns: (transfer full): NULL bei Fehler */
 SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error);

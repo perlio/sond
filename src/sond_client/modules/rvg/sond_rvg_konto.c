@@ -71,6 +71,7 @@ void sond_rechnung_in_knoten(const SondRechnung *r, SondGraphNode *node) {
 	setzen(node, "storniert", r->storniert);
 	setzen(node, "abgezogen", r->abgezogen);
 	setzen_zahl(node, "netto", r->netto);
+	setzen_zahl(node, "gebuehren", r->gebuehren);
 	setzen_zahl(node, "ust", r->ust);
 	setzen_zahl(node, "durchlaufend", r->durchlaufend);
 	setzen_zahl(node, "akonto", r->akonto);
@@ -91,6 +92,7 @@ SondRechnung* sond_rechnung_aus_knoten(SondGraphNode *node) {
 	r->storniert = sond_graph_node_get_property_string(node, "storniert");
 	r->abgezogen = sond_graph_node_get_property_string(node, "abgezogen");
 	r->netto = zahl(node, "netto");
+	r->gebuehren = zahl(node, "gebuehren");
 	r->ust = zahl(node, "ust");
 	r->durchlaufend = zahl(node, "durchlaufend");
 	r->akonto = zahl(node, "akonto");
@@ -150,6 +152,7 @@ gchar* sond_rechnung_entwurf_text(const SondRechnung *r, const gchar *stand) {
 	g_autoptr(GKeyFile) kf = g_key_file_new();
 
 	g_key_file_set_int64(kf, GRUPPE, "netto", r->netto);
+	g_key_file_set_int64(kf, GRUPPE, "gebuehren", r->gebuehren);
 	g_key_file_set_int64(kf, GRUPPE, "ust", r->ust);
 	g_key_file_set_int64(kf, GRUPPE, "durchlaufend", r->durchlaufend);
 	g_key_file_set_int64(kf, GRUPPE, "akonto", r->akonto);
@@ -170,6 +173,7 @@ SondRechnung* sond_rechnung_aus_entwurf(const gchar *text, gchar **stand) {
 		return NULL;
 	r = g_new0(SondRechnung, 1);
 	r->netto = g_key_file_get_int64(kf, GRUPPE, "netto", NULL);
+	r->gebuehren = g_key_file_get_int64(kf, GRUPPE, "gebuehren", NULL);
 	r->ust = g_key_file_get_int64(kf, GRUPPE, "ust", NULL);
 	r->durchlaufend = g_key_file_get_int64(kf, GRUPPE, "durchlaufend", NULL);
 	r->akonto = g_key_file_get_int64(kf, GRUPPE, "akonto", NULL);
