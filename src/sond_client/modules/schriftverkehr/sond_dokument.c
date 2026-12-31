@@ -62,6 +62,9 @@ void sond_dokument_free(SondDokument *d) {
 	g_free(d->kennung);
 	g_free(d->richtung);
 	g_free(d->datum);
+	g_free(d->rechnung);
+	g_free(d->rechnungsnummer);
+	g_free(d->rechnungseingaben);
 	g_free(d->betreff);
 	g_free(d->stand);
 	g_free(d->ausgefertigt_am);
@@ -374,6 +377,20 @@ gboolean sond_dokument_mail_offen(const SondDokument *d) {
 	}
 
 	return FALSE;
+}
+
+gchar* sond_dokument_art_text(const SondDokument *d) {
+	gboolean entwurf = g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0;
+
+	if (d->rechnung)
+		return entwurf || !d->rechnungsnummer ? g_strdup("Entwurf Rechnung") :
+				g_strdup_printf("Rechnung Nr. %s", d->rechnungsnummer);
+	if (entwurf)
+		return g_strdup(sond_dokument_entwurf(d) ? "Entwurf Schreiben" : "Entwurf E-Mail");
+	if (g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0)
+		return g_strdup("Ausfertigung");
+
+	return g_strdup(sond_dokument_mail(d) && !sond_dokument_entwurf(d) ? "E-Mail" : "Schreiben");
 }
 
 gboolean sond_dokument_unversandt(const SondDokument *d) {
@@ -797,7 +814,10 @@ static const Feld FELDER[] = {
 		{ "fristen_geprueft_von", G_STRUCT_OFFSET(SondDokument, fristen_geprueft_von) },
 		{ "verschoben", G_STRUCT_OFFSET(SondDokument, verschoben) },
 		{ "von_name", G_STRUCT_OFFSET(SondDokument, von_name) },
-		{ "begleitmail", G_STRUCT_OFFSET(SondDokument, begleitmail) } };
+		{ "begleitmail", G_STRUCT_OFFSET(SondDokument, begleitmail) },
+		{ "rechnung", G_STRUCT_OFFSET(SondDokument, rechnung) },
+		{ "rechnungsnummer", G_STRUCT_OFFSET(SondDokument, rechnungsnummer) },
+		{ "rechnungseingaben", G_STRUCT_OFFSET(SondDokument, rechnungseingaben) } };
 
 void sond_dokument_in_knoten(const SondDokument *d, SondGraphNode *node) {
 	sond_graph_node_set_label(node, SOND_DOKUMENT_LABEL);

@@ -24,7 +24,7 @@
 #include "sond_rvg.h"
 
 const gchar *const sond_vormerkung_arten[] = { SOND_VORMERKUNG_ZEIT, SOND_VORMERKUNG_KILOMETER,
-		SOND_VORMERKUNG_ABWESENHEIT, SOND_VORMERKUNG_KOPIEN, SOND_VORMERKUNG_AUSLAGE, NULL };
+		SOND_VORMERKUNG_ABWESENHEIT, SOND_VORMERKUNG_KOPIEN, NULL };
 const gchar *const sond_vormerkung_stufen[] = { "bis 4 Stunden", "mehr als 4 bis 8 Stunden",
 		"mehr als 8 Stunden", NULL };
 
@@ -70,7 +70,6 @@ static gint64 zahl(SondGraphNode *node, const gchar *key) {
 
 void sond_vormerkung_in_knoten(const SondVormerkung *v, SondGraphNode *node) {
 	gboolean zeit = g_strcmp0(v->art, SOND_VORMERKUNG_ZEIT) == 0;
-	gboolean auslage = g_strcmp0(v->art, SOND_VORMERKUNG_AUSLAGE) == 0;
 
 	sond_graph_node_set_label(node, SOND_VORMERKUNG_LABEL);
 	setzen(node, "art", v->art);
@@ -80,8 +79,7 @@ void sond_vormerkung_in_knoten(const SondVormerkung *v, SondGraphNode *node) {
 	setzen(node, "zeit_von", zeit ? v->von : NULL);
 	setzen(node, "zeit_bis", zeit ? v->bis : NULL);
 	setzen_zahl(node, "satz", zeit ? v->satz : 0);
-	setzen_zahl(node, "menge", zeit || auslage ? 0 : v->menge);
-	setzen_zahl(node, "betrag", auslage ? v->betrag : 0);
+	setzen_zahl(node, "menge", zeit ? 0 : v->menge);
 }
 
 SondVormerkung* sond_vormerkung_aus_knoten(SondGraphNode *node) {
@@ -96,7 +94,6 @@ SondVormerkung* sond_vormerkung_aus_knoten(SondGraphNode *node) {
 	v->bis = sond_graph_node_get_property_string(node, "zeit_bis");
 	v->satz = zahl(node, "satz");
 	v->menge = zahl(node, "menge");
-	v->betrag = zahl(node, "betrag");
 
 	return v;
 }
@@ -132,11 +129,6 @@ gboolean sond_vormerkung_pruefen(const SondVormerkung *v, GError **error) {
 			return fehlt(error, "Bitte von und bis als Uhrzeit angeben, bis nach von.");
 		if (v->satz <= 0)
 			return fehlt(error, "Bitte den Stundensatz angeben.");
-	} else if (g_str_equal(v->art, SOND_VORMERKUNG_AUSLAGE)) {
-		if (v->betrag <= 0)
-			return fehlt(error, "Bitte den Betrag angeben.");
-		if (!v->text || !v->text[0])
-			return fehlt(error, "Bitte angeben, wofür die Auslage war.");
 	} else if (g_str_equal(v->art, SOND_VORMERKUNG_ABWESENHEIT)) {
 		if (v->menge < 1 || v->menge > 3)
 			return fehlt(error, "Bitte die Stufe wählen.");
@@ -154,11 +146,6 @@ gchar* sond_vormerkung_angabe(const SondVormerkung *v) {
 
 		return g_strdup_printf("%s–%s (%d:%02d Std.) zu %s €", v->von ? v->von : "?",
 				v->bis ? v->bis : "?", MAX(min, 0) / 60, MAX(min, 0) % 60, satz);
-	}
-	if (g_strcmp0(v->art, SOND_VORMERKUNG_AUSLAGE) == 0) {
-		g_autofree gchar *betrag = sond_rvg_betrag_text(v->betrag);
-
-		return g_strdup_printf("%s € netto", betrag);
 	}
 	if (g_strcmp0(v->art, SOND_VORMERKUNG_ABWESENHEIT) == 0)
 		return g_strdup(v->menge >= 1 && v->menge <= 3 ?

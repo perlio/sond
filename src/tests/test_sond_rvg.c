@@ -28,6 +28,7 @@
 #include "../sond_client/modules/rvg/sond_rvg.h"
 #include "../sond_client/modules/rvg/sond_rvg_odt.h"
 #include "../sond_client/modules/rvg/sond_rvg_datei.h"
+#include "../sond_client/modules/schriftverkehr/sond_ausfertigen.h"
 
 #define EURO(e) ((gint64) (e) * 100)
 
@@ -566,7 +567,8 @@ static void test_odt(void) {
 	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
 	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "Klage <Müller & Co>");
 	SondRvgRechnung r = { "2027-0001", "02.01.2027", "Frau Muster\nWeg 1\n12345 Ort", "23/26 Test",
-			"01.12.2026 – 02.01.2027" };
+			"01.12.2026 – 02.01.2027", "Sehr geehrte Frau Muster,", "Muster ./. Meier",
+			"23/26 ab", "23/26", "Muster" };
 	SondRvgErgebnis *erg = NULL;
 	GError *error = NULL;
 	gchar *dir = g_dir_make_tmp("rvg-test-XXXXXX", NULL);
@@ -579,7 +581,7 @@ static void test_odt(void) {
 	pos(a, "3100")->wert = EURO(10000);
 	erg = rechnen(abr);
 
-	g_assert_true(sond_rvg_odt_vorlage_schreiben(vorlage, &error));
+	g_assert_true(sond_ausfertigen_vorlage_anlegen(vorlage, &error));
 	g_assert_no_error(error);
 	g_assert_true(sond_rvg_odt_erstellen(vorlage, ziel, &r, abr, erg, &error));
 	g_assert_no_error(error);
@@ -595,8 +597,19 @@ static void test_odt(void) {
 	doc = xmlReadMemory(content, strlen(content), "content.xml", NULL, 0);
 	g_assert_nonnull(doc);
 	xmlFreeDoc(doc);
-	g_assert_null(strstr(content, "{{"));
+	/* der Vermerk bleibt bis zum Ausfertigen stehen */
+	g_assert_nonnull(strstr(content, "{{vermerk}}"));
+	g_assert_null(strstr(strstr(content, "{{vermerk}}") + 2, "{{"));
 	g_assert_nonnull(strstr(content, "Rechnung Nr. 2027-0001"));
+	g_assert_nonnull(strstr(content, "Akte: 23/26<"));
+	g_assert_nonnull(strstr(content, ">Muster<"));
+	/* Nummer und Zeitraum im Betreff, die Tabelle hinter der Anrede */
+	g_assert_nonnull(strstr(content, "Muster ./. Meier<text:line-break/>Rechnung Nr. 2027-0001"
+			"<text:line-break/>Leistungszeitraum: "));
+	g_assert_nonnull(strstr(content, "Sehr geehrte Frau Muster,"));
+	g_assert_true(strstr(content, "Sehr geehrte Frau Muster,") < strstr(content, "<table:table "));
+	g_assert_true(strstr(content, "<table:table ") < strstr(content, "Mit freundlichen"));
+	g_assert_nonnull(strstr(content, "Muster ./. Meier"));
 	g_assert_nonnull(strstr(content, "Frau Muster<text:line-break/>Weg 1<text:line-break/>"));
 	g_assert_nonnull(strstr(content, "Klage &lt;Müller &amp; Co&gt;"));
 	g_assert_nonnull(strstr(content, "<table:table "));
@@ -613,18 +626,19 @@ static void test_odt(void) {
 			"xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
 			"xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"><office:body><office:text>"
 			"<text:p>Nr. {<text:span>{rechnungs</text:span>nummer}} vom {{datum}}</text:p>"
-			"<text:p><text:span>{{gebuehren</text:span>tabelle}}</text:p>"
+			"<text:p><text:span>{{an</text:span>rede}}</text:p>"
 			"</office:text></office:body></office:document-content>");
 	g_assert_true(sond_rvg_odt_erstellen(vorlage, ziel2, &r, abr, erg, &error));
 	g_assert_no_error(error);
 	content = odt_teil(ziel2, "content.xml");
 	g_assert_null(strstr(content, "{"));
+	g_assert_nonnull(strstr(content, "<table:table "));
 	g_assert_nonnull(strstr(content, "2027-0001"));
 	g_assert_nonnull(strstr(content, " vom 02.01.2027"));
 	g_free(content);
 	g_remove(ziel2);
 
-	/* ohne Tabelle keine Rechnung */
+	/* ohne {{anrede}} keine Rechnung */
 	odt_aendern(vorlage, "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content "
 			"xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
 			"xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"><office:body><office:text>"
@@ -655,8 +669,7 @@ static void test_datei(void) {
 	SondRvgDatei *d = NULL;
 	SondRvgErgebnis *vorher = NULL, *nachher = NULL;
 	GError *error = NULL;
-	gchar *dir = g_dir_make_tmp("rvg-test-XXXXXX", NULL);
-	gchar *pfad = g_build_filename(dir, "a.json", NULL);
+	g_autofree gchar *json = NULL;
 
 	quelle = pos(a, "2300");
 	quelle->wert = EURO(10000);
@@ -671,13 +684,8 @@ static void test_datei(void) {
 	g_hash_table_add(abgewaehlt, ziel);
 	vorher = rechnen(abr);
 
-	g_assert_true(sond_rvg_datei_schreiben(pfad, abr, abgewaehlt, &r, &error));
-	g_assert_no_error(error);
-	/* nichts überschreiben */
-	g_assert_false(sond_rvg_datei_schreiben(pfad, abr, NULL, NULL, &error));
-	g_clear_error(&error);
-
-	d = sond_rvg_datei_lesen(pfad, &error);
+	json = sond_rvg_datei_text(abr, abgewaehlt, &r);
+	d = sond_rvg_datei_aus_text(json, &error);
 	g_assert_no_error(error);
 	g_assert_cmpstr(d->nummer, ==, "2027-0001");
 	g_assert_cmpstr(d->empfaenger, ==, "Frau Muster\nWeg 1");
@@ -689,15 +697,10 @@ static void test_datei(void) {
 	g_assert_cmpint(nachher->zahlbetrag, ==, vorher->zahlbetrag);
 	sond_rvg_datei_free(d);
 
-	g_assert_true(g_file_set_contents(pfad, "{\"version\": 1}", -1, NULL));
-	g_assert_null(sond_rvg_datei_lesen(pfad, &error));
+	g_assert_null(sond_rvg_datei_aus_text("{\"version\": 1}", &error));
 	g_assert_nonnull(error);
 	g_clear_error(&error);
 
-	g_remove(pfad);
-	g_rmdir(dir);
-	g_free(pfad);
-	g_free(dir);
 	g_hash_table_unref(abgewaehlt);
 	sond_rvg_ergebnis_free(vorher);
 	sond_rvg_ergebnis_free(nachher);

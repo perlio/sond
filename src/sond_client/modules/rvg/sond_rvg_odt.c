@@ -23,15 +23,15 @@
 
 #include "../sond_odt.h"
 
-#define TABELLE "{{gebuehrentabelle}}"
+#define ANREDE "{{anrede}}"
 #define SPALTEN 6
 
 typedef struct {
 	const SondRvgRechnung *r;
 	const SondRvgAbrechnung *abr;
 	const SondRvgErgebnis *erg;
-	gboolean tabelle;           /* wurde eingesetzt */
-	gboolean nummer;
+	gboolean eingesetzt;        /* der Rechnungstext */
+	gboolean nummer;            /* steht in der Vorlage */
 } Fuellen;
 
 static void fehler(GError **error, const gchar *format, const gchar *text) {
@@ -131,7 +131,9 @@ static xmlNodePtr tabelle_bauen(const Fuellen *f, xmlNodePtr bei) {
 		gchar *betrag = sond_rvg_betrag_text(z->betrag);
 
 		if (i == 0 || z->angelegenheit != angelegenheit) {
-			gchar *kopf = ueberschrift(f->abr, z->angelegenheit);
+			/* die Stornorechnung hat keine Angelegenheiten */
+			gchar *kopf = f->abr->angelegenheiten->len ?
+					ueberschrift(f->abr, z->angelegenheit) : NULL;
 
 			angelegenheit = z->angelegenheit;
 			if (kopf)
@@ -151,7 +153,21 @@ static xmlNodePtr tabelle_bauen(const Fuellen *f, xmlNodePtr bei) {
 		g_free(betrag);
 	}
 
-	summe(t, "Netto", erg->netto, FALSE, "rvg_linie_oben");
+	summe(t, "Netto", erg->netto_voll, FALSE, "rvg_linie_oben");
+	for (guint i = 0; i < erg->abzuege->len; i++) {
+		const SondRvgAbzug *z = g_ptr_array_index(erg->abzuege, i);
+		gchar *netto = sond_rvg_betrag_text(z->netto);
+		gchar *ust = sond_rvg_betrag_text(z->ust);
+		gchar *text = g_strdup_printf("abzüglich Rechnung Nr. %s vom %s (netto %s zzgl. USt %s)",
+				z->nummer, z->datum, netto, ust);
+
+		summe(t, text, -z->netto, FALSE, "rvg_zelle");
+		g_free(text);
+		g_free(ust);
+		g_free(netto);
+	}
+	if (erg->abzuege->len)
+		summe(t, "Zwischensumme netto", erg->netto, FALSE, "rvg_linie_oben");
 	if (f->abr->ust_prozent) {
 		gchar *text = g_strdup_printf("Umsatzsteuer %d %% (VV 7008)", f->abr->ust_prozent);
 
@@ -161,10 +177,23 @@ static xmlNodePtr tabelle_bauen(const Fuellen *f, xmlNodePtr bei) {
 	if (erg->durchlaufend)
 		summe(t, "Durchlaufende Posten", erg->durchlaufend, FALSE, "rvg_zelle");
 	summe(t, "Gesamtbetrag", erg->brutto, TRUE, "rvg_zelle");
-	if (f->abr->vorschuss) {
-		summe(t, "abzüglich Vorschüsse", -f->abr->vorschuss, FALSE, "rvg_zelle");
+	if (f->abr->vorschuss)
+		summe(t, "abzüglich Zahlungen ohne Rechnung", -f->abr->vorschuss, FALSE, "rvg_zelle");
+	if (erg->offen) {
+		summe(t, "Zu zahlen aus dieser Rechnung", erg->zahlbetrag, TRUE, "rvg_zelle");
+		for (guint i = 0; i < erg->abzuege->len; i++) {
+			const SondRvgAbzug *z = g_ptr_array_index(erg->abzuege, i);
+			gchar *text = NULL;
+
+			if (!z->offen)
+				continue;
+			text = g_strdup_printf("zuzüglich noch offen aus Rechnung Nr. %s", z->nummer);
+			summe(t, text, z->offen, FALSE, "rvg_zelle");
+			g_free(text);
+		}
+		summe(t, "Insgesamt noch zu zahlen", erg->zahlbetrag + erg->offen, TRUE, "rvg_zelle");
+	} else if (f->abr->vorschuss || erg->abzuege->len)
 		summe(t, "Zahlbetrag", erg->zahlbetrag, TRUE, "rvg_zelle");
-	}
 
 	return t;
 }
@@ -243,23 +272,48 @@ static void stile_anlegen(xmlDocPtr doc) {
 /* ---------------------------------------------------------------------------------------- */
 /* Platzhalter                                                                              */
 
+/* die Betreffzeilen der Akte, darunter Nummer und Leistungszeitraum der Rechnung */
+static gchar* betreff_bilden(const SondRvgRechnung *r) {
+	GString *s = g_string_new(r->betreffzeilen);
+
+	g_string_append_printf(s, "%s%s Nr. %s", s->len ? "\n" : "",
+			r->storno ? "Stornorechnung" : "Rechnung",
+			r->nummer ? r->nummer : "{{rechnungsnummer}}");
+	if (r->zeitraum && r->zeitraum[0])
+		g_string_append_printf(s, "\nLeistungszeitraum: %s", r->zeitraum);
+
+	return g_string_free(s, FALSE);
+}
+
 static gchar* wert_fuer(const gchar *name, gpointer data) {
 	Fuellen *f = data;
 	const gchar *wert = NULL;
 
+	/* ohne Wert bleibt der Platzhalter bis zum Ausfertigen stehen */
 	if (g_str_equal(name, "rechnungsnummer")) {
 		f->nummer = TRUE;
-		wert = f->r->nummer;
+		return g_strdup(f->r->nummer);
+	} else if (g_str_equal(name, "betreffzeilen")) {
+		f->nummer = TRUE;
+		return betreff_bilden(f->r);
 	} else if (g_str_equal(name, "datum"))
-		wert = f->r->datum;
-	else if (g_str_equal(name, "empfaenger"))
+		return g_strdup(f->r->datum);
+	else if (g_str_equal(name, "empfaenger") || g_str_equal(name, "anschrift"))
 		wert = f->r->empfaenger;
+	else if (g_str_equal(name, "anrede"))
+		wert = f->r->anrede;
+	else if (g_str_equal(name, "unser_zeichen"))
+		wert = f->r->unser_zeichen;
 	else if (g_str_equal(name, "akte"))
 		wert = f->r->akte;
+	else if (g_str_equal(name, "regnr"))
+		wert = f->r->regnr;
+	else if (g_str_equal(name, "kurzbez"))
+		wert = f->r->kurzbez;
 	else if (g_str_equal(name, "leistungszeitraum"))
 		wert = f->r->zeitraum;
 	else if (g_str_equal(name, "zahlbetrag"))
-		return sond_rvg_betrag_text(f->erg->zahlbetrag);
+		return sond_rvg_betrag_text(f->erg->zahlbetrag + f->erg->offen);
 	else
 		return NULL; /* Unbekanntes bleibt stehen */
 
@@ -270,30 +324,64 @@ static void stile(xmlDocPtr content, gpointer data) {
 	stile_anlegen(content);
 }
 
-static gboolean tabellen_absatz(xmlNodePtr p, gpointer data) {
+/* ein Absatz vor @bei, in dessen Format */
+static void zeile_davor(xmlNodePtr bei, const gchar *text) {
+	xmlNodePtr p = xmlDocCopyNode(bei, bei->doc, 2);       /* ohne Inhalt */
+
+	xmlAddPrevSibling(bei, p);
+	xmlNodeAddContent(p, BAD_CAST text);
+}
+
+static void rechnungstext_bauen(const Fuellen *f, xmlNodePtr p) {
+	gboolean storno = f->r->storno;
+	gint64 zahlen = f->erg->zahlbetrag + f->erg->offen;
+
+	zeile_davor(p, "");
+	if (!storno) {
+		zeile_davor(p, "Für unsere Tätigkeit berechnen wir nach dem RVG:");
+		zeile_davor(p, "");
+	}
+	tabelle_bauen(f, p);
+	if (!storno && zahlen > 0) {
+		g_autofree gchar *betrag = sond_rvg_betrag_text(zahlen);
+		g_autofree gchar *text = g_strdup_printf(
+				"Bitte überweisen Sie %s € unter Angabe der Rechnungsnummer.", betrag);
+
+		zeile_davor(p, "");
+		zeile_davor(p, text);
+	}
+}
+
+/* hinter den Absatz mit der Anrede; er selbst bleibt */
+static gboolean text_absatz(xmlNodePtr p, gpointer data) {
 	Fuellen *f = data;
 	xmlChar *inhalt = xmlNodeGetContent(p);
-	gboolean tabelle = g_str_equal(g_strstrip((gchar*) inhalt), TABELLE);
+	gboolean hier = !f->eingesetzt && strstr((const gchar*) inhalt, ANREDE);
 
 	xmlFree(inhalt);
-	if (tabelle) {
-		tabelle_bauen(f, p);
-		f->tabelle = TRUE;
+	if (hier) {
+		xmlNodePtr ende = xmlDocCopyNode(p, p->doc, 2);
+
+		xmlAddNextSibling(p, ende);
+		rechnungstext_bauen(f, ende);
+		xmlUnlinkNode(ende);
+		xmlFreeNode(ende);
+		f->eingesetzt = TRUE;
 	}
 
-	return tabelle;
+	return FALSE;
 }
 
 static gboolean pruefen(gpointer data, GError **error) {
 	const Fuellen *f = data;
 
-	if (!f->tabelle) {
-		fehler(error, "In der Vorlage fehlt ein Absatz mit %s", TABELLE);
+	if (!f->eingesetzt) {
+		fehler(error, "In der Vorlage fehlt %s", ANREDE);
 
 		return FALSE;
 	}
 	if (!f->nummer) {
-		fehler(error, "In der Vorlage fehlt %s", "{{rechnungsnummer}}");
+		fehler(error, "In der Vorlage fehlt %s", "{{betreffzeilen}}");
 
 		return FALSE;
 	}
@@ -304,18 +392,7 @@ static gboolean pruefen(gpointer data, GError **error) {
 gboolean sond_rvg_odt_erstellen(const gchar *vorlage, const gchar *ziel, const SondRvgRechnung *r,
 		const SondRvgAbrechnung *abr, const SondRvgErgebnis *erg, GError **error) {
 	Fuellen f = { r, abr, erg, FALSE, FALSE };
-	SondOdtFuellung fuellung = { wert_fuer, stile, tabellen_absatz, pruefen, &f };
+	SondOdtFuellung fuellung = { wert_fuer, stile, text_absatz, pruefen, &f };
 
 	return sond_odt_erstellen(vorlage, ziel, &fuellung, error);
-}
-
-gboolean sond_rvg_odt_vorlage_schreiben(const gchar *pfad, GError **error) {
-	static const gchar *absaetze[] = {
-			"Kanzlei – Briefkopf in dieser Vorlage anpassen", "", "{{empfaenger}}", "",
-			"{{datum}}", "", "Rechnung Nr. {{rechnungsnummer}}", "Akte: {{akte}}",
-			"Leistungszeitraum: {{leistungszeitraum}}", "",
-			"für unsere Tätigkeit berechnen wir nach dem RVG:", "", TABELLE, "",
-			"Bitte überweisen Sie {{zahlbetrag}} € unter Angabe der Rechnungsnummer.",
-			"Steuernummer: …   IBAN: …", "", "", "Rechtsanwalt" };
-	return sond_odt_vorlage_schreiben(pfad, absaetze, G_N_ELEMENTS(absaetze), error);
 }

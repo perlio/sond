@@ -211,6 +211,14 @@ typedef struct {
 	gboolean ohne_ust;
 } SondRvgZeile;
 
+/* früher gestellte Rechnung, die von dieser abgezogen wird (§ 14 Abs. 5 UStG, § 14c) */
+typedef struct {
+	gchar *nummer;
+	gchar *datum;               /* "TT.MM.JJJJ" */
+	gint64 netto, ust, durchlaufend;    /* was sie berechnet hat */
+	gint64 offen;               /* davon noch nicht bezahlt, brutto */
+} SondRvgAbzug;
+
 typedef struct {
 	GPtrArray *zeilen;          /* SondRvgZeile* */
 	GPtrArray *hinweise;        /* gchar* */
@@ -219,11 +227,23 @@ typedef struct {
 	gint64 durchlaufend;
 	gint64 brutto;              /* netto + ust + durchlaufend */
 	gint64 zahlbetrag;          /* brutto - vorschuss */
+	/* netto, ust, durchlaufend, brutto sind nach den Abzügen */
+	GPtrArray *abzuege;         /* SondRvgAbzug* */
+	gint64 netto_voll;          /* netto vor den Abzügen */
+	gint64 offen;               /* noch offen aus abgezogenen Rechnungen */
 } SondRvgErgebnis;
 
 /* Returns: (transfer full): NULL bei Fehler */
 SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error);
 void sond_rvg_ergebnis_free(SondRvgErgebnis *erg);
+
+/* eine frühere Rechnung abziehen */
+void sond_rvg_abziehen(SondRvgErgebnis *erg, const gchar *nummer, const gchar *datum,
+		gint64 netto, gint64 ust, gint64 durchlaufend, gint64 offen);
+
+/* Ergebnis einer Stornorechnung: die Beträge mit umgekehrtem Vorzeichen */
+SondRvgErgebnis* sond_rvg_storno(const gchar *text, gint64 netto, gint64 ust,
+		gint64 durchlaufend);
 
 G_END_DECLS
 

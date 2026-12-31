@@ -28,7 +28,6 @@
 
 void sond_rvg_einstellungen_leeren(SondRvgEinstellungen *e) {
 	g_clear_pointer(&e->format, g_free);
-	g_clear_pointer(&e->bibliothek, g_free);
 	e->letzte = 0;
 }
 
@@ -75,7 +74,6 @@ static gint64 suchen_oder_anlegen(SondClient *client, GError **error) {
 	neu = sond_graph_node_new();
 	sond_graph_node_set_label(neu, LABEL);
 	sond_graph_node_set_property_string(neu, "format", SOND_RVG_FORMAT_STANDARD);
-	sond_graph_node_set_property_string(neu, "bibliothek", SOND_RVG_BIBLIOTHEK_STANDARD);
 	if (!sond_client_create_and_lock_node(client, neu, LOCK_GRUND, error)) {
 		g_object_unref(neu);
 
@@ -140,11 +138,8 @@ static void auslesen(SondGraphNode *node, guint jahr, SondRvgEinstellungen *e) {
 	gchar *letzte = node ? sond_graph_node_get_property_string(node, key) : NULL;
 
 	e->format = node ? sond_graph_node_get_property_string(node, "format") : NULL;
-	e->bibliothek = node ? sond_graph_node_get_property_string(node, "bibliothek") : NULL;
 	if (!e->format)
 		e->format = g_strdup(SOND_RVG_FORMAT_STANDARD);
-	if (!e->bibliothek)
-		e->bibliothek = g_strdup(SOND_RVG_BIBLIOTHEK_STANDARD);
 	e->letzte = letzte ? (guint) g_ascii_strtoull(letzte, NULL, 10) : 0;
 	g_free(letzte);
 	g_free(key);
@@ -186,7 +181,6 @@ gboolean sond_rvg_einstellungen_speichern(SondClient *client, guint jahr,
 	if (!node)
 		return FALSE;
 	sond_graph_node_set_property_string(node, "format", e->format);
-	sond_graph_node_set_property_string(node, "bibliothek", e->bibliothek);
 	zaehler_setzen(node, jahr, e->letzte);
 	ok = sond_client_save_node(client, node, error);
 	schliessen(client, id, node);
@@ -210,4 +204,27 @@ gchar* sond_rvg_nummer_vergeben(SondClient *client, guint jahr, GError **error) 
 	schliessen(client, id, node);
 
 	return nummer;
+}
+
+gboolean sond_rvg_nummer_zurueckgeben(SondClient *client, guint jahr, const gchar *nummer) {
+	SondRvgEinstellungen e = { 0 };
+	gint64 id = 0;
+	SondGraphNode *node = oeffnen(client, &id, NULL);
+	gboolean ok = FALSE;
+
+	if (!node)
+		return FALSE;
+	auslesen(node, jahr, &e);
+	if (e.letzte) {
+		g_autofree gchar *letzte = sond_rvg_nummer_text(e.format, jahr, e.letzte);
+
+		if (g_strcmp0(letzte, nummer) == 0) {
+			zaehler_setzen(node, jahr, e.letzte - 1);
+			ok = sond_client_save_node(client, node, NULL);
+		}
+	}
+	sond_rvg_einstellungen_leeren(&e);
+	schliessen(client, id, node);
+
+	return ok;
 }

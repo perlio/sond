@@ -50,6 +50,7 @@ typedef struct {
 	guint lfd_nr, year;
 	gchar *datei;
 	gboolean versandt;      /* wenigstens an einen */
+	gboolean rechnung;      /* wird nicht zurückgenommen */
 	gboolean entwurf;
 	gboolean schreiben;     /* Entwurf, der auszufertigen ist */
 	gboolean mail;          /* E-Mail-Entwurf, öffnet sich zum Weiterschreiben */
@@ -94,6 +95,7 @@ static Zeile* zeile_neu(const SondKorbEintrag *k, SondGraphNode *akte) {
 	z->akte_id = akte ? k->akte_id : 0;
 	z->datei = g_strdup(d->dateien ? d->dateien[0] : NULL);
 	z->versandt = sond_empfaenger_versandt_an_einen(d->empfaenger);
+	z->rechnung = d->rechnung != NULL;
 	z->entwurf = g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0;
 	z->mail = sond_email_ist_entwurf(d);
 	z->schreiben = z->entwurf && !z->mail && sond_dokument_entwurf(d);
@@ -138,8 +140,12 @@ static void offen_zeile(Ausgang *a, const SondKorbEintrag *k, SondGraphNode *akt
 		z->weg = g_strdup(e->weg);
 	}
 	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(!z->entwurf ? "ausgefertigt" :
-			sond_dokument_entwurf(d) ? "Entwurf Schreiben" : "Entwurf E-Mail", 18, FALSE));
+	{
+		g_autofree gchar *art = sond_dokument_art_text(d);
+
+		gtk_box_append(GTK_BOX(box), spalte(!z->entwurf && !d->rechnung ? "ausgefertigt" : art,
+				22, FALSE));
+	}
 	gtk_box_append(GTK_BOX(box), spalte(z->weg ? z->weg : "", 8, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(an ? an : "", 28, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(akte_text, 24, FALSE));
@@ -328,7 +334,7 @@ static void knoepfe(Ausgang *a) {
 	gtk_button_set_label(GTK_BUTTON(a->btn_versenden),
 			o && o->bestaetigung ? "Eingangsbestätigung …" : "Versand …");
 	gtk_widget_set_sensitive(a->btn_zurueck,
-			o && o->akte_id > 0 && !o->entwurf && !o->versandt);
+			o && o->akte_id > 0 && !o->entwurf && !o->versandt && !o->rechnung);
 	gtk_widget_set_sensitive(a->btn_buch_oeffnen, b && b->akte_id > 0 && b->datei);
 }
 

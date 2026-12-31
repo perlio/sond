@@ -24,13 +24,11 @@
 G_BEGIN_DECLS
 
 #define SOND_RVG_FORMAT_STANDARD "JJJJ-NNNN"
-#define SOND_RVG_BIBLIOTHEK_STANDARD "Rechnungen"
 
-/* Kanzleiweit: ein Knoten "Rechnungszaehler" hält Format, Bibliothek und je Jahr die letzte
+/* Kanzleiweit: ein Knoten "Rechnungszaehler" hält Format und je Jahr die letzte
  * Nummer. Geschrieben wird nur unter seiner Sperre. */
 typedef struct {
 	gchar *format;              /* s. sond_rvg_nummer_text() */
-	gchar *bibliothek;          /* Seafile-Bibliothek des Rechnungsordners */
 	guint letzte;               /* letzte vergebene Nummer des Jahres */
 } SondRvgEinstellungen;
 
@@ -44,6 +42,9 @@ gboolean sond_rvg_einstellungen_speichern(SondClient *client, guint jahr,
 
 /* nächste Nummer des Jahres vergeben; NULL bei Fehler */
 gchar* sond_rvg_nummer_vergeben(SondClient *client, guint jahr, GError **error);
+
+/* den Zähler zurücksetzen, wenn @nummer noch die letzte des Jahres ist; sonst FALSE */
+gboolean sond_rvg_nummer_zurueckgeben(SondClient *client, guint jahr, const gchar *nummer);
 
 G_END_DECLS
 

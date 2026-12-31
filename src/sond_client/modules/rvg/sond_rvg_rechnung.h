@@ -26,19 +26,16 @@
 
 G_BEGIN_DECLS
 
-/* Modaler Dialog "Rechnung erstellen" über dem Erfassungsfenster parent; akte: "23/26 Kurzbez.".
+/* Modaler Dialog "Rechnung entwerfen" über dem Erfassungsfenster parent; akte: "23/26 Kurzbez.".
  * abr muss so lange bestehen wie parent. */
 void sond_rvg_rechnung_dialog(GtkWindow *parent, SondClient *client, const SondRvgAbrechnung *abr,
 		GHashTable *abgewaehlt, gint64 akte_id, const gchar *akte, const gchar *empfaenger,
 		const gchar *leistungszeitraum);
 
-/* Returns: (transfer full): Verzeichnis der Bibliothek in SeaDrive, NULL bei Fehler */
-gchar* sond_rvg_rechnungsordner(SondClient *client, const gchar *bibliothek, GError **error);
-
-/* TRUE, wenn aus diesem Fenster schon eine Rechnung erstellt wurde */
+/* TRUE, wenn aus diesem Fenster schon ein Entwurf angelegt wurde */
 gboolean sond_rvg_rechnung_erstellt(GtkWindow *parent);
 
-/* Seite "Rechnungen" der Verwaltung: Nummernkreis und Rechnungsordner */
+/* Seite "Rechnungen" der Verwaltung: Nummernkreis */
 GtkWidget* sond_rvg_einstellungen_seite_new(SondClient *client);
 
 G_END_DECLS

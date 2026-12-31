@@ -22,6 +22,7 @@
 
 #include "sond_ausfertigen.h"
 #include "sond_schriftverkehr_server.h"
+#include "../rvg/sond_rvg_beleg.h"
 #include "sond_schreiben_fenster.h"
 #include "sond_mail_fenster.h"
 #include "sond_drucken.h"
@@ -201,6 +202,7 @@ typedef struct {
 	gchar *briefbogen;                      /* NULL: es gibt keinen */
 	gchar *ohne, *ohne_relativ;             /* die PDF ohne Briefkopf, mit Briefbogen */
 	gchar *iso, *deutsch;
+	gchar *nummer;                          /* Rechnung: ihre Nummer */
 	guint wege;
 	GtkWidget *haken[SOND_WEGE];
 	GtkWidget *fenster, *datum, *status, *ja, *nein;
@@ -225,6 +227,7 @@ static void ausfertigen_free(gpointer data) {
 	g_free(a->ohne_relativ);
 	g_free(a->iso);
 	g_free(a->deutsch);
+	g_free(a->nummer);
 	g_free(a->vermerk);
 	g_clear_pointer(&a->anlagen, g_ptr_array_unref);
 	g_clear_pointer(&a->anlage_haken, g_ptr_array_unref);
@@ -274,7 +277,7 @@ static void umwandeln_thread(GTask *task, gpointer source, gpointer data,
 		GCancellable *cancellable) {
 	Ausfertigen *a = data;
 	GError *error = NULL;
-	gboolean ok = sond_ausfertigen_pdf(a->odt, a->deutsch, a->vermerk,
+	gboolean ok = sond_ausfertigen_pdf(a->odt, a->deutsch, a->vermerk, a->nummer,
 			a->ohne ? a->ohne : a->pdf, &error);
 
 	if (ok && a->ohne) {
@@ -294,6 +297,12 @@ static void gesperrt(Ausfertigen *a, gboolean laeuft) {
 	gtk_window_set_deletable(GTK_WINDOW(a->fenster), !laeuft);
 }
 
+static void nummer_zurueck(Ausfertigen *a) {
+	if (a->d->rechnung && a->iso)
+		sond_rvg_beleg_nummer_zurueck(a->client, a->akte_id, a->d,
+				(guint) g_ascii_strtoull(a->iso, NULL, 10));
+}
+
 /* die PDF ist da: speichern, dann folgt der Versand */
 static void ausgefertigt(Ausfertigen *a) {
 	GError *error = NULL;
@@ -302,7 +311,19 @@ static void ausgefertigt(Ausfertigen *a) {
 	if (!sond_schriftverkehr_ausfertigen(a->client, a->d, a->pdf_relativ, a->ohne_relativ,
 			a->iso, a->wege, &error)) {
 		pdfs_loeschen(a);
+		nummer_zurueck(a);
 		status_setzen(a->status, "Nicht ausgefertigt", &error);
+
+		return;
+	}
+	/* ohne Buchung bleibt die Rechnung Entwurf */
+	if (a->d->rechnung && !sond_rvg_beleg_buchen(a->client, a->akte_id, a->d, a->iso,
+			a->pdf_relativ, &error)) {
+		if (sond_schriftverkehr_zuruecknehmen(a->client, a->d, NULL)) {
+			pdfs_loeschen(a);
+			nummer_zurueck(a);
+		}
+		status_setzen(a->status, "Nicht ins Aktenkonto gebucht", &error);
 
 		return;
 	}
@@ -326,6 +347,7 @@ static void on_umgewandelt(GObject *source, GAsyncResult *result, gpointer user_
 
 	if (!g_task_propagate_boolean(G_TASK(result), &error)) {
 		gesperrt(a, FALSE);
+		nummer_zurueck(a);
 		status_setzen(a->status, "Nicht ausgefertigt", &error);
 
 		return;
@@ -441,6 +463,16 @@ static void on_ausfertigen(GtkButton *button, gpointer user_data) {
 		status_setzen(a->status, "Ordner nicht angelegt", &error);
 
 		return;
+	}
+	if (a->d->rechnung) {
+		g_clear_pointer(&a->nummer, g_free);
+		a->nummer = sond_rvg_beleg_nummer(a->client, a->akte_id, a->d,
+				(guint) g_ascii_strtoull(a->iso, NULL, 10), &error);
+		if (!a->nummer) {
+			status_setzen(a->status, "Nicht ausgefertigt", &error);
+
+			return;
+		}
 	}
 	pdf_ziel(a);
 	g_clear_pointer(&a->d->anlagen, g_ptr_array_unref);
@@ -1390,6 +1422,16 @@ void sond_ausgang_zuruecknehmen(GtkWindow *parent, SondClient *client, SondDokum
 	static const gchar *knoepfe[] = { "Abbrechen", "Zurücknehmen", NULL };
 	Zurueck *z = g_new0(Zurueck, 1);
 	gboolean entwurf = sond_dokument_entwurf(d) != NULL;
+
+	/* gebucht: dafür gibt es nur das Storno */
+	if (d->rechnung) {
+		sond_dokument_free(d);
+		g_free(z);
+		if (frei)
+			frei(user_data);
+
+		return;
+	}
 	GtkAlertDialog *dialog = gtk_alert_dialog_new(entwurf ? "Ausfertigung zurücknehmen?" :
 			"E-Mail verwerfen?");
 	g_autoptr(GString) text = g_string_new(entwurf ?

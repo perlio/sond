@@ -284,8 +284,15 @@ Bearbeiter (Vorschlag: angemeldet), Text:
 - Kilometer (VV 7003)
 - Abwesenheit (VV 7005): bis 4 Stunden, mehr als 4 bis 8, mehr als 8
 - Kopien (VV 7000): Seiten
-- sonstige Auslage: Betrag netto
-Verauslagtes (Gerichtskostenvorschuss o. ä.) gehört ins Aktenkonto, nicht in die Vormerkung.
+Gezahlte Auslagen werden nie von Hand vorgemerkt, sie kommen aus dem Journal (30.12.2026):
+- Eigene Auslagen (Bahn, Parken, Hotel, Aktenversendungspauschale): beim Buchen wird der
+  gezahlte USt-Satz angegeben; bei Konten "weiterberechenbar" fragt die Buchung, ob als Auslage
+  vorzumerken und zu welcher Akte (Vorschlag: Akte der Buchung).
+- Vorgemerkt wird netto mit der Buchungsnummer; Betrag nicht änderbar, Text ja. Vormerkung
+  löschen = nicht weiterberechnen, die Buchung bleibt.
+- Storno der Buchung entfernt die Vormerkung; ist sie schon abgerechnet, Warnung.
+- Mehrere USt-Sätze auf einem Beleg: mehrere Zeilen (Unter-ID). Beleg ohne USt: Satz 0.
+- Durchlaufende Posten (Gerichtskostenvorschuss für den Mandanten): nur Aktenkonto, ohne USt.
 Takt (und ob je Eintrag oder auf die Summe) wird erst beim Abrechnen gewählt.
 Keine Schnellerfassung: Zeiten werden von Hand notiert und nachgetragen.
 
@@ -303,6 +310,8 @@ angehakt, was abgezogen wird (eine Akte kann mehrere Angelegenheiten haben):
 Vor dem Journal trägt man Zahlungen und offene Beträge im Fenster von Hand ein.
 Fehlerhafte Rechnungen werden mit eigener Nummer storniert, nicht gelöscht.
 
+Damit braucht das Journal (#303) je Zeile den gezahlten USt-Satz, die Konten das Kennzeichen
+"weiterberechenbar".
 Reihenfolge: 1. Vormerkung, 2. Aktenkonto mit Rechnungen und Abzug, 3. Zahlungen mit Journal.
 ```
 
@@ -310,7 +319,47 @@ Schritt 1 gebaut (30.12.2026, nicht in der App ausprobiert): Seite "Vormerkung" 
 (Neu, Ändern, Löschen; Knoten "Vormerkung", Kante von der Akte), Feld "Stundensatz €" an der
 Akte. Geht wie die Aufträge auch ohne Sperre auf die Akte.
 
-Offen: Übernahme der vorgemerkten Posten in die Rechnung (dann Rechnungsnummer am Posten);
+Schritt 2 gebaut (30.12.2026, nicht in der App ausprobiert): Seite "Aktenkonto" ersetzt
+"Abrechnung". Jede Rechnung wird als Knoten "Rechnung" an der Akte gebucht. Im Dialog "Rechnung
+erstellen" werden frühere Rechnungen angehakt, je mit "noch offen €" (Pflichtfeld). Stornieren
+nur im Aktenkonto (eigene Nummer, Vorlage "Storno.ott" im Rechnungsordner); wird eine Rechnung
+von einer späteren abgezogen, zuerst jene stornieren. Akontozahlungen: Feld "Zahlungen ohne
+Rechnung" im RVG-Fenster, von Hand. Abgezogen wird nur, wenn die neue Rechnung die alten
+Positionen wieder enthält (Hinweis am Haken); ergibt der Abzug ein Guthaben, ist es zu
+bestätigen.
+
+Rechnung als dritte Art der E-Akte gebaut (31.12.2026, nicht in der App ausprobiert; ersetzt
+Rechnungsordner und sofortige Buchung aus Schritt 2):
+- Im Rechnungsdialog "In die E-Akte legen": Entwurf (ODT in "Entwürfe", Eingaben als JSON
+  daneben) ohne Nummer. Vorlagen "Rechnung.ott" und "Storno.ott" im Ordner "Vorlagen", ohne
+  eigenen Briefkopf (werden bei Bedarf angelegt; alte Vorlagen in "Rechnungen" gelten nicht).
+- Erst "Ausfertigen" vergibt die Nummer und bucht ins Aktenkonto. Kam inzwischen eine Rechnung
+  oder ein Storno dazu, ist der Entwurf neu zu erstellen. Scheitert das Ausfertigen, geht die
+  Nummer an den Zähler zurück, solange keine weitere vergeben ist; sonst bleibt sie am Entwurf
+  (Lücke nur, wenn er dann nie ausgefertigt wird; nach UStAE 14.5 Abs. 10 wohl unschädlich,
+  mit dem Steuerberater bestätigen).
+- Ausgefertigte Rechnungen lassen sich nicht zurücknehmen, nur stornieren (ebenfalls Entwurf,
+  wirksam mit dem Ausfertigen).
+- Kein Rechnungsordner und keine Bibliothek "Rechnungen" mehr.
+
+Geändert am 31.12.2026 (nicht in der App ausprobiert):
+- Eine Briefvorlage für Schreiben, Rechnung und Storno ("Schreiben.ott"; "Rechnung.ott" und
+  "Storno.ott" entfallen): Tabelle und Zahlungssatz kommen nach einer Leerzeile hinter den
+  Absatz mit {{anrede}}; Nummer und Leistungszeitraum sind weitere Zeilen in
+  {{betreffzeilen}}. Aktennummer und Kurzbezeichnung stehen im Briefkopf über {{regnr}} und
+  {{kurzbez}} (beide zusammen: {{akte}}), auch bei Schreiben; in vorhandenen Vorlagen selbst
+  ergänzen.
+  Anrede, Betreffzeilen und Zeichen wie beim Schreiben; IBAN/Steuernummer in Vorlage oder
+  Briefbogen.
+- Die erfassten Positionen stehen als Property am Dokument ("rechnungseingaben") und am
+  gebuchten Rechnungsknoten ("eingaben"), keine JSON-Datei mehr. "Laden …" bietet die
+  Entwürfe und Rechnungen der Akte an (nicht mehr aus anderen Akten).
+
+Offen: Rechnungsausgangsbuch im Büro (alle Akten, nach Nummer, PDF öffnen, PDFs eines
+Zeitraums für den Steuerberater in einen Ordner kopieren); bei der Aktenvernichtung beachten,
+dass Rechnungen 8 Jahre aufzubewahren sind, die Handakte nur 6 (§ 50 BRAO; beides prüfen);
+überzählige Entwürfe löschen können;
+Übernahme der vorgemerkten Posten in die Rechnung (dann Rechnungsnummer am Posten);
 Abzug unbezahlter Vorschussrechnungen mit dem Steuerberater bestätigen; E-Rechnung an
 Unternehmer (Übergangsfristen 2027/2028 prüfen).
 

@@ -36,6 +36,7 @@
 #include "../schriftverkehr/sond_dokument.h"
 #include "../rvg/sond_rvg.h"
 #include "../rvg/sond_rvg_fenster.h"
+#include "../rvg/sond_rvg_konto_seite.h"
 #include "../rvg/sond_vormerkung_seite.h"
 #include "../kontakt/sond_kontakt_fenster.h"
 #include "../../sond_module.h"
@@ -67,13 +68,14 @@ typedef struct {
     GtkWidget *entry_kurzbezeichnung;
     GtkWidget *entry_stundensatz;
     GtkWidget *vormerkung;         /* Seite "Vormerkung" */
+    GtkWidget *konto;              /* Seite "Aktenkonto" */
     GtkWidget *textview_gegenstand;
     GtkWidget *sb_box;             /* je Anwalt ein Haken */
     gboolean sb_gefuellt;          /* nur dann wird "sb" beim Speichern geschrieben */
     
     GtkWidget *btn_neue_akte;
     GtkWidget *stapel_hinweis;     /* "Akte liegt auf dem Stapel" */
-    GtkWidget *btn_abrechnung;     /* auf der Seite "Abrechnung" */
+    GtkWidget *btn_abrechnung;     /* auf der Seite "Aktenkonto" */
     GtkWidget *btn_ok;
     GtkWidget *btn_speichern;
     GtkWidget *btn_abbrechen;
@@ -477,6 +479,7 @@ static void clear_akte_fields(SondModuleAktePrivate *priv) {
     sond_schriftverkehr_laden(priv->schriftverkehr, priv->client, 0);
     sond_aufgaben_akte_laden(priv->auftraege, 0);
     sond_vormerkung_seite_laden(priv->vormerkung, 0);
+    sond_rvg_konto_seite_laden(priv->konto, 0, NULL);
 
     /* Status zurücksetzen */
 	gtk_label_set_text(GTK_LABEL(priv->status_label), "Status: -");
@@ -1298,6 +1301,13 @@ static void update_ui_from_node(SondModuleAktePrivate *priv) {
         sond_schriftverkehr_laden(priv->schriftverkehr, priv->client, sond_graph_node_get_id(priv->current_node));
         sond_aufgaben_akte_laden(priv->auftraege, sond_graph_node_get_id(priv->current_node));
         sond_vormerkung_seite_laden(priv->vormerkung, sond_graph_node_get_id(priv->current_node));
+        {
+            gchar *akte = g_strdup_printf("%u/%02u %s", lfd_nr, year % 100,
+                    gtk_editable_get_text(GTK_EDITABLE(priv->entry_kurzbezeichnung)));
+
+            sond_rvg_konto_seite_laden(priv->konto, sond_graph_node_get_id(priv->current_node), akte);
+            g_free(akte);
+        }
         sond_client_set_io_timeout(priv->client, alt_timeout);
     }
     termine_laden(priv);
@@ -3475,14 +3485,12 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     priv->vormerkung = sond_vormerkung_seite_new(priv->client, priv->entry_stundensatz);
     gtk_stack_add_titled(GTK_STACK(stack), priv->vormerkung, "vormerkung", "Vormerkung");
 
-    GtkWidget *abrechnung_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-
     priv->btn_abrechnung = gtk_button_new_with_label("Abrechnung nach RVG ...");
     gtk_widget_set_halign(priv->btn_abrechnung, GTK_ALIGN_START);
     gtk_widget_set_sensitive(priv->btn_abrechnung, FALSE);
     g_signal_connect(priv->btn_abrechnung, "clicked", G_CALLBACK(on_abrechnung_clicked), priv);
-    gtk_box_append(GTK_BOX(abrechnung_box), priv->btn_abrechnung);
-    gtk_stack_add_titled(GTK_STACK(stack), abrechnung_box, "abrechnung", "Abrechnung");
+    priv->konto = sond_rvg_konto_seite_new(priv->client, priv->btn_abrechnung);
+    gtk_stack_add_titled(GTK_STACK(stack), priv->konto, "konto", "Aktenkonto");
 
     priv->btn_neue_wv = gtk_button_new_with_label("Neue Wiedervorlage");
     priv->btn_neue_frist = gtk_button_new_with_label("Neue Frist");

@@ -18,7 +18,7 @@
 
 /**
  * @file sond_rvg_datei.h
- * @brief Eingaben einer Abrechnung als JSON speichern und wieder laden (ohne GTK)
+ * @brief Eingaben einer Abrechnung als JSON-Text (gespeichert an der Rechnung) (ohne GTK)
  */
 
 #ifndef SOND_RVG_DATEI_H
@@ -29,19 +29,19 @@
 
 G_BEGIN_DECLS
 
-/* Inhalt einer Eingabedatei */
+/* die gespeicherten Eingaben */
 typedef struct {
 	SondRvgAbrechnung *abr;
 	GHashTable *abgewaehlt;     /* Positionen, deren Anrechnungsvorschlag entfernt wurde */
 	gchar *nummer, *datum, *empfaenger, *akte, *zeitraum;
 } SondRvgDatei;
 
-/* pfad darf noch nicht vorhanden sein; r und abgewaehlt dürfen NULL sein */
-gboolean sond_rvg_datei_schreiben(const gchar *pfad, const SondRvgAbrechnung *abr,
-		GHashTable *abgewaehlt, const SondRvgRechnung *r, GError **error);
+/* als JSON (g_free); r und abgewaehlt dürfen NULL sein */
+gchar* sond_rvg_datei_text(const SondRvgAbrechnung *abr, GHashTable *abgewaehlt,
+		const SondRvgRechnung *r);
 
 /* Returns: (transfer full): NULL bei Fehler */
-SondRvgDatei* sond_rvg_datei_lesen(const gchar *pfad, GError **error);
+SondRvgDatei* sond_rvg_datei_aus_text(const gchar *text, GError **error);
 void sond_rvg_datei_free(SondRvgDatei *datei);
 
 G_END_DECLS

@@ -100,19 +100,12 @@ static void position_schreiben(JsonBuilder *b, const SondRvgAbrechnung *abr,
 	json_builder_end_object(b);
 }
 
-gboolean sond_rvg_datei_schreiben(const gchar *pfad, const SondRvgAbrechnung *abr,
-		GHashTable *abgewaehlt, const SondRvgRechnung *r, GError **error) {
+gchar* sond_rvg_datei_text(const SondRvgAbrechnung *abr, GHashTable *abgewaehlt,
+		const SondRvgRechnung *r) {
 	JsonBuilder *b = NULL;
 	JsonGenerator *gen = NULL;
 	JsonNode *wurzel = NULL;
-	gboolean ok = FALSE;
-
-	if (g_file_test(pfad, G_FILE_TEST_EXISTS)) {
-		g_set_error(error, SOND_RVG_ERROR, SOND_RVG_ERROR_EINGABE,
-				"'%s' ist schon vorhanden", pfad);
-
-		return FALSE;
-	}
+	gchar *json = NULL;
 
 	b = json_builder_new();
 	json_builder_begin_object(b);
@@ -152,14 +145,13 @@ gboolean sond_rvg_datei_schreiben(const gchar *pfad, const SondRvgAbrechnung *ab
 
 	wurzel = json_builder_get_root(b);
 	gen = json_generator_new();
-	json_generator_set_pretty(gen, TRUE);
 	json_generator_set_root(gen, wurzel);
-	ok = json_generator_to_file(gen, pfad, error);
+	json = json_generator_to_data(gen, NULL);
 	g_object_unref(gen);
 	json_node_unref(wurzel);
 	g_object_unref(b);
 
-	return ok;
+	return json;
 }
 
 static gint64 zahl_lesen(JsonObject *o, const gchar *name) {
@@ -308,12 +300,14 @@ static gboolean inhalt_lesen(SondRvgDatei *d, JsonObject *o) {
 	return TRUE;
 }
 
-SondRvgDatei* sond_rvg_datei_lesen(const gchar *pfad, GError **error) {
+SondRvgDatei* sond_rvg_datei_aus_text(const gchar *json, GError **error) {
 	JsonParser *parser = json_parser_new();
 	SondRvgDatei *d = NULL;
 	JsonNode *wurzel = NULL;
 
-	if (!json_parser_load_from_file(parser, pfad, error)) {
+	if (!json || !json_parser_load_from_data(parser, json, -1, NULL)) {
+		g_set_error_literal(error, SOND_RVG_ERROR, SOND_RVG_ERROR_EINGABE,
+				"Die gespeicherten Eingaben sind nicht lesbar");
 		g_object_unref(parser);
 
 		return NULL;
@@ -325,8 +319,8 @@ SondRvgDatei* sond_rvg_datei_lesen(const gchar *pfad, GError **error) {
 	wurzel = json_parser_get_root(parser);
 	if (!wurzel || !JSON_NODE_HOLDS_OBJECT(wurzel)
 			|| !inhalt_lesen(d, json_node_get_object(wurzel))) {
-		g_set_error(error, SOND_RVG_ERROR, SOND_RVG_ERROR_EINGABE,
-				"'%s' ist keine lesbare Eingabedatei", pfad);
+		g_set_error_literal(error, SOND_RVG_ERROR, SOND_RVG_ERROR_EINGABE,
+				"Die gespeicherten Eingaben sind nicht lesbar");
 		sond_rvg_datei_free(d);
 		d = NULL;
 	}

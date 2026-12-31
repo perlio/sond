@@ -101,6 +101,10 @@ typedef struct {
 	gchar *verschoben;      /* je Umzug aus einer anderen Akte eine Zeile */
 	gchar *von_name;        /* Absender, freier Vermerk */
 	gchar *begleitmail;     /* "1": hat ein Schreiben übersandt, steht nicht im Ausgangsbuch */
+	/* Art "Rechnung": die Beträge des Entwurfs (sond_rvg_konto.h), sonst NULL */
+	gchar *rechnung;
+	gchar *rechnungsnummer; /* vergeben beim Ausfertigen */
+	gchar *rechnungseingaben; /* JSON (sond_rvg_datei.h), zum Wiederladen */
 	gint64 an_id;           /* Empfänger */
 	gchar *an_name;
 	gchar *anschrift;       /* Anschriftfeld, mehrzeilig */
@@ -229,6 +233,10 @@ SondVerfuegung* sond_verfuegung_aus_termin(SondGraphNode *node);
 /* Felder des Knotens; Empfänger stehen (auch) an Kanten */
 void sond_dokument_in_knoten(const SondDokument *d, SondGraphNode *node);
 SondDokument* sond_dokument_aus_knoten(SondGraphNode *node);
+
+/* ein Ausgang in Listen: "Entwurf Schreiben", "Entwurf E-Mail", "Entwurf Rechnung",
+ * "Rechnung Nr. x", "Ausfertigung", "E-Mail" oder "Schreiben" (g_free) */
+gchar* sond_dokument_art_text(const SondDokument *d);
 
 /* wie das Dokument in Listen heißt: der Betreff, sonst der Name der ersten Datei; nie NULL.
  * Zeigt in @d hinein. */

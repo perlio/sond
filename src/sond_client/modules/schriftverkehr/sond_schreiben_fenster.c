@@ -52,6 +52,7 @@ typedef struct {
 	gchar *vorlagen_dir;
 	gchar *zeichen;             /* "23/26 KR" */
 	gchar *akte;                /* "23/26 Kurzbezeichnung" */
+	gchar *regnr, *kurzbez;     /* dieselben einzeln */
 	GPtrArray *beteiligte;      /* SondClientEdgeNode */
 	gchar *an_name;             /* des gewählten Empfängers */
 	GtkWidget *fenster;
@@ -70,6 +71,8 @@ static void fenster_free(gpointer data) {
 	g_free(f->vorlagen_dir);
 	g_free(f->zeichen);
 	g_free(f->akte);
+	g_free(f->regnr);
+	g_free(f->kurzbez);
 	g_free(f->an_name);
 	g_free(f);
 }
@@ -151,6 +154,7 @@ typedef struct {
 	const gchar *anschrift, *anrede, *betreffzeilen, *unser, *akte;
 	/* nur Anschreiben zur Durchschrift */
 	const gchar *durchschrift_an, *durchschrift_vom;
+	const gchar *regnr, *kurzbez;
 } Werte;
 
 static gchar* wert_fuer(const gchar *name, gpointer data) {
@@ -160,7 +164,8 @@ static gchar* wert_fuer(const gchar *name, gpointer data) {
 	} alle[] = { { "anschrift", w->anschrift }, { "anrede", w->anrede }, { "betreffzeilen", w->betreffzeilen },
 			{ "unser_zeichen", w->unser },
 			{ "akte", w->akte }, { "durchschrift_an", w->durchschrift_an },
-			{ "durchschrift_vom", w->durchschrift_vom } };
+			{ "durchschrift_vom", w->durchschrift_vom },
+			{ "regnr", w->regnr }, { "kurzbez", w->kurzbez } };
 
 	for (guint i = 0; i < G_N_ELEMENTS(alle); i++)
 		if (strcmp(name, alle[i].name) == 0)
@@ -280,7 +285,8 @@ static void on_erstellen(GtkButton *button, gpointer user_data) {
 	d->an_name = g_strdup(f->an_name);
 	d->anschrift = g_strdup(anschrift);
 
-	Werte werte = { anschrift, anrede, zeilen, f->zeichen, f->akte, NULL, NULL };
+	Werte werte = { anschrift, anrede, zeilen, f->zeichen, f->akte, NULL, NULL,
+			f->regnr, f->kurzbez };
 
 	ziel = anlegen(f, d, vorlage, &werte, &error);
 	sond_dokument_free(d);
@@ -308,10 +314,6 @@ static gint namen_vergleich(gconstpointer a, gconstpointer b) {
 
 /* alle .ott im Ordner; ist keine da, wird eine einfache angelegt (@neu) */
 static gboolean vorlagen_laden(Fenster *f, gboolean *neu, GError **error) {
-	static const gchar *absaetze[] = { "Kanzlei – Briefkopf in dieser Vorlage anpassen", "",
-			"{{vermerk}}", "{{anschrift}}", "", "{{datum}}", "Unser Zeichen: {{unser_zeichen}}",
-			"", "{{betreffzeilen}}", "", "{{anrede}}", "", "", "",
-			"Mit freundlichen Grüßen", "", "", "Rechtsanwalt" };
 	g_autoptr(GPtrArray) namen = g_ptr_array_new_with_free_func(g_free);
 	const gchar *name = NULL;
 	GDir *dir = NULL;
@@ -333,7 +335,7 @@ static gboolean vorlagen_laden(Fenster *f, gboolean *neu, GError **error) {
 	if (!namen->len) {
 		g_autofree gchar *pfad = g_build_filename(f->vorlagen_dir, VORLAGE_STANDARD, NULL);
 
-		if (!sond_odt_vorlage_schreiben(pfad, absaetze, G_N_ELEMENTS(absaetze), error))
+		if (!sond_ausfertigen_vorlage_anlegen(pfad, error))
 			return FALSE;
 		g_ptr_array_add(namen, g_strdup(VORLAGE_STANDARD));
 		*neu = TRUE;
@@ -396,6 +398,8 @@ static gboolean akte_laden(Fenster *f, GtkStringList *namen, GError **error) {
 	regnr = sond_akten_regnr_anzeige(lfd_nr, year);
 	kurz = sond_graph_node_get_property_string(akte, "kurzb");
 	f->akte = g_strconcat(regnr, kurz ? " " : "", kurz, NULL);
+	f->regnr = g_strdup(regnr);
+	f->kurzbez = g_strdup(kurz);
 	zeichen = g_string_new(regnr);
 	sb = sond_graph_node_get_property(akte, "sb");
 	for (guint i = 0; sb && i < sb->len; i++) {
@@ -631,7 +635,8 @@ gchar* sond_schreiben_durchschrift(SondClient *client, gint64 akte_id, gint64 an
 	d->an_name = g_strdup(f->an_name);
 	d->anschrift = g_strdup(block);
 
-	Werte werte = { block, anrede, zeilen, f->zeichen, f->akte, NULL, NULL };
+	Werte werte = { block, anrede, zeilen, f->zeichen, f->akte, NULL, NULL,
+			f->regnr, f->kurzbez };
 
 	als_durchschrift(d, original, &werte, &vom);
 	ziel = anlegen(f, d, vorlage, &werte, error);

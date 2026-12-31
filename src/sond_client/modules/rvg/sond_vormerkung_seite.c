@@ -146,9 +146,9 @@ static void laden(Seite *s) {
 
 typedef struct {
 	GtkWidget *seite;       /* mit Referenz */
-	GtkWidget *fenster, *art, *datum, *bearbeiter, *von, *bis, *satz, *menge, *stufe, *betrag,
+	GtkWidget *fenster, *art, *datum, *bearbeiter, *von, *bis, *satz, *menge, *stufe,
 			*text, *status;
-	GtkWidget *l_von, *l_bis, *l_satz, *l_menge, *l_stufe, *l_betrag;
+	GtkWidget *l_von, *l_bis, *l_satz, *l_menge, *l_stufe;
 	gint64 id;
 } Eintrag;
 
@@ -187,7 +187,6 @@ static void on_art(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	paar_zeigen(e->l_satz, e->satz, zeit);
 	paar_zeigen(e->l_menge, e->menge, km || kopien);
 	paar_zeigen(e->l_stufe, e->stufe, g_strcmp0(art, SOND_VORMERKUNG_ABWESENHEIT) == 0);
-	paar_zeigen(e->l_betrag, e->betrag, g_strcmp0(art, SOND_VORMERKUNG_AUSLAGE) == 0);
 	gtk_label_set_text(GTK_LABEL(e->l_menge), kopien ? "Seiten" : "Kilometer");
 }
 
@@ -204,8 +203,6 @@ static SondVormerkung* eintrag_lesen(Eintrag *e, GError **error) {
 	v->bis = kal_zeit_zu_text(feld_text(e->bis));
 	if (!sond_rvg_betrag_lesen(feld_text(e->satz), &v->satz))
 		v->satz = 0;
-	if (!sond_rvg_betrag_lesen(feld_text(e->betrag), &v->betrag))
-		v->betrag = 0;
 	if (g_strcmp0(v->art, SOND_VORMERKUNG_ABWESENHEIT) == 0)
 		v->menge = gtk_drop_down_get_selected(GTK_DROP_DOWN(e->stufe)) + 1;
 	else {
@@ -324,8 +321,6 @@ static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
 	e->satz = gtk_entry_new();
 	e->menge = gtk_entry_new();
 	e->stufe = gtk_drop_down_new_from_strings(sond_vormerkung_stufen);
-	e->betrag = gtk_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(e->betrag), "netto");
 	e->text = gtk_entry_new();
 	if (alt) {
 		text_setzen(e->von, alt->von);
@@ -335,11 +330,6 @@ static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
 			g_autofree gchar *t = sond_rvg_betrag_text(alt->satz);
 
 			text_setzen(e->satz, t);
-		}
-		if (alt->betrag) {
-			g_autofree gchar *t = sond_rvg_betrag_text(alt->betrag);
-
-			text_setzen(e->betrag, t);
 		}
 		if (g_strcmp0(alt->art, SOND_VORMERKUNG_ABWESENHEIT) == 0) {
 			if (alt->menge >= 1 && alt->menge <= 3)
@@ -362,7 +352,6 @@ static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
 	e->l_satz = zeile(grid, nr++, "Stundensatz €", e->satz);
 	e->l_menge = zeile(grid, nr++, "Kilometer", e->menge);
 	e->l_stufe = zeile(grid, nr++, "Dauer", e->stufe);
-	e->l_betrag = zeile(grid, nr++, "Betrag €", e->betrag);
 	zeile(grid, nr++, "Text", e->text);
 	on_art(NULL, NULL, e);
 	g_signal_connect(e->art, "notify::selected", G_CALLBACK(on_art), e);

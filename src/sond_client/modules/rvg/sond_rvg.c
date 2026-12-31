@@ -980,6 +980,14 @@ static Regel anrechnungsregel(const SondRvgVV *q, const SondRvgVV *z) {
 	}
 }
 
+static void abzug_free(gpointer data) {
+	SondRvgAbzug *a = data;
+
+	g_free(a->nummer);
+	g_free(a->datum);
+	g_free(a);
+}
+
 static void zeile_free(gpointer data) {
 	SondRvgZeile *z = data;
 
@@ -1572,7 +1580,48 @@ void sond_rvg_ergebnis_free(SondRvgErgebnis *erg) {
 
 	g_ptr_array_unref(erg->zeilen);
 	g_ptr_array_unref(erg->hinweise);
+	g_ptr_array_unref(erg->abzuege);
 	g_free(erg);
+}
+
+void sond_rvg_abziehen(SondRvgErgebnis *erg, const gchar *nummer, const gchar *datum,
+		gint64 netto, gint64 ust, gint64 durchlaufend, gint64 offen) {
+	SondRvgAbzug *a = g_new0(SondRvgAbzug, 1);
+
+	a->nummer = g_strdup(nummer);
+	a->datum = g_strdup(datum);
+	a->netto = netto;
+	a->ust = ust;
+	a->durchlaufend = durchlaufend;
+	a->offen = offen;
+	g_ptr_array_add(erg->abzuege, a);
+
+	erg->netto -= netto;
+	erg->ust -= ust;
+	erg->durchlaufend -= durchlaufend;
+	erg->brutto -= netto + ust + durchlaufend;
+	erg->zahlbetrag -= netto + ust + durchlaufend;
+	erg->offen += offen;
+}
+
+SondRvgErgebnis* sond_rvg_storno(const gchar *text, gint64 netto, gint64 ust,
+		gint64 durchlaufend) {
+	SondRvgErgebnis *erg = g_new0(SondRvgErgebnis, 1);
+
+	erg->zeilen = g_ptr_array_new_with_free_func(zeile_free);
+	erg->hinweise = g_ptr_array_new_with_free_func(g_free);
+	erg->abzuege = g_ptr_array_new_with_free_func(abzug_free);
+	zeile_new(erg, SOND_RVG_ZEILE_FREI, SOND_RVG_GESAMTMANDAT, NULL, text, -netto);
+	if (durchlaufend) {
+		zeile_new(erg, SOND_RVG_ZEILE_FREI, SOND_RVG_GESAMTMANDAT, NULL,
+				"Durchlaufende Posten", -durchlaufend)->ohne_ust = TRUE;
+	}
+	erg->netto = erg->netto_voll = -netto;
+	erg->ust = -ust;
+	erg->durchlaufend = -durchlaufend;
+	erg->brutto = erg->zahlbetrag = -(netto + ust + durchlaufend);
+
+	return erg;
 }
 
 SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error) {
@@ -1580,6 +1629,7 @@ SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error
 
 	erg->zeilen = g_ptr_array_new_with_free_func(zeile_free);
 	erg->hinweise = g_ptr_array_new_with_free_func(g_free);
+	erg->abzuege = g_ptr_array_new_with_free_func(abzug_free);
 
 	GPtrArray *uebertraege = g_ptr_array_new_with_free_func(uebertrag_free);
 
@@ -1605,6 +1655,7 @@ SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error
 			erg->netto += z->betrag;
 	}
 	erg->ust = anteil(erg->netto, abr->ust_prozent, 100);
+	erg->netto_voll = erg->netto;
 	erg->brutto = erg->netto + erg->ust + erg->durchlaufend;
 	erg->zahlbetrag = erg->brutto - abr->vorschuss;
 

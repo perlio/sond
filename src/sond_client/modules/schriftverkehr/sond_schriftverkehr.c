@@ -98,7 +98,7 @@ static void knoepfe_aktualisieren(Stand *s) {
 			d && g_strcmp0(d->stand, SOND_DOKUMENT_VERSANDT) == 0 && sond_dokument_pdf(d) ?
 					"Erneut versenden …" : "Versand …");
 	gtk_widget_set_sensitive(s->btn_zurueck,
-			fertig && !sond_empfaenger_versandt_an_einen(d->empfaenger));
+			fertig && !d->rechnung && !sond_empfaenger_versandt_an_einen(d->empfaenger));
 }
 
 static void on_auswahl(GtkListBox *liste, gpointer user_data) {
@@ -309,12 +309,9 @@ static void zeile_anhaengen(Stand *s, SondDokument *d, GHashTable *kuerzel) {
 	g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->datum);
 	gboolean eingang = g_strcmp0(d->richtung, "eingang") == 0;
 	g_autofree gchar *verlauf = sond_dokument_verlauf(d, NULL, kuerzel);
+	g_autofree gchar *ausgang = eingang ? NULL : sond_dokument_art_text(d);
 	/* bei Eingängen der Weg und der Absender */
-	const gchar *art = eingang ? d->weg :
-			g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0 ?
-					(sond_dokument_entwurf(d) ? "Entwurf Schreiben" : "Entwurf E-Mail") :
-			g_strcmp0(d->stand, SOND_DOKUMENT_AUSGEFERTIGT) == 0 ? "Ausfertigung" :
-			sond_dokument_mail(d) && !sond_dokument_entwurf(d) ? "E-Mail" : "Schreiben";
+	const gchar *art = eingang ? d->weg : ausgang;
 	const gchar *wer = eingang ? d->von_name : d->an_name;
 	g_autofree gchar *mit = wer ? g_strconcat(eingang ? "von " : "an ", wer, NULL) : NULL;
 

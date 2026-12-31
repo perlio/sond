@@ -30,6 +30,9 @@
 #include "sond_rvg_datei.h"
 #include "sond_rvg_nummer.h"
 #include "sond_rvg_rechnung.h"
+#include "../schriftverkehr/sond_dokument.h"
+#include "sond_rvg_konto_server.h"
+#include "../kalender/sond_kalender_hilfen.h"
 #include "../../../gtk4/sond_datum_feld.h"
 
 typedef struct {
@@ -378,7 +381,7 @@ static void berechnen(Fenster *f) {
 		summenzeile(grid, "Durchlaufende Posten", erg->durchlaufend, reihe++, NULL);
 	summenzeile(grid, "Gesamtbetrag", erg->brutto, reihe++, "heading");
 	if (f->abr->vorschuss) {
-		summenzeile(grid, "abzüglich Vorschüsse", -f->abr->vorschuss, reihe++, NULL);
+		summenzeile(grid, "abzüglich Zahlungen ohne Rechnung", -f->abr->vorschuss, reihe++, NULL);
 		summenzeile(grid, "Zahlbetrag", erg->zahlbetrag, reihe++, "heading");
 	}
 	gtk_box_append(GTK_BOX(f->ergebnis), grid);
@@ -1123,7 +1126,6 @@ static gboolean erfasst(Fenster *f) {
 /* den Inhalt in die vorhandene Abrechnung tauschen - an ihr hängen Felder */
 static void uebernehmen(Fenster *f, SondRvgDatei *d) {
 	SondRvgAbrechnung tmp = *f->abr;
-	gboolean fremd = g_strcmp0(d->akte, f->akte) != 0;
 	gint64 vorschuss = 0;
 	gint ust = 0;
 	gchar *text = NULL;
@@ -1138,11 +1140,10 @@ static void uebernehmen(Fenster *f, SondRvgDatei *d) {
 	while (g_hash_table_iter_next(&iter, &pos, NULL))
 		g_hash_table_add(f->abgewaehlt, pos);
 
-	/* Empfänger und Zeitraum nur innerhalb derselben Akte übernehmen */
 	g_free(f->empfaenger);
 	g_free(f->zeitraum);
-	f->empfaenger = fremd ? NULL : g_strdup(d->empfaenger);
-	f->zeitraum = fremd ? NULL : g_strdup(d->zeitraum);
+	f->empfaenger = g_strdup(d->empfaenger);
+	f->zeitraum = g_strdup(d->zeitraum);
 	g_object_set_data(G_OBJECT(f->fenster), "rvg-rechnung", NULL);
 
 	vorschuss = f->abr->vorschuss;
@@ -1152,25 +1153,59 @@ static void uebernehmen(Fenster *f, SondRvgDatei *d) {
 	gtk_editable_set_text(GTK_EDITABLE(f->vorschuss), text);
 	g_free(text);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(f->ust), ust != 0);
-
-	if (fremd) {
-		gchar *hinweis = g_strdup_printf("Die Eingaben stammen aus der Akte %s.",
-				d->akte ? d->akte : "(unbekannt)");
-
-		melden(f, hinweis);
-		g_free(hinweis);
-	}
 }
 
-static void on_datei_gewaehlt(GObject *quelle, GAsyncResult *res, gpointer user_data) {
-	GtkWindow *fenster = user_data;
-	Fenster *f = g_object_get_data(G_OBJECT(fenster), "rvg");
-	GFile *file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(quelle), res, NULL);
+/* die Rechnungen der Akte, deren Eingaben gespeichert sind: erst Entwürfe, dann gebuchte.
+ * Je Eintrag eine Zeile in @namen und der JSON-Text in @texte */
+static gboolean rechnungen_sammeln(Fenster *f, GtkStringList *namen, GPtrArray *texte,
+		GError **error) {
+	g_autoptr(GPtrArray) dokumente = sond_client_load_edges(f->client, f->akte_id,
+			SOND_DOKUMENT_KANTE_AKTE, FALSE, error);
+	g_autoptr(GPtrArray) gebucht = NULL;
 
-	if (f && file) {
+	if (!dokumente)
+		return FALSE;
+	for (guint i = 0; i < dokumente->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(dokumente, i);
+		SondDokument *d = sond_dokument_aus_knoten(en->node);
+
+		if (d->rechnungseingaben && g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0) {
+			g_autofree gchar *datum = sond_zeitpunkt_anzeige(d->datum);
+			g_autofree gchar *name = g_strdup_printf("Entwurf vom %s, %s", datum,
+					d->an_name ? d->an_name : "ohne Empfänger");
+
+			gtk_string_list_append(namen, name);
+			g_ptr_array_add(texte, g_strdup(d->rechnungseingaben));
+		}
+		sond_dokument_free(d);
+	}
+	gebucht = sond_rvg_konto_liste(f->client, f->akte_id, error);
+	if (!gebucht)
+		return FALSE;
+	for (guint i = 0; i < gebucht->len; i++) {
+		const SondRechnung *r = g_ptr_array_index(gebucht, i);
+		g_autofree gchar *datum = NULL, *name = NULL;
+
+		if (!r->eingaben)
+			continue;
+		datum = kal_datum_anzeige(r->datum);
+		name = g_strdup_printf("Rechnung Nr. %s vom %s%s", r->nummer, datum,
+				r->storniert ? " (storniert)" : "");
+		gtk_string_list_append(namen, name);
+		g_ptr_array_add(texte, g_strdup(r->eingaben));
+	}
+
+	return TRUE;
+}
+
+static void on_rechnung_gewaehlt(GtkListView *liste, guint pos, gpointer user_data) {
+	GtkWindow *auswahl = user_data;
+	Fenster *f = g_object_get_data(G_OBJECT(gtk_window_get_transient_for(auswahl)), "rvg");
+	GPtrArray *texte = g_object_get_data(G_OBJECT(auswahl), "texte");
+
+	if (f && pos < texte->len) {
 		GError *error = NULL;
-		gchar *pfad = g_file_get_path(file);
-		SondRvgDatei *d = sond_rvg_datei_lesen(pfad, &error);
+		SondRvgDatei *d = sond_rvg_datei_aus_text(g_ptr_array_index(texte, pos), &error);
 
 		if (d) {
 			uebernehmen(f, d);
@@ -1178,46 +1213,56 @@ static void on_datei_gewaehlt(GObject *quelle, GAsyncResult *res, gpointer user_
 		} else
 			melden(f, error->message);
 		g_clear_error(&error);
-		g_free(pfad);
 	}
-	if (file)
-		g_object_unref(file);
-	g_object_unref(fenster);
+	gtk_window_destroy(auswahl);
 }
 
-/* im Rechnungsordner beginnen; ist er nicht zu finden, wählt der Nutzer selbst */
-static void datei_waehlen(Fenster *f) {
-	GtkFileDialog *dialog = gtk_file_dialog_new();
-	GtkFileFilter *filter = gtk_file_filter_new();
-	GListStore *filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
-	SondRvgEinstellungen e = { 0 };
-	GDateTime *jetzt = g_date_time_new_now_local();
+static void zeile_bauen(GtkSignalListItemFactory *factory, GtkListItem *item, gpointer user_data) {
+	GtkWidget *label = gtk_label_new(NULL);
 
-	gtk_file_dialog_set_title(dialog, "Eingabedatei laden");
-	gtk_file_filter_set_name(filter, "Eingabedateien (*.json)");
-	gtk_file_filter_add_suffix(filter, "json");
-	g_list_store_append(filters, filter);
-	gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
+	gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+	gtk_list_item_set_child(item, label);
+}
 
-	if (sond_rvg_einstellungen_laden(f->client, g_date_time_get_year(jetzt), &e, NULL)) {
-		gchar *ordner = sond_rvg_rechnungsordner(f->client, e.bibliothek, NULL);
+static void zeile_fuellen(GtkSignalListItemFactory *factory, GtkListItem *item,
+		gpointer user_data) {
+	gtk_label_set_text(GTK_LABEL(gtk_list_item_get_child(item)),
+			gtk_string_object_get_string(gtk_list_item_get_item(item)));
+}
 
-		if (ordner) {
-			GFile *file = g_file_new_for_path(ordner);
+static void rechnung_waehlen(Fenster *f) {
+	GtkStringList *namen = gtk_string_list_new(NULL);
+	GPtrArray *texte = g_ptr_array_new_with_free_func(g_free);
+	GtkListItemFactory *factory = NULL;
+	GtkWidget *auswahl = NULL, *liste = NULL, *scroll = NULL;
+	GError *error = NULL;
 
-			gtk_file_dialog_set_initial_folder(dialog, file);
-			g_object_unref(file);
-			g_free(ordner);
-		}
-		sond_rvg_einstellungen_leeren(&e);
+	if (!rechnungen_sammeln(f, namen, texte, &error)
+			|| !g_list_model_get_n_items(G_LIST_MODEL(namen))) {
+		melden(f, error ? error->message : "Zu dieser Akte gibt es noch keine Rechnung.");
+		g_clear_error(&error);
+		g_object_unref(namen);
+		g_ptr_array_unref(texte);
+
+		return;
 	}
-
-	gtk_file_dialog_open(dialog, f->fenster, NULL, on_datei_gewaehlt, g_object_ref(f->fenster));
-
-	g_date_time_unref(jetzt);
-	g_object_unref(filters);
-	g_object_unref(filter);
-	g_object_unref(dialog);
+	factory = gtk_signal_list_item_factory_new();
+	g_signal_connect(factory, "setup", G_CALLBACK(zeile_bauen), NULL);
+	g_signal_connect(factory, "bind", G_CALLBACK(zeile_fuellen), NULL);
+	liste = gtk_list_view_new(GTK_SELECTION_MODEL(gtk_single_selection_new(G_LIST_MODEL(namen))),
+			factory);
+	scroll = gtk_scrolled_window_new();
+	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), liste);
+	auswahl = gtk_window_new();
+	gtk_window_set_title(GTK_WINDOW(auswahl), "Positionen laden (Doppelklick)");
+	gtk_window_set_transient_for(GTK_WINDOW(auswahl), f->fenster);
+	gtk_window_set_modal(GTK_WINDOW(auswahl), TRUE);
+	gtk_window_set_destroy_with_parent(GTK_WINDOW(auswahl), TRUE);
+	gtk_window_set_default_size(GTK_WINDOW(auswahl), 440, 300);
+	gtk_window_set_child(GTK_WINDOW(auswahl), scroll);
+	g_object_set_data_full(G_OBJECT(auswahl), "texte", texte, (GDestroyNotify) g_ptr_array_unref);
+	g_signal_connect(liste, "activate", G_CALLBACK(on_rechnung_gewaehlt), auswahl);
+	gtk_window_present(GTK_WINDOW(auswahl));
 }
 
 static void on_ersetzen_antwort(GObject *quelle, GAsyncResult *res, gpointer user_data) {
@@ -1225,7 +1270,7 @@ static void on_ersetzen_antwort(GObject *quelle, GAsyncResult *res, gpointer use
 	Fenster *f = g_object_get_data(G_OBJECT(fenster), "rvg");
 
 	if (f && gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(quelle), res, NULL) == 1)
-		datei_waehlen(f);
+		rechnung_waehlen(f);
 	g_object_unref(fenster);
 }
 
@@ -1235,7 +1280,7 @@ static void on_laden_clicked(GtkButton *button, gpointer user_data) {
 	GtkAlertDialog *dialog = NULL;
 
 	if (!erfasst(f) || sond_rvg_rechnung_erstellt(f->fenster)) {
-		datei_waehlen(f);
+		rechnung_waehlen(f);
 
 		return;
 	}
@@ -1258,7 +1303,7 @@ static gboolean on_schliessen(GtkWindow *fenster, gpointer user_data) {
 		return FALSE;
 
 	dialog = gtk_alert_dialog_new("Die erfasste Abrechnung verwerfen?");
-	gtk_alert_dialog_set_detail(dialog, "Es wurde noch keine Rechnung erstellt.");
+	gtk_alert_dialog_set_detail(dialog, "Es liegt noch kein Entwurf in der E-Akte.");
 	gtk_alert_dialog_set_buttons(dialog, knoepfe);
 	gtk_alert_dialog_set_cancel_button(dialog, 0);
 	gtk_alert_dialog_set_default_button(dialog, 0);
@@ -1343,7 +1388,7 @@ void sond_rvg_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_
 
 	gtk_box_append(GTK_BOX(links), rollbereich(f->eingaben));
 	gtk_box_append(GTK_BOX(links), fuss);
-	f->vorschuss = feld(f, links, "Vorschüsse (brutto)", FELD_BETRAG, &f->abr->vorschuss, 12, NULL);
+	f->vorschuss = feld(f, links, "Zahlungen ohne Rechnung", FELD_BETRAG, &f->abr->vorschuss, 12, NULL);
 	rand_setzen(links, 10);
 
 	gtk_paned_set_start_child(GTK_PANED(teilung), links);

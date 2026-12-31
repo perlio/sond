@@ -374,7 +374,7 @@ static void test_ausfertigen(void) {
     g_assert_true(sond_ausfertigen_offen(odt));
     g_remove(sperre);
 
-    g_assert_true(sond_ausfertigen_pdf(odt, "26.12.2026", "per Telefax", pdf, &error));
+    g_assert_true(sond_ausfertigen_pdf(odt, "26.12.2026", "per Telefax", NULL, pdf, &error));
     g_assert_no_error(error);
     g_assert_true(g_file_get_contents(pdf, &inhalt, &laenge, &error));
     g_assert_cmpuint(laenge, >, 100);
@@ -388,7 +388,7 @@ static void test_ausfertigen(void) {
         g_remove(kopf);
     }
     /* Vorhandenes wird nicht überschrieben */
-    g_assert_false(sond_ausfertigen_pdf(odt, "26.12.2026", "per Telefax", pdf, &error));
+    g_assert_false(sond_ausfertigen_pdf(odt, "26.12.2026", "per Telefax", NULL, pdf, &error));
     g_assert_error(error, G_IO_ERROR, G_IO_ERROR_EXISTS);
     g_clear_error(&error);
 

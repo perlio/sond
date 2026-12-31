@@ -59,7 +59,7 @@ gboolean sond_ausfertigen_offen(const gchar *odt) {
 }
 
 typedef struct {
-	const gchar *datum, *vermerk;
+	const gchar *datum, *vermerk, *nummer;
 } Ausfuellen;
 
 static gchar* datum_wert(const gchar *name, gpointer data) {
@@ -69,6 +69,8 @@ static gchar* datum_wert(const gchar *name, gpointer data) {
 		return g_strdup(a->datum);
 	if (strcmp(name, "vermerk") == 0)
 		return g_strdup(a->vermerk ? a->vermerk : "");
+	if (strcmp(name, "rechnungsnummer") == 0 && a->nummer)
+		return g_strdup(a->nummer);
 
 	return NULL;
 }
@@ -147,10 +149,10 @@ gboolean sond_ausfertigen_hat_feld(const gchar *odt, const gchar *name) {
 }
 
 gboolean sond_ausfertigen_pdf(const gchar *odt, const gchar *datum, const gchar *vermerk,
-		const gchar *ziel, GError **error) {
+		const gchar *nummer, const gchar *ziel, GError **error) {
 	g_autofree gchar *soffice = sond_ausfertigen_soffice();
 	g_autofree gchar *dir = NULL, *arbeit = NULL, *pdf = NULL;
-	Ausfuellen werte = { datum, vermerk };
+	Ausfuellen werte = { datum, vermerk, nummer };
 	SondOdtFuellung fuellung = { datum_wert, NULL, NULL, NULL, &werte };
 	gboolean ok = FALSE;
 
@@ -292,4 +294,15 @@ gboolean sond_ausfertigen_briefkopf(const gchar *pdf, const gchar *briefbogen,
 	fz_drop_context(ctx);
 
 	return ok;
+}
+
+gboolean sond_ausfertigen_vorlage_anlegen(const gchar *pfad, GError **error) {
+	/* Rechnungen setzen ihren Text hinter {{anrede}} */
+	static const gchar *absaetze[] = { "Kanzlei – Briefkopf in dieser Vorlage anpassen", "",
+			"{{vermerk}}", "{{anschrift}}", "", "{{datum}}", "Unser Zeichen: {{unser_zeichen}}",
+			"Akte: {{regnr}}", "{{kurzbez}}", "", "{{betreffzeilen}}", "", "{{anrede}}", "", "", "",
+			"Mit freundlichen Grüßen", "", "", "Rechtsanwalt" };
+
+	return g_file_test(pfad, G_FILE_TEST_EXISTS)
+			|| sond_odt_vorlage_schreiben(pfad, absaetze, G_N_ELEMENTS(absaetze), error);
 }

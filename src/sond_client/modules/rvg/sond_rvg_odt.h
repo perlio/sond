@@ -30,13 +30,15 @@ typedef struct {
 	const gchar *empfaenger;    /* {{empfaenger}}, mehrzeilig */
 	const gchar *akte;          /* {{akte}} */
 	const gchar *zeitraum;      /* {{leistungszeitraum}} */
+	const gchar *anrede, *betreffzeilen, *unser_zeichen;
+	const gchar *regnr, *kurzbez;
+	gboolean storno;
 } SondRvgRechnung;
 
-/* einfache Textvorlage (.ott) anlegen; eine vorhandene Datei wird nicht überschrieben */
-gboolean sond_rvg_odt_vorlage_schreiben(const gchar *pfad, GError **error);
-
-/* ziel aus der Vorlage erzeugen; {{gebuehrentabelle}} (eigener Absatz) und {{rechnungsnummer}}
- * müssen darin stehen, {{zahlbetrag}} ist auch möglich. ziel darf noch nicht vorhanden sein. */
+/* ziel aus der Briefvorlage erzeugen: hinter den Absatz mit {{anrede}} kommen nach einer
+ * Leerzeile Gebührentabelle und Zahlungssatz; Nummer und Leistungszeitraum werden weitere
+ * Zeilen in {{betreffzeilen}}. Ohne Nummer bzw. Datum bleiben die Platzhalter bis zum
+ * Ausfertigen stehen. ziel darf noch nicht vorhanden sein. */
 gboolean sond_rvg_odt_erstellen(const gchar *vorlage, const gchar *ziel, const SondRvgRechnung *r,
 		const SondRvgAbrechnung *abr, const SondRvgErgebnis *erg, GError **error);
 

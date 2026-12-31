@@ -38,12 +38,17 @@ gboolean sond_ausfertigen_hat_feld(const gchar *odt, const gchar *name);
  * @vermerk (nullable) gefüllt, der Entwurf bleibt unverändert. Blockiert, bis LibreOffice fertig
  * ist. */
 gboolean sond_ausfertigen_pdf(const gchar *odt, const gchar *datum, const gchar *vermerk,
-		const gchar *ziel, GError **error);
+		const gchar *nummer, const gchar *ziel, GError **error);
 
 /* @pdf mit Seite 1 von @briefbogen unter seiner ersten Seite als @ziel (darf noch nicht
  * vorhanden sein) */
 gboolean sond_ausfertigen_briefkopf(const gchar *pdf, const gchar *briefbogen,
 		const gchar *ziel, GError **error);
+
+#define SOND_BRIEFVORLAGE "Schreiben.ott"
+
+/* die einfache Briefvorlage für Schreiben und Rechnungen anlegen; Vorhandenes bleibt */
+gboolean sond_ausfertigen_vorlage_anlegen(const gchar *pfad, GError **error);
 
 G_END_DECLS
 
