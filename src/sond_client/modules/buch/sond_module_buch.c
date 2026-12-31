@@ -18,10 +18,13 @@
 
 #include "sond_module_buch.h"
 #include "sond_konten_seite.h"
+#include "sond_buchen_seite.h"
 
 GtkWidget* sond_module_buch_new(SondClient *client) {
 	GtkWidget *notebook = gtk_notebook_new();
 
+	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), sond_buchen_seite_new(client),
+			gtk_label_new("Buchen"));
 	gtk_notebook_append_page(GTK_NOTEBOOK(notebook), sond_konten_seite_new(client),
 			gtk_label_new("Konten"));
 

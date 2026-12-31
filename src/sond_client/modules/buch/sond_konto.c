@@ -79,7 +79,6 @@ void sond_konto_in_knoten(const SondKonto *k, SondGraphNode *node) {
 	setzen(node, "art", k->art);
 	setzen(node, "spalte", g_strcmp0(k->art, SOND_KONTO_SACH) == 0 ? k->spalte : NULL);
 	setzen_zahl(node, "ust", k->ust);
-	setzen_zahl(node, "weiterberechenbar", k->weiter ? 1 : 0);
 	setzen_zahl(node, "anfang", geld ? k->anfang : 0);
 	setzen(node, "anfang_datum", geld ? k->anfang_datum : NULL);
 	setzen_zahl(node, "ausgeblendet", k->ausgeblendet ? 1 : 0);
@@ -94,7 +93,6 @@ SondKonto* sond_konto_aus_knoten(SondGraphNode *node) {
 	k->art = sond_graph_node_get_property_string(node, "art");
 	k->spalte = sond_graph_node_get_property_string(node, "spalte");
 	k->ust = (gint) zahl(node, "ust");
-	k->weiter = zahl(node, "weiterberechenbar") != 0;
 	k->anfang = zahl(node, "anfang");
 	k->anfang_datum = sond_graph_node_get_property_string(node, "anfang_datum");
 	k->ausgeblendet = zahl(node, "ausgeblendet") != 0;
@@ -136,7 +134,6 @@ gboolean sond_konto_pruefen(const SondKonto *k, GPtrArray *alle, GError **error)
 typedef struct {
 	const gchar *nummer, *name, *art, *spalte;
 	gint ust;
-	gboolean weiter;
 } Vorgabe;
 
 #define B SOND_KONTO_BANK
@@ -163,7 +160,7 @@ static const Vorgabe vorgaben[] = {
 	{ "4380", "Beiträge", S },
 	{ "4530", "Laufende Fahrzeug-Betriebskosten", S, NULL, 19 },
 	{ "4600", "Werbekosten", S, NULL, 19 },
-	{ "4670", "Reisekosten Unternehmer", S, NULL, 19, TRUE },
+	{ "4670", "Reisekosten Unternehmer", S, NULL, 19 },
 	{ "4806", "Wartung Hard- und Software", S, NULL, 19 },
 	{ "4910", "Porto", S },
 	{ "4920", "Telefon", S, NULL, 19 },
@@ -193,7 +190,6 @@ GPtrArray* sond_konto_vorschlag(void) {
 
 		k->spalte = g_strdup(v->spalte);
 		k->ust = v->ust;
-		k->weiter = v->weiter;
 		g_ptr_array_add(liste, k);
 	}
 

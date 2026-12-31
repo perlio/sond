@@ -25,6 +25,8 @@
 #include "../schriftverkehr/sond_mail_fenster.h"
 #include "sond_rvg.h"
 #include "sond_rvg_beleg.h"
+#include "../buch/sond_buchung_server.h"
+#include "../buch/sond_konto_server.h"
 #include "sond_rvg_konto_server.h"
 
 #define SPALTEN 5           /* Datum, Text, Honorar, Auslagen, Fremdgeld */
@@ -122,8 +124,10 @@ static void saldo_zeigen(Konto *k, GPtrArray *zeilen) {
 }
 
 /* @liste (element-type SondRechnung) wird geleert: die Rechnungen gehören dann den Zeilen */
-static void zeigen(Konto *k, GPtrArray *liste) {
+static void zeigen(Konto *k, GPtrArray *liste, GPtrArray *buchungen, GPtrArray *konten) {
 	g_autoptr(GPtrArray) zeilen = sond_konto_zeilen(liste);
+
+	sond_konto_buchungen(zeilen, buchungen, konten);
 
 	for (guint i = 0; i < zeilen->len; i++) {
 		const SondKontoZeile *z = g_ptr_array_index(zeilen, i);
@@ -153,6 +157,8 @@ static void zeigen(Konto *k, GPtrArray *liste) {
 static void laden(Konto *k) {
 	GError *error = NULL;
 	g_autoptr(GPtrArray) liste = NULL;
+	g_autoptr(GPtrArray) buchungen = NULL;
+	g_autoptr(GPtrArray) konten = NULL;
 
 	gtk_list_box_remove_all(GTK_LIST_BOX(k->liste));
 	saldo_zeigen(k, NULL);
@@ -163,10 +169,15 @@ static void laden(Konto *k) {
 		return;
 	}
 	liste = sond_rvg_konto_liste(k->client, k->akte_id, &error);
-	if (!liste)
+	if (liste)
+		buchungen = sond_buchung_der_akte(k->client, k->akte_id, &error);
+	if (buchungen)
+		konten = sond_konto_liste(k->client, &error);
+	/* ein halbes Konto wäre irreführend */
+	if (!konten)
 		fehler_melden(k, "Nicht geladen", &error);
 	else
-		zeigen(k, liste);
+		zeigen(k, liste, buchungen, konten);
 	knoepfe(k);
 }
 
@@ -272,7 +283,9 @@ static void on_storno(GtkButton *button, gpointer user_data) {
 }
 
 static void on_auswahl(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) {
-	knoepfe(user_data);
+	/* beim Schließen meldet die Liste noch eine Änderung, die Knöpfe sind dann schon weg */
+	if (gtk_widget_get_root(GTK_WIDGET(liste)) != NULL)
+		knoepfe(user_data);
 }
 
 static void on_aktiviert(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) {

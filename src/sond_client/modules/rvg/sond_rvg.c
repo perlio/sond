@@ -1430,7 +1430,8 @@ static gboolean angelegenheit_berechnen(const SondRvgAbrechnung *abr, guint i_an
 				fehler(error, SOND_RVG_ERROR_EINGABE, NULL, "Text oder Betrag fehlt");
 				goto ende;
 			}
-			z = zeile_new(erg, SOND_RVG_ZEILE_FREI, i_ang, NULL, pos->text, pos->betrag);
+			z = zeile_new(erg, pos->auslage ? SOND_RVG_ZEILE_AUSLAGE : SOND_RVG_ZEILE_FREI,
+					i_ang, NULL, pos->text, pos->betrag);
 			z->ohne_ust = pos->ohne_ust;
 			continue;
 		}
@@ -1698,6 +1699,9 @@ GPtrArray* sond_rvg_auslagen(const SondRvgAbrechnung *abr, const SondRvgErgebnis
 		a->anlage = a->zeilen->len > 1 || sond_rvg_anzahl(abr) > 1
 				|| (a->nummer && g_strv_contains(reise, a->nummer));
 		a->text = vv && (a->zeilen->len > 1 || a->anlage) ? vv->text : erste->text;
+		/* ohne VV-Nummer: aus dem Journal */
+		if (!a->nummer && a->anlage)
+			a->text = "Gezahlte Auslagen";
 	}
 	g_ptr_array_sort(auslagen, nach_nummer);
 

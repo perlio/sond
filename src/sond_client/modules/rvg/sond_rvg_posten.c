@@ -124,6 +124,18 @@ static void abwesenheit(SondRvgAngelegenheit *ang, const SondVormerkung *v) {
 	merken(p, v->id);
 }
 
+/* gezahlte Auslage aus dem Journal: netto, einzeln */
+static void gezahlt(SondRvgAngelegenheit *ang, const SondVormerkung *v) {
+	SondRvgPosition *p = sond_rvg_position_new(ang, NULL);
+	g_autofree gchar *datum = tag(v->datum);
+
+	g_free(p->text);
+	p->text = g_strdup_printf("%s %s", datum, v->text ? v->text : "Auslage");
+	p->betrag = v->betrag;
+	p->auslage = TRUE;
+	merken(p, v->id);
+}
+
 static void fahrt(SondRvgAngelegenheit *ang, const SondVormerkung *v) {
 	SondRvgPosition *p = sond_rvg_position_new(ang, "7003");
 	g_autofree gchar *datum = tag(v->datum), *text = NULL;
@@ -158,6 +170,8 @@ gboolean sond_rvg_posten_uebernehmen(SondRvgAbrechnung *abr, SondRvgAngelegenhei
 			abwesenheit(sond_rvg_anlage(abr), v);
 		else if (g_strcmp0(v->art, SOND_VORMERKUNG_KILOMETER) == 0)
 			fahrt(sond_rvg_anlage(abr), v);
+		else if (g_strcmp0(v->art, SOND_VORMERKUNG_AUSLAGE) == 0)
+			gezahlt(sond_rvg_anlage(abr), v);
 		else {
 			SondRvgPosition *p = sammelposition(ang, "7000");
 

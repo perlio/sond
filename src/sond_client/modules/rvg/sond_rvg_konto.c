@@ -20,6 +20,7 @@
 #include "sond_rvg_konto.h"
 
 #include "../schriftverkehr/sond_dokument.h"
+#include "../buch/sond_buchung.h"
 #include "sond_rvg.h"
 
 void sond_rechnung_free(SondRechnung *r) {
@@ -242,9 +243,11 @@ static gchar* text_zu(const SondRechnung *r) {
 static gint aelteste_zuerst(gconstpointer a, gconstpointer b) {
 	const SondKontoZeile *x = *(SondKontoZeile* const*) a, *y = *(SondKontoZeile* const*) b;
 	gint c = g_strcmp0(x->datum, y->datum);
-	gint64 i = x->rechnung ? x->rechnung->id : 0, j = y->rechnung ? y->rechnung->id : 0;
+	/* am selben Tag erst die Rechnungen, dann die Zahlungen */
+	if (!c && !x->rechnung != !y->rechnung)
+		return x->rechnung ? -1 : 1;
 
-	return c ? c : (i > j) - (i < j);
+	return c ? c : (x->folge > y->folge) - (x->folge < y->folge);
 }
 
 GPtrArray* sond_konto_zeilen(GPtrArray *rechnungen) {
@@ -257,12 +260,154 @@ GPtrArray* sond_konto_zeilen(GPtrArray *rechnungen) {
 		z->rechnung = r;
 		z->datum = g_strdup(r->datum);
 		z->text = text_zu(r);
-		z->honorar = -sond_rechnung_brutto(r);
+		z->honorar = -(r->netto + r->ust);
+		z->folge = r->id;
+		if (r->durchlaufend) {
+			g_autofree gchar *betrag = sond_rvg_betrag_text(ABS(r->durchlaufend));
+			gchar *mit = g_strdup_printf("%s, dazu %s € durchlaufende Posten", z->text,
+					betrag);
+
+			g_free(z->text);
+			z->text = mit;
+		}
 		g_ptr_array_add(zeilen, z);
 	}
 	g_ptr_array_sort(zeilen, aelteste_zuerst);
 
 	return zeilen;
+}
+
+static const SondKonto* konto_mit(GPtrArray *konten, const gchar *nummer) {
+	for (guint i = 0; i < konten->len; i++) {
+		const SondKonto *k = g_ptr_array_index(konten, i);
+
+		if (g_strcmp0(k->nummer, nummer) == 0)
+			return k;
+	}
+
+	return NULL;
+}
+
+static gint nach_alter(gconstpointer a, gconstpointer b, gpointer rechnungen) {
+	const SondRechnung *x = g_ptr_array_index((GPtrArray*) rechnungen, *(const guint*) a);
+	const SondRechnung *y = g_ptr_array_index((GPtrArray*) rechnungen, *(const guint*) b);
+	gint c = g_strcmp0(x->datum, y->datum);
+
+	return c ? c : (x->id > y->id) - (x->id < y->id);
+}
+
+void sond_konto_offen(GPtrArray *rechnungen, GPtrArray *buchungen, GPtrArray *konten,
+		gint64 *offen) {
+	guint n = rechnungen->len;
+	g_autofree gint64 *gezahlt = g_new0(gint64, n + 1);
+	g_autofree guint *folge = g_new0(guint, n + 1);
+	gint64 rest = 0;
+
+	for (guint i = 0; i < buchungen->len; i++) {
+		const SondBuchung *b = g_ptr_array_index(buchungen, i);
+		const SondKonto *gegen = konto_mit(konten, b->gegenkonto);
+		guint k = 0;
+
+		if (!gegen || g_strcmp0(gegen->spalte, SOND_KONTO_HONORAR) != 0)
+			continue;
+		for (k = 0; k < n; k++) {
+			const SondRechnung *r = g_ptr_array_index(rechnungen, k);
+
+			if (b->rechnung_id && r->id == b->rechnung_id && sond_rechnung_abziehbar(r))
+				break;
+		}
+		if (k < n)
+			gezahlt[k] += b->betrag;
+		else
+			rest += b->betrag;
+	}
+	for (guint i = 0; i < n; i++) {
+		const SondRechnung *r = g_ptr_array_index(rechnungen, i);
+		gint64 soll = sond_rechnung_abziehbar(r) ? MAX(r->netto + r->ust, 0) : 0;
+		gint64 passt = CLAMP(gezahlt[i], 0, soll);
+
+		rest += gezahlt[i] - passt;    /* zu viel bzw. mehr zurück als gezahlt */
+		gezahlt[i] = passt;
+		offen[i] = soll;
+		folge[i] = i;
+	}
+	g_sort_array(folge, n, sizeof(guint), nach_alter, rechnungen);
+	for (guint i = 0; i < n && rest > 0; i++) {
+		guint k = folge[i];
+		gint64 teil = MIN(rest, offen[k] - gezahlt[k]);
+
+		gezahlt[k] += teil;
+		rest -= teil;
+	}
+	/* Rückzahlung ohne Angabe: von der jüngsten her */
+	for (guint i = n; i > 0 && rest < 0; i--) {
+		guint k = folge[i - 1];
+		gint64 teil = MIN(-rest, gezahlt[k]);
+
+		gezahlt[k] -= teil;
+		rest += teil;
+	}
+	for (guint i = 0; i < n; i++)
+		offen[i] -= gezahlt[i];
+}
+
+/* "bezahlt" oder "offen 300,00 €" an jede Rechnung */
+static void stand_anfuegen(GPtrArray *zeilen, GPtrArray *buchungen, GPtrArray *konten) {
+	g_autoptr(GPtrArray) rechnungen = g_ptr_array_new();
+	g_autoptr(GPtrArray) ihre = g_ptr_array_new();
+	g_autofree gint64 *offen = NULL;
+
+	for (guint i = 0; i < zeilen->len; i++) {
+		SondKontoZeile *z = g_ptr_array_index(zeilen, i);
+
+		if (z->rechnung) {
+			g_ptr_array_add(rechnungen, (gpointer) z->rechnung);
+			g_ptr_array_add(ihre, z);
+		}
+	}
+	offen = g_new0(gint64, rechnungen->len + 1);
+	sond_konto_offen(rechnungen, buchungen, konten, offen);
+	for (guint i = 0; i < rechnungen->len; i++) {
+		SondKontoZeile *z = g_ptr_array_index(ihre, i);
+		g_autofree gchar *betrag = NULL;
+		gchar *text = NULL;
+
+		if (!sond_rechnung_abziehbar(z->rechnung) || z->rechnung->netto <= 0)
+			continue;
+		betrag = sond_rvg_betrag_text(offen[i]);
+		text = offen[i] ? g_strdup_printf("%s – offen %s €", z->text, betrag) :
+				g_strconcat(z->text, " – bezahlt", NULL);
+		g_free(z->text);
+		z->text = text;
+	}
+}
+
+void sond_konto_buchungen(GPtrArray *zeilen, GPtrArray *buchungen, GPtrArray *konten) {
+	for (guint i = 0; i < buchungen->len; i++) {
+		const SondBuchung *b = g_ptr_array_index(buchungen, i);
+		const SondKonto *gegen = konto_mit(konten, b->gegenkonto);
+		const SondKonto *konto = konto_mit(konten, b->konto);
+		SondKontoZeile *z = NULL;
+
+		if (!gegen || !gegen->spalte)
+			continue;
+		z = g_new0(SondKontoZeile, 1);
+		z->datum = g_strdup(b->datum);
+		z->text = g_strdup_printf("%s (%s, Nr. %u%s%s)", b->text ? b->text : "",
+				konto ? konto->name : b->konto, b->nummer, b->rechnung ? ", auf " : "",
+				b->rechnung ? b->rechnung : "");
+		z->folge = (gint64) b->nummer * 1000 + b->unter;
+		/* aus Sicht der Bank wie im Konto: Eingang Plus, Ausgang Minus */
+		if (g_str_equal(gegen->spalte, SOND_KONTO_HONORAR))
+			z->honorar = b->betrag;
+		else if (g_str_equal(gegen->spalte, SOND_KONTO_AUSLAGEN))
+			z->auslagen = b->betrag;
+		else
+			z->fremdgeld = b->betrag;
+		g_ptr_array_add(zeilen, z);
+	}
+	stand_anfuegen(zeilen, buchungen, konten);
+	g_ptr_array_sort(zeilen, aelteste_zuerst);
 }
 
 void sond_konto_saldo(GPtrArray *zeilen, gint64 *honorar, gint64 *auslagen, gint64 *fremdgeld) {

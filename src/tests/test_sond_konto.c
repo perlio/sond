@@ -99,7 +99,6 @@ static void test_knoten(void) {
 	g_assert_cmpstr(z->anfang_datum, ==, "2027-01-01");
 	g_assert_null(z->spalte);
 	g_assert_true(z->ausgeblendet);
-	g_assert_false(z->weiter);
 	sond_konto_free(z);
 
 	/* aus Bank wird Sachkonto: der Anfangsbestand verschwindet */

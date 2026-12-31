@@ -92,7 +92,9 @@ static void knoepfe(Seite *s) {
 	gboolean da = s->aenderbar && v && !v->rechnung;
 
 	gtk_widget_set_sensitive(s->btn_neu, s->aenderbar);
-	gtk_widget_set_sensitive(s->btn_aendern, da);
+	/* was aus dem Journal kommt, wird nicht geändert */
+	gtk_widget_set_sensitive(s->btn_aendern, da
+			&& g_strcmp0(v->art, SOND_VORMERKUNG_AUSLAGE) != 0);
 	gtk_widget_set_sensitive(s->btn_loeschen, da);
 }
 
@@ -419,7 +421,8 @@ static void on_aktiviert(GtkListBox *liste, GtkListBoxRow *row, gpointer user_da
 
 	SondVormerkung *v = gewaehlt(s);
 
-	if (s->aenderbar && v && !v->rechnung)
+	if (s->aenderbar && v && !v->rechnung
+			&& g_strcmp0(v->art, SOND_VORMERKUNG_AUSLAGE) != 0)
 		on_aendern(NULL, s);
 }
 
@@ -472,7 +475,9 @@ static void on_loeschen(GtkButton *button, gpointer user_data) {
 }
 
 static void on_auswahl(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) {
-	knoepfe(user_data);
+	/* beim Schließen meldet die Liste noch eine Änderung, die Knöpfe sind dann schon weg */
+	if (gtk_widget_get_root(GTK_WIDGET(liste)) != NULL)
+		knoepfe(user_data);
 }
 
 /* jedes Mal neu laden: abgerechnet wird auf einer anderen Seite */

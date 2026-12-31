@@ -29,6 +29,8 @@
 #include "sond_rvg_datei.h"
 #include "../schriftverkehr/sond_ausfertigen.h"
 #include "sond_rvg_beleg.h"
+#include "../buch/sond_buchung_server.h"
+#include "../buch/sond_konto_server.h"
 #include "sond_rvg_konto_server.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "sond_rvg_nummer.h"
@@ -107,6 +109,7 @@ static void frueher_laden(Dialog *d) {
 	GError *error = NULL;
 	GtkWidget *kind = NULL;
 	guint zahl = 0;
+	g_autofree gint64 *offen = NULL;
 
 	while ((kind = gtk_widget_get_first_child(d->frueher_box)))
 		gtk_box_remove(GTK_BOX(d->frueher_box), kind);
@@ -121,6 +124,16 @@ static void frueher_laden(Dialog *d) {
 		g_clear_error(&error);
 
 		return;
+	}
+	{
+		/* "noch offen" aus dem Journal vorbelegen; geht das nicht, bleibt das Feld leer */
+		g_autoptr(GPtrArray) buchungen = sond_buchung_der_akte(d->client, d->akte_id, NULL);
+		g_autoptr(GPtrArray) konten = buchungen ? sond_konto_liste(d->client, NULL) : NULL;
+
+		if (konten) {
+			offen = g_new0(gint64, d->rechnungen->len + 1);
+			sond_konto_offen(d->rechnungen, buchungen, konten, offen);
+		}
 	}
 	for (guint i = 0; i < d->rechnungen->len; i++) {
 		const SondRechnung *r = g_ptr_array_index(d->rechnungen, i);
@@ -148,6 +161,12 @@ static void frueher_laden(Dialog *d) {
 		gtk_entry_set_placeholder_text(GTK_ENTRY(f.offen), "0,00 = bezahlt");
 		gtk_widget_set_sensitive(f.offen, FALSE);
 		g_object_set_data(G_OBJECT(f.haken), "offen", f.offen);
+		/* durchlaufende Posten kennt die Verrechnung nicht: dann von Hand */
+		if (offen && !r->durchlaufend) {
+			g_autofree gchar *wert = sond_rvg_betrag_text(offen[i]);
+
+			gtk_editable_set_text(GTK_EDITABLE(f.offen), wert);
+		}
 		g_signal_connect(f.haken, "toggled", G_CALLBACK(on_haken), d);
 		gtk_box_append(GTK_BOX(zeile_box), f.haken);
 		gtk_box_append(GTK_BOX(zeile_box), gtk_label_new("noch offen €"));

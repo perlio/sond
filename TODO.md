@@ -286,8 +286,8 @@ Bearbeiter (Vorschlag: angemeldet), Text:
 - Kopien (VV 7000): Seiten
 Gezahlte Auslagen werden nie von Hand vorgemerkt, sie kommen aus dem Journal (30.12.2026):
 - Eigene Auslagen (Bahn, Parken, Hotel, Aktenversendungspauschale): beim Buchen wird der
-  gezahlte USt-Satz angegeben; bei Konten "weiterberechenbar" fragt die Buchung, ob als Auslage
-  vorzumerken und zu welcher Akte (Vorschlag: Akte der Buchung).
+  gezahlte USt-Satz angegeben; eine Ausgabe mit Akte auf ein Konto ohne Spalte im Aktenkonto wird
+  beim Buchen als Auslage vorgemerkt, ohne Rückfrage (31.12.2026).
 - Vorgemerkt wird netto mit der Buchungsnummer; Betrag nicht änderbar, Text ja. Vormerkung
   löschen = nicht weiterberechnen, die Buchung bleibt.
 - Storno der Buchung entfernt die Vormerkung; ist sie schon abgerechnet, Warnung.
@@ -310,8 +310,7 @@ angehakt, was abgezogen wird (eine Akte kann mehrere Angelegenheiten haben):
 Vor dem Journal trägt man Zahlungen und offene Beträge im Fenster von Hand ein.
 Fehlerhafte Rechnungen werden mit eigener Nummer storniert, nicht gelöscht.
 
-Damit braucht das Journal (#303) je Zeile den gezahlten USt-Satz, die Konten das Kennzeichen
-"weiterberechenbar".
+Damit braucht das Journal (#303) je Zeile den gezahlten USt-Satz.
 Reihenfolge: 1. Vormerkung, 2. Aktenkonto mit Rechnungen und Abzug, 3. Zahlungen mit Journal.
 ```
 
@@ -423,15 +422,15 @@ Oberfläche (31.12.2026, Plan, noch nichts gebaut): eigenes Modul "Buchhaltung" 
   mehrere Gegenkonten oder Akten aufteilen. Abbrechen mit erfassten Zeilen warnt.
 - Kasse: wie Bank mit gezähltem Bestand, nie negativ. Umbuchungen: ohne Endsaldo, Summe 0.
   Anfangsbestand je Geldkonto einmal beim Anlegen.
-- Akte ist Pflicht bei Konten mit Spalte im Aktenkonto. Bei weiterberechenbaren Konten nach dem
-  Buchen Frage, ob ins Kostenblatt (netto).
+- Akte ist Pflicht bei Konten mit Spalte im Aktenkonto. Ausgaben mit Akte auf Konten
+  ohne Spalte gehen beim Buchen netto ins Kostenblatt.
 - Berichtigen = Storno und Neubuchung in einem Schritt; bei Geldkonten in Summe 0.
 - Reihenfolge: 1. Konten, 2. Buchen mit Auszug, 3. Journal mit Storno und Berichtigen,
   4. Buchungen im Aktenkonto, offene Rechnungen. Später möglich: Auszüge als CAMT/CSV einlesen.
 
 Kontenplan (31.12.2026): in der Datenbank, je Konto ein Knoten "Konto".
 - Nummer (eindeutig), Name, Art (Bank, Kasse, Umbuchung, Sachkonto), Spalte im Aktenkonto
-  (Honorar, Auslagen, Fremdgeld, keine), USt-Satz als Vorschlag, weiterberechenbar,
+  (Honorar, Auslagen, Fremdgeld, keine), USt-Satz als Vorschlag,
   Anfangsbestand mit Datum (Bank, Kasse).
 - Ist der Plan leer, "Vorschlag SKR03 anlegen" (Liste im Programm); ein neuer Programmstand
   überschreibt nichts.
@@ -446,6 +445,28 @@ Kontenplan (31.12.2026): in der Datenbank, je Konto ein Knoten "Konto".
 Schritt 1 gebaut (31.12.2026, nicht in der App ausprobiert): Modul "Buchhaltung" mit Register
 "Konten" (buch/); "Vorschlag SKR03 anlegen" bei leerem Plan, "Umbuchungen" vorläufig 1399.
 Die Sperren für bebuchte Konten und der Saldo je Konto folgen mit den Buchungen (Schritt 2).
+
+Schritt 2 gebaut (31.12.2026, nicht in der App ausprobiert): Register "Buchen" mit Auszug und
+Saldoprüfung; Knoten "Buchung" (Kante von der Akte), "Auszug" (zuletzt, Buchungen ohne ihn
+gelten nicht), "Buchungszaehler". Eine Nummer je Zeile, Aufteilung über "Teil der Zeile
+darüber". Gegenkonto ist immer ein Sachkonto (Bank/Kasse über Geldtransit). Bebuchte Konten
+behalten auch den Anfangsbestand. Saldo je Konto im Register "Konten".
+Ins Kostenblatt (31.12.2026): jede Ausgabe mit Akte auf ein Sachkonto ohne Spalte im
+Aktenkonto, beim Buchen und zusammen mit dem Auszug gespeichert (oder gar nicht); Art "Auslage"
+(netto, Buchungsnummer), nicht änderbar, löschbar. In der Rechnung einzeln in der Anlage als
+gezahlte Auslage, mit Umsatzsteuer der Rechnung. Ein Haken "weiterberechenbar" am Konto entfällt.
+Rückzahlungen: auf dasselbe Erlöskonto mit Minus und demselben USt-Satz.
+
+Buchungen im Aktenkonto (31.12.2026, nicht in der App ausprobiert): die Buchungen der Akte auf
+Konten mit Spalte stehen neben den Rechnungen, je Zeile eine. Die Rechnung steht seither ohne
+durchlaufende Posten im Honorar (die stehen mit der Zahlung unter Auslagen); zahlt der Mandant
+die Rechnung, ist deren durchlaufender Teil auf 1590 zu buchen ("Teil der Zeile darüber").
+Zuordnung zu Rechnungen (31.12.2026): beim Buchen auf ein Erlöskonto mit Akte Wahl "Bezahlt auf"
+(offene Rechnung oder "nach § 366 BGB"); Kante "bezahlt" von der Rechnung zur Buchung. Ohne Wahl
+und für Überzahlungen gilt: älteste zuerst. Das Aktenkonto zeigt je Rechnung "bezahlt" oder
+"offen", das Abrechnungsfenster belegt "noch offen €" vor (nicht bei durchlaufenden Posten).
+Offen: Das Storno (Schritt 3) muss den Posten im Kostenblatt berücksichtigen. Beim Schließen des
+Client warnt nichts vor erfassten, nicht gebuchten Zeilen.
 
 Im Graphen:
 - Rechnung: Knoten (Nummer, Datum, Netto, USt, Brutto, Datei), Kante zur Akte, angelegt bei der

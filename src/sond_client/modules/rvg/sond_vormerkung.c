@@ -81,6 +81,8 @@ void sond_vormerkung_in_knoten(const SondVormerkung *v, SondGraphNode *node) {
 	setzen(node, "zeit_bis", zeit ? v->bis : NULL);
 	setzen_zahl(node, "satz", zeit ? v->satz : 0);
 	setzen_zahl(node, "menge", zeit ? 0 : v->menge);
+	setzen_zahl(node, "betrag", v->betrag);
+	setzen_zahl(node, "buchung", v->buchung);
 }
 
 SondVormerkung* sond_vormerkung_aus_knoten(SondGraphNode *node) {
@@ -95,6 +97,8 @@ SondVormerkung* sond_vormerkung_aus_knoten(SondGraphNode *node) {
 	v->bis = sond_graph_node_get_property_string(node, "zeit_bis");
 	v->satz = zahl(node, "satz");
 	v->menge = zahl(node, "menge");
+	v->betrag = zahl(node, "betrag");
+	v->buchung = zahl(node, "buchung");
 
 	return v;
 }
@@ -121,11 +125,15 @@ static gboolean fehlt(GError **error, const gchar *text) {
 }
 
 gboolean sond_vormerkung_pruefen(const SondVormerkung *v, GError **error) {
-	if (!v->art || !g_strv_contains(sond_vormerkung_arten, v->art))
+	if (!v->art || (!g_strv_contains(sond_vormerkung_arten, v->art)
+			&& !g_str_equal(v->art, SOND_VORMERKUNG_AUSLAGE)))
 		return fehlt(error, "Die Art fehlt.");
 	if (!v->datum || !v->datum[0])
 		return fehlt(error, "Bitte ein gültiges Datum angeben.");
-	if (g_str_equal(v->art, SOND_VORMERKUNG_ZEIT)) {
+	if (g_str_equal(v->art, SOND_VORMERKUNG_AUSLAGE)) {
+		if (v->betrag <= 0)
+			return fehlt(error, "Der Betrag fehlt.");
+	} else if (g_str_equal(v->art, SOND_VORMERKUNG_ZEIT)) {
 		if (sond_vormerkung_minuten(v) < 0)
 			return fehlt(error, "Bitte von und bis als Uhrzeit angeben, bis nach von.");
 		if (v->satz <= 0)
@@ -141,6 +149,12 @@ gboolean sond_vormerkung_pruefen(const SondVormerkung *v, GError **error) {
 }
 
 gchar* sond_vormerkung_angabe(const SondVormerkung *v) {
+	if (g_strcmp0(v->art, SOND_VORMERKUNG_AUSLAGE) == 0) {
+		g_autofree gchar *betrag = sond_rvg_betrag_text(v->betrag);
+
+		return g_strdup_printf("%s € netto (Buchung Nr. %" G_GINT64_FORMAT ")", betrag,
+				v->buchung);
+	}
 	if (g_strcmp0(v->art, SOND_VORMERKUNG_ZEIT) == 0) {
 		gint min = sond_vormerkung_minuten(v);
 		g_autofree gchar *satz = sond_rvg_betrag_text(v->satz);

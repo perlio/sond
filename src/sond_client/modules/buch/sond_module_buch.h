@@ -25,7 +25,7 @@
 
 G_BEGIN_DECLS
 
-/* Modul "Buchhaltung"; bisher nur das Register "Konten" */
+/* Modul "Buchhaltung" mit den Registern "Buchen" und "Konten" */
 GtkWidget* sond_module_buch_new(SondClient *client);
 
 G_END_DECLS

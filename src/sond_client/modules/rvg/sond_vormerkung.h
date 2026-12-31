@@ -25,8 +25,8 @@
 
 G_BEGIN_DECLS
 
-/* Vorgemerkte Zeiten und Auslagentatbestände einer Akte, für die spätere Abrechnung. Gezahlte
- * Auslagen kommen nicht hierher, sondern aus dem Journal. */
+/* Vorgemerkte Zeiten und Auslagen einer Akte, für die spätere Abrechnung. Gezahlte Auslagen
+ * werden nicht von Hand erfasst, sondern beim Buchen vorgemerkt. */
 #define SOND_VORMERKUNG_LABEL "Vormerkung"
 #define SOND_VORMERKUNG_KANTE "Vormerkung"    /* Akte -> Vormerkung */
 /* Rechnung -> Vormerkung. Abgerechnet ist, was eine nicht stornierte Rechnung berechnet */
@@ -36,8 +36,9 @@ G_BEGIN_DECLS
 #define SOND_VORMERKUNG_KILOMETER   "Kilometer"
 #define SOND_VORMERKUNG_ABWESENHEIT "Abwesenheit"   /* VV 7005 */
 #define SOND_VORMERKUNG_KOPIEN      "Kopien"
+#define SOND_VORMERKUNG_AUSLAGE     "Auslage"       /* nur aus dem Journal */
 
-/* NULL-terminiert, in der Reihenfolge der Auswahl */
+/* die von Hand erfassbaren; NULL-terminiert, in der Reihenfolge der Auswahl */
 extern const gchar *const sond_vormerkung_arten[];
 /* Stufen des Abwesenheitsgeldes; die Menge ist 1, 2 oder 3 */
 extern const gchar *const sond_vormerkung_stufen[];
@@ -51,6 +52,8 @@ typedef struct {
 	gchar *von, *bis;       /* Zeit: "HH:MM" */
 	gint64 satz;            /* Zeit: Stundensatz in Cent */
 	gint64 menge;           /* Kilometer, Seiten oder Stufe */
+	gint64 betrag;          /* Auslage: netto in Cent */
+	gint64 buchung;         /* Auslage: Buchungsnummer */
 	gchar *rechnung;        /* abgerechnet mit dieser Nummer, aus den Kanten; NULL = offen */
 } SondVormerkung;
 

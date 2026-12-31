@@ -50,7 +50,6 @@ typedef struct {
 	gchar *art;
 	gchar *spalte;              /* NULL = erscheint nicht im Aktenkonto; nur Sachkonten */
 	gint ust;                   /* Vorschlag in Prozent: 0, 7 oder 19 */
-	gboolean weiter;            /* weiterberechenbar: beim Buchen ins Kostenblatt fragen */
 	gint64 anfang;              /* Anfangsbestand in Cent; nur Bank und Kasse */
 	gchar *anfang_datum;        /* "JJJJ-MM-TT" oder NULL */
 	gboolean ausgeblendet;

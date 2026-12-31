@@ -23,6 +23,7 @@
 #include "../../../gtk4/sond_datum_feld.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../rvg/sond_rvg.h"
+#include "sond_buchung_server.h"
 #include "sond_konto_server.h"
 
 #define SPALTEN 7
@@ -33,6 +34,7 @@ typedef struct {
 	GtkWidget *btn_neu, *btn_aendern, *btn_loeschen, *btn_vorschlag;
 	GtkSizeGroup *spalten[SPALTEN - 1];
 	GPtrArray *konten;          /* SondKonto*, wie zuletzt geladen */
+	GPtrArray *buchungen;       /* SondBuchung*, für Saldo und Sperren */
 } Seite;
 
 static void seite_free(gpointer data) {
@@ -41,6 +43,7 @@ static void seite_free(gpointer data) {
 	for (guint i = 0; i < SPALTEN - 1; i++)
 		g_object_unref(s->spalten[i]);
 	g_clear_pointer(&s->konten, g_ptr_array_unref);
+	g_clear_pointer(&s->buchungen, g_ptr_array_unref);
 	g_object_unref(s->client);
 	g_free(s);
 }
@@ -63,8 +66,8 @@ static GtkWidget* zeile_bauen(Seite *s, const gchar *const *texte) {
 	for (guint i = 0; i < SPALTEN; i++) {
 		GtkWidget *label = gtk_label_new(texte[i]);
 
-		/* der Anfangsbestand rechtsbündig */
-		gtk_label_set_xalign(GTK_LABEL(label), i == SPALTEN - 1 ? 1.0f : 0.0f);
+		/* die Beträge rechtsbündig */
+		gtk_label_set_xalign(GTK_LABEL(label), i >= SPALTEN - 2 ? 1.0f : 0.0f);
 		gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
 		if (i == 1) {
 			gtk_label_set_width_chars(GTK_LABEL(label), 36);
@@ -73,7 +76,7 @@ static GtkWidget* zeile_bauen(Seite *s, const gchar *const *texte) {
 		if (i < SPALTEN - 1)
 			gtk_size_group_add_widget(s->spalten[i], label);
 		else
-			gtk_label_set_width_chars(GTK_LABEL(label), 24);
+			gtk_label_set_width_chars(GTK_LABEL(label), 14);
 		gtk_box_append(GTK_BOX(box), label);
 	}
 	gtk_widget_set_margin_start(box, 6);
@@ -93,7 +96,8 @@ static void knoepfe(Seite *s) {
 
 	gtk_widget_set_sensitive(s->btn_neu, s->konten != NULL);
 	gtk_widget_set_sensitive(s->btn_aendern, da);
-	gtk_widget_set_sensitive(s->btn_loeschen, da);
+	gtk_widget_set_sensitive(s->btn_loeschen, da
+			&& !sond_buchung_bebucht(s->buchungen, gewaehlt(s)->nummer));
 }
 
 static void zeigen(Seite *s) {
@@ -103,7 +107,8 @@ static void zeigen(Seite *s) {
 	for (guint i = 0; s->konten && i < s->konten->len; i++) {
 		SondKonto *k = g_ptr_array_index(s->konten, i);
 		g_autofree gchar *ust = k->ust ? g_strdup_printf("%d %%", k->ust) : g_strdup("");
-		g_autofree gchar *betrag = NULL, *datum = NULL, *anfang = NULL, *name = NULL;
+		g_autofree gchar *betrag = NULL, *datum = NULL, *anfang = NULL, *name = NULL,
+				*saldo = NULL;
 		GtkWidget *row = NULL;
 
 		if (k->ausgeblendet && !alle)
@@ -115,9 +120,11 @@ static void zeigen(Seite *s) {
 		}
 		name = k->ausgeblendet ? g_strconcat(k->name, " (ausgeblendet)", NULL) :
 				g_strdup(k->name);
+		saldo = sond_konto_ist_geld(k) || sond_buchung_bebucht(s->buchungen, k->nummer) ?
+				sond_rvg_betrag_text(sond_buchung_saldo(k, s->buchungen)) : g_strdup("");
 		const gchar *texte[SPALTEN] = { k->nummer, name, k->art,
-				k->spalte ? k->spalte : "", ust, k->weiter ? "ja" : "",
-				anfang ? anfang : "" };
+				k->spalte ? k->spalte : "", ust,
+				anfang ? anfang : "", saldo };
 
 		row = gtk_list_box_row_new();
 		gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), zeile_bauen(s, texte));
@@ -133,10 +140,20 @@ static void laden(Seite *s) {
 	/* erst die Zeilen, sie zeigen auf die Konten */
 	gtk_list_box_remove_all(GTK_LIST_BOX(s->liste));
 	g_clear_pointer(&s->konten, g_ptr_array_unref);
+	g_clear_pointer(&s->buchungen, g_ptr_array_unref);
 	melden(s, "");
 	gtk_widget_set_visible(s->btn_vorschlag, FALSE);
 	if (sond_client_login(s->client, NULL)) {
 		s->konten = sond_konto_liste(s->client, &error);
+		if (s->konten) {
+			GPtrArray *auszuege = NULL;
+
+			/* ohne Buchungen lieber nichts ändern lassen */
+			if (sond_buchung_laden(s->client, &s->buchungen, &auszuege, &error))
+				g_ptr_array_unref(auszuege);
+			else
+				g_clear_pointer(&s->konten, g_ptr_array_unref);
+		}
 		if (!s->konten && error)
 			fehler_melden(s, "Nicht geladen", &error);
 	}
@@ -177,7 +194,7 @@ static void on_vorschlag(GtkButton *button, gpointer user_data) {
 
 typedef struct {
 	GtkWidget *seite;       /* mit Referenz */
-	GtkWidget *fenster, *nummer, *name, *art, *spalte, *ust, *weiter, *anfang, *datum,
+	GtkWidget *fenster, *nummer, *name, *art, *spalte, *ust, *anfang, *datum,
 			*ausgeblendet, *status;
 	GtkWidget *l_spalte, *l_anfang, *l_datum;
 	gint64 id;
@@ -234,7 +251,6 @@ static SondKonto* eintrag_lesen(Eintrag *e, Seite *s, GError **error) {
 	if (spalte > 0 && g_strcmp0(k->art, SOND_KONTO_SACH) == 0)
 		k->spalte = g_strdup(sond_konto_spalten[spalte]);
 	k->ust = ust_saetze[gtk_drop_down_get_selected(GTK_DROP_DOWN(e->ust))];
-	k->weiter = gtk_check_button_get_active(GTK_CHECK_BUTTON(e->weiter));
 	k->ausgeblendet = gtk_check_button_get_active(GTK_CHECK_BUTTON(e->ausgeblendet));
 	if (sond_konto_ist_geld(k)) {
 		k->anfang_datum = kal_datum_zu_iso(feld_text(e->datum));
@@ -251,6 +267,13 @@ static SondKonto* eintrag_lesen(Eintrag *e, Seite *s, GError **error) {
 	}
 	if (!sond_konto_pruefen(k, s->konten, error))
 		g_clear_pointer(&k, sond_konto_free);
+	for (guint i = 0; k && s->konten && i < s->konten->len; i++) {
+		const SondKonto *alt = g_ptr_array_index(s->konten, i);
+
+		if (alt->id == k->id && sond_buchung_bebucht(s->buchungen, alt->nummer)
+				&& !sond_buchung_konto_aenderbar(alt, k, error))
+			g_clear_pointer(&k, sond_konto_free);
+	}
 
 	return k;
 }
@@ -326,7 +349,6 @@ static void fenster_zeigen(Seite *s, const SondKonto *alt) {
 	e->art = gtk_drop_down_new_from_strings(sond_konto_arten);
 	e->spalte = gtk_drop_down_new_from_strings(spalten);
 	e->ust = gtk_drop_down_new_from_strings(ust_texte);
-	e->weiter = gtk_check_button_new_with_label("beim Buchen ins Kostenblatt fragen");
 	e->anfang = gtk_entry_new();
 	e->datum = sond_datum_feld_new();
 	e->ausgeblendet = gtk_check_button_new_with_label("nicht mehr anbieten");
@@ -338,7 +360,6 @@ static void fenster_zeigen(Seite *s, const SondKonto *alt) {
 				stelle(sond_konto_spalten, alt->spalte));
 		gtk_drop_down_set_selected(GTK_DROP_DOWN(e->ust),
 				alt->ust == 19 ? 2 : alt->ust == 7 ? 1 : 0);
-		gtk_check_button_set_active(GTK_CHECK_BUTTON(e->weiter), alt->weiter);
 		gtk_check_button_set_active(GTK_CHECK_BUTTON(e->ausgeblendet), alt->ausgeblendet);
 		if (alt->anfang_datum) {
 			g_autofree gchar *betrag = sond_rvg_betrag_text(alt->anfang);
@@ -356,10 +377,16 @@ static void fenster_zeigen(Seite *s, const SondKonto *alt) {
 	zeile(grid, nr++, "Art", e->art);
 	e->l_spalte = zeile(grid, nr++, "Im Aktenkonto", e->spalte);
 	zeile(grid, nr++, "USt-Vorschlag", e->ust);
-	zeile(grid, nr++, "Weiterberechenbar", e->weiter);
 	e->l_anfang = zeile(grid, nr++, "Anfangsbestand €", e->anfang);
 	e->l_datum = zeile(grid, nr++, "Stand vom", e->datum);
 	zeile(grid, nr++, "Ausblenden", e->ausgeblendet);
+	if (alt && sond_buchung_bebucht(s->buchungen, alt->nummer)) {
+		gtk_widget_set_sensitive(e->nummer, FALSE);
+		gtk_widget_set_sensitive(e->art, FALSE);
+		gtk_widget_set_sensitive(e->spalte, FALSE);
+		gtk_widget_set_sensitive(e->anfang, FALSE);
+		gtk_widget_set_sensitive(e->datum, FALSE);
+	}
 	on_art(NULL, NULL, e);
 	g_signal_connect(e->art, "notify::selected", G_CALLBACK(on_art), e);
 
@@ -448,7 +475,9 @@ static void on_loeschen(GtkButton *button, gpointer user_data) {
 }
 
 static void on_auswahl(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) {
-	knoepfe(user_data);
+	/* beim Schließen meldet die Liste noch eine Änderung, die Knöpfe sind dann schon weg */
+	if (gtk_widget_get_root(GTK_WIDGET(liste)) != NULL)
+		knoepfe(user_data);
 }
 
 static void on_alle(GtkCheckButton *haken, gpointer user_data) {
@@ -474,7 +503,7 @@ static GtkWidget* knopf(Seite *s, GtkWidget *leiste, const gchar *text, GCallbac
 
 GtkWidget* sond_konten_seite_new(SondClient *client) {
 	static const gchar *const koepfe[SPALTEN] = { "Nummer", "Name", "Art", "Aktenkonto", "USt",
-			"weiterber.", "Anfangsbestand €" };
+			"Anfangsbestand €", "Saldo €" };
 	Seite *s = g_new0(Seite, 1);
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);

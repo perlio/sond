@@ -19,6 +19,7 @@
 #include <glib.h>
 #include <glib/gstdio.h>
 
+#include "../sond_client/modules/buch/sond_buchung.h"
 #include "../sond_client/modules/schriftverkehr/sond_ausfertigen.h"
 #include "../sond_client/modules/rvg/sond_vormerkung.h"
 #include "../sond_client/modules/rvg/sond_rvg.h"
@@ -237,12 +238,13 @@ static void test_konto(void) {
 	g_assert_true(konto_zeile(zeilen, 2)->rechnung == c);
 	g_assert_cmpstr(konto_zeile(zeilen, 0)->text, ==, "Rechnung 2026-0001 an Manfred Muster");
 	g_assert_cmpstr(konto_zeile(zeilen, 1)->text, ==, "Rechnung 2026-0002 an Erika Muster "
-			"(abzüglich 2026-0001) – storniert durch 2026-0003");
+			"(abzüglich 2026-0001) – storniert durch 2026-0003, dazu 12,00 € "
+			"durchlaufende Posten");
 	g_assert_true(g_str_has_prefix(konto_zeile(zeilen, 2)->text,
 			"Stornorechnung 2026-0003 zu 2026-0002"));
 	g_assert_cmpint(konto_zeile(zeilen, 0)->honorar, ==, -119000);
-	g_assert_cmpint(konto_zeile(zeilen, 1)->honorar, ==, -60700);
-	g_assert_cmpint(konto_zeile(zeilen, 2)->honorar, ==, 60700);
+	g_assert_cmpint(konto_zeile(zeilen, 1)->honorar, ==, -59500);
+	g_assert_cmpint(konto_zeile(zeilen, 2)->honorar, ==, 59500);
 	/* Storno hebt genau auf: es bleibt die erste Rechnung */
 	sond_konto_saldo(zeilen, &h, &aus, &fremd);
 	g_assert_cmpint(h, ==, -119000);
@@ -290,6 +292,96 @@ static void test_konto_knoten(void) {
 	g_ptr_array_unref(r);
 	g_object_unref(node);
 	sond_rechnung_free(a);
+}
+
+/* Zahlungen aus dem Journal in ihren Spalten; durchlaufende Posten zählen nicht doppelt */
+static void test_konto_buchungen(void) {
+	static const struct {
+		const gchar *datum, *gegen;
+		gint64 betrag;
+	} faelle[] = { { "2026-12-30", "8400", 119000 }, { "2026-12-30", "1590", 1250 },
+			{ "2026-12-01", "1590", -1250 }, { "2026-12-30", "1592", 500000 },
+			{ "2026-12-30", "4670", -999 } };
+	g_autoptr(GPtrArray) konten = sond_konto_vorschlag();
+	g_autoptr(GPtrArray) buchungen = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_buchung_free);
+	g_autoptr(GPtrArray) rechnungen = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_rechnung_free);
+	g_autoptr(GPtrArray) zeilen = NULL;
+	SondRechnung *r = g_new0(SondRechnung, 1);
+	gint64 h = 0, aus = 0, fremd = 0;
+
+	r->nummer = g_strdup("2026-0001");
+	r->datum = g_strdup("2026-12-30");
+	r->netto = 100000;
+	r->ust = 19000;
+	r->durchlaufend = 1250;
+	g_ptr_array_add(rechnungen, r);
+	for (guint i = 0; i < G_N_ELEMENTS(faelle); i++) {
+		SondBuchung *b = sond_buchung_new();
+
+		b->datum = g_strdup(faelle[i].datum);
+		b->konto = g_strdup("1200");
+		b->gegenkonto = g_strdup(faelle[i].gegen);
+		b->betrag = faelle[i].betrag;
+		b->nummer = i + 1;
+		b->text = g_strdup("Zahlung");
+		g_ptr_array_add(buchungen, b);
+	}
+	zeilen = sond_konto_zeilen(rechnungen);
+	sond_konto_buchungen(zeilen, buchungen, konten);
+	g_assert_cmpuint(zeilen->len, ==, 5);    /* die Kosten auf 4670 nicht */
+	g_assert_cmpstr(konto_zeile(zeilen, 0)->datum, ==, "2026-12-01");
+	g_assert_true(konto_zeile(zeilen, 1)->rechnung == r);    /* vor den Zahlungen des Tages */
+	g_assert_true(g_str_has_suffix(konto_zeile(zeilen, 1)->text, " – bezahlt"));
+	g_assert_cmpstr(konto_zeile(zeilen, 2)->text, ==, "Zahlung (Bank, Nr. 1)");
+	sond_konto_saldo(zeilen, &h, &aus, &fremd);
+	g_assert_cmpint(h, ==, 0);
+	g_assert_cmpint(aus, ==, 0);
+	g_assert_cmpint(fremd, ==, 500000);
+}
+
+/* gewählte Rechnung vor § 366, Überzahlung und Rest auf die älteste, Rückzahlung */
+static void test_konto_offen(void) {
+	g_autoptr(GPtrArray) konten = sond_konto_vorschlag();
+	g_autoptr(GPtrArray) r = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_rechnung_free);
+	g_autoptr(GPtrArray) buchungen = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_buchung_free);
+	gint64 offen[3] = { 0 };
+	SondBuchung *b = NULL;
+
+	/* neueste zuerst, wie sie vom Server kommen */
+	g_ptr_array_add(r, gebucht(12, "2026-0003", "2026-12-20", 30000, 0));
+	g_ptr_array_add(r, gebucht(11, "2026-0002", "2026-11-01", 20000, 0));
+	g_ptr_array_add(r, gebucht(10, "2026-0001", "2026-10-01", 10000, 0));
+	b = sond_buchung_new();
+	b->gegenkonto = g_strdup("8400");
+	b->betrag = 25000;
+	g_ptr_array_add(buchungen, b);
+	sond_konto_offen(r, buchungen, konten, offen);
+	g_assert_cmpint(offen[2], ==, 0);        /* die älteste */
+	g_assert_cmpint(offen[1], ==, 5000);
+	g_assert_cmpint(offen[0], ==, 30000);
+
+	b->rechnung_id = 12;                     /* auf die jüngste gezahlt */
+	sond_konto_offen(r, buchungen, konten, offen);
+	g_assert_cmpint(offen[0], ==, 5000);
+	g_assert_cmpint(offen[1], ==, 20000);
+	g_assert_cmpint(offen[2], ==, 10000);
+
+	b->betrag = 35000;                       /* mehr als sie: Rest auf die älteste */
+	sond_konto_offen(r, buchungen, konten, offen);
+	g_assert_cmpint(offen[0], ==, 0);
+	g_assert_cmpint(offen[2], ==, 5000);
+	g_assert_cmpint(offen[1], ==, 20000);
+
+	b = sond_buchung_new();                  /* Rückzahlung ohne Angabe: von der jüngsten */
+	b->gegenkonto = g_strdup("8400");
+	b->betrag = -10000;
+	g_ptr_array_add(buchungen, b);
+	sond_konto_offen(r, buchungen, konten, offen);
+	g_assert_cmpint(offen[0] + offen[1] + offen[2], ==, 35000);
 }
 
 static SondVormerkung* posten(gint64 id, const gchar *art, const gchar *datum, gint64 menge) {
@@ -410,12 +502,68 @@ static void test_posten(void) {
 	sond_rvg_abrechnung_free(abr);
 }
 
+/* gezahlte Auslage aus dem Journal: netto in die Anlage, keine Gebühr */
+static void test_gezahlt(void) {
+	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
+	SondRvgAngelegenheit *ang = sond_rvg_angelegenheit_new(abr, NULL);
+	g_autoptr(GPtrArray) liste = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_vormerkung_free);
+	g_autofree gchar *json = NULL;
+	SondVormerkung *v = sond_vormerkung_new(SOND_VORMERKUNG_AUSLAGE);
+	SondGraphNode *node = sond_graph_node_new();
+	SondRvgErgebnis *erg = NULL;
+	SondRvgDatei *d = NULL;
+	GError *error = NULL;
+
+	v->datum = g_strdup("2026-12-30");
+	v->text = g_strdup("Bahnfahrt Bonn");
+	g_assert_false(sond_vormerkung_pruefen(v, NULL));    /* ohne Betrag */
+	v->betrag = 4000;
+	v->buchung = 5;
+	g_assert_true(sond_vormerkung_pruefen(v, NULL));
+	sond_vormerkung_in_knoten(v, node);
+	g_ptr_array_add(liste, sond_vormerkung_aus_knoten(node));
+	sond_vormerkung_free(v);
+	g_object_unref(node);
+	v = g_ptr_array_index(liste, 0);
+	v->id = 9;
+	g_assert_cmpint(v->betrag, ==, 4000);
+	g_assert_cmpint(v->buchung, ==, 5);
+
+	g_assert_true(sond_rvg_posten_uebernehmen(abr, ang, liste, 0, &error));
+	g_assert_cmpuint(ang->positionen->len, ==, 0);
+	g_assert_cmpuint(sond_rvg_anlage(abr)->positionen->len, ==, 1);
+	g_assert_true(sond_rvg_posten_enthalten(abr, 9));
+	json = sond_rvg_datei_text(abr, NULL, NULL);
+	d = sond_rvg_datei_aus_text(json, &error);
+	g_assert_no_error(error);
+	abr->ust_prozent = d->abr->ust_prozent = 19;
+	erg = sond_rvg_berechnen(d->abr, &error);
+	g_assert_no_error(error);
+	g_assert_cmpint(erg->netto, ==, 4000);
+	g_assert_cmpint(erg->ust, ==, 760);
+	g_assert_cmpint(erg->gebuehren, ==, 0);
+	{
+		g_autoptr(GPtrArray) auslagen = sond_rvg_auslagen(d->abr, erg);
+
+		g_assert_cmpuint(auslagen->len, ==, 1);
+		g_assert_cmpstr(((SondRvgAuslage*) g_ptr_array_index(auslagen, 0))->text, ==,
+				"30.12.2026 Bahnfahrt Bonn");
+	}
+	sond_rvg_ergebnis_free(erg);
+	sond_rvg_datei_free(d);
+	sond_rvg_abrechnung_free(abr);
+}
+
 void test_sond_vormerkung_register(void) {
 	g_test_add_func("/sond_vormerkung/takt", test_takt);
 	g_test_add_func("/sond_vormerkung/posten", test_posten);
+	g_test_add_func("/sond_vormerkung/gezahlt", test_gezahlt);
 	g_test_add_func("/sond_vormerkung/konto", test_konto);
 	g_test_add_func("/sond_vormerkung/konto_betrag", test_konto_betrag);
 	g_test_add_func("/sond_vormerkung/konto_knoten", test_konto_knoten);
+	g_test_add_func("/sond_vormerkung/konto_buchungen", test_konto_buchungen);
+	g_test_add_func("/sond_vormerkung/konto_offen", test_konto_offen);
 	g_test_add_func("/sond_vormerkung/entwurf", test_entwurf);
 	g_test_add_func("/sond_vormerkung/dateien", test_dateien);
 	g_test_add_func("/sond_vormerkung/abzug", test_abzug);

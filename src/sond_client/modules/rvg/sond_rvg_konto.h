@@ -73,11 +73,21 @@ typedef struct {
 	gchar *datum;                       /* "JJJJ-MM-TT" */
 	gchar *text;
 	gint64 honorar, auslagen, fremdgeld;        /* Cent */
+	gint64 folge;                       /* innerhalb eines Tages */
 } SondKontoZeile;
 
 /* die Zeilen zu @rechnungen (element-type SondRechnung), älteste zuerst; eine Rechnung steht
- * mit Minus im Honorar, ein Storno mit Plus */
+ * mit Minus im Honorar, ein Storno mit Plus. Durchlaufende Posten stehen nicht darin: sie stehen
+ * mit ihrer Zahlung unter Auslagen */
 GPtrArray* sond_konto_zeilen(GPtrArray *rechnungen);
+/* was von jeder Rechnung noch offen ist, ohne durchlaufende Posten; @offen hat Platz für alle.
+ * Zahlungen auf eine gewählte Rechnung gehen dorthin, alles Übrige auf die älteste offene
+ * (§ 366 Abs. 2 BGB) */
+void sond_konto_offen(GPtrArray *rechnungen, GPtrArray *buchungen, GPtrArray *konten,
+		gint64 *offen);
+/* die Buchungen der Akte (SondBuchung) dazu, soweit ihr Gegenkonto (@konten) eine Spalte hat;
+ * an den Rechnungen steht danach "bezahlt" oder was offen ist */
+void sond_konto_buchungen(GPtrArray *zeilen, GPtrArray *buchungen, GPtrArray *konten);
 void sond_konto_saldo(GPtrArray *zeilen, gint64 *honorar, gint64 *auslagen, gint64 *fremdgeld);
 
 /* "+1.032,44", "-438,00", "0,00" (g_free) */
