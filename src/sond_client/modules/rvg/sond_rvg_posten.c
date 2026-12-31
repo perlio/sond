@@ -106,6 +106,12 @@ static void zeit(SondRvgAngelegenheit *ang, const SondVormerkung *v, guint takt)
 	merken(p, v->id);
 }
 
+/* "Fahrtkosten ... am 23.05.2026, LG Bonn" */
+static gchar* auslage_text(const SondRvgVV *vv, const gchar *datum, const gchar *zusatz) {
+	return g_strconcat(vv->text, " am ", datum, zusatz && zusatz[0] ? ", " : "",
+			zusatz ? zusatz : "", NULL);
+}
+
 static void abwesenheit(SondRvgAngelegenheit *ang, const SondVormerkung *v) {
 	/* Minuten in der Mitte bzw. jenseits der Stufen der Nr. 7005 */
 	static const guint minuten[] = { 240, 480, 481 };
@@ -113,8 +119,19 @@ static void abwesenheit(SondRvgAngelegenheit *ang, const SondVormerkung *v) {
 	g_autofree gchar *datum = tag(v->datum);
 
 	g_free(p->text);
-	p->text = g_strdup_printf("%s am %s", p->vv->text, datum);
+	p->text = auslage_text(p->vv, datum, v->text);
 	p->menge = minuten[CLAMP(v->menge, 1, 3) - 1];
+	merken(p, v->id);
+}
+
+static void fahrt(SondRvgAngelegenheit *ang, const SondVormerkung *v) {
+	SondRvgPosition *p = sond_rvg_position_new(ang, "7003");
+	g_autofree gchar *datum = tag(v->datum), *text = NULL;
+
+	text = auslage_text(p->vv, datum, v->text);
+	g_free(p->text);
+	p->text = g_strdup_printf("%s (%" G_GINT64_FORMAT " km)", text, v->menge);
+	p->menge = (guint) v->menge;
 	merken(p, v->id);
 }
 
@@ -138,10 +155,11 @@ gboolean sond_rvg_posten_uebernehmen(SondRvgAbrechnung *abr, SondRvgAngelegenhei
 		if (g_strcmp0(v->art, SOND_VORMERKUNG_ZEIT) == 0)
 			zeit(ang, v, takt);
 		else if (g_strcmp0(v->art, SOND_VORMERKUNG_ABWESENHEIT) == 0)
-			abwesenheit(ang, v);
+			abwesenheit(sond_rvg_anlage(abr), v);
+		else if (g_strcmp0(v->art, SOND_VORMERKUNG_KILOMETER) == 0)
+			fahrt(sond_rvg_anlage(abr), v);
 		else {
-			gboolean km = g_strcmp0(v->art, SOND_VORMERKUNG_KILOMETER) == 0;
-			SondRvgPosition *p = sammelposition(ang, km ? "7003" : "7000");
+			SondRvgPosition *p = sammelposition(ang, "7000");
 
 			p->menge += (guint) v->menge;
 			merken(p, v->id);

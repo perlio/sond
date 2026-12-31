@@ -127,6 +127,9 @@ typedef struct {
 	guint32 auftrag;            /* JJJJMMTT; 0 = geltendes Recht */
 	gboolean pauschale;         /* VV 7002, Standard: ja */
 	gboolean pkh;               /* bestellt/beigeordnet: § 49 bzw. Festgebühren in Teil 4, 5 */
+	/* keine Angelegenheit, sondern Auslagen ohne Zuordnung (Anlage zur Rechnung); höchstens
+	 * eine, immer die letzte */
+	gboolean anlage;
 	GPtrArray *positionen;      /* SondRvgPosition* */
 } SondRvgAngelegenheit;
 
@@ -143,6 +146,10 @@ SondRvgAbrechnung* sond_rvg_abrechnung_new(void);
 void sond_rvg_abrechnung_free(SondRvgAbrechnung *abr);
 SondRvgAngelegenheit* sond_rvg_angelegenheit_new(SondRvgAbrechnung *abr,
 		const gchar *bezeichnung);
+/* der Block für die Anlage; bei Bedarf angelegt */
+SondRvgAngelegenheit* sond_rvg_anlage(SondRvgAbrechnung *abr);
+/* Angelegenheiten ohne die Anlage; sie stehen vorn */
+guint sond_rvg_anzahl(const SondRvgAbrechnung *abr);
 /* nummer NULL = freie Position; unbekannte Nummer: NULL */
 SondRvgPosition* sond_rvg_position_new(SondRvgAngelegenheit *ang, const gchar *nummer);
 SondRvgAnrechnung* sond_rvg_anrechnung_new(SondRvgPosition *ziel, SondRvgPosition *quelle);
@@ -233,6 +240,9 @@ typedef struct {
 	gint64 netto_voll;          /* netto vor den Abzügen */
 	gint64 offen;               /* noch offen aus abgezogenen Rechnungen */
 } SondRvgErgebnis;
+
+/* steht die Zeile der Berechnung in der Anlage? Alles aus deren Block und die Nrn. 7003-7006 */
+gboolean sond_rvg_zeile_in_anlage(const SondRvgAbrechnung *abr, const SondRvgZeile *z);
 
 /* Returns: (transfer full): NULL bei Fehler */
 SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error);

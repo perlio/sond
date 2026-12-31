@@ -335,6 +335,7 @@ static void test_posten(void) {
 	g_autofree gchar *json = NULL;
 	g_autoptr(GArray) ids = NULL;
 	SondRvgPosition *p = NULL;
+	SondRvgAngelegenheit *anlage = NULL;
 
 	g_ptr_array_add(liste, zeitposten(1, "09:00", "10:13", 25000));
 	g_ptr_array_add(liste, posten(2, SOND_VORMERKUNG_KILOMETER, "2026-12-12", 100));
@@ -352,13 +353,24 @@ static void test_posten(void) {
 	g_assert_cmpuint(ang->positionen->len, ==, 0);
 
 	g_assert_true(sond_rvg_posten_uebernehmen(abr, ang, liste, 5, &error));
-	g_assert_cmpuint(ang->positionen->len, ==, 6);    /* Zeit, km, Kopien, 3 x Abwesenheit */
+	/* Zeit und Kopien in der Angelegenheit, Fahrten und Abwesenheiten einzeln in der Anlage */
+	g_assert_cmpuint(ang->positionen->len, ==, 2);
+	g_assert_cmpuint(abr->angelegenheiten->len, ==, 2);
+	g_assert_cmpuint(sond_rvg_anzahl(abr), ==, 1);
+	anlage = sond_rvg_anlage(abr);
+	g_assert_true(anlage->anlage);
+	g_assert_false(anlage->pauschale);
+	g_assert_cmpuint(anlage->positionen->len, ==, 5);
 	p = g_ptr_array_index(ang->positionen, 0);
 	g_assert_cmpstr(p->text, ==, "Zeitvergütung 12.12.2026: 1:15 Std. zu 250,00 €");
 	g_assert_cmpint(p->betrag, ==, 31250);
 	p = g_ptr_array_index(ang->positionen, 1);
-	g_assert_cmpuint(p->menge, ==, 120);
-	g_assert_cmpstr(p->posten, ==, "2,3");
+	g_assert_cmpuint(p->menge, ==, 70);
+	g_assert_cmpstr(p->posten, ==, "4,5");
+	p = g_ptr_array_index(anlage->positionen, 0);
+	g_assert_cmpuint(p->menge, ==, 100);
+	g_assert_cmpstr(p->posten, ==, "2");
+	g_assert_nonnull(strstr(p->text, " am 12.12.2026 (100 km)"));
 
 	erg = sond_rvg_berechnen(abr, &error);
 	g_assert_no_error(error);
@@ -368,7 +380,8 @@ static void test_posten(void) {
 
 	/* dieselben noch einmal: nichts doppelt */
 	g_assert_true(sond_rvg_posten_uebernehmen(abr, ang, liste, 5, &error));
-	g_assert_cmpuint(ang->positionen->len, ==, 6);
+	g_assert_cmpuint(ang->positionen->len, ==, 2);
+	g_assert_cmpuint(anlage->positionen->len, ==, 5);
 
 	/* mit den Eingaben gespeichert und wieder gelesen */
 	json = sond_rvg_datei_text(abr, NULL, NULL);
@@ -380,10 +393,17 @@ static void test_posten(void) {
 		g_assert_true(sond_rvg_posten_enthalten(d->abr, i));
 	g_assert_false(sond_rvg_posten_enthalten(d->abr, 9));
 
+	/* die Anlage bleibt beim Lesen Anlage und hinter neuen Angelegenheiten */
+	g_assert_cmpuint(sond_rvg_anzahl(d->abr), ==, 1);
+	sond_rvg_angelegenheit_new(d->abr, "zweite");
+	g_assert_cmpuint(sond_rvg_anzahl(d->abr), ==, 2);
+	g_assert_true(sond_rvg_anlage(d->abr)->anlage);
+	g_assert_cmpuint(d->abr->angelegenheiten->len, ==, 3);
+
 	/* Position entfernt: ihre Posten sind wieder frei */
 	sond_rvg_position_entfernen(abr, ang, g_ptr_array_index(ang->positionen, 1));
-	g_assert_false(sond_rvg_posten_enthalten(abr, 2));
-	g_assert_false(sond_rvg_posten_enthalten(abr, 3));
+	g_assert_false(sond_rvg_posten_enthalten(abr, 4));
+	g_assert_false(sond_rvg_posten_enthalten(abr, 5));
 
 	sond_rvg_datei_free(d);
 	g_ptr_array_unref(liste);

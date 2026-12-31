@@ -68,9 +68,9 @@ static void on_uebernehmen(GtkButton *button, gpointer user_data) {
 	}
 	if (w->ziel)
 		nr = gtk_drop_down_get_selected(GTK_DROP_DOWN(w->ziel));
-	if (!w->abr->angelegenheiten->len)
+	if (!sond_rvg_anzahl(w->abr))
 		sond_rvg_angelegenheit_new(w->abr, NULL);
-	if (nr >= w->abr->angelegenheiten->len)
+	if (nr >= sond_rvg_anzahl(w->abr))
 		nr = 0;
 	ang = g_ptr_array_index(w->abr->angelegenheiten, nr);
 	if (!sond_rvg_posten_uebernehmen(w->abr, ang, gewaehlt, (guint) minuten, &error)) {
@@ -176,10 +176,10 @@ void sond_rvg_kostenblatt_fenster(GtkWindow *parent, SondClient *client, gint64 
 		g_object_ref_sink(w->takt);
 		g_object_set_data_full(G_OBJECT(w->fenster), "takt", w->takt, g_object_unref);
 	}
-	if (abr->angelegenheiten->len > 1) {
+	if (sond_rvg_anzahl(abr) > 1) {
 		GtkStringList *namen = gtk_string_list_new(NULL);
 
-		for (guint i = 0; i < abr->angelegenheiten->len; i++) {
+		for (guint i = 0; i < sond_rvg_anzahl(abr); i++) {
 			const SondRvgAngelegenheit *a = g_ptr_array_index(abr->angelegenheiten, i);
 			g_autofree gchar *name = g_strdup_printf("%u %s", i + 1,
 					a->bezeichnung ? a->bezeichnung : "");
@@ -187,7 +187,7 @@ void sond_rvg_kostenblatt_fenster(GtkWindow *parent, SondClient *client, gint64 
 			gtk_string_list_append(namen, name);
 		}
 		w->ziel = gtk_drop_down_new(G_LIST_MODEL(namen), NULL);
-		gtk_box_append(GTK_BOX(zeile), gtk_label_new("in Angelegenheit:"));
+		gtk_box_append(GTK_BOX(zeile), gtk_label_new("Zeiten und Kopien in Angelegenheit:"));
 		gtk_box_append(GTK_BOX(zeile), w->ziel);
 	}
 	gtk_box_append(GTK_BOX(box), zeile);

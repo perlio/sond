@@ -37,9 +37,9 @@ gboolean sond_rvg_posten_enthalten(const SondRvgAbrechnung *abr, gint64 id);
 /* die ids aller übernommenen Posten (element-type gint64) */
 GArray* sond_rvg_posten_ids(const SondRvgAbrechnung *abr);
 
-/* @posten (element-type SondVormerkung) in die Angelegenheit: Zeiten und Abwesenheiten je eine
- * Position, Kilometer und Kopien zusammengezählt in einer (die Staffel der Nr. 7000 gilt für die
- * Angelegenheit). FALSE ohne Änderung, wenn Zeiten dabei sind und @takt 0 ist */
+/* @posten (element-type SondVormerkung) übernehmen. In die Angelegenheit: Zeiten je eine
+ * Position, Kopien zusammengezählt in einer (die Staffel der Nr. 7000 gilt für die
+ * Angelegenheit). Kilometer und Abwesenheiten je eine Position in der Anlage. FALSE ohne Änderung, wenn Zeiten dabei sind und @takt 0 ist */
 gboolean sond_rvg_posten_uebernehmen(SondRvgAbrechnung *abr, SondRvgAngelegenheit *ang,
 		GPtrArray *posten, guint takt, GError **error);
 

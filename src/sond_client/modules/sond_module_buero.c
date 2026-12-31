@@ -17,6 +17,7 @@
  */
 
 #include "sond_module_buero.h"
+#include "rvg/sond_rvg_ordner.h"
 
 #include "schriftverkehr/sond_module_eingang.h"
 #include "schriftverkehr/sond_module_ausgang.h"
@@ -67,7 +68,8 @@ GtkWidget* sond_module_buero_new(SondClient *client) {
 	const struct { GtkWidget *seite; const gchar *titel; } seiten[] = {
 		{ teilung, "Import" }, { korb, "Eingangskorb" },
 		{ stapel, "Schreibtisch" }, { sond_module_vorrat_auftraege(stapel), "Aufträge" },
-		{ sond_module_ausgang_new(client), "Postausgang" } };
+		{ sond_module_ausgang_new(client), "Postausgang" },
+		{ sond_rvg_ordner_new(client), "Rechnungen" } };
 
 	gtk_paned_set_start_child(GTK_PANED(teilung),
 			quelle(client, SOND_POST_DATEIEN, "Dateien", korb));

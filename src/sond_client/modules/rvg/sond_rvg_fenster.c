@@ -285,6 +285,9 @@ static void summenzeile(GtkWidget *grid, const gchar *text, gint64 cent, gint re
 static gchar* angelegenheit_name(const SondRvgAbrechnung *abr, guint i) {
 	const SondRvgAngelegenheit *a = g_ptr_array_index(abr->angelegenheiten, i);
 
+	if (a->anlage)
+		return g_strdup("Auslagen (Anlage zur Rechnung)");
+
 	return a->bezeichnung ?
 			g_strdup_printf("Angelegenheit %u: %s", i + 1, a->bezeichnung) :
 			g_strdup_printf("Angelegenheit %u", i + 1);
@@ -357,7 +360,7 @@ static void berechnen(Fenster *f) {
 			zelle(grid, kopf, 0, reihe++, 6, FALSE, "heading");
 			g_free(kopf);
 		}
-		if (z->position) {
+		if (z->position && !sond_rvg_zeile_in_anlage(f->abr, z)) {
 			gchar *pos = g_strdup_printf("%u.%u", z->angelegenheit + 1, z->position);
 
 			zelle(grid, pos, 0, reihe, 1, FALSE, NULL);
@@ -1020,6 +1023,28 @@ static void eingaben_aufbauen(Fenster *f) {
 		gtk_widget_add_css_class(nummer_label, "heading");
 		gtk_box_append(GTK_BOX(kopf), nummer_label);
 		g_free(nummer);
+
+		if (ang->anlage) {
+			gtk_label_set_text(GTK_LABEL(nummer_label), "Auslagen (Anlage zur Rechnung)");
+			gtk_widget_set_hexpand(nummer_label, TRUE);
+			gtk_widget_set_tooltip_text(weg, "Alle diese Auslagen entfernen");
+			g_object_set_data(G_OBJECT(weg), "angelegenheit", ang);
+			g_signal_connect(weg, "clicked", G_CALLBACK(on_angelegenheit_entfernen), f);
+			gtk_box_append(GTK_BOX(kopf), weg);
+			gtk_box_append(GTK_BOX(box), kopf);
+			for (guint k = 0; k < ang->positionen->len; k++) {
+				gtk_box_append(GTK_BOX(box),
+						gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+				gtk_box_append(GTK_BOX(box),
+						position_zeile(f, ang, g_ptr_array_index(ang->positionen, k)));
+			}
+			g_object_ref_sink(neu);
+			g_object_unref(neu);
+			rand_setzen(box, 10);
+			gtk_frame_set_child(GTK_FRAME(rahmen), box);
+			gtk_box_append(GTK_BOX(f->eingaben), rahmen);
+			continue;
+		}
 
 		GtkWidget *bez = feld(f, kopf, NULL, FELD_TEXT, &ang->bezeichnung, 24, "Titel");
 

@@ -1507,3 +1507,20 @@ Gebaut, in der App noch nicht ausprobiert.
   öffnet das Kontaktfenster mit den Angaben der Suche, angelegt wird erst mit "Speichern".
 - Beteiligtenfenster: "Kontakt bearbeiten …" und "Anderer Kontakt …". Ein Wechsel legt eine neue
   Kante an und löscht die alte.
+
+## #311 Büro: Seite "Rechnungen" über alle Akten (31.12.2026)
+Gebaut, in der App noch nicht ausprobiert.
+- Ausgefertigte Rechnungen und Stornos aller Akten aus den Knoten "Rechnung", Auswahl nach Jahr mit
+  Summen (Netto, USt, Brutto), "Öffnen" (PDF aus der E-Akte).
+- Bewusst kein "Zur Akte": die Akte bleibt beim Wechsel des Moduls offen, ein Sprung müsste
+  den Aktenwechsel behandeln.
+- Nicht enthalten: bezahlt/offen (Zahlungen werden noch nicht gebucht).
+
+## #312 Rechnung: Auslagen ohne Angelegenheit, Anlage (31.12.2026)
+Gebaut, in der App noch nicht ausprobiert.
+- "Aus Kostenblatt": Fahrten und Abwesenheiten einzeln in einen Block "Auslagen (Anlage)",
+  Zeiten und Kopien in die gewählte Angelegenheit (Staffel der Nr. 7000 je Angelegenheit).
+- Dokument: "Gesamt Gebühren netto" (mit 7001/7002), eine Zeile "Auslagen Nr. ... (siehe
+  Anlage)", am Ende auf eigener Seite die Aufstellung nach VV-Nummer. Auch von Hand erfasste
+  7003-7006 kommen in die Anlage.
+- Die Vorschau im RVG-Fenster zeigt weiter "Netto" und die Auslagen als eigenen Block.

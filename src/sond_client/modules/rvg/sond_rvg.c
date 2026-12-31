@@ -498,7 +498,29 @@ SondRvgAngelegenheit* sond_rvg_angelegenheit_new(SondRvgAbrechnung *abr,
 	ang->bezeichnung = g_strdup(bezeichnung);
 	ang->pauschale = TRUE;
 	ang->positionen = g_ptr_array_new_with_free_func(position_free);
-	g_ptr_array_add(abr->angelegenheiten, ang);
+	/* vor die Anlage */
+	g_ptr_array_insert(abr->angelegenheiten, sond_rvg_anzahl(abr), ang);
+
+	return ang;
+}
+
+guint sond_rvg_anzahl(const SondRvgAbrechnung *abr) {
+	guint n = abr->angelegenheiten->len;
+
+	if (n && ((SondRvgAngelegenheit*) g_ptr_array_index(abr->angelegenheiten, n - 1))->anlage)
+		n--;
+
+	return n;
+}
+
+SondRvgAngelegenheit* sond_rvg_anlage(SondRvgAbrechnung *abr) {
+	SondRvgAngelegenheit *ang = NULL;
+
+	if (sond_rvg_anzahl(abr) < abr->angelegenheiten->len)
+		return g_ptr_array_index(abr->angelegenheiten, abr->angelegenheiten->len - 1);
+	ang = sond_rvg_angelegenheit_new(abr, NULL);
+	ang->anlage = TRUE;
+	ang->pauschale = FALSE;
 
 	return ang;
 }
@@ -1623,6 +1645,16 @@ SondRvgErgebnis* sond_rvg_storno(const gchar *text, gint64 netto, gint64 ust,
 	erg->brutto = erg->zahlbetrag = -(netto + ust + durchlaufend);
 
 	return erg;
+}
+
+gboolean sond_rvg_zeile_in_anlage(const SondRvgAbrechnung *abr, const SondRvgZeile *z) {
+	static const gchar *nummern[] = { "7003", "7004", "7005", "7006", NULL };
+
+	if (z->angelegenheit < abr->angelegenheiten->len && ((SondRvgAngelegenheit*)
+			g_ptr_array_index(abr->angelegenheiten, z->angelegenheit))->anlage)
+		return TRUE;
+
+	return z->art == SOND_RVG_ZEILE_AUSLAGE && z->nummer && g_strv_contains(nummern, z->nummer);
 }
 
 SondRvgErgebnis* sond_rvg_berechnen(const SondRvgAbrechnung *abr, GError **error) {

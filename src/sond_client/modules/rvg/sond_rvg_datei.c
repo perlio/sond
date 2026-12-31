@@ -134,6 +134,7 @@ gchar* sond_rvg_datei_text(const SondRvgAbrechnung *abr, GHashTable *abgewaehlt,
 		zahl(b, "auftrag", a->auftrag);
 		ja(b, "pauschale", a->pauschale);
 		ja(b, "pkh", a->pkh);
+		ja(b, "anlage", a->anlage);
 		json_builder_set_member_name(b, "positionen");
 		json_builder_begin_array(b);
 		for (guint k = 0; k < a->positionen->len; k++)
@@ -279,6 +280,7 @@ static gboolean inhalt_lesen(SondRvgDatei *d, JsonObject *o) {
 		ang->auftrag = zahl_lesen(a, "auftrag");
 		ang->pauschale = ja_lesen(a, "pauschale");
 		ang->pkh = ja_lesen(a, "pkh");
+		ang->anlage = ja_lesen(a, "anlage");
 		if (!positionen)
 			return FALSE;
 		for (guint k = 0; k < json_array_get_length(positionen); k++) {

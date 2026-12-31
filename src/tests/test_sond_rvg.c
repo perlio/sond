@@ -659,6 +659,52 @@ static void test_odt(void) {
 	sond_rvg_abrechnung_free(abr);
 }
 
+/* Fahrtkosten und Abwesenheitsgeld stehen nicht bei der Angelegenheit, sondern in der Anlage */
+static void test_anlage(void) {
+	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "Klage");
+	SondRvgRechnung r = { NULL, "02.01.2027", "Frau Muster", "23/26", "2026",
+			"Sehr geehrte Frau Muster,", "Muster ./. Meier", "23/26 ab", "23/26", "Muster" };
+	SondRvgErgebnis *erg = NULL;
+	GError *error = NULL;
+	g_autofree gchar *dir = g_dir_make_tmp("rvg-test-XXXXXX", NULL);
+	g_autofree gchar *vorlage = g_build_filename(dir, "Vorlage.ott", NULL);
+	g_autofree gchar *ziel = g_build_filename(dir, "a.odt", NULL);
+	g_autofree gchar *content = NULL;
+	const gchar *tabelle = NULL, *anlage = NULL;
+
+	pos(a, "3100")->wert = EURO(10000);
+	pos(a, "7004")->betrag = EURO(30);    /* von Hand bei der Angelegenheit */
+	pos(sond_rvg_anlage(abr), "7003")->menge = 100;
+	erg = rechnen(abr);
+
+	g_assert_true(sond_ausfertigen_vorlage_anlegen(vorlage, &error));
+	g_assert_true(sond_rvg_odt_erstellen(vorlage, ziel, &r, abr, erg, &error));
+	g_assert_no_error(error);
+	content = odt_teil(ziel, "content.xml");
+	g_assert_nonnull(strstr(content, "Gesamt Gebühren netto"));
+	g_assert_nonnull(strstr(content, "Auslagen Nr. 7003, 7004 VV RVG (siehe Anlage)"));
+	tabelle = strstr(content, "table:name=\"Gebuehren\"");
+	anlage = strstr(content, "table:name=\"Anlage\"");
+	g_assert_nonnull(tabelle);
+	g_assert_nonnull(anlage);
+	/* die Anlage steht hinter dem Gruß, ihre Zeilen nur dort */
+	g_assert_true(strstr(content, "Mit freundlichen") < anlage);
+	g_assert_true(strstr(content, "Fahrtkosten eigenes") > anlage);
+	g_assert_true(strstr(content, "Fahrtkosten anderes") > anlage);
+	g_assert_nonnull(strstr(anlage, "Summe Nr. 7003"));
+	g_assert_nonnull(strstr(anlage, "Auslagen gesamt"));
+	g_assert_nonnull(strstr(anlage, "72,00"));
+	/* die Nummer setzt erst das Ausfertigen ein */
+	g_assert_nonnull(strstr(content, "Anlage zur Rechnung Nr. {{rechnungsnummer}}: Auslagen"));
+
+	g_remove(ziel);
+	g_remove(vorlage);
+	g_rmdir(dir);
+	sond_rvg_ergebnis_free(erg);
+	sond_rvg_abrechnung_free(abr);
+}
+
 static void test_datei(void) {
 	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
 	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "außergerichtlich");
@@ -804,6 +850,7 @@ static void test_straf(void) {
 void test_sond_rvg_register(void) {
 	g_test_add_func("/sond_rvg/nummer", test_nummer);
 	g_test_add_func("/sond_rvg/odt", test_odt);
+	g_test_add_func("/sond_rvg/anlage", test_anlage);
 	g_test_add_func("/sond_rvg/datei", test_datei);
 	g_test_add_func("/sond_rvg/tabelle", test_tabelle);
 	g_test_add_func("/sond_rvg/katalog", test_katalog);
