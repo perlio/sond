@@ -83,7 +83,6 @@ static void test_bank(void) {
 	SondAuszug *a = sond_auszug_new("1200");
 	SondBuchung *b = NULL;
 
-	a->nummer = g_strdup("12");
 	a->datum = g_strdup("2026-12-31");
 	a->anfang = 431000;
 	a->ende = 879750;
@@ -106,8 +105,6 @@ static void test_bank(void) {
 	bank->anfang_datum = g_strdup("2026-12-30");    /* die erste Zeile liegt davor */
 	g_assert_false(sond_buchung_pruefen(bank, a, zeilen, konten, NULL));
 	g_clear_pointer(&bank->anfang_datum, g_free);
-	g_clear_pointer(&a->nummer, g_free);
-	g_assert_false(sond_buchung_pruefen(bank, a, zeilen, konten, NULL));
 	g_assert_false(sond_buchung_pruefen(konto(konten, "4210"), a, zeilen, konten, NULL));
 	sond_auszug_free(a);
 }
@@ -326,7 +323,6 @@ static void test_storno(void) {
 	g_autoptr(GPtrArray) gruppe = NULL;
 	g_autoptr(GPtrArray) beleg = NULL;
 	g_autoptr(GPtrArray) gegen = NULL;
-	SondAuszug *a = sond_auszug_new("1200");
 
 	for (guint i = 0; i < G_N_ELEMENTS(z); i++) {
 		SondBuchung *b = sond_buchung_new();
@@ -357,13 +353,6 @@ static void test_storno(void) {
 	g_assert_cmpuint(sond_buchung_nummerieren(gegen, 5), ==, 1);
 	g_assert_cmpuint(g->nummer, ==, 5);
 
-	g_free(a->kennung);
-	a->kennung = g_strdup("a");
-	g_assert_true(sond_buchung_auszug_gilt(a, buchungen));
-	for (guint i = 0; i < 3; i++)
-		((SondBuchung*) g_ptr_array_index(buchungen, i))->storniert = TRUE;
-	g_assert_false(sond_buchung_auszug_gilt(a, buchungen));
-	sond_auszug_free(a);
 }
 
 /* geteilt: auch der erste Teil nennt seine Unternummer */

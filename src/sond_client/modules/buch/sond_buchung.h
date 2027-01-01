@@ -59,7 +59,6 @@ typedef struct {
 	gint64 id;
 	gchar *kennung;
 	gchar *konto;
-	gchar *nummer;              /* Nummer des Auszugs; bei Umbuchungen leer */
 	gchar *datum;
 	gint64 anfang, ende;
 } SondAuszug;
@@ -114,8 +113,6 @@ SondAuszug* sond_auszug_aus_knoten(SondGraphNode *node);
 gchar* sond_buchung_nummer_text(const SondBuchung *b);
 /* weder storniert noch Gegenbuchung */
 gboolean sond_buchung_gilt(const SondBuchung *b);
-/* FALSE, wenn alles aus dem Auszug storniert ist; seine Nummer ist dann wieder frei */
-gboolean sond_buchung_auszug_gilt(const SondAuszug *a, GPtrArray *buchungen);
 /* Was mit @b zusammen storniert wird: die Teile derselben Nummer, bei Umbuchungen der ganze
  * Beleg. Returns: Zeiger in @buchungen, nach Nummer und Unternummer */
 GPtrArray* sond_buchung_gruppe(GPtrArray *buchungen, const SondBuchung *b, GPtrArray *konten);

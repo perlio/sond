@@ -495,6 +495,8 @@ Akte) mit "Stornieren" und "Berichtigen".
   Anlagen stehen netto (Vorsteuer aus Brutto und Satz gerechnet). Keine USt auf Klasse 1 und
   Schulden. Noch keine Vorsteuer-/USt-Auswertung. Neu im Vorschlag: 0550, 0630, 2120, 4830.
 - Beteiligte: das Fenster öffnet direkt, der Kontakt wird darin gesucht oder über "Neuer Kontakt …" angelegt.
+- Auszugnummer entfallen (01.01.2027). Buchungen ohne Knoten "Auszug" (abgebrochenes Speichern)
+  werden beim nächsten Buchen oder Berichtigen auf demselben Konto gelöscht.
 - Jahresabschluss (01.01.2027): Knoten "Abschluss" je Jahr mit den Salden als Properties
   ("saldo_1200"), keine Buchungen, keine Kanten. Saldo = letzter Abschluss + Buchungen danach; nur
   Konten mit Haken "Saldo ins neue Jahr übertragen" (Bank, Kasse, Nummern unter 1700), die anderen

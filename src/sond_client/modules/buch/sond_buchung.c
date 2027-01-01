@@ -77,7 +77,6 @@ void sond_auszug_free(SondAuszug *a) {
 		return;
 	g_free(a->kennung);
 	g_free(a->konto);
-	g_free(a->nummer);
 	g_free(a->datum);
 	g_free(a);
 }
@@ -144,7 +143,6 @@ void sond_auszug_in_knoten(const SondAuszug *a, SondGraphNode *node) {
 	sond_graph_node_set_label(node, SOND_AUSZUG_LABEL);
 	setzen(node, "kennung", a->kennung);
 	setzen(node, "konto", a->konto);
-	setzen(node, "nummer", a->nummer);
 	setzen(node, "datum", a->datum);
 	setzen_zahl(node, "anfang", a->anfang);
 	setzen_zahl(node, "ende", a->ende);
@@ -156,7 +154,6 @@ SondAuszug* sond_auszug_aus_knoten(SondGraphNode *node) {
 	a->id = sond_graph_node_get_id(node);
 	a->kennung = sond_graph_node_get_property_string(node, "kennung");
 	a->konto = sond_graph_node_get_property_string(node, "konto");
-	a->nummer = sond_graph_node_get_property_string(node, "nummer");
 	a->datum = sond_graph_node_get_property_string(node, "datum");
 	a->anfang = zahl(node, "anfang");
 	a->ende = zahl(node, "ende");
@@ -177,17 +174,6 @@ static const SondKonto* konto_mit(GPtrArray *konten, const gchar *nummer) {
 
 gboolean sond_buchung_gilt(const SondBuchung *b) {
 	return !b->storniert && !b->storno_zu;
-}
-
-gboolean sond_buchung_auszug_gilt(const SondAuszug *a, GPtrArray *buchungen) {
-	for (guint i = 0; buchungen && i < buchungen->len; i++) {
-		const SondBuchung *b = g_ptr_array_index(buchungen, i);
-
-		if (sond_buchung_gilt(b) && g_strcmp0(b->auszug, a->kennung) == 0)
-			return TRUE;
-	}
-
-	return FALSE;
 }
 
 static gint nach_nummer(gconstpointer a, gconstpointer b) {
@@ -528,8 +514,6 @@ gboolean sond_buchung_pruefen(const SondKonto *konto, const SondAuszug *auszug, 
 		return fehlt(error, "Gebucht wird auf Bank, Kasse oder Umbuchungen.");
 	if (!auszug->datum)
 		return fehlt(error, "Das Datum fehlt.");
-	if (g_strcmp0(konto->art, SOND_KONTO_BANK) == 0 && (!auszug->nummer || !auszug->nummer[0]))
-		return fehlt(error, "Die Nummer des Auszugs fehlt.");
 	if (!zeilen->len)
 		return fehlt(error, "Es ist keine Zeile erfasst.");
 	for (guint i = 0; i < zeilen->len; i++) {

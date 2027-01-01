@@ -63,8 +63,9 @@ static GPtrArray* suchen(SondClient *client, const gchar *label, GError **error)
 
 static gboolean stornos_zuordnen(SondClient *client, GPtrArray *buchungen, GError **error);
 
-/* die gültigen aus @knoten (Buchung) anhand der Auszüge @auszuege */
-static GPtrArray* gueltige(GPtrArray *knoten, GPtrArray *auszuege) {
+/* die gültigen aus @knoten (Buchung) anhand der Auszüge @auszuege; die übrigen kommen, wenn
+ * gewünscht, nach @ruempfe */
+static GPtrArray* gueltige(GPtrArray *knoten, GPtrArray *auszuege, GPtrArray *ruempfe) {
 	g_autoptr(GHashTable) kennungen = g_hash_table_new(g_str_hash, g_str_equal);
 	GPtrArray *buchungen = g_ptr_array_new_with_free_func((GDestroyNotify) sond_buchung_free);
 
@@ -79,6 +80,8 @@ static GPtrArray* gueltige(GPtrArray *knoten, GPtrArray *auszuege) {
 
 		if (b->auszug && g_hash_table_contains(kennungen, b->auszug))
 			g_ptr_array_add(buchungen, b);
+		else if (ruempfe)
+			g_ptr_array_add(ruempfe, b);
 		else
 			sond_buchung_free(b);
 	}
@@ -95,8 +98,8 @@ static GPtrArray* auszuege_aus(GPtrArray *knoten) {
 	return auszuege;
 }
 
-gboolean sond_buchung_laden(SondClient *client, const gchar *ab, gboolean stornos,
-		GPtrArray **buchungen, GPtrArray **auszuege, GError **error) {
+static gboolean laden(SondClient *client, const gchar *ab, gboolean stornos,
+		GPtrArray **buchungen, GPtrArray **auszuege, GPtrArray *ruempfe, GError **error) {
 	/* ein Auszug ist nie ein Jahr älter als seine Zeilen */
 	g_autofree gchar *auszug_ab = ab ? g_strdup_printf("%u-01-01",
 			(guint) g_ascii_strtoull(ab, NULL, 10) - 1) : NULL;
@@ -108,7 +111,7 @@ gboolean sond_buchung_laden(SondClient *client, const gchar *ab, gboolean storno
 	if (!b)
 		return FALSE;
 	*auszuege = auszuege_aus(a);
-	*buchungen = gueltige(b, *auszuege);
+	*buchungen = gueltige(b, *auszuege, ruempfe);
 	if (stornos && !stornos_zuordnen(client, *buchungen, error)) {
 		g_clear_pointer(buchungen, g_ptr_array_unref);
 		g_clear_pointer(auszuege, g_ptr_array_unref);
@@ -117,6 +120,11 @@ gboolean sond_buchung_laden(SondClient *client, const gchar *ab, gboolean storno
 	}
 
 	return TRUE;
+}
+
+gboolean sond_buchung_laden(SondClient *client, const gchar *ab, gboolean stornos,
+		GPtrArray **buchungen, GPtrArray **auszuege, GError **error) {
+	return laden(client, ab, stornos, buchungen, auszuege, NULL, error);
 }
 
 gboolean sond_buchung_konto_bebucht(SondClient *client, const gchar *nummer, gboolean *bebucht,
@@ -153,7 +161,8 @@ GPtrArray* sond_abschluss_liste(SondClient *client, GPtrArray *konten, GError **
 /* die Abschlüsse und die Buchungen seit dem letzten vor @jahr (0 = überhaupt); mit @frueh
  * zusätzlich ab diesem Datum */
 static gboolean stand_laden(SondClient *client, GPtrArray *konten, guint jahr, const gchar *frueh,
-		GPtrArray **abschluesse, GPtrArray **buchungen, GPtrArray **auszuege, GError **error) {
+		GPtrArray **abschluesse, GPtrArray **buchungen, GPtrArray **auszuege, GPtrArray *ruempfe,
+		GError **error) {
 	g_autofree gchar *ab = NULL;
 
 	*abschluesse = sond_abschluss_liste(client, konten, error);
@@ -165,7 +174,7 @@ static gboolean stand_laden(SondClient *client, GPtrArray *konten, guint jahr, c
 		ab = g_strdup(frueh);
 	}
 
-	return sond_buchung_laden(client, ab, TRUE, buchungen, auszuege, error);
+	return laden(client, ab, TRUE, buchungen, auszuege, ruempfe, error);
 }
 
 static SondBuchung* mit_id(GPtrArray *buchungen, gint64 id) {
@@ -304,7 +313,7 @@ GPtrArray* sond_buchung_der_akte(SondClient *client, gint64 akte_id, GError **er
 		if (!a)
 			return NULL;
 		auszuege = auszuege_aus(a);
-		buchungen = gueltige(knoten, auszuege);
+		buchungen = gueltige(knoten, auszuege, NULL);
 	} else
 		buchungen = g_ptr_array_new_with_free_func((GDestroyNotify) sond_buchung_free);
 	if (!stornos_zuordnen(client, buchungen, error)
@@ -464,16 +473,41 @@ static void zuruecknehmen(SondClient *client, GArray *angelegt) {
 	}
 }
 
+/* Rümpfe eines abgebrochenen Speicherns auf @konto löschen. Nur unter der Sperre des Kontos
+ * rufen: sonst könnte es eine Buchung sein, die gerade gespeichert wird. */
+static void ruempfe_loeschen(SondClient *client, const gchar *konto, GPtrArray *ruempfe) {
+	g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+
+	for (guint i = 0; i < ruempfe->len; i++) {
+		const SondBuchung *b = g_ptr_array_index(ruempfe, i);
+
+		if (g_strcmp0(b->konto, konto) != 0 || !b->auszug)
+			continue;
+		/* der Auszug kann beim Laden nach Datum gefehlt haben; ohne Antwort bleibt alles */
+		g_autoptr(GPtrArray) a = suchen_wo(client, SOND_AUSZUG_LABEL, "kennung", b->auszug,
+				SOND_FILTER_OP_EQ, NULL);
+
+		if (a && !a->len)
+			g_array_append_val(ids, b->id);
+	}
+	zuruecknehmen(client, ids);
+}
+
 /* am Server ist der Stand noch der, auf dem die Eingabe beruht */
 static gboolean stand_pruefen(SondClient *client, const SondKonto *konto, const SondAuszug *auszug,
 		GPtrArray *zeilen, GPtrArray *konten, GError **error) {
 	g_autoptr(GPtrArray) buchungen = NULL;
 	g_autoptr(GPtrArray) auszuege = NULL;
 	g_autoptr(GPtrArray) abschluesse = NULL;
+	g_autoptr(GPtrArray) ruempfe = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_buchung_free);
 	const SondKonto *jetzt = NULL;
 
 	if (!konten || !stand_laden(client, konten, 0, NULL, &abschluesse, &buchungen, &auszuege,
-			error) || !sond_abschluss_pruefen(zeilen, sond_abschluss_bis(abschluesse), error))
+			ruempfe, error))
+		return FALSE;
+	ruempfe_loeschen(client, konto->nummer, ruempfe);
+	if (!sond_abschluss_pruefen(zeilen, sond_abschluss_bis(abschluesse), error))
 		return FALSE;
 	for (guint i = 0; i < konten->len; i++) {
 		const SondKonto *k = g_ptr_array_index(konten, i);
@@ -489,22 +523,6 @@ static gboolean stand_pruefen(SondClient *client, const SondKonto *konto, const 
 
 		return FALSE;
 	}
-	for (guint i = 0; jetzt && g_strcmp0(jetzt->art, SOND_KONTO_BANK) == 0
-			&& i < auszuege->len; i++) {
-		const SondAuszug *a = g_ptr_array_index(auszuege, i);
-
-		/* dieselbe Nummer im selben Jahr */
-		if (g_strcmp0(a->konto, jetzt->nummer) == 0
-				&& g_strcmp0(a->nummer, auszug->nummer) == 0 && a->datum && auszug->datum
-				&& strncmp(a->datum, auszug->datum, 4) == 0
-				&& sond_buchung_auszug_gilt(a, buchungen)) {
-			g_set_error(error, G_IO_ERROR, G_IO_ERROR_EXISTS,
-					"Der Auszug %s ist schon gebucht.", auszug->nummer);
-
-			return FALSE;
-		}
-	}
-
 	return sond_buchung_pruefen(jetzt, auszug, zeilen, konten, error);
 }
 
@@ -793,8 +811,13 @@ guint sond_buchung_stornieren(SondClient *client, const SondKonto *konto, GPtrAr
 			if (o->datum && (!frueh || strcmp(o->datum, frueh) < 0))
 				frueh = o->datum;
 		}
+		g_autoptr(GPtrArray) ruempfe = g_ptr_array_new_with_free_func(
+				(GDestroyNotify) sond_buchung_free);
+
 		ok = konten && stand_laden(client, konten, 0, frueh, &abschluesse, &buchungen,
-				&auszuege, error);
+				&auszuege, ruempfe, error);
+		if (ok)
+			ruempfe_loeschen(client, konto->nummer, ruempfe);
 	}
 	/* in ein abgeschlossenes Jahr wird auch nicht berichtigt */
 	ok = ok && sond_abschluss_pruefen(originale, sond_abschluss_bis(abschluesse), error)
@@ -825,11 +848,9 @@ guint sond_buchung_stornieren(SondClient *client, const SondKonto *konto, GPtrAr
 		if (neu) {
 			/* geprüft wie ein Auszug ohne die alten Zeilen */
 			((SondBuchung*) g_ptr_array_index(neu, 0))->unter = 1;
-			auszug->nummer = g_strdup("-");
 			auszug->anfang = saldo - alt;
 			auszug->ende = saldo - alt + dazu;
 			ok = sond_buchung_pruefen(k, auszug, neu, konten, error);
-			g_clear_pointer(&auszug->nummer, g_free);
 		} else if (g_strcmp0(k->art, SOND_KONTO_KASSE) == 0 && saldo - alt < 0) {
 			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
 					"Die Kasse wäre danach im Minus.");
@@ -928,7 +949,7 @@ gboolean sond_abschluss_speichern(SondClient *client, guint jahr, GError **error
 		return FALSE;
 	konten = sond_konto_liste(client, error);
 	if (konten && stand_laden(client, konten, jahr, NULL, &abschluesse, &buchungen, &auszuege,
-			error)) {
+			NULL, error)) {
 		if (jahr >= (guint) g_date_time_get_year(jetzt))
 			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
 					"Abgeschlossen werden nur vergangene Jahre.");
