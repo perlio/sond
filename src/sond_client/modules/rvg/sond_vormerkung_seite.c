@@ -33,6 +33,7 @@ typedef struct {
 	GtkWidget *satz;        /* Stundensatz der Akte */
 	GtkWidget *sb_box;      /* Haken der Sachbearbeiter der Akte */
 	GtkWidget *seite, *liste, *hinweis;
+	GtkWidget *ausblenden;
 	GtkWidget *btn_neu, *btn_aendern, *btn_loeschen;
 	GtkSizeGroup *spalten[SPALTEN - 1];
 	gint64 akte_id;
@@ -121,6 +122,11 @@ static void laden(Seite *s) {
 	g_ptr_array_set_free_func(liste, NULL);   /* gehören dann den Zeilen */
 	for (guint i = 0; i < liste->len; i++) {
 		SondVormerkung *v = g_ptr_array_index(liste, i);
+
+		if (v->rechnung && gtk_check_button_get_active(GTK_CHECK_BUTTON(s->ausblenden))) {
+			sond_vormerkung_free(v);
+			continue;
+		}
 		g_autofree gchar *datum = v->datum ? kal_datum_anzeige(v->datum) : NULL;
 		g_autofree gchar *angabe = sond_vormerkung_angabe(v);
 		const gchar *texte[SPALTEN] = { datum ? datum : "", v->bearbeiter ? v->bearbeiter : "",
@@ -490,6 +496,10 @@ static void on_map(GtkWidget *widget, gpointer user_data) {
 	laden(s);
 }
 
+static void on_ausblenden(GtkCheckButton *haken, gpointer user_data) {
+	laden(user_data);
+}
+
 static GtkWidget* knopf(Seite *s, GtkWidget *leiste, const gchar *text, GCallback cb) {
 	GtkWidget *b = gtk_button_new_with_label(text);
 
@@ -519,6 +529,11 @@ GtkWidget* sond_vormerkung_seite_new(SondClient *client, GtkWidget *satz, GtkWid
 	s->hinweis = gtk_label_new("");
 	gtk_widget_add_css_class(s->hinweis, "dim-label");
 	gtk_box_append(GTK_BOX(leiste), s->hinweis);
+	s->ausblenden = gtk_check_button_new_with_label("Abgerechnete ausblenden");
+	gtk_widget_set_hexpand(s->ausblenden, TRUE);
+	gtk_widget_set_halign(s->ausblenden, GTK_ALIGN_END);
+	g_signal_connect(s->ausblenden, "toggled", G_CALLBACK(on_ausblenden), s);
+	gtk_box_append(GTK_BOX(leiste), s->ausblenden);
 	gtk_box_append(GTK_BOX(s->seite), leiste);
 
 	kopf = zeile_bauen(s, koepfe);

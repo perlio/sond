@@ -277,28 +277,32 @@ static guint nummern(SondClient *client, guint anzahl, GError **error) {
 	return erste;
 }
 
-/* anlegen, ggf. an die Akte hängen; die ID kommt in @angelegt */
-static gboolean anlegen(SondClient *client, SondGraphNode *node, gint64 akte_id,
-		const gchar *kante, GArray *angelegt, GError **error) {
+/* nach einem Abbruch die Nummern freigeben, sofern seither niemand gebucht hat */
+static void nummern_zurueck(SondClient *client, guint erste, guint anzahl) {
+	g_autoptr(GPtrArray) knoten = suchen(client, ZAEHLER, NULL);
+	g_autofree gchar *letzte = NULL, *vorher = NULL;
+	SondGraphNode *node = NULL;
 	gint64 id = 0;
-	gboolean ok = TRUE;
 
-	if (!sond_client_create_and_lock_node(client, node, "Buchen", error))
-		return FALSE;
-	id = sond_graph_node_get_id(node);
-	g_array_append_val(angelegt, id);
-	if (akte_id > 0) {
-		SondGraphEdge *edge = sond_graph_edge_new();
+	for (guint i = 0; knoten && i < knoten->len; i++) {
+		gint64 k = sond_graph_node_get_id(g_ptr_array_index(knoten, i));
 
-		sond_graph_edge_set_label(edge, kante);
-		sond_graph_edge_set_source_id(edge, akte_id);
-		sond_graph_edge_set_target_id(edge, id);
-		ok = sond_client_save_edge(client, edge, error);
-		g_object_unref(edge);
+		if (!id || k < id)
+			id = k;
+	}
+	if (!id || !sperren(client, id, "Buchungsnummer", NULL))
+		return;
+	node = sond_client_load_node(client, id, NULL);
+	if (node) {
+		letzte = sond_graph_node_get_property_string(node, "letzte");
+		if (letzte && g_ascii_strtoull(letzte, NULL, 10) == erste + anzahl - 1) {
+			vorher = g_strdup_printf("%u", erste - 1);
+			sond_graph_node_set_property_string(node, "letzte", vorher);
+			sond_client_save_node(client, node, NULL);
+		}
+		g_object_unref(node);
 	}
 	sond_client_unlock_node(client, id, NULL);
-
-	return ok;
 }
 
 static gboolean kante(SondClient *client, gint64 von, gint64 zu, const gchar *label,
@@ -311,6 +315,28 @@ static gboolean kante(SondClient *client, gint64 von, gint64 zu, const gchar *la
 	sond_graph_edge_set_target_id(edge, zu);
 	ok = sond_client_save_edge(client, edge, error);
 	g_object_unref(edge);
+
+	return ok;
+}
+
+/* anlegen samt Kanten; die ID kommt in @angelegt. Für eine Kante muss eines ihrer Enden gesperrt
+ * sein, darum erst danach freigeben. @akte_id, @rechnung_id und @storno_zu: 0 = keine Kante */
+static gboolean anlegen(SondClient *client, SondGraphNode *node, gint64 akte_id,
+		gint64 rechnung_id, gint64 storno_zu, GArray *angelegt, GError **error) {
+	gint64 id = 0;
+	gboolean ok = TRUE;
+
+	if (!sond_client_create_and_lock_node(client, node, "Buchen", error))
+		return FALSE;
+	id = sond_graph_node_get_id(node);
+	g_array_append_val(angelegt, id);
+	if (akte_id > 0)
+		ok = kante(client, akte_id, id, SOND_BUCHUNG_KANTE, error);
+	if (ok && rechnung_id > 0)
+		ok = kante(client, rechnung_id, id, SOND_BUCHUNG_BEZAHLT, error);
+	if (ok && storno_zu > 0)
+		ok = kante(client, id, storno_zu, SOND_BUCHUNG_STORNIERT, error);
+	sond_client_unlock_node(client, id, NULL);
 
 	return ok;
 }
@@ -374,7 +400,6 @@ static gboolean stand_pruefen(SondClient *client, const SondKonto *konto, const 
 static gboolean schreiben(SondClient *client, SondBuchung *b, const SondKonto *konto,
 		const SondAuszug *auszug, const gchar *am, GArray *angelegt, GError **error) {
 	SondGraphNode *node = sond_graph_node_new();
-	gint64 id = 0;
 	gboolean ok = FALSE;
 
 	g_free(b->konto);
@@ -386,15 +411,8 @@ static gboolean schreiben(SondClient *client, SondBuchung *b, const SondKonto *k
 	g_free(b->erfasst_von);
 	b->erfasst_von = g_strdup(sond_client_get_user_id(client));
 	sond_buchung_in_knoten(b, node);
-	ok = anlegen(client, node, b->akte_id, SOND_BUCHUNG_KANTE, angelegt, error);
+	ok = anlegen(client, node, b->akte_id, b->rechnung_id, b->storno_zu, angelegt, error);
 	g_object_unref(node);
-	if (!ok)
-		return FALSE;
-	id = g_array_index(angelegt, gint64, angelegt->len - 1);
-	if (b->rechnung_id)
-		ok = kante(client, b->rechnung_id, id, SOND_BUCHUNG_BEZAHLT, error);
-	if (ok && b->storno_zu)
-		ok = kante(client, id, b->storno_zu, SOND_BUCHUNG_STORNIERT, error);
 
 	return ok;
 }
@@ -428,11 +446,14 @@ guint sond_buchung_buchen(SondClient *client, const SondKonto *konto, SondAuszug
 		SondGraphNode *node = sond_graph_node_new();
 
 		sond_auszug_in_knoten(auszug, node);
-		ok = anlegen(client, node, 0, NULL, angelegt, error);
+		ok = anlegen(client, node, 0, 0, 0, angelegt, error);
 		g_object_unref(node);
 	}
-	if (!ok)
+	if (!ok) {
 		zuruecknehmen(client, angelegt);
+		if (erste)
+			nummern_zurueck(client, erste, anzahl);
+	}
 	sond_client_unlock_node(client, konto->id, NULL);
 
 	return ok ? erste : 0;
@@ -725,11 +746,14 @@ guint sond_buchung_stornieren(SondClient *client, const SondKonto *konto, GPtrAr
 		SondGraphNode *node = sond_graph_node_new();
 
 		sond_auszug_in_knoten(auszug, node);
-		ok = anlegen(client, node, 0, NULL, angelegt, error);
+		ok = anlegen(client, node, 0, 0, 0, angelegt, error);
 		g_object_unref(node);
 	}
-	if (!ok)
+	if (!ok) {
 		zuruecknehmen(client, angelegt);
+		if (erste)
+			nummern_zurueck(client, erste, anzahl);
+	}
 	sond_client_unlock_node(client, konto->id, NULL);
 	/* erst wenn das Storno steht */
 	if (ok)

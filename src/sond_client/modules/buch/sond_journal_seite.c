@@ -28,13 +28,14 @@
 #include "sond_buchung_server.h"
 #include "sond_konto_server.h"
 #include "sond_buchen_seite.h"
+#include "sond_konto_wahl.h"
 
 #define SPALTEN 10
 
 typedef struct {
 	SondClient *client;
 	GtkWidget *seite, *buchen, *notebook;
-	GtkWidget *von, *bis, *konto, *akte, *sb;
+	GtkWidget *von, *bis, *geld, *gegen, *akte, *sb;
 	GtkWidget *liste, *meldung, *btn_storno, *btn_berichtigen;
 	GtkSizeGroup *spalten[SPALTEN - 1];
 	GPtrArray *konten;          /* SondKonto* */
@@ -132,8 +133,6 @@ static void liste_zeigen(Seite *s) {
 	g_autofree gchar *von = kal_datum_zu_iso(feld_text(s->von));
 	g_autofree gchar *bis = kal_datum_zu_iso(feld_text(s->bis));
 	g_autofree gchar *akte = g_strstrip(g_strdup(feld_text(s->akte)));
-	const SondKonto *wahl = NULL;
-	guint nr = gtk_drop_down_get_selected(GTK_DROP_DOWN(s->konto));
 	guint zahl = 0;
 	gint64 summe = 0;
 	g_autofree gchar *betraege = NULL, *text = NULL;
@@ -145,8 +144,6 @@ static void liste_zeigen(Seite *s) {
 	gtk_list_box_remove_all(GTK_LIST_BOX(s->liste));
 	if (!s->buchungen)
 		return;
-	if (nr > 0 && s->konten && nr <= s->konten->len)
-		wahl = g_ptr_array_index(s->konten, nr - 1);
 	g_ptr_array_sort(s->buchungen, neueste_zuerst);
 	for (guint i = 0; i < s->buchungen->len; i++) {
 		SondBuchung *b = g_ptr_array_index(s->buchungen, i);
@@ -157,8 +154,11 @@ static void liste_zeigen(Seite *s) {
 		GtkWidget *row = NULL;
 
 		if ((von && g_strcmp0(b->datum, von) < 0) || (bis && g_strcmp0(b->datum, bis) > 0)
-				|| (wahl && g_strcmp0(b->konto, wahl->nummer) != 0
-						&& g_strcmp0(b->gegenkonto, wahl->nummer) != 0)
+				/* bei Umbuchungen zwischen Geldkonten zählt beim Geldkonto jede Seite */
+				|| !(sond_konto_wahl_hat(s->geld, b->konto)
+						|| (g && sond_konto_ist_geld(g)
+								&& sond_konto_wahl_hat(s->geld, b->gegenkonto)))
+				|| !sond_konto_wahl_hat(s->gegen, b->gegenkonto)
 				|| (akte[0] && !(b->akte && strstr(b->akte, akte)))
 				|| (sb && g_strcmp0(b->sb, sb) != 0))
 			continue;
@@ -198,6 +198,10 @@ static void on_filter(GtkEditable *feld, gpointer user_data) {
 	liste_zeigen(user_data);
 }
 
+static void on_haken(gpointer user_data) {
+	liste_zeigen(user_data);
+}
+
 static void on_konto(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	liste_zeigen(user_data);
 }
@@ -212,12 +216,9 @@ static void on_auswahl(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data
 static void laden(Seite *s) {
 	GError *error = NULL;
 	GPtrArray *konten = NULL, *buchungen = NULL, *auszuege = NULL;
-	GtkStringList *namen = NULL;
-	g_autofree gchar *wahl = NULL, *sb = NULL;
+	g_autofree gchar *sb = NULL;
 	GtkStringList *kuerzel = NULL;
 	guint sb_neu = 0;
-	guint nr = gtk_drop_down_get_selected(GTK_DROP_DOWN(s->konto));
-	guint neu = 0;
 
 	if (!sond_client_login(s->client, NULL))
 		return;
@@ -232,29 +233,14 @@ static void laden(Seite *s) {
 		return;
 	}
 	g_ptr_array_unref(auszuege);
-	if (nr > 0 && s->konten && nr <= s->konten->len)
-		wahl = g_strdup(((SondKonto*) g_ptr_array_index(s->konten, nr - 1))->nummer);
 	/* die Zeilen zeigen auf die alten Buchungen */
 	gtk_list_box_remove_all(GTK_LIST_BOX(s->liste));
 	g_clear_pointer(&s->konten, g_ptr_array_unref);
 	g_clear_pointer(&s->buchungen, g_ptr_array_unref);
 	s->konten = konten;
 	s->buchungen = buchungen;
-	namen = gtk_string_list_new(NULL);
-	gtk_string_list_append(namen, "alle Konten");
-	for (guint i = 0; i < konten->len; i++) {
-		const SondKonto *k = g_ptr_array_index(konten, i);
-		g_autofree gchar *name = g_strdup_printf("%s %s", k->nummer, k->name);
-
-		gtk_string_list_append(namen, name);
-		if (g_strcmp0(k->nummer, wahl) == 0)
-			neu = i + 1;
-	}
-	g_signal_handlers_block_by_func(s->konto, on_konto, s);
-	gtk_drop_down_set_model(GTK_DROP_DOWN(s->konto), G_LIST_MODEL(namen));
-	gtk_drop_down_set_selected(GTK_DROP_DOWN(s->konto), neu);
-	g_signal_handlers_unblock_by_func(s->konto, on_konto, s);
-	g_object_unref(namen);
+	sond_konto_wahl_fuellen(s->geld, konten);
+	sond_konto_wahl_fuellen(s->gegen, konten);
 	/* zur Auswahl stehen die SB, die in den Buchungen vorkommen */
 	if (gtk_drop_down_get_selected(GTK_DROP_DOWN(s->sb)))
 		sb = g_strdup(gtk_string_object_get_string(
@@ -434,15 +420,18 @@ GtkWidget* sond_journal_seite_new(SondClient *client, GtkWidget *buchen, GtkWidg
 	anfang = g_strdup_printf("%.4s-01-01", heute);
 	von = kal_datum_anzeige(anfang);
 	gtk_editable_set_text(GTK_EDITABLE(s->von), von);
-	s->konto = gtk_drop_down_new_from_strings((const char *const[]) { "alle Konten", NULL });
+	s->geld = sond_konto_wahl_new(TRUE, on_haken, s);
+	s->gegen = sond_konto_wahl_new(FALSE, on_haken, s);
 	s->akte = gtk_entry_new();
 	gtk_editable_set_width_chars(GTK_EDITABLE(s->akte), 10);
 	gtk_box_append(GTK_BOX(oben), gtk_label_new("Von"));
 	gtk_box_append(GTK_BOX(oben), s->von);
 	gtk_box_append(GTK_BOX(oben), gtk_label_new("bis"));
 	gtk_box_append(GTK_BOX(oben), s->bis);
-	gtk_box_append(GTK_BOX(oben), gtk_label_new("Konto"));
-	gtk_box_append(GTK_BOX(oben), s->konto);
+	gtk_box_append(GTK_BOX(oben), gtk_label_new("Geldkonto"));
+	gtk_box_append(GTK_BOX(oben), s->geld);
+	gtk_box_append(GTK_BOX(oben), gtk_label_new("Gegenkonto"));
+	gtk_box_append(GTK_BOX(oben), s->gegen);
 	gtk_box_append(GTK_BOX(oben), gtk_label_new("Akte"));
 	gtk_box_append(GTK_BOX(oben), s->akte);
 	s->sb = gtk_drop_down_new_from_strings((const char *const[]) { "alle", NULL });
@@ -478,7 +467,6 @@ GtkWidget* sond_journal_seite_new(SondClient *client, GtkWidget *buchen, GtkWidg
 	g_signal_connect(s->von, "changed", G_CALLBACK(on_filter), s);
 	g_signal_connect(s->bis, "changed", G_CALLBACK(on_filter), s);
 	g_signal_connect(s->akte, "changed", G_CALLBACK(on_filter), s);
-	g_signal_connect(s->konto, "notify::selected", G_CALLBACK(on_konto), s);
 	g_signal_connect(s->sb, "notify::selected", G_CALLBACK(on_konto), s);
 	g_signal_connect(s->liste, "row-selected", G_CALLBACK(on_auswahl), s);
 	g_signal_connect(s->btn_storno, "clicked", G_CALLBACK(on_storno), s);

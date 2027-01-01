@@ -488,6 +488,11 @@ Akte) mit "Stornieren" und "Berichtigen".
   Er hält eine Information fest; wer etwas tun soll, bekommt einen Auftrag. Adressat ist der
   Sachbearbeiter der Akte, ein Empfängerfeld gibt es nicht. Haken "Dem Sachbearbeiter vorlegen"
   (Eingangskorb) ist an, außer er schreibt selbst. Ändern geht nach dem Speichern nicht.
+- Filter im Journal (01.01.2027): "Geldkonto" und "Gegenkonto" mit Haken je Konto, "Alle",
+  "Keines", beim Gegenkonto Haken je Kontenklasse; sichtbar ist, was auf beiden Seiten angehakt ist.
+- Kostenblatt: Schalter "Abgerechnete ausblenden" (zunächst aus).
+- Bricht Buchen oder Stornieren ab, werden die Buchungsnummern zurückgegeben, sofern seither
+  niemand gebucht hat.
 - Ist alles aus einem Auszug storniert, ist seine Nummer wieder frei.
 - Buchung hat "sb" (Kürzel, freiwillig, aus der Akte vorbelegt; steht auch im
   Kostenblatt; Spalte und Filter im Journal). Die Akte steht nur noch in der Kante, nicht als
