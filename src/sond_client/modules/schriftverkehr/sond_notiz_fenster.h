@@ -32,8 +32,8 @@ G_BEGIN_DECLS
  * @frei gibt @data beim Schließen frei. */
 void sond_notiz_fenster(GtkWindow *parent, SondClient *client, SondDokument *d,
 		const gchar *akte, void (*fertig)(gpointer), gpointer data, GDestroyNotify frei);
-/* Neuer Vermerk zur Akte; nur mit Haken liegt er im Eingangskorb. @fertig wird nach dem
- * Speichern gerufen. */
+/* Neuer Vermerk zur Akte; nur mit Haken liegt er im Eingangskorb (vorbelegt, außer der
+ * Verfasser ist Sachbearbeiter der Akte). @fertig wird nach dem Speichern gerufen. */
 void sond_notiz_fenster_neu(GtkWindow *parent, SondClient *client, gint64 akte_id,
 		void (*fertig)(gpointer), gpointer data, GDestroyNotify frei);
 /* für @data, das bestehen bleibt */

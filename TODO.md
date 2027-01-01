@@ -484,8 +484,10 @@ Akte) mit "Stornieren" und "Berichtigen".
   Aktenvermerk nicht, wenn dieselbe Akte dasselbe Netto neu bekommt.
   Alte Knoten der Art "Auslage" (Testdaten) werden nicht mehr angezeigt.
 - Aktenvermerk: "Dokument" mit richtung "intern" und "text"; im Eingangskorb "Ansehen" und
-  "Erledigt", in der E-Akte von Anfang an sichtbar. Von Hand über "Neu" in der E-Akte; nur mit
-  Haken "In den Eingangskorb" liegt er dort (01.01.2027). Ändern geht nach dem Speichern nicht.
+  "Erledigt", in der E-Akte von Anfang an sichtbar. Von Hand über "Neu" in der E-Akte (01.01.2027).
+  Er hält eine Information fest; wer etwas tun soll, bekommt einen Auftrag. Adressat ist der
+  Sachbearbeiter der Akte, ein Empfängerfeld gibt es nicht. Haken "Dem Sachbearbeiter vorlegen"
+  (Eingangskorb) ist an, außer er schreibt selbst. Ändern geht nach dem Speichern nicht.
 - Ist alles aus einem Auszug storniert, ist seine Nummer wieder frei.
 - Buchung hat "sb" (Kürzel, freiwillig, aus der Akte vorbelegt; steht auch im
   Kostenblatt; Spalte und Filter im Journal). Die Akte steht nur noch in der Kante, nicht als

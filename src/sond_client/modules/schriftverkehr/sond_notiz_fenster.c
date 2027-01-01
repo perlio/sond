@@ -20,6 +20,7 @@
 
 #include "sond_schriftverkehr_server.h"
 #include "../kalender/sond_kalender_hilfen.h"
+#include "../../../sond_graph/sond_graph_node.h"
 
 typedef struct {
 	SondClient *client;
@@ -158,6 +159,21 @@ static void neu_free(gpointer p) {
 	g_free(n);
 }
 
+/* schreibt der Sachbearbeiter der Akte selbst, muss er den Vermerk nicht vorgelegt bekommen */
+static gboolean eigene_akte(SondClient *client, gint64 akte_id) {
+	g_autofree gchar *eigenes = NULL;
+	g_autoptr(GPtrArray) alle = kal_sb_kuerzel_laden(client, &eigenes);
+	SondGraphNode *akte = eigenes ? sond_client_load_node(client, akte_id, NULL) : NULL;
+	GPtrArray *sb = akte ? sond_graph_node_get_property(akte, "sb") : NULL;
+	gboolean ja = sb && g_ptr_array_find_with_equal_func(sb, eigenes, g_str_equal, NULL);
+
+	if (sb)
+		g_ptr_array_unref(sb);
+	g_clear_object(&akte);
+
+	return ja;
+}
+
 static void on_speichern(GtkButton *button, gpointer user_data) {
 	Neu *n = user_data;
 	GtkTextBuffer *puffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(n->text));
@@ -232,7 +248,9 @@ void sond_notiz_fenster_neu(GtkWindow *parent, SondClient *client, gint64 akte_i
 	gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), n->text);
 	gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(scroll), TRUE);
 	gtk_widget_set_vexpand(scroll, TRUE);
-	n->korb = gtk_check_button_new_with_label("In den Eingangskorb");
+	n->korb = gtk_check_button_new_with_label("Dem Sachbearbeiter vorlegen");
+	gtk_widget_set_tooltip_text(n->korb, "Legt den Vermerk in den Eingangskorb");
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(n->korb), !eigene_akte(client, akte_id));
 	n->meldung = label_neu("");
 	gtk_widget_set_hexpand(n->meldung, TRUE);
 
