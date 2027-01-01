@@ -490,6 +490,11 @@ Akte) mit "Stornieren" und "Berichtigen".
   (Eingangskorb) ist an, außer er schreibt selbst. Ändern geht nach dem Speichern nicht.
 - Kasse (01.01.2027): "Gezählter Bestand" ist freiwillig; ohne Eingabe ergibt er sich aus den
   Zeilen. Eine Nummer je Zahlungsfluss; aufgeteilte Buchungen heißen 12.1, 12.2, sonst 12.
+- Bestandskonten (01.01.2027): Sachkonto mit "bestand" Vermögen oder Schuld (vorbelegt nach
+  SKR03-Nummer), mit Anfangsbestand und Vortrag; bei Vermögen dreht die Anzeige das Vorzeichen.
+  Anlagen stehen netto (Vorsteuer aus Brutto und Satz gerechnet). Keine USt auf Klasse 1 und
+  Schulden. Noch keine Vorsteuer-/USt-Auswertung. Neu im Vorschlag: 0550, 0630, 2120, 4830.
+- Beteiligte: das Fenster öffnet direkt, der Kontakt wird darin gesucht oder über "Neuer Kontakt …" angelegt.
 - Jahresabschluss (01.01.2027): Knoten "Abschluss" je Jahr mit den Salden als Properties
   ("saldo_1200"), keine Buchungen, keine Kanten. Saldo = letzter Abschluss + Buchungen danach; nur
   Konten mit Haken "Saldo ins neue Jahr übertragen" (Bank, Kasse, Nummern unter 1700), die anderen

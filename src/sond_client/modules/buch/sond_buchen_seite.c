@@ -406,6 +406,7 @@ static void eingabe_leeren(Seite *s) {
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(s->z_teil), FALSE);
 	gtk_drop_down_set_selected(GTK_DROP_DOWN(s->z_gegen), 0);
 	gtk_drop_down_set_selected(GTK_DROP_DOWN(s->z_ust), 0);
+	gtk_widget_set_sensitive(s->z_ust, TRUE);
 	gtk_button_set_label(GTK_BUTTON(s->btn_uebernehmen), "Übernehmen");
 	gtk_widget_set_sensitive(s->btn_entfernen, FALSE);
 }
@@ -419,7 +420,8 @@ static void on_gegen(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 		return;
 	if (k)
 		gtk_drop_down_set_selected(GTK_DROP_DOWN(s->z_ust),
-				k->ust == 19 ? 2 : k->ust == 7 ? 1 : 0);
+				sond_konto_ohne_ust(k) ? 0 : k->ust == 19 ? 2 : k->ust == 7 ? 1 : 0);
+	gtk_widget_set_sensitive(s->z_ust, !k || !sond_konto_ohne_ust(k));
 	auf_fuellen(s);
 }
 
@@ -433,7 +435,8 @@ static void on_uebernehmen(GtkWidget *widget, gpointer user_data) {
 	b->datum = kal_datum_zu_iso(feld_text(s->z_datum));
 	b->text = g_strstrip(g_strdup(feld_text(s->z_text)));
 	b->gegenkonto = g_strdup(gegen ? gegen->nummer : NULL);
-	b->ust = saetze[gtk_drop_down_get_selected(GTK_DROP_DOWN(s->z_ust))];
+	b->ust = gegen && sond_konto_ohne_ust(gegen) ? 0 :
+			saetze[gtk_drop_down_get_selected(GTK_DROP_DOWN(s->z_ust))];
 	b->akte_id = s->akte_id;
 	b->akte = g_strdup(s->akte);
 	b->sb = g_strdup(sb_text(s));
@@ -496,6 +499,8 @@ static void on_zeile(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) 
 				b->gegenkonto) == 0)
 			gtk_drop_down_set_selected(GTK_DROP_DOWN(s->z_gegen), i);
 	gtk_drop_down_set_selected(GTK_DROP_DOWN(s->z_ust), b->ust == 19 ? 2 : b->ust == 7 ? 1 : 0);
+	gtk_widget_set_sensitive(s->z_ust,
+			!gegenkonto(s) || !sond_konto_ohne_ust(gegenkonto(s)));
 	text_setzen(s->z_akte, b->akte);
 	akte_setzen(s, b->akte_id, b->akte, NULL);
 	s->fuellt = FALSE;

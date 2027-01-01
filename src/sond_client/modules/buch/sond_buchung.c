@@ -286,9 +286,14 @@ gint64 sond_buchung_saldo(const SondKonto *k, const SondAbschluss *abschluss, gu
 		GPtrArray *buchungen) {
 	gboolean geld = sond_konto_ist_geld(k)
 			|| g_strcmp0(k->art, SOND_KONTO_UMBUCHUNG) == 0;
+	/* Anlagen stehen netto im Konto, die Vorsteuer ist sofort Aufwand */
+	gboolean netto = g_strcmp0(k->bestand, SOND_KONTO_VERMOEGEN) == 0;
 	gint64 saldo = sond_konto_ist_geld(k) ? k->anfang : 0;
 	guint nach = 0;             /* nur Jahre danach zählen */
 
+	/* der Anfangsbestand steht wie angezeigt, der Saldo zählt den Geldfluss */
+	if (k->bestand)
+		saldo = sond_konto_anzeige(k, k->anfang);
 	if (!k->vortrag && !sond_konto_ist_geld(k)) {
 		saldo = 0;
 		nach = jahr ? jahr - 1 : 0;
@@ -306,7 +311,7 @@ gint64 sond_buchung_saldo(const SondKonto *k, const SondAbschluss *abschluss, gu
 
 		if (g_strcmp0(geld ? b->konto : b->gegenkonto, k->nummer) == 0
 				&& (!nach || j > nach) && (!jahr || j <= jahr))
-			saldo += b->betrag;
+			saldo += netto ? b->betrag - sond_buchung_steuer(b->betrag, b->ust) : b->betrag;
 	}
 
 	return saldo;
@@ -481,7 +486,7 @@ gboolean sond_buchung_konto_aenderbar(const SondKonto *alt, const SondKonto *neu
 gboolean sond_buchung_ist_auslage(const SondBuchung *b, GPtrArray *konten) {
 	const SondKonto *k = konto_mit(konten, b->gegenkonto);
 
-	return k && !k->spalte && b->akte_id > 0 && b->betrag;
+	return k && !k->spalte && !k->bestand && b->akte_id > 0 && b->betrag;
 }
 
 gint sond_buchung_passende_zeile(GPtrArray *neu, GPtrArray *konten, gint64 akte_id,

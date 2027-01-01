@@ -439,8 +439,8 @@ LoginResult* sond_login_dialog_show(GtkWindow *parent,
     gtk_widget_set_halign(password_label, GTK_ALIGN_END);
     gtk_grid_attach(GTK_GRID(grid), password_label, 0, 1, 1, 1);
     
-    data.password_entry = gtk_entry_new();
-    gtk_entry_set_visibility(GTK_ENTRY(data.password_entry), FALSE);
+    data.password_entry = gtk_password_entry_new();
+    gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(data.password_entry), TRUE);
     gtk_widget_set_hexpand(data.password_entry, TRUE);
     gtk_grid_attach(GTK_GRID(grid), data.password_entry, 1, 1, 1, 1);
     

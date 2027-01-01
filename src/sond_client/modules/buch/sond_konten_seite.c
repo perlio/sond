@@ -186,15 +186,17 @@ static void zeigen(Seite *s) {
 
 		/* der Stand am 1.1. nur bei Konten, deren Saldo vorgetragen wird */
 		if (geld || k->vortrag)
-			stand = sond_buchung_saldo(k, basis, s->jahr_gewaehlt - 1, s->buchungen);
-		ende = sond_buchung_saldo(k, basis, s->jahr_gewaehlt, s->buchungen);
+			stand = sond_konto_anzeige(k,
+					sond_buchung_saldo(k, basis, s->jahr_gewaehlt - 1, s->buchungen));
+		ende = sond_konto_anzeige(k,
+				sond_buchung_saldo(k, basis, s->jahr_gewaehlt, s->buchungen));
 		if (geld || stand)
 			anfang = sond_rvg_betrag_text(stand);
 		name = k->ausgeblendet ? g_strconcat(k->name, " (ausgeblendet)", NULL) :
 				g_strdup(k->name);
 		saldo = geld || ende || sond_buchung_bebucht(s->buchungen, k->nummer) ?
 				sond_rvg_betrag_text(ende) : g_strdup("");
-		const gchar *texte[SPALTEN] = { k->nummer, name, k->art,
+		const gchar *texte[SPALTEN] = { k->nummer, name, k->bestand ? k->bestand : k->art,
 				k->spalte ? k->spalte : "", ust,
 				anfang ? anfang : "", saldo };
 
@@ -237,10 +239,9 @@ static void laden(Seite *s) {
 		if (!s->konten && error)
 			fehler_melden(s, "Nicht geladen", &error);
 	}
-	if (s->konten && !s->konten->len) {
+	if (s->konten && !s->konten->len)
 		melden(s, "Noch kein Konto");
-		gtk_widget_set_visible(s->btn_vorschlag, TRUE);
-	}
+	gtk_widget_set_visible(s->btn_vorschlag, s->konten != NULL);
 	zeigen(s);
 }
 
@@ -275,14 +276,16 @@ static void on_vorschlag(GtkButton *button, gpointer user_data) {
 typedef struct {
 	GtkWidget *seite;       /* mit Referenz */
 	GtkWidget *fenster, *nummer, *name, *art, *spalte, *ust, *anfang, *datum,
-			*ausgeblendet, *vortrag, *status;
-	GtkWidget *l_spalte, *l_anfang, *l_datum, *l_vortrag;
+			*ausgeblendet, *vortrag, *status, *bestand;
+	GtkWidget *l_spalte, *l_anfang, *l_datum, *l_vortrag, *l_bestand;
 	gboolean bebucht;
 	gint64 id;
 } Eintrag;
 
 static const gchar *const ust_texte[] = { "0 %", "7 %", "19 %", NULL };
 static const gint ust_saetze[] = { 0, 7, 19 };
+static const gchar *const bestand_texte[] = { "keines", SOND_KONTO_VERMOEGEN, SOND_KONTO_SCHULD,
+		NULL };
 
 static void eintrag_free(gpointer data) {
 	Eintrag *e = data;
@@ -308,26 +311,53 @@ static const gchar* art_gewaehlt(Eintrag *e) {
 	return sond_konto_arten[gtk_drop_down_get_selected(GTK_DROP_DOWN(e->art))];
 }
 
-/* Aktenkonto nur bei Sachkonten, Anfangsbestand nur bei Bank und Kasse */
+static const gchar* bestand_gewaehlt(Eintrag *e) {
+	guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(e->bestand));
+
+	return g_strcmp0(art_gewaehlt(e), SOND_KONTO_SACH) == 0 && i ? bestand_texte[i] : NULL;
+}
+
+/* Aktenkonto und Bestand nur bei Sachkonten, Anfangsbestand bei Bank, Kasse und Bestandskonten;
+ * deren Saldo geht immer ins neue Jahr */
 static void on_art(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	Eintrag *e = user_data;
 	const gchar *art = art_gewaehlt(e);
 	gboolean geld = g_strcmp0(art, SOND_KONTO_BANK) == 0
 			|| g_strcmp0(art, SOND_KONTO_KASSE) == 0;
+	gboolean sach = g_strcmp0(art, SOND_KONTO_SACH) == 0;
+	gboolean bestand = bestand_gewaehlt(e) != NULL;
+	g_autofree gchar *nummer = g_strstrip(g_strdup(feld_text(e->nummer)));
+	SondKonto *k = sond_konto_new(nummer, "", art);
+	gboolean ohne;
 
-	paar_zeigen(e->l_spalte, e->spalte, g_strcmp0(art, SOND_KONTO_SACH) == 0);
-	paar_zeigen(e->l_anfang, e->anfang, geld);
-	paar_zeigen(e->l_datum, e->datum, geld);
-	paar_zeigen(e->l_vortrag, e->vortrag, g_strcmp0(art, SOND_KONTO_SACH) == 0);
+	g_free(k->bestand);
+	k->bestand = g_strdup(bestand_gewaehlt(e));
+	ohne = sond_konto_ohne_ust(k);
+	sond_konto_free(k);
+	if (ohne)
+		gtk_drop_down_set_selected(GTK_DROP_DOWN(e->ust), 0);
+	gtk_widget_set_sensitive(e->ust, !ohne);
+	paar_zeigen(e->l_spalte, e->spalte, sach);
+	paar_zeigen(e->l_bestand, e->bestand, sach);
+	paar_zeigen(e->l_anfang, e->anfang, geld || bestand);
+	paar_zeigen(e->l_datum, e->datum, geld || bestand);
+	paar_zeigen(e->l_vortrag, e->vortrag, sach && !bestand);
 }
 
-/* bei einem neuen Konto folgt der Haken der Nummer */
+/* bei einem neuen Konto folgen Bestand und Haken der Nummer */
 static void vortrag_vorgeben(Eintrag *e) {
 	g_autofree gchar *nummer = g_strstrip(g_strdup(feld_text(e->nummer)));
 
-	if (!e->id)
+	if (!e->id) {
+		const gchar *b = sond_konto_bestand_vorgabe(nummer, art_gewaehlt(e));
+
+		gtk_drop_down_set_selected(GTK_DROP_DOWN(e->bestand),
+				g_strcmp0(b, SOND_KONTO_VERMOEGEN) == 0 ? 1 :
+				g_strcmp0(b, SOND_KONTO_SCHULD) == 0 ? 2 : 0);
 		gtk_check_button_set_active(GTK_CHECK_BUTTON(e->vortrag),
 				sond_konto_vortrag_vorgabe(nummer, art_gewaehlt(e)));
+	}
+	on_art(NULL, NULL, e);
 }
 
 static void on_nummer(GtkEditable *feld, gpointer user_data) {
@@ -343,13 +373,16 @@ static SondKonto* eintrag_lesen(Eintrag *e, Seite *s, GError **error) {
 	gboolean minus = betrag[0] == '-';
 
 	k->id = e->id;
-	k->vortrag = sond_konto_ist_geld(k) || (g_strcmp0(k->art, SOND_KONTO_SACH) == 0
+	g_free(k->bestand);
+	k->bestand = g_strdup(bestand_gewaehlt(e));
+	k->vortrag = sond_konto_ist_geld(k) || k->bestand
+			|| (g_strcmp0(k->art, SOND_KONTO_SACH) == 0
 			&& gtk_check_button_get_active(GTK_CHECK_BUTTON(e->vortrag)));
 	if (spalte > 0 && g_strcmp0(k->art, SOND_KONTO_SACH) == 0)
 		k->spalte = g_strdup(sond_konto_spalten[spalte]);
 	k->ust = ust_saetze[gtk_drop_down_get_selected(GTK_DROP_DOWN(e->ust))];
 	k->ausgeblendet = gtk_check_button_get_active(GTK_CHECK_BUTTON(e->ausgeblendet));
-	if (sond_konto_ist_geld(k)) {
+	if (sond_konto_ist_geld(k) || k->bestand) {
 		k->anfang_datum = kal_datum_zu_iso(feld_text(e->datum));
 		/* ein überzogenes Konto beginnt mit Minus */
 		if (betrag[minus] && !sond_rvg_betrag_lesen(betrag + minus, &k->anfang)) {
@@ -447,6 +480,7 @@ static void fenster_zeigen(Seite *s, const SondKonto *alt) {
 	e->spalte = gtk_drop_down_new_from_strings(spalten);
 	e->ust = gtk_drop_down_new_from_strings(ust_texte);
 	e->anfang = gtk_entry_new();
+	e->bestand = gtk_drop_down_new_from_strings(bestand_texte);
 	e->datum = sond_datum_feld_new();
 	e->ausgeblendet = gtk_check_button_new_with_label("nicht mehr anbieten");
 	e->vortrag = gtk_check_button_new_with_label("Saldo ins neue Jahr übertragen");
@@ -469,6 +503,9 @@ static void fenster_zeigen(Seite *s, const SondKonto *alt) {
 		gtk_drop_down_set_selected(GTK_DROP_DOWN(e->ust),
 				alt->ust == 19 ? 2 : alt->ust == 7 ? 1 : 0);
 		gtk_check_button_set_active(GTK_CHECK_BUTTON(e->ausgeblendet), alt->ausgeblendet);
+		gtk_drop_down_set_selected(GTK_DROP_DOWN(e->bestand),
+				g_strcmp0(alt->bestand, SOND_KONTO_VERMOEGEN) == 0 ? 1 :
+				g_strcmp0(alt->bestand, SOND_KONTO_SCHULD) == 0 ? 2 : 0);
 		if (alt->anfang_datum) {
 			g_autofree gchar *betrag = sond_rvg_betrag_text(alt->anfang);
 			g_autofree gchar *datum = kal_datum_anzeige(alt->anfang_datum);
@@ -484,6 +521,7 @@ static void fenster_zeigen(Seite *s, const SondKonto *alt) {
 	zeile(grid, nr++, "Name", e->name);
 	zeile(grid, nr++, "Art", e->art);
 	e->l_spalte = zeile(grid, nr++, "Im Aktenkonto", e->spalte);
+	e->l_bestand = zeile(grid, nr++, "Bestandskonto", e->bestand);
 	zeile(grid, nr++, "USt-Vorschlag", e->ust);
 	e->l_anfang = zeile(grid, nr++, "Anfangsbestand €", e->anfang);
 	e->l_datum = zeile(grid, nr++, "Stand vom", e->datum);
@@ -496,9 +534,8 @@ static void fenster_zeigen(Seite *s, const SondKonto *alt) {
 		gtk_widget_set_sensitive(e->anfang, FALSE);
 		gtk_widget_set_sensitive(e->datum, FALSE);
 	}
-	on_art(NULL, NULL, e);
-	g_signal_connect(e->art, "notify::selected", G_CALLBACK(on_art), e);
 	vortrag_vorgeben(e);
+	g_signal_connect(e->bestand, "notify::selected", G_CALLBACK(on_art), e);
 	g_signal_connect(e->nummer, "changed", G_CALLBACK(on_nummer), e);
 	g_signal_connect_swapped(e->art, "notify::selected", G_CALLBACK(vortrag_vorgeben), e);
 

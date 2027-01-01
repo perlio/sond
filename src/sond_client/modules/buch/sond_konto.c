@@ -31,7 +31,34 @@ gboolean sond_konto_vortrag_vorgabe(const gchar *nummer, const gchar *art) {
 		return TRUE;
 
 	return g_strcmp0(art, SOND_KONTO_SACH) == 0 && nummer && nummer[0]
-			&& g_strcmp0(nummer, "1700") < 0;
+			&& (g_strcmp0(nummer, "1700") < 0 || sond_konto_bestand_vorgabe(nummer, art));
+}
+
+const gchar* sond_konto_bestand_vorgabe(const gchar *nummer, const gchar *art) {
+	if (g_strcmp0(art, SOND_KONTO_SACH) != 0 || !nummer || strlen(nummer) != 4)
+		return NULL;
+	if (g_strcmp0(nummer, "0600") < 0)
+		return SOND_KONTO_VERMOEGEN;
+	if (g_strcmp0(nummer, "1000") < 0)
+		return SOND_KONTO_SCHULD;
+	if (g_strcmp0(nummer, "1300") < 0)
+		return NULL;
+	if (g_strcmp0(nummer, "1592") == 0)       /* Fremdgeld */
+		return SOND_KONTO_SCHULD;
+	if (g_strcmp0(nummer, "1600") < 0)
+		return SOND_KONTO_VERMOEGEN;
+
+	return g_strcmp0(nummer, "1780") < 0 ? SOND_KONTO_SCHULD : NULL;
+}
+
+gboolean sond_konto_ohne_ust(const SondKonto *k) {
+	return g_strcmp0(k->art, SOND_KONTO_SACH) == 0
+			&& ((k->nummer && k->nummer[0] == '1')
+			|| g_strcmp0(k->bestand, SOND_KONTO_SCHULD) == 0);
+}
+
+gint64 sond_konto_anzeige(const SondKonto *k, gint64 saldo) {
+	return g_strcmp0(k->bestand, SOND_KONTO_VERMOEGEN) == 0 ? -saldo : saldo;
 }
 
 SondKonto* sond_konto_new(const gchar *nummer, const gchar *name, const gchar *art) {
@@ -41,6 +68,7 @@ SondKonto* sond_konto_new(const gchar *nummer, const gchar *name, const gchar *a
 	k->name = g_strdup(name);
 	k->art = g_strdup(art);
 
+	k->bestand = g_strdup(sond_konto_bestand_vorgabe(k->nummer, k->art));
 	k->vortrag = sond_konto_vortrag_vorgabe(k->nummer, k->art);
 
 	return k;
@@ -53,6 +81,7 @@ void sond_konto_free(SondKonto *k) {
 	g_free(k->name);
 	g_free(k->art);
 	g_free(k->spalte);
+	g_free(k->bestand);
 	g_free(k->anfang_datum);
 	g_free(k);
 }
@@ -82,17 +111,21 @@ static gint64 zahl(SondGraphNode *node, const gchar *key) {
 
 void sond_konto_in_knoten(const SondKonto *k, SondGraphNode *node) {
 	gboolean geld = sond_konto_ist_geld(k);
+	gboolean sach = g_strcmp0(k->art, SOND_KONTO_SACH) == 0;
+	gboolean stand = geld || (sach && k->bestand);     /* mit Anfangsbestand und Vortrag */
 
 	sond_graph_node_set_label(node, SOND_KONTO_LABEL);
 	setzen(node, "nummer", k->nummer);
 	setzen(node, "name", k->name);
 	setzen(node, "art", k->art);
-	setzen(node, "spalte", g_strcmp0(k->art, SOND_KONTO_SACH) == 0 ? k->spalte : NULL);
+	setzen(node, "spalte", sach ? k->spalte : NULL);
+	/* "-" = ausdrücklich keines; ohne Angabe gilt der Vorschlag nach der Nummer */
+	setzen(node, "bestand", sach ? (k->bestand ? k->bestand : "-") : NULL);
 	setzen_zahl(node, "ust", k->ust);
-	setzen_zahl(node, "anfang", geld ? k->anfang : 0);
-	setzen(node, "anfang_datum", geld ? k->anfang_datum : NULL);
+	setzen_zahl(node, "anfang", stand ? k->anfang : 0);
+	setzen(node, "anfang_datum", stand ? k->anfang_datum : NULL);
 	setzen_zahl(node, "ausgeblendet", k->ausgeblendet ? 1 : 0);
-	setzen_zahl(node, "vortrag", geld || k->vortrag ? 1 : 0);
+	setzen_zahl(node, "vortrag", stand || k->vortrag ? 1 : 0);
 }
 
 SondKonto* sond_konto_aus_knoten(SondGraphNode *node) {
@@ -107,6 +140,12 @@ SondKonto* sond_konto_aus_knoten(SondGraphNode *node) {
 	k->anfang = zahl(node, "anfang");
 	k->anfang_datum = sond_graph_node_get_property_string(node, "anfang_datum");
 	k->ausgeblendet = zahl(node, "ausgeblendet") != 0;
+	{
+		g_autofree gchar *v = sond_graph_node_get_property_string(node, "bestand");
+
+		k->bestand = g_strdup(!v ? sond_konto_bestand_vorgabe(k->nummer, k->art) :
+				g_strcmp0(v, "-") == 0 ? NULL : v);
+	}
 	{
 		g_autofree gchar *v = sond_graph_node_get_property_string(node, "vortrag");
 
@@ -132,7 +171,7 @@ gboolean sond_konto_pruefen(const SondKonto *k, GPtrArray *alle, GError **error)
 		return fehlt(error, "Die Art fehlt.");
 	if (k->ust != 0 && k->ust != 7 && k->ust != 19)
 		return fehlt(error, "Der Steuersatz ist 0, 7 oder 19 %.");
-	if (sond_konto_ist_geld(k) && k->anfang && !k->anfang_datum)
+	if ((sond_konto_ist_geld(k) || k->bestand) && k->anfang && !k->anfang_datum)
 		return fehlt(error, "Zum Anfangsbestand fehlt das Datum.");
 	for (guint i = 0; alle && i < alle->len; i++) {
 		const SondKonto *anderes = g_ptr_array_index(alle, i);
@@ -160,6 +199,8 @@ typedef struct {
 static const Vorgabe vorgaben[] = {
 	{ "0420", "Büroeinrichtung", S, NULL, 19 },
 	{ "0480", "Geringwertige Wirtschaftsgüter", S, NULL, 19 },
+	{ "0550", "Darlehen (gegeben)", S },
+	{ "0630", "Darlehen von Kreditinstituten", S },
 	{ "1000", "Kasse", SOND_KONTO_KASSE },
 	{ "1200", "Bank", B },
 	{ "1360", "Geldtransit", S },
@@ -170,6 +211,7 @@ static const Vorgabe vorgaben[] = {
 	{ "1780", "Umsatzsteuer-Vorauszahlungen", S },
 	{ "1800", "Privatentnahmen", S },
 	{ "1890", "Privateinlagen", S },
+	{ "2120", "Zinsaufwendungen für langfristige Verbindlichkeiten", S },
 	{ "4120", "Gehälter", S },
 	{ "4130", "Gesetzliche soziale Aufwendungen", S },
 	{ "4210", "Miete", S },
@@ -179,6 +221,7 @@ static const Vorgabe vorgaben[] = {
 	{ "4600", "Werbekosten", S, NULL, 19 },
 	{ "4670", "Reisekosten Unternehmer", S, NULL, 19 },
 	{ "4806", "Wartung Hard- und Software", S, NULL, 19 },
+	{ "4830", "Abschreibungen auf Sachanlagen", S },
 	{ "4910", "Porto", S },
 	{ "4920", "Telefon", S, NULL, 19 },
 	{ "4930", "Bürobedarf", S, NULL, 19 },

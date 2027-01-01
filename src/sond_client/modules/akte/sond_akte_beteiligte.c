@@ -19,7 +19,6 @@
 #include "sond_akte_beteiligte.h"
 #include "../kontakt/sond_kontakt_daten.h"
 #include "../kontakt/sond_kontakt_fenster.h"
-#include "../kontakt/sond_kontakt_suche.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "sond_akte_beteiligte_fenster.h"
 
@@ -36,7 +35,6 @@ typedef struct {
     gint64 akte_id;
     GPtrArray *beteiligte;      /* geladene SondClientEdgeNode, NULL ohne */
     gboolean aenderbar;
-    gint64 neu_akte_id;         /* Akte, für die gerade ein Kontakt gewählt wird */
     GtkWidget *btn_neu, *btn_bearbeiten, *btn_entfernen;
 } Stand;
 
@@ -314,35 +312,30 @@ static void bearbeiten_oeffnen(Stand *s, gint64 akte_id, gint64 kontakt_id, Sond
             nachladen, n, nachladen_free);
 }
 
-static void kontakt_gewaehlt(gint64 kontakt_id, const gchar *name, gpointer user_data) {
-    Stand *s = stand(user_data);     /* die Liste überlebt das modale Suchfenster */
+/* das Fenster ohne Kontakt; er wird darin gewählt */
+static void neu_oeffnen(Stand *s) {
+    gboolean mandant = FALSE;
+    g_autofree gchar *betreff = NULL;
 
-    /* die Akte kann inzwischen gewechselt haben */
-    if (s->akte_id == s->neu_akte_id) {
-        gboolean mandant = FALSE;
-        g_autofree gchar *betreff = NULL;
+    /* Vorgaben: Mandant, solange keiner da ist; Betreff eines anderen Beteiligten, möglichst des Mandanten */
+    for (guint i = 0; s->beteiligte != NULL && i < s->beteiligte->len; i++) {
+        SondClientEdgeNode *en = g_ptr_array_index(s->beteiligte, i);
+        g_autofree gchar *rolle = kontakt_kante_wert(en->edge, "rolle");
+        g_autofree gchar *b = kontakt_kante_wert(en->edge, "betreff1");
+        gboolean ist_mandant = strcmp(rolle, "Mandant") == 0;
 
-        /* Vorgaben: Mandant, solange keiner da ist; Betreff eines anderen Beteiligten, möglichst des Mandanten */
-        for (guint i = 0; s->beteiligte != NULL && i < s->beteiligte->len; i++) {
-            SondClientEdgeNode *en = g_ptr_array_index(s->beteiligte, i);
-            g_autofree gchar *rolle = kontakt_kante_wert(en->edge, "rolle");
-            g_autofree gchar *b = kontakt_kante_wert(en->edge, "betreff1");
-            gboolean ist_mandant = strcmp(rolle, "Mandant") == 0;
-
-            mandant = mandant || ist_mandant;
-            if (b[0] != '\0' && (betreff == NULL || ist_mandant)) {
-                g_free(betreff);
-                betreff = g_strdup(b);
-            }
+        mandant = mandant || ist_mandant;
+        if (b[0] != '\0' && (betreff == NULL || ist_mandant)) {
+            g_free(betreff);
+            betreff = g_strdup(b);
         }
-        bearbeiten_oeffnen(s, s->neu_akte_id, kontakt_id, NULL, mandant ? "" : "Mandant", betreff);
     }
+    bearbeiten_oeffnen(s, s->akte_id, 0, NULL, mandant ? "" : "Mandant", betreff);
 }
 
 static void on_neu(GtkButton *button, gpointer user_data) {
     Stand *s = user_data;
-    s->neu_akte_id = s->akte_id;
-    sond_kontakt_suche(fenster_von(s), s->client, "Beteiligten hinzufügen", NULL, kontakt_gewaehlt, s->liste);
+    neu_oeffnen(s);
 }
 
 static void on_bearbeiten(GtkButton *button, gpointer user_data) {

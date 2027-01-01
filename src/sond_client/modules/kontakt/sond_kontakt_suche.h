@@ -31,6 +31,15 @@ typedef void (*KontaktGewaehlt)(gint64 kontakt_id, const gchar *name, gpointer u
 void sond_kontakt_suche(GtkWindow *parent, SondClient *client, const gchar *titel, const gchar *nur_art,
         KontaktGewaehlt gewaehlt, gpointer user_data);
 
+/* Eingabefeld mit Trefferliste darunter, für Formulare. @gewaehlt meldet den gewählten Kontakt,
+ * mit ID 0, sobald die Eingabe nicht mehr zu ihm passt. */
+GtkWidget* sond_kontakt_feld_new(SondClient *client, KontaktGewaehlt gewaehlt, gpointer user_data);
+
+/* den schon gewählten Kontakt zeigen, ohne Meldung; ID 0 = keiner */
+void sond_kontakt_feld_setzen(GtkWidget *feld, gint64 kontakt_id, const gchar *name);
+
+void sond_kontakt_feld_fokus(GtkWidget *feld);
+
 G_END_DECLS
 
 #endif

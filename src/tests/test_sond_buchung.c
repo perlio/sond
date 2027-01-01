@@ -383,7 +383,44 @@ static void test_nummer_text(void) {
 	sond_buchung_free(b);
 }
 
+/* Anlagen netto mit umgedrehtem Vorzeichen, Darlehen mit Restschuld */
+static void test_bestand(void) {
+	SondKonto *anlage = sond_konto_new("0420", "Büroeinrichtung", SOND_KONTO_SACH);
+	SondKonto *kredit = sond_konto_new("0630", "Darlehen", SOND_KONTO_SACH);
+	g_autoptr(GPtrArray) liste = g_ptr_array_new_with_free_func((GDestroyNotify) sond_buchung_free);
+	struct { const gchar *konto; gint64 betrag; gint ust; } z[] = {
+			{ "0420", -119000, 19 }, { "0630", 5000000, 0 }, { "0630", -100000, 0 } };
+
+	for (guint i = 0; i < G_N_ELEMENTS(z); i++) {
+		SondBuchung *b = sond_buchung_new();
+
+		b->datum = g_strdup("2027-01-02");
+		b->gegenkonto = g_strdup(z[i].konto);
+		b->betrag = z[i].betrag;
+		b->ust = z[i].ust;
+		g_ptr_array_add(liste, b);
+	}
+	g_assert_cmpstr(anlage->bestand, ==, SOND_KONTO_VERMOEGEN);
+	g_assert_cmpstr(kredit->bestand, ==, SOND_KONTO_SCHULD);
+	g_assert_true(anlage->vortrag && kredit->vortrag);
+	g_assert_true(sond_konto_ohne_ust(kredit));
+	g_assert_false(sond_konto_ohne_ust(anlage));
+	g_assert_cmpint(sond_konto_anzeige(anlage,
+			sond_buchung_saldo(anlage, NULL, 0, liste)), ==, 100000);
+	g_assert_cmpint(sond_konto_anzeige(kredit,
+			sond_buchung_saldo(kredit, NULL, 0, liste)), ==, 4900000);
+	anlage->anfang = 50000;
+	kredit->anfang = 20000;
+	g_assert_cmpint(sond_konto_anzeige(anlage,
+			sond_buchung_saldo(anlage, NULL, 0, liste)), ==, 150000);
+	g_assert_cmpint(sond_konto_anzeige(kredit,
+			sond_buchung_saldo(kredit, NULL, 0, liste)), ==, 4920000);
+	sond_konto_free(anlage);
+	sond_konto_free(kredit);
+}
+
 void test_sond_buchung_register(void) {
+	g_test_add_func("/sond_buchung/bestand", test_bestand);
 	g_test_add_func("/sond_buchung/storno", test_storno);
 	g_test_add_func("/sond_buchung/betrag", test_betrag);
 	g_test_add_func("/sond_buchung/bank", test_bank);

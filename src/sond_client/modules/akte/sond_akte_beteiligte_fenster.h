@@ -28,6 +28,7 @@ G_BEGIN_DECLS
 typedef void (*BeteiligterFertig)(gpointer user_data);
 
 /* Kante Akte -> Kontakt bearbeiten; @edge NULL legt sie an, dann gelten @rolle und @betreff als Vorgabe.
+ * @kontakt_id 0: noch keiner, er wird im Fenster gesucht oder angelegt.
  * @fertig wird nach dem Speichern gerufen, @frei immer beim Schließen. */
 void sond_akte_beteiligte_bearbeiten(GtkWindow *parent, SondClient *client, gint64 akte_id, gint64 kontakt_id,
         SondGraphEdge *edge, const gchar *rolle, const gchar *betreff, BeteiligterFertig fertig,

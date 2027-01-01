@@ -44,6 +44,11 @@ typedef struct {
     guint warten;               /* Zeitschaltung bis zur Suche nach der letzten Eingabe */
     KontaktGewaehlt gewaehlt;
     gpointer user_data;
+    /* nur beim Feld im Formular */
+    GtkWidget *feld_rahmen;     /* Trefferliste, sichtbar nur beim Suchen */
+    gint64 feld_id;             /* zuletzt gewählt */
+    gchar *feld_name;
+    gboolean setzt;             /* Eingabe kommt vom Programm */
 } Suche;
 
 static void suche_free(gpointer data) {
@@ -51,6 +56,7 @@ static void suche_free(gpointer data) {
 
     g_clear_handle_id(&s->warten, g_source_remove);
     g_object_unref(s->client);
+    g_free(s->feld_name);
     g_free(s);
 }
 
@@ -351,4 +357,187 @@ void sond_kontakt_suche(GtkWindow *parent, SondClient *client, const gchar *tite
     g_signal_connect(anlegen, "clicked", G_CALLBACK(on_neu_clicked), s);
     gtk_window_present(s->fenster);
     gtk_widget_grab_focus(s->e_name);
+}
+
+/* ---- Feld im Formular ----------------------------------------------------------------------- */
+
+void sond_kontakt_feld_setzen(GtkWidget *feld, gint64 kontakt_id, const gchar *name) {
+    Suche *s = g_object_get_data(G_OBJECT(feld), "kontaktfeld");
+
+    g_clear_handle_id(&s->warten, g_source_remove);
+    s->feld_id = kontakt_id;
+    gchar *neu = g_strdup(name != NULL ? name : "");    /* @name kann feld_name selbst sein */
+
+    g_free(s->feld_name);
+    s->feld_name = neu;
+    /* unverändert nicht neu setzen, der Aufruf kann aus "changed" des Felds kommen */
+    if (g_strcmp0(gtk_editable_get_text(GTK_EDITABLE(s->e_name)), s->feld_name) != 0) {
+        s->setzt = TRUE;
+        gtk_editable_set_text(GTK_EDITABLE(s->e_name), s->feld_name);
+        s->setzt = FALSE;
+    }
+    gtk_widget_set_visible(s->feld_rahmen, FALSE);
+    gtk_label_set_text(GTK_LABEL(s->hinweis), "");
+    gtk_widget_set_visible(s->hinweis, FALSE);
+}
+
+static void feld_melden(GtkWidget *feld, gint64 id, const gchar *name) {
+    Suche *s = g_object_get_data(G_OBJECT(feld), "kontaktfeld");
+    g_autofree gchar *kopie = g_strdup(name);
+
+    sond_kontakt_feld_setzen(feld, id, kopie);
+    s->gewaehlt(id, kopie, s->user_data);
+}
+
+/* "Name" oder "Name, Vorname" */
+static void feld_teile(Suche *s, gchar **name, gchar **vorname) {
+    g_autofree gchar *text = eingabe(s->e_name);
+    gchar **teile = g_strsplit(text, ",", 2);
+
+    *name = g_strstrip(g_strdup(teile[0] != NULL ? teile[0] : ""));
+    *vorname = g_strstrip(g_strdup(teile[0] != NULL && teile[1] != NULL ? teile[1] : ""));
+    g_strfreev(teile);
+}
+
+static gboolean feld_suchen(gpointer user_data) {
+    GtkWidget *feld = user_data;
+    Suche *s = g_object_get_data(G_OBJECT(feld), "kontaktfeld");
+    g_autofree gchar *name = NULL;
+    g_autofree gchar *vorname = NULL;
+    GError *error = NULL;
+
+    s->warten = 0;
+    feld_teile(s, &name, &vorname);
+    gtk_list_box_remove_all(GTK_LIST_BOX(s->liste));
+    if (g_utf8_strlen(name, -1) < 2) {
+        gtk_widget_set_visible(s->feld_rahmen, FALSE);
+
+        return G_SOURCE_REMOVE;
+    }
+
+    GPtrArray *nodes = suchen(s, name, vorname, &error);
+
+    if (nodes == NULL) {
+        g_autofree gchar *grund = kal_fehlertext(error);
+
+        gtk_label_set_text(GTK_LABEL(s->hinweis), grund);
+        gtk_widget_set_visible(s->hinweis, TRUE);
+        gtk_widget_set_visible(s->feld_rahmen, FALSE);
+        g_clear_error(&error);
+
+        return G_SOURCE_REMOVE;
+    }
+    treffer_zeigen(s, nodes);
+    g_ptr_array_unref(nodes);
+
+    /* ohne Treffer statt der leeren Liste ein Hinweis */
+    gboolean leer = gtk_list_box_get_row_at_index(GTK_LIST_BOX(s->liste), 0) == NULL;
+
+    gtk_label_set_text(GTK_LABEL(s->hinweis), leer ? "Kein Kontakt gefunden" : "");
+    gtk_widget_set_visible(s->hinweis, leer);
+    gtk_widget_set_visible(s->feld_rahmen, !leer);
+
+    return G_SOURCE_REMOVE;
+}
+
+static void feld_eingabe(GtkEditable *editable, gpointer user_data) {
+    GtkWidget *feld = user_data;
+    Suche *s = g_object_get_data(G_OBJECT(feld), "kontaktfeld");
+
+    if (s->setzt)
+        return;
+    g_clear_handle_id(&s->warten, g_source_remove);
+
+    /* wieder wie gewählt: dabei bleibt es */
+    if (s->feld_id > 0 && g_strcmp0(gtk_editable_get_text(editable), s->feld_name) == 0) {
+        gtk_widget_set_visible(s->feld_rahmen, FALSE);
+        s->gewaehlt(s->feld_id, s->feld_name, s->user_data);
+
+        return;
+    }
+    s->gewaehlt(0, NULL, s->user_data);
+    s->warten = g_timeout_add(300, feld_suchen, feld);
+}
+
+static void feld_enter(GtkEntry *entry, gpointer user_data) {
+    GtkWidget *feld = user_data;
+    Suche *s = g_object_get_data(G_OBJECT(feld), "kontaktfeld");
+
+    g_clear_handle_id(&s->warten, g_source_remove);
+    feld_suchen(feld);
+}
+
+static void feld_neu_angelegt(gint64 id, const gchar *name, gpointer user_data) {
+    feld_melden(user_data, id, name);
+}
+
+static void feld_treffer(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) {
+    GtkWidget *feld = user_data;
+    GtkWidget *kind = gtk_list_box_row_get_child(row);
+    gint64 id = (gint64)GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(kind), "kontakt"));
+
+    feld_melden(feld, id, g_object_get_data(G_OBJECT(kind), "name"));
+}
+
+/* vorbelegt mit der Eingabe, sofern sie nicht der schon gewählte Kontakt ist */
+static void feld_neu(GtkButton *button, gpointer user_data) {
+    GtkWidget *feld = user_data;
+    Suche *s = g_object_get_data(G_OBJECT(feld), "kontaktfeld");
+    g_autofree gchar *name = NULL;
+    g_autofree gchar *vorname = NULL;
+
+    feld_teile(s, &name, &vorname);
+    if (s->feld_id > 0 && g_strcmp0(gtk_editable_get_text(GTK_EDITABLE(s->e_name)), s->feld_name) == 0) {
+        name[0] = '\0';
+        vorname[0] = '\0';
+    }
+    sond_kontakt_anlegen(GTK_WINDOW(gtk_widget_get_root(feld)), s->client, "", FALSE, "", vorname, name,
+            feld_neu_angelegt, feld);
+}
+
+void sond_kontakt_feld_fokus(GtkWidget *feld) {
+    Suche *s = g_object_get_data(G_OBJECT(feld), "kontaktfeld");
+
+    gtk_widget_grab_focus(s->e_name);
+}
+
+GtkWidget* sond_kontakt_feld_new(SondClient *client, KontaktGewaehlt gewaehlt, gpointer user_data) {
+    Suche *s = g_new0(Suche, 1);
+    GtkWidget *feld = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+
+    s->client = g_object_ref(client);
+    s->gewaehlt = gewaehlt;
+    s->user_data = user_data;
+    s->feld_name = g_strdup("");
+    g_object_set_data_full(G_OBJECT(feld), "kontaktfeld", s, suche_free);
+
+    s->e_name = entry_neu("Suchen: Name oder Name, Vorname", 30);
+    s->liste = gtk_list_box_new();
+    s->feld_rahmen = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(s->feld_rahmen), GTK_POLICY_NEVER,
+            GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(s->feld_rahmen), TRUE);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(s->feld_rahmen), 220);
+    gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(s->feld_rahmen), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(s->feld_rahmen), s->liste);
+    gtk_widget_set_visible(s->feld_rahmen, FALSE);
+    s->hinweis = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(s->hinweis), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(s->hinweis), TRUE);
+    gtk_widget_set_visible(s->hinweis, FALSE);
+    GtkWidget *zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *neu = gtk_button_new_with_label("Neuer Kontakt …");
+
+    gtk_widget_set_hexpand(s->e_name, TRUE);
+    gtk_box_append(GTK_BOX(zeile), s->e_name);
+    gtk_box_append(GTK_BOX(zeile), neu);
+    g_signal_connect(neu, "clicked", G_CALLBACK(feld_neu), feld);
+    gtk_box_append(GTK_BOX(feld), zeile);
+    gtk_box_append(GTK_BOX(feld), s->feld_rahmen);
+    gtk_box_append(GTK_BOX(feld), s->hinweis);
+    g_signal_connect(s->e_name, "changed", G_CALLBACK(feld_eingabe), feld);
+    g_signal_connect(s->e_name, "activate", G_CALLBACK(feld_enter), feld);
+    g_signal_connect(s->liste, "row-activated", G_CALLBACK(feld_treffer), feld);
+
+    return feld;
 }
