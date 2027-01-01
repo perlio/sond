@@ -22,6 +22,7 @@
 
 #include "sond_rvg.h"
 #include "sond_rvg_konto.h"
+#include "../../sond_client_auffrischen.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../schriftverkehr/sond_mail_fenster.h"
 #include "../../../sond_graph/sond_graph_db.h"
@@ -35,6 +36,7 @@ typedef struct {
 	GPtrArray *zeilen;          /* Zeile*, alle Jahre, neueste zuerst */
 	GStrv jahre;                /* zur Auswahl, Index 0 = "alle" */
 	gboolean laedt, fuellt;
+	SondAuffrischen *auffrischen;
 } Ordner;
 
 typedef struct {
@@ -54,6 +56,7 @@ static void zeile_free(gpointer data) {
 static void ordner_free(gpointer data) {
 	Ordner *o = data;
 
+	sond_auffrischen_free(o->auffrischen);
 	g_clear_object(&o->client);
 	g_ptr_array_unref(o->zeilen);
 	g_strfreev(o->jahre);
@@ -172,6 +175,8 @@ static void zeigen(Ordner *o) {
 				r->empfaenger ? r->empfaenger : "", betrag, stand);
 
 		g_object_set_data(G_OBJECT(box), "zeile", z);    /* lebt in o->zeilen */
+		g_object_set_data(G_OBJECT(box), SOND_AUFFRISCHEN_SCHLUESSEL,
+				GSIZE_TO_POINTER((gsize) r->id));
 		gtk_list_box_append(GTK_LIST_BOX(o->liste), box);
 		netto += r->netto;
 		ust += r->ust;
@@ -330,7 +335,7 @@ static void on_aktiviert(GtkListBox *liste, GtkListBoxRow *row, gpointer user_da
 	oeffnen(user_data);
 }
 
-static void on_laden(GtkButton *button, gpointer user_data) {
+static void auffrischen(gpointer user_data) {
 	laden(user_data);
 }
 
@@ -407,7 +412,6 @@ GtkWidget* sond_rvg_ordner_new(SondClient *client) {
 	gtk_box_append(GTK_BOX(o->seite), o->summe);
 
 	o->btn_oeffnen = knopf(o, leiste, "Öffnen", G_CALLBACK(on_oeffnen));
-	knopf(o, leiste, "Aktualisieren", G_CALLBACK(on_laden));
 	o->hinweis = gtk_label_new("");
 	gtk_widget_add_css_class(o->hinweis, "dim-label");
 	gtk_box_append(GTK_BOX(leiste), o->hinweis);
@@ -419,6 +423,7 @@ GtkWidget* sond_rvg_ordner_new(SondClient *client) {
 	g_object_set_data_full(G_OBJECT(o->seite), "ordner", o, ordner_free);
 	g_signal_connect(o->seite, "map", G_CALLBACK(on_map), NULL);
 	knoepfe(o);
+	o->auffrischen = sond_auffrischen_new(client, o->seite, NULL, o->liste, NULL, auffrischen, o);
 
 	return o->seite;
 }

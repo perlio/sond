@@ -22,6 +22,7 @@
 #include "sond_schriftverkehr_server.h"
 #include "sond_verfuegen_fenster.h"
 #include "sond_notiz_fenster.h"
+#include "../../sond_client_auffrischen.h"
 #include "../vorrat/sond_sb_haken.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../../../sond_graph/sond_graph_node.h"
@@ -36,6 +37,7 @@ typedef struct {
 	GtkWidget *btn_verfuegen, *btn_verschieben;
 	GtkWidget *hinweis;
 	gboolean laedt;
+	SondAuffrischen *auffrischen;
 } Eingang;
 
 /* Angaben zur Akte eines Eintrags, an der Zeile */
@@ -57,6 +59,7 @@ static void zeile_free(gpointer data) {
 static void eingang_free(gpointer data) {
 	Eingang *e = data;
 
+	sond_auffrischen_free(e->auffrischen);
 	g_clear_object(&e->client);
 	g_free(e);
 }
@@ -112,6 +115,7 @@ static void zeile_fertig(GtkWidget *liste, GtkWidget *box, Zeile *z) {
 	gtk_widget_set_margin_top(box, 3);
 	gtk_widget_set_margin_bottom(box, 3);
 	g_object_set_data_full(G_OBJECT(box), "zeile", z, zeile_free);
+	g_object_set_data(G_OBJECT(box), SOND_AUFFRISCHEN_SCHLUESSEL, GSIZE_TO_POINTER((gsize) z->id));
 	gtk_list_box_append(GTK_LIST_BOX(liste), box);
 }
 
@@ -216,6 +220,10 @@ static void verfuegt(gpointer user_data) {
 	laden(user_data);
 }
 
+static void auffrischen(gpointer user_data) {
+	laden(user_data);
+}
+
 static void verfuegen(Eingang *e, GtkListBoxRow *row) {
 	Zeile *z = NULL;
 	SondGraphNode *node = NULL;
@@ -290,10 +298,6 @@ static void on_auswahl(GtkListBox *liste, gpointer user_data) {
 	gtk_widget_set_sensitive(e->btn_verschieben, z != NULL && !z->notiz);
 }
 
-static void on_laden(GtkButton *button, gpointer user_data) {
-	laden(user_data);
-}
-
 static void on_haken(gpointer user_data) {
 	Eingang *e = user_data;
 
@@ -326,7 +330,6 @@ GtkWidget* sond_module_eingang_new(SondClient *client) {
 	GtkWidget *scroll = gtk_scrolled_window_new();
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *titel = gtk_label_new("Neu");
-	GtkWidget *neu_laden = gtk_button_new_with_label("Aktualisieren");
 
 	e->client = g_object_ref(client);
 	e->seite = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -361,7 +364,6 @@ GtkWidget* sond_module_eingang_new(SondClient *client) {
 	gtk_widget_set_sensitive(e->btn_verschieben, FALSE);
 	g_signal_connect(e->btn_verschieben, "clicked", G_CALLBACK(on_verschieben), e);
 	gtk_box_append(GTK_BOX(leiste), e->btn_verschieben);
-	gtk_box_append(GTK_BOX(leiste), neu_laden);
 	e->hinweis = gtk_label_new("");
 	gtk_widget_add_css_class(e->hinweis, "dim-label");
 	gtk_box_append(GTK_BOX(leiste), e->hinweis);
@@ -370,9 +372,9 @@ GtkWidget* sond_module_eingang_new(SondClient *client) {
 	g_signal_connect(e->liste, "selected-rows-changed", G_CALLBACK(on_auswahl), e);
 	g_signal_connect(e->liste, "row-activated", G_CALLBACK(on_aktiviert), e);
 	g_signal_connect(e->btn_verfuegen, "clicked", G_CALLBACK(on_verfuegen), e);
-	g_signal_connect(neu_laden, "clicked", G_CALLBACK(on_laden), e);
 	g_signal_connect(e->seite, "map", G_CALLBACK(on_map), e);
 	g_object_set_data_full(G_OBJECT(e->seite), "eingang", e, eingang_free);
+	e->auffrischen = sond_auffrischen_new(client, e->seite, NULL, e->liste, NULL, auffrischen, e);
 
 return e->seite;
 }

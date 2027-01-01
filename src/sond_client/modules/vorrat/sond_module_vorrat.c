@@ -18,11 +18,15 @@
 
 #include "sond_module_vorrat.h"
 
+#include <string.h>
+
 #include "sond_aufgabe_server.h"
 #include "sond_stapel.h"
+#include "sond_stapel_server.h"
 #include "sond_sb_haken.h"
 #include "sond_bearbeiten_fenster.h"
 #include "sond_auftrag_maske.h"
+#include "../../sond_client_auffrischen.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../kalender/sond_kalender_frist.h"
 #include "../schriftverkehr/sond_dokument.h"
@@ -34,9 +38,18 @@
 
 #define JE_ANFRAGE 1000
 
+/* wie es um den eigenen Stapel und die Akte @nur_akte steht */
+typedef struct {
+	gint64 sb_id;           /* eigener Sachbearbeiter-Knoten, 0 = kein Kürzel */
+	gboolean liegt_eigen;
+	gboolean wv, frist;     /* was das Weglegen verbietet */
+	gchar *merkmal;         /* kommt beim Weglegen an die Kante */
+} Stand;
+
 typedef struct {
 	SondClient *client;
 	GtkWidget *seite;
+	Stand stand;
 	/* "Stapel" */
 	GtkWidget *stapel;
 	GtkWidget *sb;
@@ -56,6 +69,7 @@ typedef struct {
 	gint64 akte_id;
 	GtkWidget *auch_erledigte, *btn_neuer;
 	GtkSizeGroup *spalten[8];       /* Kopf und Zeilen gleich breit */
+	SondAuffrischen *auffrischen;   /* lädt bei Änderungen auf dem Server neu */
 } Vorrat;
 
 #define ERLEDIGTE_TAGE 30       /* so lange zeigt das Büro abgeschlossene Aufträge */
@@ -88,7 +102,9 @@ static void zeile_free(gpointer data) {
 static void vorrat_free(gpointer data) {
 	Vorrat *v = data;
 
+	sond_auffrischen_free(v->auffrischen);
 	g_clear_object(&v->client);
+	g_free(v->stand.merkmal);
 	for (guint i = 0; i < G_N_ELEMENTS(v->spalten); i++)
 		g_clear_object(&v->spalten[i]);
 	g_free(v);
@@ -122,6 +138,7 @@ static void zeile_fertig(GtkWidget *liste, GtkWidget *box, gint einzug, Zeile *z
 	gtk_widget_set_margin_top(box, 3);
 	gtk_widget_set_margin_bottom(box, 3);
 	g_object_set_data_full(G_OBJECT(box), "zeile", z, zeile_free);
+	g_object_set_data(G_OBJECT(box), SOND_AUFFRISCHEN_SCHLUESSEL, GSIZE_TO_POINTER((gsize) z->id));
 	gtk_list_box_append(GTK_LIST_BOX(liste), box);
 }
 
@@ -219,7 +236,7 @@ static gboolean termine_laden(Vorrat *v, SondStapelArt art, const gchar *heute,
 		g_autofree gchar *erledigt = sond_graph_node_get_property_string(node, "erledigt_am");
 		SondStapelPunkt *p = NULL;
 
-		/* Fristen erst alle: ob sie tragen, entscheidet sich beim Ordnen */
+		/* Fristen erst alle: auch ferne stehen an den Aufträgen */
 		if (erledigt || !stichtag
 				|| (art != SOND_STAPEL_FRIST && !sond_stapel_faellig(art, stichtag, heute)))
 			continue;
@@ -234,12 +251,6 @@ static gboolean termine_laden(Vorrat *v, SondStapelArt art, const gchar *heute,
 		p->text = sond_graph_node_get_property_string(node, "grund");
 		if (!p->text)   /* Einträge aus dem Import */
 			p->text = sond_graph_node_get_property_string(node, "titel");
-		{
-			g_autofree gchar *fuer = sond_graph_node_get_property_string(node,
-					"weggelegt_fuer");
-
-			p->weggelegt = g_strcmp0(fuer, p->datum) == 0;
-		}
 		g_ptr_array_add(neue, p);
 		g_array_append_val(ids, p->id);
 	}
@@ -313,6 +324,8 @@ static Block* akte_anhaengen(Vorrat *v, gint64 akte_id, const Akte *akte) {
 	gtk_widget_add_css_class(label, "heading");
 	gtk_box_append(GTK_BOX(b->box), label);
 	g_object_set_data_full(G_OBJECT(b->box), "block", b, block_free);
+	g_object_set_data(G_OBJECT(b->box), SOND_AUFFRISCHEN_SCHLUESSEL,
+			GSIZE_TO_POINTER((gsize) b->akte_id));
 	gtk_list_box_append(GTK_LIST_BOX(v->stapel), b->box);
 
 	return b;
@@ -582,12 +595,133 @@ static void auftraege_zeigen(Vorrat *v, const GPtrArray *offene, GHashTable *akt
 
 static void akte_laden_jetzt(Vorrat *v);
 
-/* an wen der Punkt geht */
-static GPtrArray* punkt_sb(const SondStapelPunkt *p, const Akte *akte) {
-	if (p->sb && p->sb->len)
-		return p->sb;
+/* betrifft der Punkt einen der gezeigten Stapel, in denen die Akte liegt? */
+static gboolean punkt_zeigen(const SondStapelPunkt *p, const Akte *akte, const GPtrArray *sbs) {
+	for (guint i = 0; sbs && i < sbs->len; i++)
+		if (sond_stapel_gehoert(p, akte ? akte->sb : NULL, g_ptr_array_index((GPtrArray*) sbs, i)))
+			return TRUE;
 
-	return akte ? akte->sb : NULL;
+	return FALSE;
+}
+
+/* Die Stapel der angehakten Anwälte und den eigenen ermitteln. Liefert Akte -> Kürzel, in deren
+ * gezeigtem Stapel sie liegt; im eigenen werden die Kanten nachgeführt. NULL mit @error. */
+static GHashTable* stapel_ermitteln(Vorrat *v, const GPtrArray *punkte, GHashTable *akten,
+		const gchar *eigenes, const gchar *heute, GError **error) {
+	g_autoptr(GHashTable) ids = sond_stapel_server_sachbearbeiter(v->client, error);
+	g_autoptr(GPtrArray) kuerzel = NULL;
+	GHashTable *im_stapel = NULL;
+
+	g_clear_pointer(&v->stand.merkmal, g_free);
+	memset(&v->stand, 0, sizeof v->stand);
+	if (!ids)
+		return NULL;
+	im_stapel = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free,
+			(GDestroyNotify) g_ptr_array_unref);
+	kuerzel = kal_sb_kuerzel_laden(v->client, NULL);
+	for (guint k = 0; k < kuerzel->len; k++) {
+		const gchar *sb = g_ptr_array_index(kuerzel, k);
+		gboolean meiner = g_strcmp0(sb, eigenes) == 0;
+		/* für eine einzelne Akte zählt der eigene immer */
+		gboolean gezeigt = sond_sb_haken_hat(v->sb, sb) || (meiner && v->nur_akte);
+		const gint64 *sb_id = g_hash_table_lookup(ids, sb);
+		g_autoptr(GPtrArray) kanten = NULL;
+		g_autoptr(GHashTable) je_akte = NULL;
+		g_autoptr(GArray) aenderungen = g_array_new(FALSE, FALSE, sizeof(SondStapelAenderung));
+		GHashTableIter iter;
+		gpointer key = NULL, wert = NULL;
+
+		if (!sb_id || (!meiner && !gezeigt))
+			continue;
+		kanten = sond_stapel_server_kanten(v->client, *sb_id, error);
+		if (!kanten) {
+			g_hash_table_destroy(im_stapel);
+
+			return NULL;
+		}
+		if (meiner)
+			v->stand.sb_id = *sb_id;
+
+		/* Akte -> ihre Punkte für @sb; auch Akten, die nur eine Kante haben */
+		je_akte = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free,
+				(GDestroyNotify) g_ptr_array_unref);
+		for (guint i = 0; i < punkte->len + kanten->len; i++) {
+			SondStapelPunkt *p = i < punkte->len ? g_ptr_array_index((GPtrArray*) punkte, i) : NULL;
+			const SondClientEdgeNode *en = p ? NULL : g_ptr_array_index(kanten, i - punkte->len);
+			gint64 akte_id = p ? p->akte_id : sond_graph_edge_get_target_id(en->edge);
+			const Akte *akte = NULL;
+			GPtrArray *liste = NULL;
+
+			if (akte_id <= 0 || (v->nur_akte && akte_id != v->nur_akte))
+				continue;
+			if (en && en->node)
+				akte_merken(akten, akte_id, en->node);
+			akte = akte_holen(v, akten, akte_id);
+			if (p && !sond_stapel_gehoert(p, akte ? akte->sb : NULL, sb))
+				continue;
+			liste = g_hash_table_lookup(je_akte, &akte_id);
+			if (!liste) {
+				liste = g_ptr_array_new();
+				g_hash_table_insert(je_akte, g_memdup2(&akte_id, sizeof akte_id), liste);
+			}
+			if (p)
+				g_ptr_array_add(liste, p);
+		}
+
+		g_hash_table_iter_init(&iter, je_akte);
+		while (g_hash_table_iter_next(&iter, &key, &wert)) {
+			gint64 akte_id = *(gint64*) key;
+			const GPtrArray *ihre = wert;
+			const SondClientEdgeNode *en = sond_stapel_server_kante(kanten, akte_id);
+			g_autofree gchar *weg = sond_stapel_server_weggelegt(en);
+			SondStapelTun tun = sond_stapel_abgleich(en != NULL, weg, ihre, heute);
+			gboolean liegt = sond_stapel_liegt(en != NULL, weg, tun);
+
+			if (meiner && tun != SOND_STAPEL_NICHTS) {
+				SondStapelAenderung a = { akte_id, tun };
+
+				g_array_append_val(aenderungen, a);
+			}
+			if (meiner && v->nur_akte) {
+				v->stand.liegt_eigen = liegt;
+				for (guint i = 0; i < ihre->len; i++) {
+					const SondStapelPunkt *p = g_ptr_array_index((GPtrArray*) ihre, i);
+
+					if (!sond_stapel_sperrt(p, heute))
+						continue;
+					if (p->art == SOND_STAPEL_FRIST)
+						v->stand.frist = TRUE;
+					else
+						v->stand.wv = TRUE;
+				}
+				v->stand.merkmal = sond_stapel_merkmal(ihre, heute);
+			}
+			if (liegt && gezeigt) {
+				GPtrArray *bei = g_hash_table_lookup(im_stapel, &akte_id);
+
+				if (!bei) {
+					bei = g_ptr_array_new_with_free_func(g_free);
+					g_hash_table_insert(im_stapel, g_memdup2(&akte_id, sizeof akte_id), bei);
+				}
+				g_ptr_array_add(bei, g_strdup(sb));
+			}
+		}
+		if (meiner) {
+			GError *local = NULL;
+
+			/* gezeigt wird trotzdem, was dort liegen muss */
+			if (!sond_stapel_server_abgleichen(v->client, *sb_id, aenderungen, &local)) {
+				g_autofree gchar *grund = local ? kal_fehlertext(local) :
+						g_strdup("unbekannter Fehler");
+				g_autofree gchar *text = g_strdup_printf("Stapel nicht gespeichert: %s", grund);
+
+				melden(v, text);
+				g_clear_error(&local);
+			}
+		}
+	}
+
+	return im_stapel;
 }
 
 static void laden_jetzt(Vorrat *v) {
@@ -636,47 +770,62 @@ static void laden_jetzt(Vorrat *v) {
 	if (!v->nur_akte)
 		auftraege_zeigen(v, aufgaben, akten, eigenes, heute);
 
-	/* welche Akten liegen im Stapel? Eine Wiedervorlage geht an den, an den sie gerichtet ist,
-	 * der Rest an den Sachbearbeiter der Akte */
-	GHashTable *im_stapel = g_hash_table_new(g_int64_hash, g_int64_equal);
+	GHashTable *im_stapel = stapel_ermitteln(v, punkte, akten, eigenes, heute, &error);
 
-	for (guint i = 0; i < punkte->len; i++) {
-		SondStapelPunkt *p = g_ptr_array_index(punkte, i);
-		const Akte *akte = NULL;
+	if (!im_stapel) {
+		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
+		g_autofree gchar *text = g_strdup_printf("Stapel nicht geladen: %s", grund);
 
-		if (v->nur_akte && p->akte_id != v->nur_akte)
-			continue;
-		akte = akte_holen(v, akten, p->akte_id);
-		if (sond_stapel_traegt(p, heute) && sond_sb_haken_passt(v->sb, punkt_sb(p, akte)))
-			g_hash_table_add(im_stapel, &p->akte_id);
+		melden(v, text);
+		g_clear_error(&error);
+		g_hash_table_destroy(akten);
+		g_ptr_array_unref(aufgaben);
+		g_ptr_array_unref(punkte);
+
+		return;
 	}
-
-	/* gezeigt wird nur, was eine Akte herbringt: keine ferne oder weggelegte Frist */
-	for (guint i = punkte->len; i > 0; i--)
-		if (!sond_stapel_traegt(g_ptr_array_index(punkte, i - 1), heute))
-			g_ptr_array_remove_index(punkte, i - 1);
 
 	konten = kal_sb_konten_laden(v->client);
 	sond_stapel_ordnen(punkte);
 	for (guint i = 0; i < punkte->len; i++) {
 		SondStapelPunkt *p = g_ptr_array_index(punkte, i);
+		const GPtrArray *bei = g_hash_table_lookup(im_stapel, &p->akte_id);
 		const Akte *akte = NULL;
 
-		if (!g_hash_table_contains(im_stapel, &p->akte_id))
+		if (!bei || !sond_stapel_anlass(p, heute))
 			continue;
 		akte = akte_holen(v, akten, p->akte_id);
-		/* fremde Wiedervorlagen nicht */
-		if (p->art == SOND_STAPEL_WIEDERVORLAGE
-				&& !sond_sb_haken_passt(v->sb, punkt_sb(p, akte)))
+		if (!punkt_zeigen(p, akte, bei))
 			continue;
 		if (p->akte_id != akte_vorher)
 			block = akte_anhaengen(v, p->akte_id, akte);
 		akte_vorher = p->akte_id;
 		punkt_anhaengen(v, block, p, akte, heute, konten);
 	}
+	/* ohne Anlass: von Hand hineingelegt */
+	{
+		GHashTableIter iter;
+		gpointer key = NULL;
+
+		g_hash_table_iter_init(&iter, im_stapel);
+		while (g_hash_table_iter_next(&iter, &key, NULL)) {
+			gint64 akte_id = *(gint64*) key;
+			const Akte *akte = NULL;
+			GtkWidget *label = NULL;
+
+			if (block_der_akte(v, akte_id) || !(akte = akte_holen(v, akten, akte_id)))
+				continue;
+			block = akte_anhaengen(v, akte_id, akte);
+			label = gtk_label_new("selbst in den Stapel gelegt");
+			gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+			gtk_widget_set_margin_start(label, 18);
+			gtk_widget_add_css_class(label, "dim-label");
+			gtk_box_append(GTK_BOX(block->box), label);
+		}
+	}
 	g_hash_table_destroy(im_stapel);
 	g_hash_table_destroy(konten);
-	if (akte_vorher == -1)
+	if (!gtk_list_box_get_row_at_index(GTK_LIST_BOX(v->stapel), 0))
 		melden(v, "Der Stapel ist leer");
 
 	g_hash_table_destroy(akten);
@@ -705,32 +854,6 @@ static void on_haken(gpointer user_data);
 
 static void durchgeschrieben(gpointer user_data) {
 	on_haken(g_object_get_data(G_OBJECT(user_data), "vorrat"));
-}
-
-/* Die angehakten Gründe (@haken, Knoten-IDs): eine Wiedervorlage wird gelöscht, eine nahe
- * Frist bleibt offen und kommt vor Ablauf wieder. Was dazu zu melden ist (nullable, g_free). */
-static gchar* gruende_abhaken(Vorrat *v, gint64 akte_id, GHashTable *haken) {
-	const Block *b = block_der_akte(v, akte_id);
-	GError *error = NULL;
-	gboolean ok = TRUE;
-	gchar *meldung = NULL;
-
-	for (guint i = 0; ok && b && i < b->gruende->len; i++) {
-		const Zeile *z = g_ptr_array_index(b->gruende, i);
-
-		if (!g_hash_table_contains(haken, &z->id))
-			continue;
-		ok = z->frist ? sond_aufgabe_server_frist_weglegen(v->client, z->id, &error) :
-				sond_aufgabe_server_wv_loeschen(v->client, z->id, &error);
-	}
-	if (!ok) {
-		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
-
-		meldung = g_strdup_printf("Nicht (vollständig) ausgeführt: %s", grund);
-	}
-	g_clear_error(&error);
-
-	return meldung;
 }
 
 static void text_anhaengen(GtkWidget *box, const gchar *text) {
@@ -1149,7 +1272,7 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 	}
 	if (offen) {
 		frage_knopf(w, leiste, "Auftrag löschen", G_CALLBACK(on_loeschen_frage), TRUE);
-		vorlage_knopf(w, leiste, "Speichern", gespeichert, TRUE);
+		vorlage_knopf(w, leiste, "Ok", gespeichert, TRUE);
 	}
 	/* bei abgeschlossenen gibt es nichts zu verwerfen */
 	vorlage_knopf(w, leiste, offen ? "Abbrechen" : "Schließen", NULL, TRUE);
@@ -1160,25 +1283,111 @@ static void vorlage_zeigen(Vorrat *v, const Zeile *z) {
 	gtk_window_present(GTK_WINDOW(w->fenster));
 }
 
-/* ---- "Warum liegt sie auf dem Stapel?" im Fenster "Akte bearbeiten" ------------------------------------- */
+/* ---- der Stapel einer Akte: im Fenster "Akte bearbeiten" und in der Akte --------------------- */
+
+/* unsichtbare Seite, die nur für @akte_id ermittelt; @halter danach freigeben */
+static Vorrat* ermitteln(SondClient *client, gint64 akte_id, GtkWidget *haken,
+		GtkWidget **halter) {
+	/* dieselbe Ermittlung wie auf der Stapel-Seite */
+	GtkWidget *seite = sond_module_vorrat_new(client);
+	Vorrat *v = g_object_get_data(G_OBJECT(seite), "vorrat");
+
+	*halter = g_object_ref_sink(v->auftragsseite);
+	v->nur_akte = akte_id;
+	if (haken)
+		v->sb = haken;
+	laden(v);
+
+	return v;
+}
+
+/* warum man die Akte nicht weglegen kann, NULL = man kann */
+static const gchar* sperre(const Stand *s) {
+	if (s->wv)
+		return "Eine Wiedervorlage ist f\303\244llig: erst vortragen oder l\303\266schen.";
+	if (s->frist)
+		return "Eine Frist l\303\244uft gleich ab oder ist abgelaufen.";
+
+	return NULL;
+}
+
+static void stand_aus(Vorrat *v, SondVorratStand *stand) {
+	stand->liegt = block_der_akte(v, v->nur_akte) != NULL || v->stand.liegt_eigen;
+	stand->eigener = v->stand.sb_id > 0;
+	stand->liegt_eigen = v->stand.liegt_eigen;
+	stand->sperre = sperre(&v->stand);
+}
+
+void sond_vorrat_stand(SondClient *client, gint64 akte_id, SondVorratStand *stand) {
+	GtkWidget *halter = NULL;
+	Vorrat *v = NULL;
+
+	memset(stand, 0, sizeof *stand);
+	if (akte_id <= 0)
+		return;
+	v = ermitteln(client, akte_id, NULL, &halter);
+	stand_aus(v, stand);
+	g_object_unref(halter);
+}
+
+/* in den eigenen Stapel legen bzw. daraus weglegen, nach frischem Stand */
+static gboolean umlegen(SondClient *client, gint64 akte_id, gboolean weg, GError **error) {
+	GtkWidget *halter = NULL;
+	Vorrat *v = ermitteln(client, akte_id, NULL, &halter);
+	gboolean ok = FALSE;
+
+	if (v->stand.sb_id <= 0)
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+				"Kein Stapel: dem Konto ist kein Sachbearbeiter zugeordnet oder der Server "
+				"nicht erreichbar.");
+	else if (weg && sperre(&v->stand))
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, sperre(&v->stand));
+	else if (weg)
+		ok = sond_stapel_server_weglegen(client, v->stand.sb_id, akte_id, v->stand.merkmal,
+				error);
+	else
+		ok = sond_stapel_server_ziehen(client, v->stand.sb_id, akte_id, error);
+	g_object_unref(halter);
+
+	return ok;
+}
+
+gboolean sond_vorrat_ziehen(SondClient *client, gint64 akte_id, GError **error) {
+	return umlegen(client, akte_id, FALSE, error);
+}
 
 typedef struct {
 	Vorrat *v;              /* unsichtbar, gehört dazu */
 	gint64 akte_id;
-	guint lfd_nr, year;
-	GtkWidget *fenster, *gruende;
-	GHashTable *haken;      /* angehakte Gründe; bleiben über das Neuaufbauen */
+	GtkWidget *gruende, *meldung;
+	GtkWidget *ziehen;      /* "In meinen Stapel" */
+	GtkWidget *weglegen;    /* Abschlussknopf */
 } AktenFenster;
 
 static void akten_fenster_free(gpointer data) {
 	AktenFenster *w = data;
 
-	g_hash_table_destroy(w->haken);
 	g_object_unref(w->v->auftragsseite);    /* hält die erste Seite und damit v */
 	g_free(w);
 }
 
-static void gruende_fuellen(AktenFenster *w);
+static void gruende_fuellen(AktenFenster *w) {
+	const Block *b = block_der_akte(w->v, w->akte_id);
+	const Stand *s = &w->v->stand;
+	const gchar *grund = sperre(s);
+	GtkWidget *kind = NULL;
+
+	while ((kind = gtk_widget_get_first_child(w->gruende)))
+		gtk_box_remove(GTK_BOX(w->gruende), kind);
+	if (!b)
+		text_anhaengen(w->gruende, "Die Akte liegt nicht im Stapel.");
+	for (guint i = 0; b && i < b->gruende->len; i++)
+		text_anhaengen(w->gruende, ((const Zeile*) g_ptr_array_index(b->gruende, i))->satz);
+	gtk_widget_set_visible(w->ziehen, s->sb_id > 0 && !s->liegt_eigen);
+	gtk_widget_set_visible(w->weglegen, s->liegt_eigen);
+	gtk_widget_set_sensitive(w->weglegen, !grund);
+	gtk_label_set_text(GTK_LABEL(w->meldung), s->liegt_eigen && grund ? grund : "");
+}
 
 /* nach einer Änderung an Frist oder Wiedervorlage */
 static void on_grund_geaendert(gpointer user_data) {
@@ -1188,138 +1397,69 @@ static void on_grund_geaendert(gpointer user_data) {
 	gruende_fuellen(w);
 }
 
-static void on_grund_haken(GtkCheckButton *haken, gpointer user_data) {
+static void on_ziehen(GtkButton *button, gpointer user_data) {
 	AktenFenster *w = user_data;
-	const gint64 *id = g_object_get_data(G_OBJECT(haken), "id");
+	GError *error = NULL;
+	gboolean ok = sond_vorrat_ziehen(w->v->client, w->akte_id, &error);
 
-	if (gtk_check_button_get_active(haken))
-		g_hash_table_add(w->haken, g_memdup2(id, sizeof *id));
-	else
-		g_hash_table_remove(w->haken, id);
-}
+	on_grund_geaendert(w);
+	if (!ok) {
+		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
 
-static void gruende_fuellen(AktenFenster *w) {
-	const Block *b = block_der_akte(w->v, w->akte_id);
-	GtkWidget *kind = NULL;
-
-	while ((kind = gtk_widget_get_first_child(w->gruende)))
-		gtk_box_remove(GTK_BOX(w->gruende), kind);
-	if (!b)
-		text_anhaengen(w->gruende, "Nichts mehr: die Akte liegt nicht mehr im Stapel.");
-	for (guint i = 0; b && i < b->gruende->len; i++) {
-		const Zeile *z = g_ptr_array_index(b->gruende, i);
-		GtkWidget *zeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-		GtkWidget *label = gtk_label_new(z->satz);
-
-		gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
-		gtk_label_set_wrap(GTK_LABEL(label), TRUE);
-		gtk_widget_set_hexpand(label, TRUE);
-		gtk_box_append(GTK_BOX(zeile), label);
-		{
-			/* gezeigt werden nur Wiedervorlagen und nahe Fristen */
-			GtkWidget *haken = gtk_check_button_new_with_label(z->frist ? "weglegen" :
-					"löschen");
-			gint64 *id = g_memdup2(&z->id, sizeof z->id);
-
-			gtk_widget_set_tooltip_text(haken, z->frist ?
-					"Beim Speichern vom Stapel nehmen; die Frist bleibt offen und kommt vor "
-					"Ablauf wieder" : "Beim Speichern löschen; ohne Haken legt sie die Akte wieder vor");
-			gtk_check_button_set_active(GTK_CHECK_BUTTON(haken),
-					g_hash_table_contains(w->haken, &z->id));
-			if (z->frist) {
-				/* ab dem Tag der Rückkehr wirkt Weglegen nicht mehr */
-				g_autofree gchar *heute = kal_heute_iso();
-				g_autofree gchar *ab = sond_stapel_rueckkehr(z->datum);
-
-				if (ab && g_strcmp0(heute, ab) >= 0) {
-					gtk_widget_set_sensitive(haken, FALSE);
-					gtk_widget_set_tooltip_text(haken,
-							"Die Frist läuft gleich ab oder ist abgelaufen: die Akte bleibt, "
-							"bis die Frist erledigt ist");
-				}
-			}
-			g_object_set_data_full(G_OBJECT(haken), "id", id, g_free);
-			g_signal_connect(haken, "toggled", G_CALLBACK(on_grund_haken), w);
-			gtk_box_append(GTK_BOX(zeile), haken);
-		}
-		gtk_box_append(GTK_BOX(w->gruende), zeile);
+		gtk_label_set_text(GTK_LABEL(w->meldung), grund);
+		g_clear_error(&error);
 	}
 }
 
-static gchar* angehakte_abhaken(gpointer user_data) {
-	AktenFenster *w = user_data;
+/* Abschluss: erst weglegen (scheitert es, ist noch nichts angelegt; ein zweiter Versuch schadet
+ * nicht), dann wie "Ok" */
+static gboolean weglegen(SondBearbeiten *b, GPtrArray *aufgaben, gpointer data, GError **error) {
+	AktenFenster *w = data;
 
-	return gruende_abhaken(w->v, w->akte_id, w->haken);
-}
-
-gboolean sond_vorrat_liegt_vor(SondClient *client, gint64 akte_id) {
-	GtkWidget *seite = NULL, *zweite = NULL;
-	Vorrat *v = NULL;
-	gboolean liegt = FALSE;
-
-	if (akte_id <= 0)
-		return FALSE;
-	/* dieselbe Ermittlung wie auf der Stapel-Seite */
-	seite = sond_module_vorrat_new(client);
-	v = g_object_get_data(G_OBJECT(seite), "vorrat");
-	zweite = g_object_ref_sink(v->auftragsseite);
-	v->nur_akte = akte_id;
-	laden(v);
-	liegt = block_der_akte(v, akte_id) != NULL;
-	g_object_unref(zweite);
-
-	return liegt;
+	return umlegen(w->v->client, w->akte_id, TRUE, error)
+			&& sond_bearbeiten_anlegen(b, aufgaben, error);
 }
 
 void sond_vorrat_anlass(SondBearbeiten *b, SondClient *client, gint64 akte_id, GtkWidget *haken) {
 	Vorrat *v = NULL;
 	AktenFenster *w = NULL;
-	const Block *block = NULL;
-	GtkWidget *seite = NULL, *zweite = NULL, *anlass = NULL;
+	GtkWidget *halter = NULL, *anlass = NULL, *fenster = NULL;
 
 	if (akte_id <= 0)
 		return;
-	/* dieselbe Ermittlung wie auf der Stapel-Seite */
-	seite = sond_module_vorrat_new(client);
-	v = g_object_get_data(G_OBJECT(seite), "vorrat");
-	zweite = g_object_ref_sink(v->auftragsseite);
-	v->nur_akte = akte_id;
-	if (haken)
-		v->sb = haken;
-	laden(v);
-	block = block_der_akte(v, akte_id);
-	if (!block) {
-		g_object_unref(zweite);
+	v = ermitteln(client, akte_id, haken, &halter);
+	if (!v->stand.sb_id && !block_der_akte(v, akte_id)) {
+		g_object_unref(halter);
 
 		return;
 	}
 	w = g_new0(AktenFenster, 1);
 	w->v = v;
 	w->akte_id = akte_id;
-	w->haken = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
-	w->lfd_nr = block->lfd_nr;
-	w->year = block->year;
-	w->fenster = GTK_WIDGET(sond_bearbeiten_fenster(b));
-	g_object_set_data_full(G_OBJECT(w->fenster), "akte", w, akten_fenster_free);
-	/* vorgelegt ist, was beim Öffnen fällig ist; später Angelegtes bleibt ohne Haken */
-	for (guint i = 0; i < block->gruende->len; i++) {
-		const Zeile *z = g_ptr_array_index(block->gruende, i);
-
-		if (!z->frist)
-			g_hash_table_add(w->haken, g_memdup2(&z->id, sizeof z->id));
-	}
+	fenster = GTK_WIDGET(sond_bearbeiten_fenster(b));
+	g_object_set_data_full(G_OBJECT(fenster), "akte", w, akten_fenster_free);
 
 	anlass = sond_bearbeiten_anlass(b);
 	if (gtk_widget_get_first_child(anlass))
 		gtk_box_append(GTK_BOX(anlass), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-	text_anhaengen(anlass, "Warum liegt sie auf dem Stapel?");
 	w->gruende = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-	gtk_widget_set_margin_start(w->gruende, 18);
 	gtk_box_append(GTK_BOX(anlass), w->gruende);
+	w->ziehen = gtk_button_new_with_label("In meinen Stapel");
+	gtk_widget_set_halign(w->ziehen, GTK_ALIGN_START);
+	gtk_widget_set_margin_start(w->ziehen, 18);
+	g_signal_connect(w->ziehen, "clicked", G_CALLBACK(on_ziehen), w);
+	gtk_box_append(GTK_BOX(anlass), w->ziehen);
+	w->weglegen = sond_bearbeiten_knopf(b, "Weglegen",
+			"Aufträge anlegen und die Akte aus dem Stapel nehmen", weglegen, w);
+	w->meldung = gtk_label_new("");
+	gtk_label_set_xalign(GTK_LABEL(w->meldung), 0.0f);
+	gtk_label_set_wrap(GTK_LABEL(w->meldung), TRUE);
+	gtk_widget_set_margin_start(w->meldung, 18);
+	gtk_widget_add_css_class(w->meldung, "dim-label");
+	gtk_box_append(GTK_BOX(anlass), w->meldung);
 	gruende_fuellen(w);
 
 	sond_bearbeiten_set_geaendert(b, on_grund_geaendert, w);
-	sond_bearbeiten_set_stapel(b, angehakte_abhaken, w);
 }
 
 static void on_auftrag_fenster_zu(gpointer seite);
@@ -1333,7 +1473,7 @@ static void akte_zeigen(Vorrat *v, const Block *block) {
 	g_signal_connect_swapped(sond_bearbeiten_fenster(b), "destroy",
 			G_CALLBACK(on_auftrag_fenster_zu), g_object_ref(v->seite));
 	sond_bearbeiten_set_haken(b, v->sb);
-	sond_bearbeiten_knopf(b, "Speichern", "Aufträge anlegen", sond_bearbeiten_speichern, NULL);
+	sond_bearbeiten_knopf(b, "Ok", "Aufträge anlegen", sond_bearbeiten_speichern, NULL);
 	sond_bearbeiten_zeigen(b, fenster_von(v), NULL);
 }
 
@@ -1365,7 +1505,7 @@ static void on_a_bearbeiten(GtkButton *button, gpointer user_data) {
 		vorlage_zeigen(v, gewaehlt(v->auftraege));
 }
 
-static void on_laden(GtkButton *button, gpointer user_data) {
+static void auffrischen(gpointer user_data) {
 	laden(user_data);
 }
 
@@ -1443,7 +1583,6 @@ GtkWidget* sond_module_vorrat_new(SondClient *client) {
 	Vorrat *v = g_new0(Vorrat, 1);
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *leiste2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	GtkWidget *neu_laden = gtk_button_new_with_label("Aktualisieren");
 	GtkWidget *kopf = NULL;
 	static const gchar *fest[] = { "Alle", KAL_ROLLE_SEKRETARIAT, NULL };
 
@@ -1456,15 +1595,12 @@ GtkWidget* sond_module_vorrat_new(SondClient *client) {
 
 	kopf = kopfzeile(v->seite, "Stapel");
 	v->sb = sond_sb_haken_new(on_haken, v);
-	gtk_widget_set_tooltip_text(v->sb, "Vorlagen an diese Anwälte; Wiedervorlagen und Fristen "
-			"ihrer Akten und der Akten ohne Sachbearbeiter");
+	gtk_widget_set_tooltip_text(v->sb, "Die Stapel dieser Anwälte");
 	gtk_box_append(GTK_BOX(kopf), v->sb);
 
 	v->stapel = liste_bauen(v, v->seite, NULL, G_CALLBACK(on_aktiviert_stapel));
 	/* ein Klick auf die Akte öffnet sie */
 	gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(v->stapel), TRUE);
-	g_signal_connect(neu_laden, "clicked", G_CALLBACK(on_laden), v);
-	gtk_box_append(GTK_BOX(leiste), neu_laden);
 	v->hinweis = gtk_label_new("");
 	gtk_widget_add_css_class(v->hinweis, "dim-label");
 	gtk_box_append(GTK_BOX(leiste), v->hinweis);
@@ -1489,9 +1625,6 @@ GtkWidget* sond_module_vorrat_new(SondClient *client) {
 	v->auftraege = liste_bauen(v, v->auftragsseite, G_CALLBACK(on_auswahl_auftraege),
 			G_CALLBACK(on_aktiviert_auftraege));
 	v->btn_a_bearbeiten = knopf(v, leiste2, "Bearbeiten …", G_CALLBACK(on_a_bearbeiten));
-	neu_laden = gtk_button_new_with_label("Aktualisieren");
-	g_signal_connect(neu_laden, "clicked", G_CALLBACK(on_laden), v);
-	gtk_box_append(GTK_BOX(leiste2), neu_laden);
 	v->hinweis2 = gtk_label_new("");
 	gtk_widget_add_css_class(v->hinweis2, "dim-label");
 	gtk_box_append(GTK_BOX(leiste2), v->hinweis2);
@@ -1505,6 +1638,8 @@ GtkWidget* sond_module_vorrat_new(SondClient *client) {
 	g_signal_connect(v->dd_fuer, "notify::selected", G_CALLBACK(on_fuer), v);
 	g_signal_connect(v->seite, "map", G_CALLBACK(on_map), v);
 	g_object_set_data_full(G_OBJECT(v->seite), "vorrat", v, vorrat_free);
+	v->auffrischen = sond_auffrischen_new(client, v->seite, v->auftragsseite, v->stapel,
+			v->auftraege, auffrischen, v);
 
 	return v->seite;
 }
@@ -1598,14 +1733,13 @@ static void on_neuer_auftrag(GtkButton *button, gpointer user_data) {
 	b = sond_bearbeiten_new(v->client, v->akte_id, lfd_nr, year, 0, NULL);
 	g_signal_connect_swapped(sond_bearbeiten_fenster(b), "destroy",
 			G_CALLBACK(on_auftrag_fenster_zu), g_object_ref(v->seite));
-	sond_bearbeiten_knopf(b, "Speichern", "Aufträge anlegen", sond_bearbeiten_speichern, NULL);
+	sond_bearbeiten_knopf(b, "Ok", "Aufträge anlegen", sond_bearbeiten_speichern, NULL);
 	sond_bearbeiten_zeigen(b, fenster_von(v), NULL);
 }
 
 GtkWidget* sond_aufgaben_akte_new(SondClient *client) {
 	Vorrat *v = g_new0(Vorrat, 1);
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	GtkWidget *neu_laden = gtk_button_new_with_label("Aktualisieren");
 
 	v->client = g_object_ref(client);
 	v->akte_modus = TRUE;
@@ -1619,8 +1753,6 @@ GtkWidget* sond_aufgaben_akte_new(SondClient *client) {
 			G_CALLBACK(on_aktiviert_auftraege));
 
 	v->btn_neuer = knopf(v, leiste, "Neuer Auftrag …", G_CALLBACK(on_neuer_auftrag));
-	g_signal_connect(neu_laden, "clicked", G_CALLBACK(on_laden), v);
-	gtk_box_append(GTK_BOX(leiste), neu_laden);
 	v->auch_erledigte = gtk_check_button_new_with_label("auch erledigte");
 	g_signal_connect_swapped(v->auch_erledigte, "toggled", G_CALLBACK(on_haken), v);
 	gtk_box_append(GTK_BOX(leiste), v->auch_erledigte);
@@ -1636,6 +1768,8 @@ GtkWidget* sond_aufgaben_akte_new(SondClient *client) {
 
 	g_signal_connect(v->seite, "map", G_CALLBACK(on_map), v);
 	g_object_set_data_full(G_OBJECT(v->seite), "vorrat", v, vorrat_free);
+	v->auffrischen = sond_auffrischen_new(client, v->seite, NULL, v->auftraege, NULL, auffrischen,
+			v);
 
 	return v->seite;
 }

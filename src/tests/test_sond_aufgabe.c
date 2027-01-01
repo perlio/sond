@@ -159,9 +159,8 @@ static void test_stapel_ordnen(void) {
     g_ptr_array_add(punkte, punkt(SOND_STAPEL_FRIST, 30, 5, "2026-12-28"));
     fern = punkt(SOND_STAPEL_FRIST, 30, 6, "2027-02-01");
     g_ptr_array_add(punkte, fern);
-    g_assert_false(sond_stapel_traegt(fern, "2026-12-27"));
-    g_assert_true(sond_stapel_traegt(g_ptr_array_index(punkte, 1), "2026-12-27"));
-
+    g_assert_false(sond_stapel_anlass(fern, "2026-12-27"));
+    g_assert_true(sond_stapel_anlass(g_ptr_array_index(punkte, 1), "2026-12-27"));
     sond_stapel_ordnen(punkte);
     /* Akten mit Frist (30, dann 20), dann die am längsten liegende (10, dann 40) */
     g_assert_cmpuint(punkte->len, ==, G_N_ELEMENTS(reihe));
@@ -169,26 +168,77 @@ static void test_stapel_ordnen(void) {
         g_assert_cmpint(((SondStapelPunkt*) g_ptr_array_index(punkte, i))->id, ==, reihe[i]);
 }
 
-static void test_stapel_rueckkehr(void) {
-    static const gchar *faelle[][2] = {
-            { "2027-01-15", "2027-01-13" },     /* Freitag */
-            { "2027-01-18", "2027-01-14" },     /* Montag */
-            { "2027-03-30", "2027-03-24" },     /* Dienstag nach Ostern 2027 */
-            { "2027-05-28", "2027-05-25" } };   /* Freitag nach Fronleichnam */
-    SondStapelPunkt *p = punkt(SOND_STAPEL_FRIST, 1, 1, "2027-01-18");
+static SondStapelPunkt* stapelpunkt(SondStapelArt art, gint64 id, const gchar *datum) {
+    SondStapelPunkt *p = g_new0(SondStapelPunkt, 1);
 
-    for (guint i = 0; i < G_N_ELEMENTS(faelle); i++) {
-        g_autofree gchar *ab = sond_stapel_rueckkehr(faelle[i][0]);
+    p->art = art;
+    p->id = id;
+    p->datum = g_strdup(datum);
 
-        g_assert_cmpstr(ab, ==, faelle[i][1]);
-    }
+    return p;
+}
 
-    g_assert_true(sond_stapel_traegt(p, "2027-01-12"));
-    p->weggelegt = TRUE;
-    g_assert_false(sond_stapel_traegt(p, "2027-01-13"));
-    g_assert_true(sond_stapel_traegt(p, "2027-01-14"));
-    g_assert_true(sond_stapel_traegt(p, "2027-02-01"));
-    sond_stapel_punkt_free(p);
+static void test_stapel_sperre(void) {
+    /* 31.12.2026 ist Donnerstag, der nächste Arbeitstag Montag, 04.01.2027 */
+    g_autofree gchar *n = sond_stapel_naechster_arbeitstag("2026-12-31");
+    SondStapelPunkt *f = stapelpunkt(SOND_STAPEL_FRIST, 1, "2027-01-04");
+    SondStapelPunkt *w = stapelpunkt(SOND_STAPEL_WIEDERVORLAGE, 2, "2026-12-31");
+
+    g_assert_cmpstr(n, ==, "2027-01-04");
+    g_assert_true(sond_stapel_sperrt(f, "2026-12-31"));
+    g_assert_false(sond_stapel_sperrt(f, "2026-12-30"));
+    g_assert_true(sond_stapel_sperrt(f, "2027-02-01"));
+    g_assert_true(sond_stapel_sperrt(w, "2026-12-31"));
+    g_assert_false(sond_stapel_sperrt(w, "2026-12-30"));
+    sond_stapel_punkt_free(f);
+    sond_stapel_punkt_free(w);
+}
+
+static void test_stapel_gehoert(void) {
+    SondStapelPunkt *f = stapelpunkt(SOND_STAPEL_FRIST, 1, "2027-01-04");
+    SondStapelPunkt *w = stapelpunkt(SOND_STAPEL_WIEDERVORLAGE, 2, "2027-01-04");
+    g_autoptr(GPtrArray) akte = g_ptr_array_new();
+
+    g_ptr_array_add(akte, "PK");
+    w->sb = g_ptr_array_new_with_free_func(g_free);
+    g_ptr_array_add(w->sb, g_strdup("AB"));
+    g_assert_true(sond_stapel_gehoert(f, akte, "PK"));
+    g_assert_false(sond_stapel_gehoert(f, akte, "AB"));
+    g_assert_true(sond_stapel_gehoert(f, NULL, "AB"));
+    g_assert_true(sond_stapel_gehoert(w, akte, "AB"));
+    g_assert_false(sond_stapel_gehoert(w, akte, "PK"));
+    sond_stapel_punkt_free(f);
+    sond_stapel_punkt_free(w);
+}
+
+static void test_stapel_abgleich(void) {
+    g_autoptr(GPtrArray) p = g_ptr_array_new_with_free_func((GDestroyNotify) sond_stapel_punkt_free);
+    g_autofree gchar *m = NULL, *m2 = NULL;
+
+    /* ohne Anlass: nur was man selbst hineingelegt hat, liegt dort */
+    g_assert_cmpint(sond_stapel_abgleich(FALSE, NULL, p, "2027-01-04"), ==, SOND_STAPEL_NICHTS);
+    g_assert_true(sond_stapel_liegt(TRUE, NULL, SOND_STAPEL_NICHTS));
+    g_assert_null(sond_stapel_merkmal(p, "2027-01-04"));
+
+    g_ptr_array_add(p, stapelpunkt(SOND_STAPEL_FRIST, 7, "2027-01-11"));
+    g_assert_cmpint(sond_stapel_abgleich(FALSE, NULL, p, "2027-01-04"), ==, SOND_STAPEL_ANLEGEN);
+    m = sond_stapel_merkmal(p, "2027-01-04");
+    g_assert_cmpstr(m, ==, ";7:2027-01-11;");
+    /* weggelegt bleibt weggelegt ... */
+    g_assert_cmpint(sond_stapel_abgleich(TRUE, m, p, "2027-01-05"), ==, SOND_STAPEL_NICHTS);
+    g_assert_false(sond_stapel_liegt(TRUE, m, SOND_STAPEL_NICHTS));
+    /* ... bis zur Sperrzone */
+    g_assert_cmpint(sond_stapel_abgleich(TRUE, m, p, "2027-01-08"), ==, SOND_STAPEL_HERVORHOLEN);
+    /* oder eine zweite nahe Frist dazukommt */
+    g_ptr_array_add(p, stapelpunkt(SOND_STAPEL_FRIST, 8, "2027-01-11"));
+    g_assert_cmpint(sond_stapel_abgleich(TRUE, m, p, "2027-01-05"), ==, SOND_STAPEL_HERVORHOLEN);
+    m2 = sond_stapel_merkmal(p, "2027-01-05");
+    g_assert_cmpstr(m2, ==, ";7:2027-01-11;8:2027-01-11;");
+    g_assert_cmpint(sond_stapel_abgleich(TRUE, m2, p, "2027-01-05"), ==, SOND_STAPEL_NICHTS);
+    /* erledigt: die Marke wird nicht mehr gebraucht */
+    g_ptr_array_set_size(p, 0);
+    g_assert_cmpint(sond_stapel_abgleich(TRUE, m2, p, "2027-01-05"), ==, SOND_STAPEL_ENTFERNEN);
+    g_assert_false(sond_stapel_liegt(TRUE, m2, SOND_STAPEL_ENTFERNEN));
 }
 
 static void test_tonziel(void) {
@@ -199,7 +249,9 @@ static void test_tonziel(void) {
 
 void test_sond_aufgabe_register(void) {
     g_test_add_func("/sond_aufgabe/tonziel", test_tonziel);
-    g_test_add_func("/sond_aufgabe/stapel_rueckkehr", test_stapel_rueckkehr);
+    g_test_add_func("/sond_aufgabe/stapel_sperre", test_stapel_sperre);
+    g_test_add_func("/sond_aufgabe/stapel_gehoert", test_stapel_gehoert);
+    g_test_add_func("/sond_aufgabe/stapel_abgleich", test_stapel_abgleich);
     g_test_add_func("/sond_aufgabe/diktat_gruende", test_diktat_gruende);
     g_test_add_func("/sond_aufgabe/abschliessen", test_abschliessen);
     g_test_add_func("/sond_aufgabe/stapel_faellig", test_stapel_faellig);

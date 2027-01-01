@@ -1422,7 +1422,7 @@ static void maske_oeffnen(GtkWindow *parent, SondClient *client, gint64 termin_i
 
     g_signal_connect(btn_abbrechen, "clicked", G_CALLBACK(on_abbrechen_clicked), d);
     gtk_box_append(GTK_BOX(knoepfe), btn_abbrechen);
-    d->btn_ok = gtk_button_new_with_label("Speichern");
+    d->btn_ok = gtk_button_new_with_label("Ok");
     gtk_widget_add_css_class(d->btn_ok, "suggested-action");
     g_signal_connect(d->btn_ok, "clicked", G_CALLBACK(on_ok_clicked), d);
     gtk_box_append(GTK_BOX(knoepfe), d->btn_ok);

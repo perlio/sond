@@ -25,6 +25,7 @@
 #include "sond_ausgang_fenster.h"
 #include "sond_mail_fenster.h"
 #include "sond_email_fenster.h"
+#include "../../sond_client_auffrischen.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../../../gtk4/sond_datum_feld.h"
 #include "../../../sond_graph/sond_graph_node.h"
@@ -41,6 +42,7 @@ typedef struct {
 	GtkWidget *btn_drucken, *btn_ausfertigen;
 	GtkWidget *hinweis;
 	gboolean laedt;
+	SondAuffrischen *auffrischen;
 } Ausgang;
 
 /* an der Zeile */
@@ -70,6 +72,7 @@ static void zeile_free(gpointer data) {
 static void ausgang_free(gpointer data) {
 	Ausgang *a = data;
 
+	sond_auffrischen_free(a->auffrischen);
 	g_clear_object(&a->client);
 	g_free(a);
 }
@@ -120,6 +123,9 @@ static void zeile_fertig(GtkWidget *liste, GtkWidget *box, Zeile *z) {
 	gtk_widget_set_margin_top(box, 3);
 	gtk_widget_set_margin_bottom(box, 3);
 	g_object_set_data_full(G_OBJECT(box), "zeile", z, zeile_free);
+	/* ein Dokument hat je Empfänger eine Zeile */
+	g_object_set_data(G_OBJECT(box), SOND_AUFFRISCHEN_SCHLUESSEL,
+			GSIZE_TO_POINTER(((gsize) z->id << 32) ^ (gsize) z->an_id));
 	gtk_list_box_append(GTK_LIST_BOX(liste), box);
 }
 
@@ -479,6 +485,10 @@ static void on_laden(GtkButton *button, gpointer user_data) {
 	laden(user_data);
 }
 
+static void auffrischen(gpointer user_data) {
+	laden(user_data);
+}
+
 static gboolean laden_im_leerlauf(gpointer seite) {
 	if (gtk_widget_get_mapped(seite))
 		geaendert(seite);
@@ -549,7 +559,6 @@ GtkWidget* sond_module_ausgang_new(SondClient *client) {
 			G_CALLBACK(on_drucken_auswahl));
 	a->btn_versenden = knopf(a, leiste, "Versand …", G_CALLBACK(on_versenden));
 	a->btn_zurueck = knopf(a, leiste, "Zurücknehmen", G_CALLBACK(on_zurueck));
-	knopf(a, leiste, "Aktualisieren", G_CALLBACK(on_laden));
 	a->hinweis = gtk_label_new("");
 	gtk_widget_add_css_class(a->hinweis, "dim-label");
 	gtk_box_append(GTK_BOX(leiste), a->hinweis);
@@ -575,6 +584,7 @@ GtkWidget* sond_module_ausgang_new(SondClient *client) {
 	g_object_set_data_full(G_OBJECT(a->seite), "ausgang", a, ausgang_free);
 	g_signal_connect(a->seite, "map", G_CALLBACK(on_map), NULL);
 	knoepfe(a);
+	a->auffrischen = sond_auffrischen_new(client, a->seite, NULL, a->offen, a->buch, auffrischen, a);
 
 	return a->seite;
 }

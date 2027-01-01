@@ -92,8 +92,8 @@ gboolean sond_stapel_arbeitstag(const GDate *datum) {
 	return TRUE;
 }
 
-gchar* sond_stapel_rueckkehr(const gchar *ende) {
-	g_autofree gchar *tag = tag_plus(ende, 0);
+gchar* sond_stapel_naechster_arbeitstag(const gchar *heute) {
+	g_autofree gchar *tag = tag_plus(heute, 0);
 	guint j = 0, m = 0, t = 0;
 	GDate datum;
 
@@ -101,24 +101,95 @@ gchar* sond_stapel_rueckkehr(const gchar *ende) {
 		return NULL;
 	g_date_clear(&datum, 1);
 	g_date_set_dmy(&datum, t, (GDateMonth) m, (GDateYear) j);
-	for (guint n = 0; n < SOND_STAPEL_FRIST_RUECKKEHR;) {
-		g_date_subtract_days(&datum, 1);
-		if (sond_stapel_arbeitstag(&datum))
-			n++;
-	}
+	do
+		g_date_add_days(&datum, 1);
+	while (!sond_stapel_arbeitstag(&datum));
 
 	return g_strdup_printf("%04u-%02u-%02u", g_date_get_year(&datum),
 			(guint) g_date_get_month(&datum), g_date_get_day(&datum));
 }
 
-gboolean sond_stapel_traegt(const SondStapelPunkt *p, const gchar *heute) {
-	if (p->art == SOND_STAPEL_FRIST && p->weggelegt) {
-		g_autofree gchar *ab = sond_stapel_rueckkehr(p->datum);
+gboolean sond_stapel_anlass(const SondStapelPunkt *p, const gchar *heute) {
+	return sond_stapel_faellig(p->art, p->datum, heute);
+}
 
-		return ab && g_strcmp0(heute, ab) >= 0;
+gboolean sond_stapel_sperrt(const SondStapelPunkt *p, const gchar *heute) {
+	g_autofree gchar *grenze = NULL;
+
+	if (p->art == SOND_STAPEL_WIEDERVORLAGE)
+		return sond_stapel_anlass(p, heute);
+	grenze = sond_stapel_naechster_arbeitstag(heute);
+
+	return p->datum && grenze && strncmp(p->datum, grenze, 10) <= 0;
+}
+
+static gboolean enthaelt(const GPtrArray *a, const gchar *text) {
+	for (guint i = 0; i < a->len; i++)
+		if (g_strcmp0(g_ptr_array_index((GPtrArray*) a, i), text) == 0)
+			return TRUE;
+
+	return FALSE;
+}
+
+gboolean sond_stapel_gehoert(const SondStapelPunkt *p, const GPtrArray *akte_sb, const gchar *sb) {
+	if (p->sb && p->sb->len)
+		return enthaelt(p->sb, sb);
+
+	return !akte_sb || !akte_sb->len || enthaelt(akte_sb, sb);
+}
+
+/* ";<Termin>:<Datum>;" - eine verlegte Frist gilt als neue */
+static gchar* kennung(const SondStapelPunkt *p) {
+	return g_strdup_printf(";%" G_GINT64_FORMAT ":%s;", p->id, p->datum ? p->datum : "");
+}
+
+SondStapelTun sond_stapel_abgleich(gboolean kante, const gchar *weggelegt, const GPtrArray *punkte,
+		const gchar *heute) {
+	gboolean anlass = FALSE, neu = FALSE;
+
+	for (guint i = 0; punkte && i < punkte->len; i++) {
+		const SondStapelPunkt *p = g_ptr_array_index((GPtrArray*) punkte, i);
+
+		if (!sond_stapel_anlass(p, heute))
+			continue;
+		anlass = TRUE;
+		if (weggelegt && *weggelegt) {
+			g_autofree gchar *k = kennung(p);
+
+			neu = neu || sond_stapel_sperrt(p, heute) || !strstr(weggelegt, k);
+		}
+	}
+	if (!kante)
+		return anlass ? SOND_STAPEL_ANLEGEN : SOND_STAPEL_NICHTS;
+	if (!weggelegt || !*weggelegt)
+		return SOND_STAPEL_NICHTS;
+	if (neu)
+		return SOND_STAPEL_HERVORHOLEN;
+
+	return anlass ? SOND_STAPEL_NICHTS : SOND_STAPEL_ENTFERNEN;
+}
+
+gboolean sond_stapel_liegt(gboolean kante, const gchar *weggelegt, SondStapelTun tun) {
+	if (tun == SOND_STAPEL_ANLEGEN || tun == SOND_STAPEL_HERVORHOLEN)
+		return TRUE;
+
+	return tun == SOND_STAPEL_NICHTS && kante && (!weggelegt || !*weggelegt);
+}
+
+gchar* sond_stapel_merkmal(const GPtrArray *punkte, const gchar *heute) {
+	GString *s = g_string_new(NULL);
+
+	for (guint i = 0; punkte && i < punkte->len; i++) {
+		const SondStapelPunkt *p = g_ptr_array_index((GPtrArray*) punkte, i);
+
+		if (p->art == SOND_STAPEL_FRIST && sond_stapel_anlass(p, heute)) {
+			g_autofree gchar *k = kennung(p);
+
+			g_string_append(s, s->len ? k + 1 : k);
+		}
 	}
 
-	return p->art != SOND_STAPEL_FRIST || sond_stapel_faellig(p->art, p->datum, heute);
+	return g_string_free(s, s->len == 0);
 }
 
 /* Fristen vor allem anderen, dann nach Datum */

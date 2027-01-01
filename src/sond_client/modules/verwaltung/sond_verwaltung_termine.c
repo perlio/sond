@@ -511,7 +511,7 @@ static void dialog_oeffnen(TaSeite *s, SondGraphNode *n) {
 
     GtkWidget *knoepfe = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *abbrechen = gtk_button_new_with_label("Abbrechen");
-    GtkWidget *ok = gtk_button_new_with_label("Speichern");
+    GtkWidget *ok = gtk_button_new_with_label("Ok");
 
     gtk_widget_set_halign(knoepfe, GTK_ALIGN_END);
     g_signal_connect(abbrechen, "clicked", G_CALLBACK(on_dlg_abbrechen), d);

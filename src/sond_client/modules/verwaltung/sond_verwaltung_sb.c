@@ -637,7 +637,7 @@ static void dialog_oeffnen(SbSeite *s, gint64 id) {
     GtkWidget *knoepfe = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *abstand = gtk_label_new("");
     GtkWidget *btn_abbrechen = gtk_button_new_with_label("Abbrechen");
-    GtkWidget *btn_ok = gtk_button_new_with_label("Speichern");
+    GtkWidget *btn_ok = gtk_button_new_with_label("Ok");
 
     gtk_widget_set_hexpand(abstand, TRUE);
     gtk_box_append(GTK_BOX(knoepfe), abstand);

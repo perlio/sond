@@ -22,6 +22,7 @@
 #include "../sond_imap.h"
 #include <json-glib/json-glib.h>
 #include <glib-object.h>
+#include <libsoup/soup.h>
 #include <gio/gio.h>
 
 #include "../sond_graph/sond_graph_node.h"
@@ -135,6 +136,9 @@ SondClient* sond_client_new(const gchar *config_file, GError **error);
  * Returns: Server-URL
  */
 const gchar* sond_client_get_server_url(SondClient *client);
+
+/* Anfrage für den WebSocket @pfad samt Sitzung; NULL, wenn nicht angemeldet. Meldet nicht an. */
+SoupMessage* sond_client_websocket_anfrage(SondClient *client, const gchar *pfad);
 
 /**
  * sond_client_connect:

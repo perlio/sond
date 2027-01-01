@@ -187,54 +187,6 @@ gboolean sond_aufgabe_server_grund_erledigen(SondClient *client, gint64 id, GErr
 	return ok;
 }
 
-gboolean sond_aufgabe_server_wv_loeschen(SondClient *client, gint64 id, GError **error) {
-	GError *local = NULL;
-	SondGraphNode *node = sond_client_load_node(client, id, &local);
-	gboolean ok = FALSE;
-
-	if (!node) {
-		/* inzwischen gelöscht */
-		g_clear_error(&local);
-
-		return TRUE;
-	}
-	g_object_unref(node);
-	if (!sond_client_lock_node(client, id, "Löschen", error))
-		return FALSE;
-	node = sond_client_load_node(client, id, error);
-	if (node) {
-		ok = sond_client_delete_node(client, node, error);
-		g_object_unref(node);
-	}
-	if (!ok)
-		sond_client_unlock_node(client, id, NULL);
-
-	return ok;
-}
-
-gboolean sond_aufgabe_server_frist_weglegen(SondClient *client, gint64 id, GError **error) {
-	SondGraphNode *node = NULL;
-	gboolean ok = FALSE;
-
-	if (!sond_client_lock_node(client, id, "Vom Stapel", error))
-		return FALSE;
-	node = sond_client_load_node(client, id, error);
-	if (node) {
-		g_autofree gchar *ende = sond_graph_node_get_property_string(node, "ende");
-		g_autofree gchar *tag = ende ? g_strndup(ende, 10) : NULL;
-
-		if (tag) {
-			sond_graph_node_set_property_string(node, "weggelegt_fuer", tag);
-			ok = sond_client_save_node(client, node, error);
-		} else
-			ok = TRUE;
-		g_object_unref(node);
-	}
-	sond_client_unlock_node(client, id, NULL);
-
-	return ok;
-}
-
 gchar* sond_aufgabe_server_wahrende(SondClient *client, gint64 frist_id, GError **error) {
 	GPtrArray *kanten = sond_client_load_edges(client, frist_id, SOND_AUFGABE_KANTE_WAHRT, TRUE,
 			error);

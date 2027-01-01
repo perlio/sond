@@ -598,7 +598,7 @@ void sond_drucken_einstellungen(GtkWindow *parent) {
 	GtkWidget *fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	GtkWidget *probe = gtk_button_new_with_label("Probedruck");
 	GtkWidget *nein = gtk_button_new_with_label("Abbrechen");
-	GtkWidget *ja = gtk_button_new_with_label("Speichern");
+	GtkWidget *ja = gtk_button_new_with_label("Ok");
 
 	f->nummern = g_array_new(FALSE, FALSE, sizeof(gint));
 	f->fenster = gtk_window_new();

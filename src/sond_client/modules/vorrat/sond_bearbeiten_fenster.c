@@ -38,8 +38,6 @@ struct _SondBearbeiten {
 	void (*geaendert)(gpointer);
 	gpointer geaendert_data;
 	GtkWidget *haken;           /* nullable */
-	gchar* (*nehmen)(gpointer); /* die angehakten Gründe, nach dem Speichern; sonst NULL */
-	gpointer nehmen_data;
 };
 
 static void bearbeiten_free(gpointer data) {
@@ -400,17 +398,6 @@ static void on_knopf(GtkButton *button, gpointer user_data) {
 
 		return;
 	}
-	if (b->nehmen) {
-		g_autofree gchar *meldung = b->nehmen(b->nehmen_data);
-
-		if (meldung) {
-			GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", meldung);
-
-			gtk_alert_dialog_show(dialog,
-					gtk_window_get_transient_for(GTK_WINDOW(b->fenster)));
-			g_object_unref(dialog);
-		}
-	}
 	gtk_window_destroy(GTK_WINDOW(b->fenster));
 }
 
@@ -496,12 +483,7 @@ void sond_bearbeiten_set_haken(SondBearbeiten *b, GtkWidget *haken) {
 	g_set_object(&b->haken, haken);
 }
 
-void sond_bearbeiten_set_stapel(SondBearbeiten *b, gchar* (*nehmen)(gpointer), gpointer data) {
-	b->nehmen = nehmen;
-	b->nehmen_data = data;
-}
-
-void sond_bearbeiten_knopf(SondBearbeiten *b, const gchar *text, const gchar *tooltip,
+GtkWidget* sond_bearbeiten_knopf(SondBearbeiten *b, const gchar *text, const gchar *tooltip,
 		SondBearbeitenHandlung handlung, gpointer data) {
 	GtkWidget *button = gtk_button_new_with_label(text);
 
@@ -512,13 +494,16 @@ void sond_bearbeiten_knopf(SondBearbeiten *b, const gchar *text, const gchar *to
 	g_object_set_data(G_OBJECT(button), "data", data);
 	g_signal_connect(button, "clicked", G_CALLBACK(on_knopf), b);
 	gtk_box_append(GTK_BOX(b->leiste), button);
+
+	return button;
 }
 
 void sond_bearbeiten_zeigen(SondBearbeiten *b, GtkWindow *parent, GtkWidget *unten) {
 	GtkWidget *abbrechen = gtk_button_new_with_label("Abbrechen");
 
-	/* mit eigenem Teil @unten wird verfügt: ein Stapel spielt dabei keine Rolle */
-	if (!unten)
+	/* der Stapel nur beim Aufruf von dort (er hat die Häkchen), nicht beim Verfügen und
+	 * nicht aus der Akte */
+	if (b->haken)
 		sond_vorrat_anlass(b, b->client, b->akte_id, b->haken);
 	if (gtk_widget_get_first_child(b->anlass))
 		gtk_box_append(GTK_BOX(b->box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));

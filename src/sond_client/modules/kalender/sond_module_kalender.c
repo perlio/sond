@@ -17,6 +17,7 @@
  */
 
 #include "sond_module_kalender.h"
+#include "../../sond_client_auffrischen.h"
 #include "../../sond_client.h"
 #include "../../../sond_graph/sond_graph_node.h"
 #include "../../../sond_graph/sond_graph_edge.h"
@@ -119,6 +120,7 @@ typedef struct {
     GPtrArray *sichtbar;    /* Eintrag*, nicht Besitzer */
     GPtrArray *treffer_kopf;
     GPtrArray *treffer_koerper;
+	SondAuffrischen *auffrischen;
 } KalenderPrivate;
 
 static const gchar *WOCHENTAGE[] = { "", "Mo", "Di", "Mi", "Do", "Fr", "Sa", "So" };
@@ -282,6 +284,7 @@ static void treffer_merken(GPtrArray *liste, gdouble x, gdouble y, gdouble w, gd
 static void priv_free(gpointer data) {
     KalenderPrivate *priv = data;
 
+    sond_auffrischen_free(priv->auffrischen);
     if (priv->laden_timer)
         g_source_remove(priv->laden_timer);
     if (priv->scroll_timer)
@@ -1378,7 +1381,7 @@ static void on_heute(GtkButton *button, gpointer user_data) {
     laden(priv);
 }
 
-static void on_aktualisieren(GtkButton *button, gpointer user_data) {
+static void auffrischen(gpointer user_data) {
     laden(user_data);
 }
 
@@ -1603,8 +1606,6 @@ GtkWidget* sond_module_kalender_new(SondClient *client) {
     GtkWidget *btn_heute = gtk_button_new_with_label("Heute");
     GtkWidget *btn_zurueck = gtk_button_new_with_label("<");
     GtkWidget *btn_vor = gtk_button_new_with_label(">");
-    GtkWidget *btn_neu = gtk_button_new_with_label("Aktualisieren");
-
     gtk_box_append(GTK_BOX(main_box), navi);
     gtk_box_append(GTK_BOX(navi), btn_heute);
     gtk_box_append(GTK_BOX(navi), btn_zurueck);
@@ -1612,7 +1613,6 @@ GtkWidget* sond_module_kalender_new(SondClient *client) {
     g_signal_connect(btn_heute, "clicked", G_CALLBACK(on_heute), priv);
     g_signal_connect(btn_zurueck, "clicked", G_CALLBACK(on_zurueck), priv);
     g_signal_connect(btn_vor, "clicked", G_CALLBACK(on_vor), priv);
-    g_signal_connect(btn_neu, "clicked", G_CALLBACK(on_aktualisieren), priv);
 
     priv->entry_datum = sond_datum_feld_new();
     gtk_box_append(GTK_BOX(navi), priv->entry_datum);
@@ -1637,7 +1637,6 @@ GtkWidget* sond_module_kalender_new(SondClient *client) {
 
     g_signal_connect(btn_neu_termin, "clicked", G_CALLBACK(on_neu_termin), priv);
     gtk_box_append(GTK_BOX(navi), btn_neu_termin);
-    gtk_box_append(GTK_BOX(navi), btn_neu);
 
     /* Zeile 2: Sachbearbeiter und Status */
     GtkWidget *filter = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -1726,6 +1725,8 @@ GtkWidget* sond_module_kalender_new(SondClient *client) {
     titel_setzen(priv);
     datum_anzeigen(priv);
     g_signal_connect(main_box, "map", G_CALLBACK(on_main_box_map), priv);
+    priv->auffrischen = sond_auffrischen_new(priv->client, main_box, NULL, priv->scroll, NULL,
+            auffrischen, priv);
 
     return main_box;
 }

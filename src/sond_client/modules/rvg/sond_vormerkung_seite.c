@@ -326,7 +326,7 @@ static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
 	GtkWidget *grid = gtk_grid_new();
 	GtkWidget *fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	GtkWidget *nein = gtk_button_new_with_label("Abbrechen");
-	GtkWidget *ja = gtk_button_new_with_label("Speichern");
+	GtkWidget *ja = gtk_button_new_with_label("Ok");
 	g_autofree gchar *heute = kal_heute_iso();
 	g_autofree gchar *datum = kal_datum_anzeige(alt ? alt->datum : heute);
 	guint nr = 0;

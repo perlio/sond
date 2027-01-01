@@ -75,6 +75,7 @@ typedef struct {
     
     GtkWidget *btn_neue_akte;
     GtkWidget *stapel_hinweis;     /* "Akte liegt auf dem Stapel" */
+    GtkWidget *btn_stapel;         /* in den eigenen Stapel; weggelegt wird nicht hier */
     GtkWidget *btn_abrechnung;     /* auf der Seite "Aktenkonto" */
     GtkWidget *btn_ok;
     GtkWidget *btn_speichern;
@@ -1135,17 +1136,39 @@ static GHashTable* ausloeser_laden(SondModuleAktePrivate *priv, const GPtrArray 
 
 /* mehr als dass sie dort liegt, steht hier nicht; warum, zeigen die Register */
 static void stapel_hinweis_zeigen(SondModuleAktePrivate *priv) {
-    gboolean liegt = FALSE;
+    SondVorratStand stand = { 0 };
 
     if (priv->current_node && sond_graph_node_get_id(priv->current_node) > 0) {
         guint alt = sond_client_set_io_timeout(priv->client, SERVER_KURZ_TIMEOUT);
 
-        liegt = sond_vorrat_liegt_vor(priv->client,
-                sond_graph_node_get_id(priv->current_node));
+        sond_vorrat_stand(priv->client, sond_graph_node_get_id(priv->current_node), &stand);
         sond_client_set_io_timeout(priv->client, alt);
     }
-    if (priv->stapel_hinweis)
-        gtk_widget_set_visible(priv->stapel_hinweis, liegt);
+    if (!priv->stapel_hinweis)
+        return;
+    gtk_label_set_text(GTK_LABEL(priv->stapel_hinweis), stand.liegt_eigen ?
+            "Akte liegt in meinem Stapel" : "Akte liegt auf dem Stapel");
+    gtk_widget_set_visible(priv->stapel_hinweis, stand.liegt);
+    gtk_widget_set_visible(priv->btn_stapel, stand.eigener && !stand.liegt_eigen);
+}
+
+static void on_stapel_clicked(GtkButton *button, gpointer user_data) {
+    SondModuleAktePrivate *priv = user_data;
+    GError *error = NULL;
+    gint64 id = 0;
+
+    if (!priv->current_node || (id = sond_graph_node_get_id(priv->current_node)) <= 0)
+        return;
+    if (!sond_vorrat_ziehen(priv->client, id, &error)) {
+        GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(button));
+        GtkAlertDialog *dialog = gtk_alert_dialog_new("%s",
+                error ? error->message : "Nicht gespeichert.");
+
+        gtk_alert_dialog_show(dialog, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL);
+        g_object_unref(dialog);
+        g_clear_error(&error);
+    }
+    stapel_hinweis_zeigen(priv);
 }
 
 /* Termine der Akte: Knoten, auf die die Akte mit einer Kante "Termin" zeigt */
@@ -3580,6 +3603,10 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
     gtk_widget_add_css_class(priv->stapel_hinweis, "heading");
     gtk_widget_set_visible(priv->stapel_hinweis, FALSE);
     gtk_box_append(GTK_BOX(status_box), priv->stapel_hinweis);
+    priv->btn_stapel = gtk_button_new_with_label("In meinen Stapel");
+    gtk_widget_set_visible(priv->btn_stapel, FALSE);
+    g_signal_connect(priv->btn_stapel, "clicked", G_CALLBACK(on_stapel_clicked), priv);
+    gtk_box_append(GTK_BOX(status_box), priv->btn_stapel);
     gtk_box_append(GTK_BOX(status_box), spacer);
     
     priv->btn_ablegen = gtk_button_new_with_label("Akte ablegen");

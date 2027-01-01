@@ -26,6 +26,7 @@
 #include "sond_server_mail.h"
 #include "sond_server_archiv_job.h"
 #include "sond_server_auth.h"
+#include "sond_server_ws.h"
 #include "../sond_graph/sond_graph_db.h"
 #include "../sond_graph/sond_graph_node.h"
 #include "../sond_graph/sond_graph_edge.h"
@@ -67,6 +68,8 @@ struct _SondServer {
 
     /* OCR */
     OcrManager *ocr_manager;  // NEU HINZUFÜGEN
+
+    SondServerWs *ws;         /* Änderungsmeldungen an die Clients */
 };
 
 G_DEFINE_TYPE(SondServer, sond_server, G_TYPE_OBJECT)
@@ -582,6 +585,9 @@ static void handle_node_save(SoupServer *soup_server,
         return;
     }
 
+    sond_server_ws_melden(server->ws, "node", "save", sond_graph_node_get_id(node),
+            sond_graph_node_get_label(node), 0, 0);
+
     /* Gespeicherten Node zurück serialisieren */
     gchar *response_json = sond_graph_node_to_json(node);
     send_success_response(msg, response_json);
@@ -884,6 +890,8 @@ static void handle_node_delete(SoupServer *soup_server,
         return;
     }
 
+    sond_server_ws_melden(server->ws, "node", "delete", node_id, NULL, 0, 0);
+
     send_success_response(msg, NULL);
 }
 
@@ -940,6 +948,9 @@ static void handle_node_save_with_edges(SoupServer *soup_server,
         g_object_unref(node);
         return;
     }
+
+    sond_server_ws_melden(server->ws, "node", "save", sond_graph_node_get_id(node),
+            sond_graph_node_get_label(node), 0, 0);
 
     gchar *response_json = sond_graph_node_to_json(node);
     send_success_response(msg, response_json);
@@ -999,6 +1010,10 @@ static void handle_edge_save(SoupServer *soup_server,
         return;
     }
 
+    sond_server_ws_melden(server->ws, "edge", "save", sond_graph_edge_get_id(edge),
+            sond_graph_edge_get_label(edge), sond_graph_edge_get_source_id(edge),
+            sond_graph_edge_get_target_id(edge));
+
     gchar *response_json = sond_graph_edge_to_json(edge);
 
     send_success_response(msg, response_json);
@@ -1048,6 +1063,8 @@ static void handle_edge_delete(SoupServer *soup_server,
         g_clear_error(&error);
         return;
     }
+
+    sond_server_ws_melden(server->ws, "edge", "delete", edge_id, NULL, 0, 0);
 
     send_success_response(msg, NULL);
 }
@@ -1440,6 +1457,8 @@ static void handle_node_create_and_lock(SoupServer *soup_server,
 
     /* Erfolg - Node zurückgeben */
     gchar *response_json = sond_graph_node_to_json(node);
+    sond_server_ws_melden(server->ws, "node", "save", sond_graph_node_get_id(node),
+            sond_graph_node_get_label(node), 0, 0);
     send_success_response(msg, response_json);
 
     g_free(response_json);
@@ -1624,6 +1643,8 @@ static void sond_server_finalize(GObject *object) {
     if (self->running) {
         sond_server_stop(self);
     }
+
+    g_clear_pointer(&self->ws, sond_server_ws_free);
 
     if (self->soup_server) {
         g_object_unref(self->soup_server);
@@ -1910,6 +1931,8 @@ static gboolean sond_server_prepare(SondServer*server,
     /* SessionManager erstellen */
     server->session_manager = session_manager_new(server->session_lifetime_hours,
                                                    server->session_inactivity_minutes);
+
+    server->ws = sond_server_ws_new(server->soup_server, server->session_manager);
 
     /* Routes registrieren */
     

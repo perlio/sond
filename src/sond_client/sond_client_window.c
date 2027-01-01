@@ -26,6 +26,7 @@
 #include "modules/sond_module_buero.h"
 #include "modules/buch/sond_module_buch.h"
 #include "modules/vorrat/sond_fristwarnung.h"
+#include "modules/nachricht/sond_nachricht_leiste.h"
 #include "../sond_log_and_error.h"
 
 struct _SondClientWindow {
@@ -37,6 +38,10 @@ struct _SondClientWindow {
     GtkWidget *main_stack;
     GtkWidget *umschalter;
     GtkWidget *anmeldung;       /* Zustand in der Titelleiste; Klick meldet an */
+    GtkWidget *teilung;         /* Module links, Nachrichten rechts */
+    GtkWidget *leiste;
+    GtkWidget *nachrichten;     /* Knopf in der Titelleiste */
+    gint leiste_breite;
     
     /* Module */
     GtkWidget *module_akte;
@@ -124,6 +129,80 @@ static void on_anmeldung_clicked(GtkButton *button, gpointer user_data) {
         sond_client_verbinden(client);
 }
 
+/* Leiste "Nachrichten": offen und Breite je Arbeitsplatz */
+static gchar* leiste_datei(void) {
+    return g_build_filename(g_get_user_config_dir(), "sond", "nachrichten.ini", NULL);
+}
+
+static gboolean breite_setzen(gpointer user_data) {
+    SondClientWindow *self = user_data;
+    gint ganz = self->teilung ? gtk_widget_get_width(self->teilung) : 0;
+
+    /* beim Start ist das Fenster noch nicht angeordnet: später noch einmal */
+    if (ganz <= 0)
+        return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(self->nachrichten));
+    if (ganz > self->leiste_breite)
+        gtk_paned_set_position(GTK_PANED(self->teilung), ganz - self->leiste_breite);
+
+    return G_SOURCE_REMOVE;
+}
+
+static void breite_merken(SondClientWindow *self) {
+    gint breite = gtk_widget_get_mapped(self->leiste) ? gtk_widget_get_width(self->leiste) : 0;
+
+    /* gtk_widget_get_width() zählt die Ränder nicht mit */
+    if (breite > 0)
+        self->leiste_breite = breite + 12;
+}
+
+static void on_nachrichten_toggled(GtkToggleButton *knopf, gpointer user_data) {
+    SondClientWindow *self = user_data;
+    gboolean offen = gtk_toggle_button_get_active(knopf);
+
+    if (!offen)
+        breite_merken(self);
+    gtk_widget_set_visible(self->leiste, offen);
+    if (offen)
+        g_timeout_add_full(G_PRIORITY_LOW, 50, breite_setzen, g_object_ref(self), g_object_unref);
+}
+
+static void on_ungelesen(guint anzahl, gpointer user_data) {
+    SondClientWindow *self = user_data;
+    g_autofree gchar *text = anzahl ? g_strdup_printf("Nachrichten (%u)", anzahl) :
+            g_strdup("Nachrichten");
+
+    gtk_button_set_label(GTK_BUTTON(self->nachrichten), text);
+    if (anzahl)
+        gtk_widget_add_css_class(self->nachrichten, "suggested-action");
+    else
+        gtk_widget_remove_css_class(self->nachrichten, "suggested-action");
+}
+
+static void leiste_laden(SondClientWindow *self) {
+    g_autoptr(GKeyFile) datei = g_key_file_new();
+    g_autofree gchar *pfad = leiste_datei();
+
+    g_key_file_load_from_file(datei, pfad, G_KEY_FILE_NONE, NULL);
+    self->leiste_breite = g_key_file_get_integer(datei, "leiste", "breite", NULL);
+    if (self->leiste_breite <= 0)
+        self->leiste_breite = 300;
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(self->nachrichten),
+            g_key_file_get_boolean(datei, "leiste", "offen", NULL));
+}
+
+static void leiste_speichern(SondClientWindow *self) {
+    g_autoptr(GKeyFile) datei = g_key_file_new();
+    g_autofree gchar *pfad = leiste_datei();
+    g_autofree gchar *ordner = g_path_get_dirname(pfad);
+
+    breite_merken(self);
+    g_key_file_set_integer(datei, "leiste", "breite", self->leiste_breite);
+    g_key_file_set_boolean(datei, "leiste", "offen",
+            gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(self->nachrichten)));
+    g_mkdir_with_parents(ordner, 0700);
+    g_key_file_save_to_file(datei, pfad, NULL);
+}
+
 /* Schließen des Clients: alle Module führen ihr "Abbrechen" aus (s. sond_module.h) */
 static gboolean on_close_request(GtkWindow *window, gpointer user_data) {
     SondClientWindow *self = SOND_CLIENT_WINDOW(window);
@@ -132,6 +211,7 @@ static gboolean on_close_request(GtkWindow *window, gpointer user_data) {
 
     /* beim Beenden wird nicht mehr nach der Anmeldung gefragt */
     sond_client_hintergrund_beginn(self->client);
+    leiste_speichern(self);
     sond_module_abort_stack(GTK_STACK(self->main_stack));
 
     return FALSE;   //Schließen fortsetzen
@@ -157,7 +237,12 @@ static void sond_client_window_init(SondClientWindow *self) {
     gtk_stack_set_transition_type(GTK_STACK(self->main_stack), 
                                    GTK_STACK_TRANSITION_TYPE_SLIDE_LEFT_RIGHT);
     gtk_widget_set_vexpand(self->main_stack, TRUE);
-    gtk_box_append(GTK_BOX(main_box), self->main_stack);
+    self->teilung = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_set_vexpand(self->teilung, TRUE);
+    gtk_paned_set_start_child(GTK_PANED(self->teilung), self->main_stack);
+    gtk_paned_set_resize_start_child(GTK_PANED(self->teilung), TRUE);
+    gtk_paned_set_shrink_start_child(GTK_PANED(self->teilung), FALSE);
+    gtk_box_append(GTK_BOX(main_box), self->teilung);
     g_signal_connect(self->main_stack, "notify::visible-child-name",
                      G_CALLBACK(on_modul_gewechselt), self);
 
@@ -171,6 +256,10 @@ static void sond_client_window_init(SondClientWindow *self) {
     gtk_button_set_has_frame(GTK_BUTTON(self->anmeldung), FALSE);
     g_signal_connect(self->anmeldung, "clicked", G_CALLBACK(on_anmeldung_clicked), self);
     gtk_header_bar_pack_end(GTK_HEADER_BAR(header), self->anmeldung);
+
+    self->nachrichten = gtk_toggle_button_new_with_label("Nachrichten");
+    g_signal_connect(self->nachrichten, "toggled", G_CALLBACK(on_nachrichten_toggled), self);
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(header), self->nachrichten);
     
     /* Platzhalter für leere Ansicht */
     GtkWidget *welcome = gtk_label_new("Bitte wählen Sie ein Modul aus.");
@@ -213,6 +302,13 @@ SondClientWindow* sond_client_window_new(GtkApplication *app, SondClient *client
     /* Verwaltungs-Modul erstellen */
     window->module_verwaltung = sond_module_verwaltung_new(client);
     gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_verwaltung, "verwaltung", "Verwaltung");
+
+    window->leiste = sond_nachricht_leiste_new(client, on_ungelesen, window);
+    gtk_widget_set_visible(window->leiste, FALSE);
+    gtk_paned_set_end_child(GTK_PANED(window->teilung), window->leiste);
+    gtk_paned_set_resize_end_child(GTK_PANED(window->teilung), FALSE);
+    gtk_paned_set_shrink_end_child(GTK_PANED(window->teilung), FALSE);
+    leiste_laden(window);
 
     sond_fristwarnung_starten(GTK_WINDOW(window), client);
     g_signal_connect_object(client, "zustand", G_CALLBACK(on_zustand), window,

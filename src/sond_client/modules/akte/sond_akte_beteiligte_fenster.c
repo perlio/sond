@@ -726,7 +726,7 @@ void sond_akte_beteiligte_bearbeiten(GtkWindow *parent, SondClient *client, gint
     GtkWidget *leiste = knopfleiste(box);
 
     knopf(leiste, "Abbrechen", G_CALLBACK(schliessen), NULL);
-    b->btn_speichern = knopf(leiste, "Speichern", G_CALLBACK(on_speichern), b);
+    b->btn_speichern = knopf(leiste, "Ok", G_CALLBACK(on_speichern), b);
     gtk_widget_add_css_class(b->btn_speichern, "suggested-action");
 
     b->anrede_standard = g_strdup("");

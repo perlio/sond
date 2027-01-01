@@ -20,6 +20,7 @@
 
 #include <string.h>
 
+#include "../../sond_client_auffrischen.h"
 #include "../../../gtk4/sond_datum_feld.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../rvg/sond_rvg.h"
@@ -39,6 +40,7 @@ typedef struct {
 	GtkSizeGroup *spalten[SPALTEN - 1];
 	GPtrArray *konten;          /* SondKonto*, wie zuletzt geladen */
 	GPtrArray *buchungen;       /* SondBuchung*, für Saldo und Sperren */
+	SondAuffrischen *auffrischen;
 } Seite;
 
 static void seite_free(gpointer data) {
@@ -49,6 +51,7 @@ static void seite_free(gpointer data) {
 	g_clear_pointer(&s->konten, g_ptr_array_unref);
 	g_clear_pointer(&s->buchungen, g_ptr_array_unref);
 	g_clear_pointer(&s->abschluesse, g_ptr_array_unref);
+	sond_auffrischen_free(s->auffrischen);
 	g_object_unref(s->client);
 	g_free(s);
 }
@@ -201,7 +204,11 @@ static void zeigen(Seite *s) {
 				anfang ? anfang : "", saldo };
 
 		row = gtk_list_box_row_new();
-		gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), zeile_bauen(s, texte));
+		GtkWidget *inhalt = zeile_bauen(s, texte);
+
+		g_object_set_data(G_OBJECT(inhalt), SOND_AUFFRISCHEN_SCHLUESSEL,
+				GSIZE_TO_POINTER((gsize) k->id));
+		gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), inhalt);
 		g_object_set_data(G_OBJECT(row), "konto", k);
 		gtk_list_box_append(GTK_LIST_BOX(s->liste), row);
 	}
@@ -461,7 +468,7 @@ static void fenster_zeigen(Seite *s, const SondKonto *alt) {
 	GtkWidget *grid = gtk_grid_new();
 	GtkWidget *fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	GtkWidget *nein = gtk_button_new_with_label("Abbrechen");
-	GtkWidget *ja = gtk_button_new_with_label("Speichern");
+	GtkWidget *ja = gtk_button_new_with_label("Ok");
 	gint nr = 0;
 
 	e->seite = g_object_ref(s->seite);
@@ -732,7 +739,7 @@ static void on_alle(GtkCheckButton *haken, gpointer user_data) {
 	zeigen(user_data);
 }
 
-static void on_aktualisieren(GtkButton *button, gpointer user_data) {
+static void auffrischen(gpointer user_data) {
 	laden(user_data);
 }
 
@@ -774,7 +781,6 @@ GtkWidget* sond_konten_seite_new(SondClient *client) {
 	s->btn_neu = knopf(s, leiste, "Neu …", G_CALLBACK(on_neu));
 	s->btn_vorschlag = knopf(s, leiste, "Vorschlag SKR03 anlegen",
 			G_CALLBACK(on_vorschlag));
-	knopf(s, leiste, "Aktualisieren", G_CALLBACK(on_aktualisieren));
 	s->alle = gtk_check_button_new_with_label("auch ausgeblendete");
 	g_signal_connect(s->alle, "toggled", G_CALLBACK(on_alle), s);
 	gtk_box_append(GTK_BOX(leiste), s->alle);
@@ -808,6 +814,7 @@ GtkWidget* sond_konten_seite_new(SondClient *client) {
 	g_object_set_data_full(G_OBJECT(s->seite), "seite", s, seite_free);
 	g_signal_connect(s->seite, "map", G_CALLBACK(on_map), s);
 	knoepfe(s);
+	s->auffrischen = sond_auffrischen_new(client, s->seite, NULL, s->liste, NULL, auffrischen, s);
 
 	return s->seite;
 }

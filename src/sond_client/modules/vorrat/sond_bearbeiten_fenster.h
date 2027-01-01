@@ -63,18 +63,14 @@ void sond_bearbeiten_set_zugestellt(SondBearbeiten *b, gchar* (*tag)(gpointer), 
 void sond_bearbeiten_set_geaendert(SondBearbeiten *b, void (*geaendert)(gpointer),
 		gpointer data);
 
-/* die Sachbearbeiter-Häkchen der Stapel-Seite; ohne sie gilt die Vorgabe */
+/* die Sachbearbeiter-Häkchen der Stapel-Seite; nur mit ihnen zeigt das Fenster den Stapel */
 void sond_bearbeiten_set_haken(SondBearbeiten *b, GtkWidget *haken);
-/* die Akte liegt vor: @nehmen erledigt nach dem Speichern, was bei den Gründen angehakt ist,
- * und liefert, was dazu zu melden ist (nullable, g_free) */
-void sond_bearbeiten_set_stapel(SondBearbeiten *b, gchar* (*nehmen)(gpointer), gpointer data);
-
 /* die Knöpfe in der Reihenfolge des Anlegens; "Abbrechen" folgt von selbst */
-void sond_bearbeiten_knopf(SondBearbeiten *b, const gchar *text, const gchar *tooltip,
+GtkWidget* sond_bearbeiten_knopf(SondBearbeiten *b, const gchar *text, const gchar *tooltip,
 		SondBearbeitenHandlung handlung, gpointer data);
 
 /* @unten (nullable): tritt an die Stelle der Auftragsmaske, die er selbst einbaut; ohne ihn
- * erscheint, warum die Akte vorliegt */
+ * baut er diese ein */
 void sond_bearbeiten_zeigen(SondBearbeiten *b, GtkWindow *parent, GtkWidget *unten);
 
 /* die Aufgaben samt Tondateien anlegen, alles oder nichts */

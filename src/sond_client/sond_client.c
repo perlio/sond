@@ -399,6 +399,23 @@ const gchar* sond_client_get_server_url(SondClient *client) {
     return client->server_url;
 }
 
+static void add_auth_header(SondClient *client, SoupMessage *msg);
+
+SoupMessage* sond_client_websocket_anfrage(SondClient *client, const gchar *pfad) {
+    g_return_val_if_fail(SOND_IS_CLIENT(client), NULL);
+
+    if (!client->session_token || client->ohne_verbindung)
+        return NULL;
+
+    g_autofree gchar *url = g_strdup_printf("%s%s", client->server_url, pfad);
+    SoupMessage *msg = soup_message_new("GET", url);
+
+    if (msg)
+        add_auth_header(client, msg);
+
+    return msg;
+}
+
 const gchar* sond_client_get_seafile_url(SondClient *client) {
     g_return_val_if_fail(SOND_IS_CLIENT(client), NULL);
     return client->seafile_url;

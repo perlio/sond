@@ -17,9 +17,8 @@
  */
 
 /*
- * Der Stapel: je Akte einmal. Auf ihn bringen sie Vorlagen, fällige Wiedervorlagen und bald
- * ablaufende Fristen; liegt sie dort, gehören alle ihre offenen Fristen dazu.
- * Ohne GTK.
+ * Der Stapel eines Sachbearbeiters: Kanten "Stapel" Sachbearbeiter -> Akte. Er legt sich Akten
+ * selbst hinein; fällige Wiedervorlagen und nahe Fristen tun es beim Aufruf. Ohne GTK.
  */
 
 #ifndef SOND_STAPEL_H
@@ -30,7 +29,9 @@
 G_BEGIN_DECLS
 
 #define SOND_STAPEL_FRIST_VORLAUF 7     /* Tage vor Ablauf */
-#define SOND_STAPEL_FRIST_RUECKKEHR 2   /* Arbeitstage vor Ablauf, wenn weggelegt */
+#define SOND_STAPEL_KANTE "Stapel"      /* Sachbearbeiter -> Akte */
+/* an der Kante: "" bzw. fehlt = liegt im Stapel, sonst die beim Weglegen nahen Fristen */
+#define SOND_STAPEL_WEGGELEGT "weggelegt"
 
 typedef enum {
 	SOND_STAPEL_WIEDERVORLAGE, SOND_STAPEL_FRIST
@@ -44,7 +45,6 @@ typedef struct {
 	gchar *text;            /* Grund bzw. Text, darf fehlen */
 	GPtrArray *sb;          /* nur Wiedervorlage: an wen; NULL: Sachbearbeiter der Akte */
 	gchar *von;             /* nur Wiedervorlage: Konto dessen, der sie angelegt hat */
-	gboolean weggelegt;     /* nur Frist: vom Stapel genommen */
 	gchar *bei;             /* nur Frist: an wen ein offener Auftrag dazu ging, sonst NULL */
 } SondStapelPunkt;
 
@@ -57,13 +57,35 @@ gboolean sond_stapel_faellig(SondStapelArt art, const gchar *datum, const gchar 
 /* Montag bis Freitag ohne die Feiertage in NRW */
 gboolean sond_stapel_arbeitstag(const GDate *datum);
 
-/* "JJJJ-MM-TT", an dem eine weggelegte Frist mit Ablauf @ende wiederkommt (g_free); NULL bei
- * ungültigem Datum */
-gchar* sond_stapel_rueckkehr(const gchar *ende);
+/* "JJJJ-MM-TT" des ersten Arbeitstags nach @heute (g_free); NULL bei ungültigem Datum */
+gchar* sond_stapel_naechster_arbeitstag(const gchar *heute);
 
-/* bringt der Punkt seine Akte auf den Stapel? Alle außer einer noch fernen Frist und einer
- * weggelegten vor ihrer Rückkehr */
-gboolean sond_stapel_traegt(const SondStapelPunkt *p, const gchar *heute);
+/* bringt der Punkt seine Akte in den Stapel: fällige Wiedervorlage oder nahe Frist */
+gboolean sond_stapel_anlass(const SondStapelPunkt *p, const gchar *heute);
+
+/* verbietet er das Weglegen: fällige Wiedervorlage oder Frist, die spätestens am nächsten
+ * Arbeitstag abläuft */
+gboolean sond_stapel_sperrt(const SondStapelPunkt *p, const gchar *heute);
+
+/* betrifft er den Sachbearbeiter @sb? @akte_sb: die der Akte (gchar*, darf fehlen). Eine
+ * Wiedervorlage geht an die in ihr genannten, sonst alles an die der Akte; ohne solche an jeden. */
+gboolean sond_stapel_gehoert(const SondStapelPunkt *p, const GPtrArray *akte_sb, const gchar *sb);
+
+/* was an der Kante zu tun ist */
+typedef enum {
+	SOND_STAPEL_NICHTS, SOND_STAPEL_ANLEGEN, SOND_STAPEL_HERVORHOLEN, SOND_STAPEL_ENTFERNEN
+} SondStapelTun;
+
+/* @punkte: die einer Akte, die den Sachbearbeiter betreffen (SondStapelPunkt, darf NULL sein) */
+SondStapelTun sond_stapel_abgleich(gboolean kante, const gchar *weggelegt, const GPtrArray *punkte,
+		const gchar *heute);
+
+/* liegt die Akte nach @tun im Stapel? */
+gboolean sond_stapel_liegt(gboolean kante, const gchar *weggelegt, SondStapelTun tun);
+
+/* Was beim Weglegen an die Kante kommt (g_free): die nahen Fristen. NULL: die Kante kann weg.
+ * Vorher mit sond_stapel_sperrt() prüfen. */
+gchar* sond_stapel_merkmal(const GPtrArray *punkte, const gchar *heute);
 
 /* sortiert so, dass die Punkte einer Akte beisammenstehen (element-type SondStapelPunkt):
  * Akten mit Frist zuerst, die nächste oben; dann die übrigen, die am längsten liegende oben.

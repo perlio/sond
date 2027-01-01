@@ -34,15 +34,9 @@ gboolean sond_aufgabe_anlegen(SondClient *client, SondAufgabe *a, GError **error
  * nachgeführt. */
 gboolean sond_aufgabe_server_erledigen(SondClient *client, SondAufgabe *a, GError **error);
 
-/* Wiedervorlage löschen; gibt es sie nicht mehr, ist das kein Fehler */
-gboolean sond_aufgabe_server_wv_loeschen(SondClient *client, gint64 id, GError **error);
-
 /* Frist als erledigt vermerken; gibt es den Knoten nicht
  * mehr oder ist er schon erledigt, ist das kein Fehler */
 gboolean sond_aufgabe_server_grund_erledigen(SondClient *client, gint64 id, GError **error);
-
-/* Frist vom Stapel nehmen, sie bleibt offen; gilt, solange ihr Ende dasselbe ist */
-gboolean sond_aufgabe_server_frist_weglegen(SondClient *client, gint64 id, GError **error);
 
 /* die offenen Aufträge, die die Frist wahren sollen, je Zeile einer (g_free); NULL: keiner oder
  * Fehler (dann @error) */

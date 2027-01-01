@@ -200,7 +200,25 @@ beim Erstellen eines Schreibens.
 
 ### #299 Benachrichtigung per WebSocket und Messenger (Client)
 
-Status: Konzept (24.12.2026, mit Nutzer besprochen), nichts gebaut.
+Status: WebSocket und Messenger gebaut (01.01.2027), gegen den echten Server nicht ausprobiert; der
+Server muss in WSL neu gebaut werden.
+
+- Server "/ws" (sond_server_ws.c): meldet Art, Aktion, ID, Label und bei Kanten Quelle und Ziel an
+  alle angemeldeten Clients. save-with-edges meldet nur den Knoten. Hinter einem Reverse-Proxy
+  muss er den WebSocket-Upgrade durchreichen.
+- Client (sond_client_ereignisse.c): hält die Verbindung, verbindet nach Abbruch neu.
+- Nachrichten (modules/nachricht): Knoten "Nachricht", Kanten "NachrichtVon" und "NachrichtAn"
+  ("gelesen"). Leiste rechts, Knopf "Nachrichten" mit Zähler in der Titelleiste; offen und Breite
+  in nachrichten.ini. Gruppen: Alle, Anwälte, Sekretariat; wer nicht dazugehört, bekommt die
+  Antworten an die Gruppe nicht. "In die E-Akte" legt einen Aktenvermerk an.
+- Eingangskorb, Stapel und Aufträge (Büro) laden sich bei Änderungen selbst neu, solange sie zu
+  sehen sind; Auswahl und Rollstand bleiben (sond_client_auffrischen.c). Der Knopf
+  "Aktualisieren" ist dort entfallen. Ebenso Aufträge in der Akte, Ausgang, Rechnungen,
+  Kalender und Konten. Ist ein Fenster davor offen, wird erst nach dem Schließen geladen.
+- Offen: Aktualisierung anderer Ansichten (E-Akte selbst, Journal, Sperren); die Leiste lädt
+  immer alle Nachrichten (kein Zeitfilter).
+
+Ursprüngliches Konzept (24.12.2026, mit Nutzer besprochen):
 
 Eine WebSocket-Verbindung je angemeldetem Client. Gespeichert wird über die vorhandenen Aufrufe, der
 WebSocket meldet nur, welcher Knoten welcher Art sich geändert hat; der Client entscheidet, ob es
@@ -497,6 +515,8 @@ Akte) mit "Stornieren" und "Berichtigen".
 - Beteiligte: das Fenster öffnet direkt, der Kontakt wird darin gesucht oder über "Neuer Kontakt …" angelegt.
 - Auszugnummer entfallen (01.01.2027). Buchungen ohne Knoten "Auszug" (abgebrochenes Speichern)
   werden beim nächsten Buchen oder Berichtigen auf demselben Konto gelöscht.
+- Knöpfe (01.01.2027): In Fenstern heißt speichern und schließen "Ok", "Abbrechen" schließt ohne
+  Speichern; "Speichern" nur, wo nichts geschlossen wird (Aktenmodul, Einstellungsseiten).
 - Kontaktseite (01.01.2027): geteilt, links ein Suchfeld (Name, Vorname, Ort, Rufnummer) mit
   Treffern bzw. den zuletzt geöffneten (je Arbeitsplatz, Datei sond/kontakte_zuletzt), rechts die
   Kontaktansicht; dieselbe Ansicht im Kontaktfenster. "Neuer Kontakt …" ohne Zwischenfenster.
@@ -544,6 +564,21 @@ Offen: Hinweis/Liste zu nicht weitergeleitetem Fremdgeld (Vorschlag).
 Status: Konzept (27.12.2026); gebaut ist nur der Erledigt-Vermerk für Fristen (nicht ausprobiert):
 Knopf "Erledigt" bzw. "Wieder öffnen" im Fristfenster, Vermerk erledigt_am (Zeitpunkt) und erledigt_von am Termin;
 im Kalender mit Haken, gedämpft, in der Akte "erledigt am".
+
+Stapel (01.01.2027, gebaut, gegen den Server nicht ausprobiert; ersetzt, was sonst zu Stapel,
+Vorlage und "weglegen" steht):
+- Kante "Stapel" Sachbearbeiter -> Akte, Eigenschaft "weggelegt". Gesperrt wird dazu nur der
+  Sachbearbeiter-Knoten. Code: modules/vorrat/sond_stapel*.
+- Beim Aufruf (Schreibtisch, Akte, Fenster "Akte bearbeiten") bringen fällige Wiedervorlagen und
+  Fristen bis 7 Tage vor Ablauf die Akte in den eigenen Stapel. Direkt hineinlegen kann man nur
+  bei sich; eine Wiedervorlage geht an die in "Vorlage an" Genannten. "Weglegen" ist ein
+  Abschlussknopf im Fenster "Akte bearbeiten", nur beim Aufruf vom Stapel; das Aktenmodul bietet
+  nur "In meinen Stapel".
+- Weglegen ist gesperrt bei fälliger Wiedervorlage und bei Fristen, die spätestens am nächsten
+  Arbeitstag ablaufen. Bei einer anderen nahen Frist bleibt die Kante mit deren Kennung; eine neue
+  oder verlegte Frist bzw. die Sperrzone holt die Akte zurück.
+- Die Haken "löschen"/"weglegen" im Fenster "Akte bearbeiten" und weggelegt_fuer am Termin sind
+  entfallen.
 
 Vom Nutzer:
 - Importiertes erscheint im Eingang und wird von dort verfügt. "Eingang" zeigt nur Neues, das
@@ -694,7 +729,7 @@ verwirft), Fristen, Arbeitsknöpfe; unten "Erledigt" (nennt die Fristen, die mit
 In "Akte bearbeiten" steht bei einem Dokument "Aufträge zu diesem Dokument" (die offenen, Klick
 öffnet das Erledigungsfenster); eine Frist mit auslösendem Dokument nennt es: "(zu ...)".
 
-Schreibtisch und "Warum liegt sie auf dem Stapel?" zeigen nur, was die Akte herbringt (30.12.2026,
+Schreibtisch und Bearbeiten-Fenster zeigen nur, was die Akte herbringt (30.12.2026,
 gebaut, nicht ausprobiert): ferne und weggelegte Fristen nicht mehr.
 
 Vereinfachung (gebaut 30.12.2026, am Bildschirm noch nicht geprüft; ersetzt, was oben zu den Auftragsarten,

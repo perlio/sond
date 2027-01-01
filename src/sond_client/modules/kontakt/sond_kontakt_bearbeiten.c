@@ -1841,7 +1841,7 @@ static void fenster_bauen(Bearbeiten *b, GtkWindow *parent) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), box);
     gtk_widget_set_vexpand(scroll, TRUE);
 
-    b->btn_speichern = gtk_button_new_with_label("Speichern");
+    b->btn_speichern = gtk_button_new_with_label("Ok");
     gtk_widget_add_css_class(b->btn_speichern, "suggested-action");
     gtk_widget_set_halign(knoepfe, GTK_ALIGN_END);
     gtk_box_append(GTK_BOX(knoepfe), abbrechen);

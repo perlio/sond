@@ -223,7 +223,7 @@ void sond_notiz_fenster_neu(GtkWindow *parent, SondClient *client, gint64 akte_i
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	GtkWidget *fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	GtkWidget *scroll = gtk_scrolled_window_new();
-	GtkWidget *speichern = gtk_button_new_with_label("Speichern");
+	GtkWidget *speichern = gtk_button_new_with_label("Ok");
 	GtkWidget *abbrechen = gtk_button_new_with_label("Abbrechen");
 
 	n->client = g_object_ref(client);

@@ -59,6 +59,7 @@ void test_sond_aufgabe_register(void);
 void test_sond_posteingang_register(void);
 void test_sond_imap_register(void);
 void test_sond_mail_register(void);
+void test_sond_nachricht_register(void);
 
 int
 main(int argc, char *argv[])
@@ -99,6 +100,7 @@ main(int argc, char *argv[])
     test_sond_posteingang_register();
     test_sond_imap_register();
     test_sond_mail_register();
+    test_sond_nachricht_register();
 
     return g_test_run();
 }

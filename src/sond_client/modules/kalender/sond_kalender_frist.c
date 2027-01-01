@@ -303,7 +303,7 @@ static void on_ok_clicked(GtkButton *button, gpointer user_data) {
         meldung(d, m, TRUE);
         g_free(m);
         g_clear_error(&error);
-        /* ein späteres "Speichern" soll den Vermerk nicht mitnehmen */
+        /* ein späteres "Ok" soll den Vermerk nicht mitnehmen */
         if (erledigen > 0 && d->node)
             sond_graph_node_remove_property(d->node, "erledigt_am");
         goto ende;
@@ -558,7 +558,7 @@ static void maske_fuellen(Dlg *d, GPtrArray *sb_alle, const gchar *eigenes) {
         g_free(heute);
     }
 
-    /* Fällige oder überfällige Wiedervorlage: auf morgen vorschlagen, "Speichern" trägt sie vor */
+    /* Fällige oder überfällige Wiedervorlage: auf morgen vorschlagen, der Knopf unten heißt dann "Vortragen" */
     if (d->node != NULL && !d->frist && ende != NULL) {
         gchar *heute = kal_heute_iso();
 
@@ -819,7 +819,7 @@ static void dialog_zeigen(GtkWindow *parent, SondClient *client, gint64 termin_i
 
     g_signal_connect(btn_abbrechen, "clicked", G_CALLBACK(on_abbrechen_clicked), d);
     gtk_box_append(GTK_BOX(knoepfe), btn_abbrechen);
-    d->btn_ok = gtk_button_new_with_label("Speichern");
+    d->btn_ok = gtk_button_new_with_label("Ok");
     gtk_widget_add_css_class(d->btn_ok, "suggested-action");
     g_signal_connect(d->btn_ok, "clicked", G_CALLBACK(on_ok_clicked), d);
     gtk_box_append(GTK_BOX(knoepfe), d->btn_ok);
