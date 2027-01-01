@@ -148,7 +148,7 @@ static void test_auslage(void) {
 			zeile(zeilen, "2026-12-31", -100, "4670", 7), konten));
 	g_assert_false(sond_buchung_ist_auslage(    /* ohne Akte */
 			zeile(zeilen, "2026-12-31", -100, "4670", 0), konten));
-	g_assert_false(sond_buchung_ist_auslage(    /* Eingang */
+	g_assert_true(sond_buchung_ist_auslage(     /* Erstattung: negativer Posten */
 			zeile(zeilen, "2026-12-31", 100, "4670", 7), konten));
 	g_assert_false(sond_buchung_ist_auslage(    /* Rückzahlung eines Erlöses */
 			zeile(zeilen, "2026-12-31", -100, "8400", 7), konten));
@@ -184,6 +184,25 @@ static void test_saldo_sperren(void) {
 	sond_konto_free(neu);
 }
 
+/* abgerechnete Auslagen: nur dieselbe Akte mit demselben Netto übernimmt sie */
+static void test_passende_zeile(void) {
+	g_autoptr(GPtrArray) konten = plan();
+	g_autoptr(GPtrArray) neu = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_buchung_free);
+	gboolean frei[3] = { FALSE };
+
+	zeile(neu, "2026-12-29", -11900, "4670", 7)->ust = 19;
+	zeile(neu, "2026-12-29", -11900, "4670", 7)->ust = 19;
+	zeile(neu, "2026-12-29", -10000, "4670", 8);
+	g_assert_cmpint(sond_buchung_passende_zeile(neu, konten, 7, 11900, frei), ==, -1);
+	g_assert_cmpint(sond_buchung_passende_zeile(neu, konten, 9, 10000, frei), ==, -1);
+	g_assert_cmpint(sond_buchung_passende_zeile(neu, konten, 7, 10000, frei), ==, 0);
+	g_assert_cmpint(sond_buchung_passende_zeile(neu, konten, 7, 10000, frei), ==, 1);
+	g_assert_cmpint(sond_buchung_passende_zeile(neu, konten, 7, 10000, frei), ==, -1);
+	g_assert_cmpint(sond_buchung_passende_zeile(NULL, konten, 8, 10000, frei), ==, -1);
+	g_assert_cmpint(sond_buchung_passende_zeile(neu, konten, 8, 10000, frei), ==, 2);
+}
+
 static void test_nummern_knoten(void) {
 	g_autoptr(GPtrArray) zeilen = g_ptr_array_new_with_free_func(
 			(GDestroyNotify) sond_buchung_free);
@@ -217,11 +236,64 @@ static void test_nummern_knoten(void) {
 	g_object_unref(node);
 }
 
+/* was zusammen storniert wird, die Gegenbuchungen und was danach noch zählt */
+static void test_storno(void) {
+	g_autoptr(GPtrArray) konten = sond_konto_vorschlag();
+	g_autoptr(GPtrArray) buchungen = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_buchung_free);
+	const struct { guint nummer, unter; const gchar *konto, *auszug; gint64 betrag; } z[] = {
+			{ 1, 2, "1200", "a", 2000 }, { 1, 1, "1200", "a", 1000 },
+			{ 2, 1, "1200", "a", -500 }, { 3, 1, "1399", "u", 700 }, { 4, 1, "1399", "u", -700 } };
+	g_autoptr(GPtrArray) gruppe = NULL;
+	g_autoptr(GPtrArray) beleg = NULL;
+	g_autoptr(GPtrArray) gegen = NULL;
+	SondAuszug *a = sond_auszug_new("1200");
+
+	for (guint i = 0; i < G_N_ELEMENTS(z); i++) {
+		SondBuchung *b = sond_buchung_new();
+
+		b->id = i + 1;
+		b->nummer = z[i].nummer;
+		b->unter = z[i].unter;
+		b->konto = g_strdup(z[i].konto);
+		b->auszug = g_strdup(z[i].auszug);
+		b->betrag = z[i].betrag;
+		b->text = g_strdup("x");
+		b->rechnung_id = 9;
+		g_ptr_array_add(buchungen, b);
+	}
+	gruppe = sond_buchung_gruppe(buchungen, g_ptr_array_index(buchungen, 0), konten);
+	g_assert_cmpuint(gruppe->len, ==, 2);        /* beide Teile der Nummer 1 */
+	g_assert_cmpuint(((SondBuchung*) g_ptr_array_index(gruppe, 0))->unter, ==, 1);
+	beleg = sond_buchung_gruppe(buchungen, g_ptr_array_index(buchungen, 3), konten);
+	g_assert_cmpuint(beleg->len, ==, 2);         /* Umbuchung: der ganze Beleg */
+
+	gegen = sond_buchung_gegenbuchungen(gruppe);
+	SondBuchung *g = g_ptr_array_index(gegen, 0);
+	g_assert_cmpint(g->betrag, ==, -1000);
+	g_assert_cmpint(g->storno_zu, ==, 2);
+	g_assert_cmpint(g->rechnung_id, ==, 0);
+	g_assert_cmpstr(g->text, ==, "Storno Nr. 1: x");
+	g_assert_false(sond_buchung_gilt(g));
+	g_assert_cmpuint(sond_buchung_nummerieren(gegen, 5), ==, 1);
+	g_assert_cmpuint(g->nummer, ==, 5);
+
+	g_free(a->kennung);
+	a->kennung = g_strdup("a");
+	g_assert_true(sond_buchung_auszug_gilt(a, buchungen));
+	for (guint i = 0; i < 3; i++)
+		((SondBuchung*) g_ptr_array_index(buchungen, i))->storniert = TRUE;
+	g_assert_false(sond_buchung_auszug_gilt(a, buchungen));
+	sond_auszug_free(a);
+}
+
 void test_sond_buchung_register(void) {
+	g_test_add_func("/sond_buchung/storno", test_storno);
 	g_test_add_func("/sond_buchung/betrag", test_betrag);
 	g_test_add_func("/sond_buchung/bank", test_bank);
 	g_test_add_func("/sond_buchung/kasse_umbuchung", test_kasse_umbuchung);
 	g_test_add_func("/sond_buchung/auslage", test_auslage);
 	g_test_add_func("/sond_buchung/saldo_sperren", test_saldo_sperren);
 	g_test_add_func("/sond_buchung/nummern_knoten", test_nummern_knoten);
+	g_test_add_func("/sond_buchung/passende_zeile", test_passende_zeile);
 }

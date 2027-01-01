@@ -89,7 +89,7 @@ static SondVormerkung* gewaehlt(Seite *s) {
 static void knoepfe(Seite *s) {
 	SondVormerkung *v = gewaehlt(s);
 	/* Abgerechnetes bleibt, wie es in der Rechnung steht */
-	gboolean da = s->aenderbar && v && !v->rechnung;
+	gboolean da = s->aenderbar && v && !v->rechnung && !v->aus_journal;
 
 	gtk_widget_set_sensitive(s->btn_neu, s->aenderbar);
 	/* was aus dem Journal kommt, wird nicht geändert */
@@ -124,11 +124,14 @@ static void laden(Seite *s) {
 		g_autofree gchar *datum = v->datum ? kal_datum_anzeige(v->datum) : NULL;
 		g_autofree gchar *angabe = sond_vormerkung_angabe(v);
 		const gchar *texte[SPALTEN] = { datum ? datum : "", v->bearbeiter ? v->bearbeiter : "",
-				v->art ? v->art : "", angabe, v->rechnung ? v->rechnung : "",
+				v->art ? v->art : "", angabe,
+				v->rechnung ? v->rechnung : "",
 				v->text ? v->text : "" };
 		GtkWidget *row = gtk_list_box_row_new();
 
 		gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), zeile_bauen(s, texte));
+		if (v->grau)
+			gtk_widget_add_css_class(row, "dim-label");
 		g_object_set_data_full(G_OBJECT(row), "vormerkung", v,
 				(GDestroyNotify) sond_vormerkung_free);
 		gtk_list_box_append(GTK_LIST_BOX(s->liste), row);
@@ -421,7 +424,7 @@ static void on_aktiviert(GtkListBox *liste, GtkListBoxRow *row, gpointer user_da
 
 	SondVormerkung *v = gewaehlt(s);
 
-	if (s->aenderbar && v && !v->rechnung
+	if (s->aenderbar && v && !v->rechnung && !v->aus_journal
 			&& g_strcmp0(v->art, SOND_VORMERKUNG_AUSLAGE) != 0)
 		on_aendern(NULL, s);
 }

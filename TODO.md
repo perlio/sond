@@ -288,8 +288,7 @@ Gezahlte Auslagen werden nie von Hand vorgemerkt, sie kommen aus dem Journal (30
 - Eigene Auslagen (Bahn, Parken, Hotel, Aktenversendungspauschale): beim Buchen wird der
   gezahlte USt-Satz angegeben; eine Ausgabe mit Akte auf ein Konto ohne Spalte im Aktenkonto wird
   beim Buchen als Auslage vorgemerkt, ohne Rückfrage (31.12.2026).
-- Vorgemerkt wird netto mit der Buchungsnummer; Betrag nicht änderbar, Text ja. Vormerkung
-  löschen = nicht weiterberechnen, die Buchung bleibt.
+- Im Kostenblatt steht die Buchung netto; dort nicht änderbar und nicht löschbar (01.01.2027).
 - Storno der Buchung entfernt die Vormerkung; ist sie schon abgerechnet, Warnung.
 - Mehrere USt-Sätze auf einem Beleg: mehrere Zeilen (Unter-ID). Beleg ohne USt: Satz 0.
 - Durchlaufende Posten (Gerichtskostenvorschuss für den Mandanten): nur Aktenkonto, ohne USt.
@@ -452,8 +451,8 @@ gelten nicht), "Buchungszaehler". Eine Nummer je Zeile, Aufteilung über "Teil d
 darüber". Gegenkonto ist immer ein Sachkonto (Bank/Kasse über Geldtransit). Bebuchte Konten
 behalten auch den Anfangsbestand. Saldo je Konto im Register "Konten".
 Ins Kostenblatt (31.12.2026): jede Ausgabe mit Akte auf ein Sachkonto ohne Spalte im
-Aktenkonto, beim Buchen und zusammen mit dem Auszug gespeichert (oder gar nicht); Art "Auslage"
-(netto, Buchungsnummer), nicht änderbar, löschbar. In der Rechnung einzeln in der Anlage als
+Aktenkonto, als Art "Auslage" (netto, Buchungsnummer), direkt aus der Buchung gelesen, dort nicht
+änderbar (01.01.2027). In der Rechnung einzeln in der Anlage als
 gezahlte Auslage, mit Umsatzsteuer der Rechnung. Ein Haken "weiterberechenbar" am Konto entfällt.
 Rückzahlungen: auf dasselbe Erlöskonto mit Minus und demselben USt-Satz.
 
@@ -465,8 +464,35 @@ Zuordnung zu Rechnungen (31.12.2026): beim Buchen auf ein Erlöskonto mit Akte W
 (offene Rechnung oder "nach § 366 BGB"); Kante "bezahlt" von der Rechnung zur Buchung. Ohne Wahl
 und für Überzahlungen gilt: älteste zuerst. Das Aktenkonto zeigt je Rechnung "bezahlt" oder
 "offen", das Abrechnungsfenster belegt "noch offen €" vor (nicht bei durchlaufenden Posten).
-Offen: Das Storno (Schritt 3) muss den Posten im Kostenblatt berücksichtigen. Beim Schließen des
-Client warnt nichts vor erfassten, nicht gebuchten Zeilen.
+Schritt 3 gebaut (31.12.2026, nicht in der App ausprobiert): Register "Journal" (Von/bis, Konto,
+Akte) mit "Stornieren" und "Berichtigen".
+- Storno: Gegenbuchung mit neuer Nummer und dem Datum des Originals, Text "Storno Nr. n: …",
+  Kante "storniert" von der Gegenbuchung zum Original (ersetzt "keine Angabe Storno von").
+  Betroffen sind alle Teile der Nummer, bei Umbuchungen der ganze Beleg.
+- Storniertes und Gegenbuchungen stehen im Journal und im Aktenkonto grau; sie heben sich auf
+  und zählen bei "bezahlt/offen" nicht.
+- Berichtigen: die Zeilen kommen ins Register "Buchen" (ändern, aufteilen), die Summe bleibt.
+- Keine Sperre wegen gestellter Rechnungen (01.01.2027): die Buchführung wird immer korrigiert,
+  die Abrechnung ist der zweite Schritt. Ändert sich etwas an einer gestellten Rechnung
+  (abgerechnete Auslage storniert oder geändert, offener Betrag anders), entsteht je Akte eine
+  Aktenvermerk im Eingangskorb. Gleiches gilt später für Abrechnungen von Fremdgeld.
+- Gezahlte Auslagen sind keine eigenen Knoten (01.01.2027): das Kostenblatt liest die Buchungen
+  der Akte (Kostenkonto ohne Spalte), die Rechnung hängt ihre Kante "berechnet" an die Buchung.
+  Nichts wird umgehängt: Original, Storno und Korrektur stehen so da, wie sie sind; Storniertes
+  grau. Buchung und Storno, beide nicht abgerechnet, sind in der Übernahme nicht vorgewählt.
+  Ist das Original abgerechnet, ist das Storno eine Gutschrift. Erstattungen sind negativ.
+  Aktenvermerk nicht, wenn dieselbe Akte dasselbe Netto neu bekommt.
+  Alte Knoten der Art "Auslage" (Testdaten) werden nicht mehr angezeigt.
+- Aktenvermerk: "Dokument" mit richtung "intern" und "text"; im Eingangskorb "Ansehen" und
+  "Erledigt", in der E-Akte von Anfang an sichtbar. Von Hand über "Neu" in der E-Akte; nur mit
+  Haken "In den Eingangskorb" liegt er dort (01.01.2027). Ändern geht nach dem Speichern nicht.
+- Ist alles aus einem Auszug storniert, ist seine Nummer wieder frei.
+- Buchung hat "sb" (Kürzel, freiwillig, aus der Akte vorbelegt; steht auch im
+  Kostenblatt; Spalte und Filter im Journal). Die Akte steht nur noch in der Kante, nicht als
+  Property.
+Offen: Beim Schließen des Client warnt nichts vor erfassten, nicht gebuchten Zeilen.
+Steuerberater fragen: Gegenbuchung mit dem Datum des Originals, auch wenn die
+Umsatzsteuer-Voranmeldung für den Zeitraum schon abgegeben ist?
 
 Im Graphen:
 - Rechnung: Knoten (Nummer, Datum, Netto, USt, Brutto, Datei), Kante zur Akte, angelegt bei der

@@ -16,7 +16,7 @@
  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-/* Der Knopf "Neu": überall dieselbe Wahl zwischen Schreiben und E-Mail */
+/* Der Knopf "Neu": überall dieselbe Wahl */
 
 #ifndef SOND_NEU_KNOPF_H
 #define SOND_NEU_KNOPF_H
@@ -25,7 +25,13 @@
 
 G_BEGIN_DECLS
 
-typedef void (*SondNeuWahl)(gboolean email, gpointer user_data);
+typedef enum {
+	SOND_NEU_SCHREIBEN,
+	SOND_NEU_EMAIL,
+	SOND_NEU_VERMERK
+} SondNeuArt;
+
+typedef void (*SondNeuWahl)(SondNeuArt art, gpointer user_data);
 
 GtkWidget* sond_neu_knopf(SondNeuWahl waehlen, gpointer user_data);
 

@@ -28,6 +28,11 @@ G_BEGIN_DECLS
 /* Erfassen je Kontoauszug: Zeilen sammeln, mit dem Endsaldo abstimmen, zusammen buchen */
 GtkWidget* sond_buchen_seite_new(SondClient *client);
 
+/* die Zeilen von @originale (zugeordnete SondBuchung) zum Berichtigen in die Erfassung holen;
+ * FALSE mit @grund, wenn das gerade nicht geht */
+gboolean sond_buchen_seite_berichtigen(GtkWidget *seite, GPtrArray *originale,
+		const gchar **grund);
+
 G_END_DECLS
 
 #endif

@@ -21,6 +21,7 @@
 
 #include "sond_schriftverkehr_server.h"
 #include "sond_verfuegen_fenster.h"
+#include "sond_notiz_fenster.h"
 #include "../vorrat/sond_sb_haken.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "../../../sond_graph/sond_graph_node.h"
@@ -43,6 +44,7 @@ typedef struct {
 	gint64 akte_id;
 	guint lfd_nr, year;
 	gchar *akte_text;
+	gboolean notiz;         /* Aktenvermerk: ansehen statt verfügen */
 } Zeile;
 
 static void zeile_free(gpointer data) {
@@ -120,12 +122,15 @@ static void eingang_anhaengen(Eingang *e, const SondKorbEintrag *k, SondGraphNod
 	g_autofree gchar *von = d->von_name ? g_strconcat("von ", d->von_name, NULL) : NULL;
 	Zeile *z = zeile_neu(k, akte);
 
+	z->notiz = g_strcmp0(d->richtung, SOND_DOKUMENT_INTERN) == 0;
+
 	gtk_box_append(GTK_BOX(box), spalte(datum, 16, FALSE));
-	gtk_box_append(GTK_BOX(box), spalte(d->weg ? d->weg : "", 10, FALSE));
+	gtk_box_append(GTK_BOX(box), spalte(z->notiz ? "Vermerk" : d->weg ? d->weg : "", 10, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(z->akte_text ? z->akte_text : "ohne Akte", 28, FALSE));
 	gtk_box_append(GTK_BOX(box), spalte(sond_dokument_titel(d), 30, TRUE));
 	gtk_box_append(GTK_BOX(box), spalte(von ? von : "", 24, FALSE));
-	GtkWidget *fristen = spalte(d->fristen_geprueft_am ? "" : "Fristen ungeprüft", 17, FALSE);
+	GtkWidget *fristen = spalte(z->notiz || d->fristen_geprueft_am ? "" : "Fristen ungeprüft",
+			17, FALSE);
 
 	gtk_widget_add_css_class(fristen, "error");
 	gtk_box_append(GTK_BOX(box), fristen);
@@ -231,9 +236,13 @@ static void verfuegen(Eingang *e, GtkListBoxRow *row) {
 
 		return;
 	}
-	sond_verfuegen_fenster_zeigen(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, e->client,
-			sond_dokument_aus_knoten(node), z->akte_id, z->lfd_nr, z->year,
-			verfuegt, e);
+	if (z->notiz)
+		sond_notiz_fenster_zeigen(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, e->client,
+				sond_dokument_aus_knoten(node), z->akte_text, verfuegt, e);
+	else
+		sond_verfuegen_fenster_zeigen(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, e->client,
+				sond_dokument_aus_knoten(node), z->akte_id, z->lfd_nr, z->year,
+				verfuegt, e);
 	g_object_unref(node);
 }
 
@@ -247,7 +256,7 @@ static void on_verfuegen(GtkButton *button, gpointer user_data) {
 static void verschieben(Eingang *e, const Zeile *z) {
 	GtkRoot *root = gtk_widget_get_root(e->seite);
 
-	if (z && z->akte_id > 0)
+	if (z && z->akte_id > 0 && !z->notiz)
 		sond_verschieben_fenster(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, e->client,
 				z->id, z->akte_id, z->lfd_nr, z->year, verfuegt, e, NULL);
 }
@@ -271,10 +280,14 @@ static void on_auswahl(GtkListBox *liste, gpointer user_data) {
 	if (gtk_widget_get_root(GTK_WIDGET(liste)) == NULL)
 		return;
 
-	gtk_widget_set_sensitive(e->btn_verfuegen,
-			gtk_list_box_get_selected_row(liste) != NULL);
-	gtk_widget_set_sensitive(e->btn_verschieben,
-			gtk_list_box_get_selected_row(liste) != NULL);
+	GtkListBoxRow *row = gtk_list_box_get_selected_row(liste);
+	const Zeile *z = row ?
+			g_object_get_data(G_OBJECT(gtk_list_box_row_get_child(row)), "zeile") : NULL;
+
+	gtk_widget_set_sensitive(e->btn_verfuegen, z != NULL);
+	gtk_button_set_label(GTK_BUTTON(e->btn_verfuegen),
+			z && z->notiz ? "Ansehen …" : "Verfügen …");
+	gtk_widget_set_sensitive(e->btn_verschieben, z != NULL && !z->notiz);
 }
 
 static void on_laden(GtkButton *button, gpointer user_data) {

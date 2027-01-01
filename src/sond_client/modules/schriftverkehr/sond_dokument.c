@@ -66,6 +66,7 @@ void sond_dokument_free(SondDokument *d) {
 	g_free(d->rechnungsnummer);
 	g_free(d->rechnungseingaben);
 	g_free(d->betreff);
+	g_free(d->text);
 	g_free(d->stand);
 	g_free(d->ausgefertigt_am);
 	g_free(d->ausgefertigt_von);
@@ -94,6 +95,19 @@ SondDokument* sond_dokument_eingang_new(void) {
 	d->kennung = g_uuid_string_random();
 	d->richtung = g_strdup("eingang");
 	d->neu = g_strdup(SOND_DOKUMENT_NEU);
+
+	return d;
+}
+
+SondDokument* sond_dokument_notiz_new(const gchar *betreff, const gchar *text) {
+	SondDokument *d = g_new0(SondDokument, 1);
+
+	d->kennung = g_uuid_string_random();
+	d->richtung = g_strdup(SOND_DOKUMENT_INTERN);
+	d->neu = g_strdup(SOND_DOKUMENT_NEU);
+	d->datum = sond_zeitpunkt_jetzt();
+	d->betreff = g_strdup(betreff);
+	d->text = g_strdup(text);
 
 	return d;
 }
@@ -382,6 +396,8 @@ gboolean sond_dokument_mail_offen(const SondDokument *d) {
 gchar* sond_dokument_art_text(const SondDokument *d) {
 	gboolean entwurf = g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0;
 
+	if (g_strcmp0(d->richtung, SOND_DOKUMENT_INTERN) == 0)
+		return g_strdup("Aktenvermerk");
 	if (d->rechnung)
 		return entwurf || !d->rechnungsnummer ? g_strdup("Entwurf Rechnung") :
 				g_strdup_printf("Rechnung Nr. %s", d->rechnungsnummer);
@@ -720,6 +736,20 @@ gchar* sond_dokument_verlauf(const SondDokument *d, const GPtrArray *punkte,
 	GString *s = g_string_new(NULL);
 	g_autofree gchar *datum = datum_deutsch(d->datum);
 
+	if (g_strcmp0(d->richtung, SOND_DOKUMENT_INTERN) == 0) {
+		g_autofree gchar *wann = sond_zeitpunkt_anzeige(d->datum);
+
+		g_string_append_printf(s, "Aktenvermerk vom %s\n%s", wann, d->text ? d->text : "");
+		if (d->verfuegt_am) {
+			g_autofree gchar *tag = sond_zeitpunkt_anzeige(d->verfuegt_am);
+			const gchar *wer = kuerzel_fuer(kuerzel, d->verfuegt_von);
+
+			g_string_append_printf(s, "\nErledigt %s%s%s", tag, wer ? " von " : "",
+					wer ? wer : "");
+		}
+
+		return g_string_free(s, FALSE);
+	}
 	if (g_strcmp0(d->richtung, "eingang") == 0) {
 		g_autofree gchar *wann = sond_zeitpunkt_anzeige(d->datum);
 
@@ -801,6 +831,7 @@ static const Feld FELDER[] = {
 		{ "richtung", G_STRUCT_OFFSET(SondDokument, richtung) },
 		{ "datum", G_STRUCT_OFFSET(SondDokument, datum) },
 		{ "betreff", G_STRUCT_OFFSET(SondDokument, betreff) },
+		{ "text", G_STRUCT_OFFSET(SondDokument, text) },
 		{ "stand", G_STRUCT_OFFSET(SondDokument, stand) },
 		{ "ausgefertigt_am", G_STRUCT_OFFSET(SondDokument, ausgefertigt_am) },
 		{ "ausgefertigt_von", G_STRUCT_OFFSET(SondDokument, ausgefertigt_von) },

@@ -35,6 +35,7 @@ typedef struct {
 	GtkWidget *seite, *konto, *nummer, *l_nummer, *datum, *anfang, *l_anfang, *ende, *l_ende;
 	/* die Eingabezeile */
 	GtkWidget *z_datum, *z_betrag, *z_gegen, *z_ust, *z_akte, *z_akte_name, *z_text, *z_teil;
+	GtkWidget *z_sb;
 	GtkWidget *btn_uebernehmen, *btn_entfernen;
 	GtkWidget *auf, *l_auf;     /* "Bezahlt auf": Rechnung oder § 366 */
 	GArray *auf_ids;            /* gint64 je Eintrag der Auswahl, 0 = § 366 */
@@ -51,6 +52,8 @@ typedef struct {
 	gint64 akte_id;             /* gewählte Akte der Eingabezeile */
 	gchar *akte;
 	gboolean fuellt;            /* Auswahl wird gerade gefüllt */
+	GtkWidget *titel, *l_datum;
+	GPtrArray *berichtigt;      /* SondBuchung*, die ersetzt werden; sonst NULL */
 } Seite;
 
 static void seite_free(gpointer data) {
@@ -66,6 +69,7 @@ static void seite_free(gpointer data) {
 	g_clear_pointer(&s->konten, g_ptr_array_unref);
 	g_clear_pointer(&s->buchungen, g_ptr_array_unref);
 	g_clear_pointer(&s->auszuege, g_ptr_array_unref);
+	g_clear_pointer(&s->berichtigt, g_ptr_array_unref);
 	g_free(s->akte);
 	g_object_unref(s->client);
 	g_free(s);
@@ -122,15 +126,35 @@ static gint64 anfangssaldo(Seite *s) {
 	return k && sond_konto_ist_geld(k) ? sond_buchung_saldo(k, s->buchungen) : 0;
 }
 
+static gint64 summe_von(GPtrArray *buchungen) {
+	gint64 summe = 0;
+
+	for (guint i = 0; buchungen && i < buchungen->len; i++)
+		summe += ((SondBuchung*) g_ptr_array_index(buchungen, i))->betrag;
+
+	return summe;
+}
+
 static void summe_zeigen(Seite *s) {
 	SondKonto *k = geldkonto(s);
 	gboolean geld = k && sond_konto_ist_geld(k);
 	gint64 gebucht = 0, ende = 0;
 	g_autofree gchar *a = NULL, *b = NULL, *text = NULL;
 
-	for (guint i = 0; i < s->zeilen->len; i++)
-		gebucht += ((SondBuchung*) g_ptr_array_index(s->zeilen, i))->betrag;
+	gebucht = summe_von(s->zeilen);
 	a = sond_rvg_betrag_text(gebucht);
+	if (s->berichtigt) {
+		gint64 rest = summe_von(s->berichtigt) - gebucht;
+
+		b = sond_rvg_betrag_text(rest);
+		text = g_strdup_printf("Erfasst: %s    Differenz: %s", a, b);
+		gtk_label_set_text(GTK_LABEL(s->summe), text);
+		gtk_widget_set_sensitive(s->btn_buchen, k && s->zeilen->len && !rest);
+		gtk_widget_set_sensitive(s->btn_abbrechen, TRUE);
+		gtk_widget_set_sensitive(s->konto, FALSE);
+
+		return;
+	}
 	if (!geld) {
 		text = g_strdup_printf("Summe: %s (muss 0,00 sein)", a);
 	} else if (sond_buchung_betrag_lesen(feld_text(s->ende), &ende)) {
@@ -179,7 +203,7 @@ static void liste_zeigen(Seite *s) {
 				i && b->unter > 1 ? "  ↳ " : "", b->gegenkonto, k ? k->name : "");
 		g_autofree gchar *ust = b->ust ? g_strdup_printf("%d %%", b->ust) : g_strdup("");
 		const gchar *texte[SPALTEN] = { datum, betrag, gegen, ust, b->akte ? b->akte : "",
-				"", b->text };
+				b->sb ? b->sb : "", b->text };
 		GtkWidget *row = gtk_list_box_row_new();
 
 		gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), zeile_bauen(s, texte));
@@ -224,8 +248,16 @@ static void auf_fuellen(Seite *s) {
 	if (buchungen) {
 		/* was in diesem Auszug schon erfasst ist, zählt mit */
 		alle = g_ptr_array_new();
-		for (guint i = 0; i < buchungen->len; i++)
-			g_ptr_array_add(alle, g_ptr_array_index(buchungen, i));
+		for (guint i = 0; i < buchungen->len; i++) {
+			SondBuchung *b = g_ptr_array_index(buchungen, i);
+			gboolean ersetzt = FALSE;
+
+			for (guint n = 0; s->berichtigt && n < s->berichtigt->len; n++)
+				ersetzt |= b->id
+						== ((SondBuchung*) g_ptr_array_index(s->berichtigt, n))->id;
+			if (!ersetzt)
+				g_ptr_array_add(alle, b);
+		}
 		for (guint i = 0; i < s->zeilen->len; i++) {
 			SondBuchung *b = g_ptr_array_index(s->zeilen, i);
 
@@ -257,6 +289,61 @@ static void auf_fuellen(Seite *s) {
 
 /* ---- Eingabezeile --------------------------------------------------------------------------- */
 
+static const gchar* sb_text(Seite *s) {
+	return gtk_drop_down_get_selected(GTK_DROP_DOWN(s->z_sb)) ?
+			gtk_string_object_get_string(
+					gtk_drop_down_get_selected_item(GTK_DROP_DOWN(s->z_sb))) : NULL;
+}
+
+/* NULL = keiner; ein Kürzel, das nicht (mehr) zur Auswahl steht, kommt dazu */
+static void sb_setzen(Seite *s, const gchar *kuerzel) {
+	GtkStringList *liste = GTK_STRING_LIST(gtk_drop_down_get_model(GTK_DROP_DOWN(s->z_sb)));
+	guint n = g_list_model_get_n_items(G_LIST_MODEL(liste)), nr = 0;
+
+	if (kuerzel) {
+		for (nr = 1; nr < n; nr++)
+			if (g_strcmp0(gtk_string_list_get_string(liste, nr), kuerzel) == 0)
+				break;
+		if (nr == n)
+			gtk_string_list_append(liste, kuerzel);
+	}
+	gtk_drop_down_set_selected(GTK_DROP_DOWN(s->z_sb), nr);
+}
+
+static void sb_fuellen(Seite *s) {
+	g_autofree gchar *wahl = g_strdup(sb_text(s));
+	g_autoptr(GPtrArray) kuerzel = kal_sb_kuerzel_laden(s->client, NULL);
+	GtkStringList *liste = gtk_string_list_new(NULL);
+
+	gtk_string_list_append(liste, "–");
+	for (guint i = 0; kuerzel && i < kuerzel->len; i++)
+		gtk_string_list_append(liste, g_ptr_array_index(kuerzel, i));
+	gtk_drop_down_set_model(GTK_DROP_DOWN(s->z_sb), G_LIST_MODEL(liste));
+	g_object_unref(liste);
+	sb_setzen(s, wahl);
+}
+
+/* der Sachbearbeiter der Akte; bei mehreren der Angemeldete, sonst der erste */
+static void sb_aus_akte(Seite *s, SondGraphNode *akte) {
+	GPtrArray *sb = sond_graph_node_get_property(akte, "sb");
+	g_autofree gchar *eigenes = NULL;
+	g_autoptr(GPtrArray) alle = NULL;
+	const gchar *wahl = NULL;
+
+	if (!sb || !sb->len) {
+		g_clear_pointer(&sb, g_ptr_array_unref);
+
+		return;
+	}
+	alle = kal_sb_kuerzel_laden(s->client, &eigenes);
+	wahl = g_ptr_array_index(sb, 0);
+	for (guint i = 0; i < sb->len; i++)
+		if (g_strcmp0(g_ptr_array_index(sb, i), eigenes) == 0)
+			wahl = eigenes;
+	sb_setzen(s, wahl);
+	g_ptr_array_unref(sb);
+}
+
 static void akte_setzen(Seite *s, gint64 id, const gchar *regnr, const gchar *name) {
 	s->akte_id = id;
 	g_free(s->akte);
@@ -278,6 +365,7 @@ static void on_akte_gewaehlt(const SondAkteTreffer *t, SondSucheServer server,
 	text_setzen(s->z_akte, t->regnr_display);
 	s->fuellt = FALSE;
 	akte_setzen(s, sond_graph_node_get_id(t->node), t->regnr_display, t->kurzbezeichnung);
+	sb_aus_akte(s, t->node);
 	gtk_widget_grab_focus(s->z_text);
 }
 
@@ -296,6 +384,7 @@ static void eingabe_leeren(Seite *s) {
 	text_setzen(s->z_akte, "");
 	s->fuellt = FALSE;
 	akte_setzen(s, 0, NULL, NULL);
+	sb_setzen(s, NULL);
 	text_setzen(s->z_text, "");
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(s->z_teil), FALSE);
 	gtk_drop_down_set_selected(GTK_DROP_DOWN(s->z_gegen), 0);
@@ -330,6 +419,7 @@ static void on_uebernehmen(GtkWidget *widget, gpointer user_data) {
 	b->ust = saetze[gtk_drop_down_get_selected(GTK_DROP_DOWN(s->z_ust))];
 	b->akte_id = s->akte_id;
 	b->akte = g_strdup(s->akte);
+	b->sb = g_strdup(sb_text(s));
 	b->unter = gtk_check_button_get_active(GTK_CHECK_BUTTON(s->z_teil)) ? 2 : 1;
 	if (gtk_widget_get_visible(s->auf)) {
 		guint nr = gtk_drop_down_get_selected(GTK_DROP_DOWN(s->auf));
@@ -394,6 +484,7 @@ static void on_zeile(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) 
 	s->fuellt = FALSE;
 	auf_fuellen(s);
 	auf_setzen(s, b->rechnung_id);
+	sb_setzen(s, b->sb);
 	text_setzen(s->z_text, b->text);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(s->z_teil), b->unter > 1);
 	gtk_button_set_label(GTK_BUTTON(s->btn_uebernehmen), "Ändern");
@@ -420,7 +511,8 @@ static void vorschlag_nummer(Seite *s) {
 		const SondAuszug *a = g_ptr_array_index(s->auszuege, i);
 
 		/* je Jahr neu gezählt */
-		if (g_strcmp0(a->konto, k->nummer) == 0 && a->nummer && a->datum) {
+		if (g_strcmp0(a->konto, k->nummer) == 0 && a->nummer && a->datum
+				&& sond_buchung_auszug_gilt(a, s->buchungen)) {
 			g_autofree gchar *heute = kal_heute_iso();
 
 			if (strncmp(a->datum, heute, 4) == 0)
@@ -436,6 +528,16 @@ static void kopf_zeigen(Seite *s) {
 	gboolean geld = k && sond_konto_ist_geld(k);
 	gboolean bank = k && g_strcmp0(k->art, SOND_KONTO_BANK) == 0;
 	g_autofree gchar *anfang = sond_rvg_betrag_text(anfangssaldo(s));
+
+	/* beim Berichtigen gibt es keinen Auszug */
+	if (s->berichtigt) {
+		geld = FALSE;
+		bank = FALSE;
+	}
+	gtk_widget_set_visible(s->titel, s->berichtigt != NULL);
+	gtk_widget_set_visible(s->l_datum, !s->berichtigt);
+	gtk_widget_set_visible(s->datum, !s->berichtigt);
+	gtk_button_set_label(GTK_BUTTON(s->btn_buchen), s->berichtigt ? "Berichtigen" : "Buchen");
 
 	gtk_widget_set_visible(s->l_nummer, bank);
 	gtk_widget_set_visible(s->nummer, bank);
@@ -525,6 +627,7 @@ static void laden(Seite *s) {
 	s->auszuege = auszuege;
 	auswahl_fuellen(s, s->konto, s->geld, TRUE, wahl);
 	auswahl_fuellen(s, s->z_gegen, s->gegen, FALSE, gegen);
+	sb_fuellen(s);
 	s->fuellt = FALSE;
 	if (!feld_text(s->nummer)[0])
 		vorschlag_nummer(s);
@@ -532,6 +635,84 @@ static void laden(Seite *s) {
 	liste_zeigen(s);
 	if (!s->geld->len)
 		melden(s, "Erst im Register \"Konten\" den Kontenplan anlegen.");
+}
+
+/* ---- Berichtigen ---------------------------------------------------------------------------- */
+
+static void berichtigen_ende(Seite *s) {
+	g_clear_pointer(&s->berichtigt, g_ptr_array_unref);
+	g_ptr_array_set_size(s->zeilen, 0);
+	eingabe_leeren(s);
+	kopf_zeigen(s);
+	liste_zeigen(s);
+}
+
+gboolean sond_buchen_seite_berichtigen(GtkWidget *seite, GPtrArray *originale,
+		const gchar **grund) {
+	Seite *s = g_object_get_data(G_OBJECT(seite), "seite");
+	const SondBuchung *erste = g_ptr_array_index(originale, 0);
+	g_autofree gchar *betrag = NULL, *titel = NULL;
+	g_autofree gchar *datum = kal_datum_anzeige(erste->datum);
+	guint konto = GTK_INVALID_LIST_POSITION;
+
+	if (s->zeilen->len || s->berichtigt) {
+		*grund = "Im Register \"Buchen\" sind noch Zeilen offen; erst buchen oder verwerfen.";
+
+		return FALSE;
+	}
+	laden(s);
+	for (guint i = 0; i < s->geld->len; i++)
+		if (g_strcmp0(((SondKonto*) g_ptr_array_index(s->geld, i))->nummer, erste->konto) == 0)
+			konto = i;
+	if (konto == GTK_INVALID_LIST_POSITION) {
+		*grund = "Das Konto der Buchung ist nicht geladen oder ausgeblendet.";
+
+		return FALSE;
+	}
+	s->berichtigt = g_ptr_array_new_with_free_func((GDestroyNotify) sond_buchung_free);
+	for (guint i = 0; i < originale->len; i++) {
+		const SondBuchung *o = g_ptr_array_index(originale, i);
+
+		g_ptr_array_add(s->berichtigt, sond_buchung_kopie(o));
+		g_ptr_array_add(s->zeilen, sond_buchung_kopie(o));
+	}
+	s->fuellt = TRUE;
+	gtk_drop_down_set_selected(GTK_DROP_DOWN(s->konto), konto);
+	s->fuellt = FALSE;
+	eingabe_leeren(s);
+	text_setzen(s->z_datum, datum);
+	betrag = sond_rvg_betrag_text(summe_von(s->berichtigt));
+	titel = g_strdup_printf("Berichtigung von Nr. %u (Summe %s). Zeile anklicken zum Ändern.",
+			erste->nummer, betrag);
+	gtk_label_set_text(GTK_LABEL(s->titel), titel);
+	kopf_zeigen(s);
+	liste_zeigen(s);
+
+	return TRUE;
+}
+
+static void berichtigen(Seite *s) {
+	SondKonto *k = geldkonto(s);
+	g_autofree gchar *hinweis = NULL, *text = NULL;
+	GError *error = NULL;
+	guint erste = 0;
+
+	if (!k || !s->zeilen->len)
+		return;
+	erste = sond_buchung_stornieren(s->client, k, s->berichtigt, s->zeilen, &hinweis, &error);
+	if (!erste) {
+		if (error && g_error_matches(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT)) {
+			melden(s, error->message);
+			g_clear_error(&error);
+		} else
+			fehler_melden(s, "Nicht berichtigt", &error);
+
+		return;
+	}
+	text = g_strdup_printf("Berichtigt, neue Nummern ab %u.%s", erste, hinweis);
+	berichtigen_ende(s);
+	laden(s);
+	melden(s, text);
 }
 
 /* ---- Buchen und Abbrechen ------------------------------------------------------------------- */
@@ -545,6 +726,11 @@ static void on_buchen(GtkButton *button, gpointer user_data) {
 	g_autofree gchar *text = NULL;
 	guint auslagen = 0;
 
+	if (s->berichtigt) {
+		berichtigen(s);
+
+		return;
+	}
 	if (!k)
 		return;
 	a = sond_auszug_new(k->nummer);
@@ -598,6 +784,8 @@ static void on_verwerfen_antwort(GObject *source, GAsyncResult *result, gpointer
 	Seite *s = g_object_get_data(G_OBJECT(seite), "seite");
 
 	if (gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, NULL) == 0) {
+		if (s->berichtigt)
+			berichtigen_ende(s);
 		g_ptr_array_set_size(s->zeilen, 0);
 		text_setzen(s->ende, "");
 		eingabe_leeren(s);
@@ -610,9 +798,11 @@ static void on_abbrechen(GtkButton *button, gpointer user_data) {
 	static const char *const wahl[] = { "Verwerfen", "Weiter erfassen", NULL };
 	Seite *s = user_data;
 	GtkRoot *root = gtk_widget_get_root(s->seite);
-	GtkAlertDialog *dialog = gtk_alert_dialog_new("Erfasste Zeilen verwerfen?");
-	g_autofree gchar *detail = g_strdup_printf("%u Zeilen sind noch nicht gebucht.",
-			s->zeilen->len);
+	GtkAlertDialog *dialog = gtk_alert_dialog_new(s->berichtigt ? "Berichtigung verwerfen?" :
+			"Erfasste Zeilen verwerfen?");
+	g_autofree gchar *detail = s->berichtigt ?
+			g_strdup("Die Buchung bleibt, wie sie ist.") :
+			g_strdup_printf("%u Zeilen sind noch nicht gebucht.", s->zeilen->len);
 
 	gtk_alert_dialog_set_detail(dialog, detail);
 	gtk_alert_dialog_set_buttons(dialog, wahl);
@@ -664,7 +854,7 @@ static GtkWidget* auswahl_neu(gboolean suche) {
 
 GtkWidget* sond_buchen_seite_new(SondClient *client) {
 	static const gchar *const koepfe[SPALTEN] = { "Datum", "Betrag", "Gegenkonto", "USt",
-			"Akte", "", "Text" };
+			"Akte", "SB", "Text" };
 	static const gchar *const ust_texte[] = { "0 %", "7 %", "19 %", NULL };
 	Seite *s = g_new0(Seite, 1);
 	GtkWidget *oben = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -698,9 +888,11 @@ GtkWidget* sond_buchen_seite_new(SondClient *client) {
 	gtk_editable_set_width_chars(GTK_EDITABLE(s->ende), 14);
 	beschriftet(oben, "Konto", s->konto);
 	s->l_nummer = beschriftet(oben, "Auszug Nr.", s->nummer);
-	beschriftet(oben, "Datum", s->datum);
+	s->l_datum = beschriftet(oben, "Datum", s->datum);
 	s->l_anfang = beschriftet(oben, "Anfangssaldo", s->anfang);
 	s->l_ende = beschriftet(oben, "Endsaldo", s->ende);
+	s->titel = gtk_label_new("");
+	gtk_box_append(GTK_BOX(oben), s->titel);
 	gtk_box_append(GTK_BOX(s->seite), oben);
 	gtk_box_append(GTK_BOX(s->seite), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
 
@@ -714,6 +906,7 @@ GtkWidget* sond_buchen_seite_new(SondClient *client) {
 	s->z_akte = sond_akten_suche_new(client);
 	gtk_editable_set_width_chars(GTK_EDITABLE(s->z_akte), 8);
 	sond_akten_suche_set_funcs(s->z_akte, on_akte_gewaehlt, NULL, s);
+	s->z_sb = gtk_drop_down_new_from_strings((const char *const[]) { "–", NULL });
 	s->z_text = gtk_entry_new();
 	gtk_widget_set_hexpand(s->z_text, TRUE);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 6);
@@ -722,7 +915,8 @@ GtkWidget* sond_buchen_seite_new(SondClient *client) {
 	spalte(grid, 2, "Gegenkonto", s->z_gegen);
 	spalte(grid, 3, "USt", s->z_ust);
 	spalte(grid, 4, "Akte", s->z_akte);
-	spalte(grid, 5, "Text", s->z_text);
+	spalte(grid, 5, "SB", s->z_sb);
+	spalte(grid, 6, "Text", s->z_text);
 	gtk_box_append(GTK_BOX(s->seite), grid);
 
 	s->z_teil = gtk_check_button_new_with_label("Teil der Zeile darüber (aufteilen)");

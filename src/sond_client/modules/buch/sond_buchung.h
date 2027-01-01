@@ -31,6 +31,8 @@ G_BEGIN_DECLS
 /* Rechnung -> Buchung: auf sie wird gezahlt; ohne Kante gilt § 366 Abs. 2 BGB */
 #define SOND_BUCHUNG_BEZAHLT "bezahlt"
 #define SOND_AUSZUG_LABEL  "Auszug"
+/* Gegenbuchung -> stornierte Buchung */
+#define SOND_BUCHUNG_STORNIERT "storniert"
 
 typedef struct {
 	gint64 id;
@@ -41,9 +43,12 @@ typedef struct {
 	gint64 betrag;
 	gint ust;
 	gint64 akte_id;             /* 0 = ohne Akte */
-	gchar *akte;                /* Registernummer zur Anzeige */
+	gchar *akte;                /* Registernummer zur Anzeige; aus der Kante */
+	gchar *sb;                  /* Sachbearbeiter (Kürzel), NULL ohne */
 	gint64 rechnung_id;         /* 0 = keine gewählt; aus der Kante, nicht am Knoten */
 	gchar *rechnung;            /* ihre Nummer zur Anzeige */
+	gint64 storno_zu;           /* Gegenbuchung zu dieser ID; aus der Kante */
+	gboolean storniert;         /* aus der Kante */
 	gchar *text;
 	gchar *auszug;              /* Kennung des Auszugs */
 	gchar *erfasst_am, *erfasst_von;
@@ -58,6 +63,11 @@ typedef struct {
 	gint64 anfang, ende;
 } SondAuszug;
 
+/* die erste Auslage in @neu für die Akte mit diesem Nettobetrag, die in @vergeben noch frei ist;
+ * sie wird dort belegt. Returns: der Index, -1 ohne */
+gint sond_buchung_passende_zeile(GPtrArray *neu, GPtrArray *konten, gint64 akte_id,
+		gint64 netto, gboolean *vergeben);
+
 SondBuchung* sond_buchung_new(void);
 SondBuchung* sond_buchung_kopie(const SondBuchung *b);
 void sond_buchung_free(SondBuchung *b);
@@ -69,6 +79,15 @@ SondBuchung* sond_buchung_aus_knoten(SondGraphNode *node);
 void sond_auszug_in_knoten(const SondAuszug *a, SondGraphNode *node);
 SondAuszug* sond_auszug_aus_knoten(SondGraphNode *node);
 
+/* weder storniert noch Gegenbuchung */
+gboolean sond_buchung_gilt(const SondBuchung *b);
+/* FALSE, wenn alles aus dem Auszug storniert ist; seine Nummer ist dann wieder frei */
+gboolean sond_buchung_auszug_gilt(const SondAuszug *a, GPtrArray *buchungen);
+/* Was mit @b zusammen storniert wird: die Teile derselben Nummer, bei Umbuchungen der ganze
+ * Beleg. Returns: Zeiger in @buchungen, nach Nummer und Unternummer */
+GPtrArray* sond_buchung_gruppe(GPtrArray *buchungen, const SondBuchung *b, GPtrArray *konten);
+/* die Gegenbuchungen dazu (neue SondBuchung, Nummern wie die Originale) */
+GPtrArray* sond_buchung_gegenbuchungen(GPtrArray *originale);
 /* "+1.234,50", "-500", "12,5" */
 gboolean sond_buchung_betrag_lesen(const gchar *text, gint64 *cent);
 /* Ausgabe mit Akte auf ein Konto ohne Spalte im Aktenkonto: gehört ins Kostenblatt */

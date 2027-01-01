@@ -39,6 +39,7 @@ G_BEGIN_DECLS
 #define SOND_DOKUMENT_AUSGEFERTIGT "ausgefertigt"
 #define SOND_DOKUMENT_VERSANDT "versandt"
 #define SOND_DOKUMENT_NEU "true"               /* neu: Eingang, noch zu verfügen */
+#define SOND_DOKUMENT_INTERN "intern"          /* Richtung: Aktenvermerk */
 /* förmliche Zustellung eines Eingangs; ohne: keine */
 #define SOND_ZUSTELLUNG_PZU "PZU"
 #define SOND_ZUSTELLUNG_EB "EB"
@@ -80,9 +81,10 @@ typedef struct {
 typedef struct {
 	gint64 id;              /* Knoten, 0 = noch nicht gespeichert */
 	gchar *kennung;         /* UUID */
-	gchar *richtung;        /* "ausgang", "eingang" */
+	gchar *richtung;        /* "ausgang", "eingang", SOND_DOKUMENT_INTERN */
 	gchar *datum;           /* Zeitpunkt, siehe sond_zeitpunkt */
-	gchar *betreff;         /* nur Ausgang */
+	gchar *betreff;         /* nur Ausgang und Notiz */
+	gchar *text;            /* nur Notiz */
 	gchar *stand;           /* nur Ausgang: SOND_DOKUMENT_ENTWURF, ... */
 	gchar *ausgefertigt_am; /* Zeitpunkt */
 	gchar *ausgefertigt_von;
@@ -128,6 +130,8 @@ typedef struct {
 SondDokument* sond_dokument_new(void);      /* neue Kennung, ausgehender Entwurf */
 void sond_dokument_anlage_anhaengen(SondDokument *d, gint64 id, const gchar *datei);
 SondDokument* sond_dokument_eingang_new(void);  /* neue Kennung, noch zu verfügen */
+/* Aktenvermerk: liegt im Eingangskorb, bis er erledigt ist; ohne Datei */
+SondDokument* sond_dokument_notiz_new(const gchar *betreff, const gchar *text);
 void sond_dokument_free(SondDokument *d);
 /* gegen EB zugestellt, aber noch kein Zustelldatum */
 gboolean sond_dokument_eb_offen(const SondDokument *d);

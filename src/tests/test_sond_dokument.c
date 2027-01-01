@@ -605,6 +605,28 @@ static void test_bestaetigung(void) {
     sond_dokument_free(d);
 }
 
+/* Aktenvermerk: Text übersteht den Knoten, liegt im Korb, bis er erledigt ist */
+static void test_notiz(void) {
+    SondDokument *d = sond_dokument_notiz_new("Rechnung prüfen", "Zeile 1\nZeile 2");
+    SondGraphNode *node = sond_graph_node_new();
+    SondDokument *z = NULL;
+
+    sond_dokument_in_knoten(d, node);
+    z = sond_dokument_aus_knoten(node);
+    g_assert_cmpstr(z->richtung, ==, SOND_DOKUMENT_INTERN);
+    g_assert_cmpstr(z->neu, ==, SOND_DOKUMENT_NEU);
+    g_assert_cmpstr(z->text, ==, "Zeile 1\nZeile 2");
+    g_assert_cmpstr(sond_dokument_titel(z), ==, "Rechnung prüfen");
+    g_autofree gchar *art = sond_dokument_art_text(z);
+    g_assert_cmpstr(art, ==, "Aktenvermerk");
+    g_autofree gchar *verlauf = sond_dokument_verlauf(z, NULL, NULL);
+    g_assert_true(g_str_has_prefix(verlauf, "Aktenvermerk vom "));
+    g_assert_true(g_str_has_suffix(verlauf, "Zeile 2"));
+    sond_dokument_free(z);
+    sond_dokument_free(d);
+    g_object_unref(node);
+}
+
 void test_sond_dokument_register(void) {
     g_test_add_func("/sond_dokument/bestaetigung", test_bestaetigung);
     g_test_add_func("/sond_dokument/begleitmail", test_begleitmail);
@@ -619,4 +641,5 @@ void test_sond_dokument_register(void) {
     g_test_add_func("/sond_dokument/versandwege", test_versandwege);
     g_test_add_func("/sond_dokument/unversandt", test_unversandt);
     g_test_add_func("/sond_dokument/umzug", test_umzug);
+    g_test_add_func("/sond_dokument/notiz", test_notiz);
 }

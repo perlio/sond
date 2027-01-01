@@ -74,6 +74,7 @@ typedef struct {
 	gchar *text;
 	gint64 honorar, auslagen, fremdgeld;        /* Cent */
 	gint64 folge;                       /* innerhalb eines Tages */
+	gboolean grau;                      /* storniert oder Gegenbuchung */
 } SondKontoZeile;
 
 /* die Zeilen zu @rechnungen (element-type SondRechnung), älteste zuerst; eine Rechnung steht

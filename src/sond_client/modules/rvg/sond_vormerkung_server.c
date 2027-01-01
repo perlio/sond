@@ -21,6 +21,8 @@
 #include "../../../sond_graph/sond_graph_db.h"
 #include "../../../sond_graph/sond_graph_edge.h"
 #include "sond_rvg_konto_server.h"
+#include "../buch/sond_buchung_server.h"
+#include "../buch/sond_konto_server.h"
 
 /* neuestes Datum oben, am selben Tag nach Uhrzeit und Anlage */
 static gint ordnen(gconstpointer a, gconstpointer b) {
@@ -78,6 +80,29 @@ static gboolean rechnungen_zuordnen(SondClient *client, gint64 akte_id, GPtrArra
 	return TRUE;
 }
 
+/* die gezahlten Auslagen: die Buchungen der Akte selbst */
+static gboolean auslagen_lesen(SondClient *client, gint64 akte_id, GPtrArray *liste,
+		GError **error) {
+	g_autoptr(GPtrArray) buchungen = sond_buchung_der_akte(client, akte_id, error);
+	g_autoptr(GPtrArray) konten = NULL;
+
+	if (!buchungen)
+		return FALSE;
+	if (!buchungen->len)
+		return TRUE;
+	konten = sond_konto_liste(client, error);
+	if (!konten)
+		return FALSE;
+	for (guint i = 0; i < buchungen->len; i++) {
+		const SondBuchung *b = g_ptr_array_index(buchungen, i);
+
+		if (sond_buchung_ist_auslage(b, konten))
+			g_ptr_array_add(liste, sond_vormerkung_aus_buchung(b));
+	}
+
+	return TRUE;
+}
+
 GPtrArray* sond_vormerkung_liste(SondClient *client, gint64 akte_id, GError **error) {
 	GPtrArray *kanten = sond_client_load_edges(client, akte_id, SOND_VORMERKUNG_KANTE, FALSE,
 			error);
@@ -88,13 +113,25 @@ GPtrArray* sond_vormerkung_liste(SondClient *client, gint64 akte_id, GError **er
 	liste = g_ptr_array_new_with_free_func((GDestroyNotify) sond_vormerkung_free);
 	for (guint i = 0; i < kanten->len; i++) {
 		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+		SondVormerkung *v = sond_vormerkung_aus_knoten(en->node);
 
-		g_ptr_array_add(liste, sond_vormerkung_aus_knoten(en->node));
+		/* Auslagen kommen aus den Buchungen, nicht aus Knoten */
+		if (g_strcmp0(v->art, SOND_VORMERKUNG_AUSLAGE) == 0)
+			sond_vormerkung_free(v);
+		else
+			g_ptr_array_add(liste, v);
 	}
 	g_ptr_array_unref(kanten);
+	if (!auslagen_lesen(client, akte_id, liste, error)) {
+		g_ptr_array_unref(liste);
+
+		return NULL;
+	}
 	g_ptr_array_sort(liste, ordnen);
 	if (!rechnungen_zuordnen(client, akte_id, liste, error))
 		g_clear_pointer(&liste, g_ptr_array_unref);
+	else
+		sond_vormerkung_vorwahl(liste);
 
 	return liste;
 }

@@ -142,6 +142,8 @@ static void zeigen(Konto *k, GPtrArray *liste, GPtrArray *buchungen, GPtrArray *
 		GtkWidget *row = gtk_list_box_row_new();
 
 		gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), zeile_bauen(k, texte));
+		if (z->grau)
+			gtk_widget_add_css_class(row, "dim-label");
 		if (z->rechnung)
 			g_object_set_data_full(G_OBJECT(row), "rechnung", (SondRechnung*) z->rechnung,
 					(GDestroyNotify) sond_rechnung_free);

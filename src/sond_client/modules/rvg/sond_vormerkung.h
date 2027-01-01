@@ -22,14 +22,16 @@
 #include <glib.h>
 
 #include "../../../sond_graph/sond_graph_node.h"
+#include "../buch/sond_buchung.h"
 
 G_BEGIN_DECLS
 
 /* Vorgemerkte Zeiten und Auslagen einer Akte, für die spätere Abrechnung. Gezahlte Auslagen
- * werden nicht von Hand erfasst, sondern beim Buchen vorgemerkt. */
+ * sind keine eigenen Knoten, sondern die Buchungen der Akte selbst (id = die der Buchung). */
 #define SOND_VORMERKUNG_LABEL "Vormerkung"
 #define SOND_VORMERKUNG_KANTE "Vormerkung"    /* Akte -> Vormerkung */
-/* Rechnung -> Vormerkung. Abgerechnet ist, was eine nicht stornierte Rechnung berechnet */
+/* Rechnung -> Vormerkung oder Buchung. Abgerechnet ist, was eine nicht stornierte Rechnung
+ * berechnet */
 #define SOND_VORMERKUNG_BERECHNET "berechnet"
 
 #define SOND_VORMERKUNG_ZEIT        "Zeit"
@@ -52,13 +54,22 @@ typedef struct {
 	gchar *von, *bis;       /* Zeit: "HH:MM" */
 	gint64 satz;            /* Zeit: Stundensatz in Cent */
 	gint64 menge;           /* Kilometer, Seiten oder Stufe */
-	gint64 betrag;          /* Auslage: netto in Cent */
+	gint64 betrag;          /* Auslage: netto in Cent, Minus: Erstattung oder Storno */
 	gint64 buchung;         /* Auslage: Buchungsnummer */
 	gchar *rechnung;        /* abgerechnet mit dieser Nummer, aus den Kanten; NULL = offen */
+	gboolean aus_journal;   /* ist eine Buchung: nur dort zu ändern */
+	gboolean grau;          /* storniert oder Gegenbuchung */
+	gint64 storno_zu;       /* Gegenbuchung: der Posten, den sie aufhebt */
+	gboolean ohne_haken;    /* in der Übernahme nicht vorgewählt */
 } SondVormerkung;
 
 SondVormerkung* sond_vormerkung_new(const gchar *art);
 void sond_vormerkung_free(SondVormerkung *v);
+
+/* der Posten zu einer gezahlten Auslage (sond_buchung_ist_auslage), netto */
+SondVormerkung* sond_vormerkung_aus_buchung(const SondBuchung *b);
+/* Buchung und ihr Storno, beide noch nicht abgerechnet: nicht vorwählen */
+void sond_vormerkung_vorwahl(GPtrArray *liste);
 
 void sond_vormerkung_in_knoten(const SondVormerkung *v, SondGraphNode *node);
 SondVormerkung* sond_vormerkung_aus_knoten(SondGraphNode *node);

@@ -308,7 +308,8 @@ void sond_konto_offen(GPtrArray *rechnungen, GPtrArray *buchungen, GPtrArray *ko
 		const SondKonto *gegen = konto_mit(konten, b->gegenkonto);
 		guint k = 0;
 
-		if (!gegen || g_strcmp0(gegen->spalte, SOND_KONTO_HONORAR) != 0)
+		if (!gegen || g_strcmp0(gegen->spalte, SOND_KONTO_HONORAR) != 0
+				|| !sond_buchung_gilt(b))
 			continue;
 		for (k = 0; k < n; k++) {
 			const SondRechnung *r = g_ptr_array_index(rechnungen, k);
@@ -389,13 +390,15 @@ void sond_konto_buchungen(GPtrArray *zeilen, GPtrArray *buchungen, GPtrArray *ko
 		const SondKonto *konto = konto_mit(konten, b->konto);
 		SondKontoZeile *z = NULL;
 
+		/* auch Storniertes und Gegenbuchungen stehen da; sie heben sich auf */
 		if (!gegen || !gegen->spalte)
 			continue;
 		z = g_new0(SondKontoZeile, 1);
 		z->datum = g_strdup(b->datum);
-		z->text = g_strdup_printf("%s (%s, Nr. %u%s%s)", b->text ? b->text : "",
+		z->grau = !sond_buchung_gilt(b);
+		z->text = g_strdup_printf("%s (%s, Nr. %u%s%s)%s", b->text ? b->text : "",
 				konto ? konto->name : b->konto, b->nummer, b->rechnung ? ", auf " : "",
-				b->rechnung ? b->rechnung : "");
+				b->rechnung ? b->rechnung : "", b->storniert ? " – storniert" : "");
 		z->folge = (gint64) b->nummer * 1000 + b->unter;
 		/* aus Sicht der Bank wie im Konto: Eingang Plus, Ausgang Minus */
 		if (g_str_equal(gegen->spalte, SOND_KONTO_HONORAR))

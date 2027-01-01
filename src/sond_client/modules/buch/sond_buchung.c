@@ -37,6 +37,7 @@ SondBuchung* sond_buchung_kopie(const SondBuchung *b) {
 	k->konto = g_strdup(b->konto);
 	k->gegenkonto = g_strdup(b->gegenkonto);
 	k->akte = g_strdup(b->akte);
+	k->sb = g_strdup(b->sb);
 	k->rechnung = g_strdup(b->rechnung);
 	k->text = g_strdup(b->text);
 	k->auszug = g_strdup(b->auszug);
@@ -53,6 +54,7 @@ void sond_buchung_free(SondBuchung *b) {
 	g_free(b->konto);
 	g_free(b->gegenkonto);
 	g_free(b->akte);
+	g_free(b->sb);
 	g_free(b->rechnung);
 	g_free(b->text);
 	g_free(b->auszug);
@@ -108,7 +110,7 @@ void sond_buchung_in_knoten(const SondBuchung *b, SondGraphNode *node) {
 	setzen(node, "gegenkonto", b->gegenkonto);
 	setzen_zahl(node, "betrag", b->betrag);
 	setzen_zahl(node, "ust", b->ust);
-	setzen(node, "akte", b->akte);
+	setzen(node, "sb", b->sb);
 	setzen(node, "text", b->text);
 	setzen(node, "auszug", b->auszug);
 	setzen(node, "erfasst_am", b->erfasst_am);
@@ -126,7 +128,7 @@ SondBuchung* sond_buchung_aus_knoten(SondGraphNode *node) {
 	b->gegenkonto = sond_graph_node_get_property_string(node, "gegenkonto");
 	b->betrag = zahl(node, "betrag");
 	b->ust = (gint) zahl(node, "ust");
-	b->akte = sond_graph_node_get_property_string(node, "akte");
+	b->sb = sond_graph_node_get_property_string(node, "sb");
 	b->text = sond_graph_node_get_property_string(node, "text");
 	b->auszug = sond_graph_node_get_property_string(node, "auszug");
 	b->erfasst_am = sond_graph_node_get_property_string(node, "erfasst_am");
@@ -157,6 +159,78 @@ SondAuszug* sond_auszug_aus_knoten(SondGraphNode *node) {
 	a->ende = zahl(node, "ende");
 
 	return a;
+}
+
+static const SondKonto* konto_mit(GPtrArray *konten, const gchar *nummer) {
+	for (guint i = 0; konten && i < konten->len; i++) {
+		const SondKonto *k = g_ptr_array_index(konten, i);
+
+		if (g_strcmp0(k->nummer, nummer) == 0)
+			return k;
+	}
+
+	return NULL;
+}
+
+gboolean sond_buchung_gilt(const SondBuchung *b) {
+	return !b->storniert && !b->storno_zu;
+}
+
+gboolean sond_buchung_auszug_gilt(const SondAuszug *a, GPtrArray *buchungen) {
+	for (guint i = 0; buchungen && i < buchungen->len; i++) {
+		const SondBuchung *b = g_ptr_array_index(buchungen, i);
+
+		if (sond_buchung_gilt(b) && g_strcmp0(b->auszug, a->kennung) == 0)
+			return TRUE;
+	}
+
+	return FALSE;
+}
+
+static gint nach_nummer(gconstpointer a, gconstpointer b) {
+	const SondBuchung *x = *(SondBuchung* const*) a, *y = *(SondBuchung* const*) b;
+
+	if (x->nummer != y->nummer)
+		return x->nummer < y->nummer ? -1 : 1;
+
+	return (x->unter > y->unter) - (x->unter < y->unter);
+}
+
+GPtrArray* sond_buchung_gruppe(GPtrArray *buchungen, const SondBuchung *b, GPtrArray *konten) {
+	const SondKonto *konto = konto_mit(konten, b->konto);
+	gboolean beleg = konto && g_strcmp0(konto->art, SOND_KONTO_UMBUCHUNG) == 0;
+	GPtrArray *gruppe = g_ptr_array_new();
+
+	for (guint i = 0; i < buchungen->len; i++) {
+		SondBuchung *x = g_ptr_array_index(buchungen, i);
+
+		if (sond_buchung_gilt(x) && g_strcmp0(x->auszug, b->auszug) == 0
+				&& (beleg || x->nummer == b->nummer))
+			g_ptr_array_add(gruppe, x);
+	}
+	g_ptr_array_sort(gruppe, nach_nummer);
+
+	return gruppe;
+}
+
+GPtrArray* sond_buchung_gegenbuchungen(GPtrArray *originale) {
+	GPtrArray *gegen = g_ptr_array_new_with_free_func((GDestroyNotify) sond_buchung_free);
+
+	for (guint i = 0; i < originale->len; i++) {
+		const SondBuchung *o = g_ptr_array_index(originale, i);
+		SondBuchung *b = sond_buchung_kopie(o);
+
+		b->id = 0;
+		b->betrag = -o->betrag;
+		b->storno_zu = o->id;
+		b->rechnung_id = 0;
+		g_clear_pointer(&b->rechnung, g_free);
+		g_free(b->text);
+		b->text = g_strdup_printf("Storno Nr. %u: %s", o->nummer, o->text ? o->text : "");
+		g_ptr_array_add(gegen, b);
+	}
+
+	return gegen;
 }
 
 gboolean sond_buchung_betrag_lesen(const gchar *text, gint64 *cent) {
@@ -243,21 +317,26 @@ gboolean sond_buchung_konto_aenderbar(const SondKonto *alt, const SondKonto *neu
 	return TRUE;
 }
 
-static const SondKonto* konto_mit(GPtrArray *konten, const gchar *nummer) {
-	for (guint i = 0; konten && i < konten->len; i++) {
-		const SondKonto *k = g_ptr_array_index(konten, i);
-
-		if (g_strcmp0(k->nummer, nummer) == 0)
-			return k;
-	}
-
-	return NULL;
-}
-
 gboolean sond_buchung_ist_auslage(const SondBuchung *b, GPtrArray *konten) {
 	const SondKonto *k = konto_mit(konten, b->gegenkonto);
 
-	return k && !k->spalte && b->akte_id > 0 && b->betrag < 0;
+	return k && !k->spalte && b->akte_id > 0 && b->betrag;
+}
+
+gint sond_buchung_passende_zeile(GPtrArray *neu, GPtrArray *konten, gint64 akte_id,
+		gint64 netto, gboolean *vergeben) {
+	for (guint i = 0; neu && i < neu->len; i++) {
+		const SondBuchung *b = g_ptr_array_index(neu, i);
+
+		if (!vergeben[i] && b->akte_id == akte_id && sond_buchung_ist_auslage(b, konten)
+				&& sond_buchung_steuer(b->betrag, b->ust) - b->betrag == netto) {
+			vergeben[i] = TRUE;
+
+			return (gint) i;
+		}
+	}
+
+	return -1;
 }
 
 static gboolean zeile_falsch(GError **error, guint nr, const gchar *text) {

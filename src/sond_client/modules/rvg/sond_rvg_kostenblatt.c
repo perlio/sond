@@ -134,7 +134,7 @@ void sond_rvg_kostenblatt_fenster(GtkWindow *parent, SondClient *client, gint64 
 				v->text && v->text[0] ? ", " : "", v->text ? v->text : "");
 		GtkWidget *haken = gtk_check_button_new_with_label(text);
 
-		gtk_check_button_set_active(GTK_CHECK_BUTTON(haken), TRUE);
+		gtk_check_button_set_active(GTK_CHECK_BUTTON(haken), !v->ohne_haken);
 		zeit |= g_strcmp0(v->art, SOND_VORMERKUNG_ZEIT) == 0;
 		/* der Posten geht an den Haken, nicht mehr mit der Liste */
 		{

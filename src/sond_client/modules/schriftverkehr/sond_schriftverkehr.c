@@ -31,6 +31,7 @@
 #include "../../../sond_renderer.h"
 #include "sond_ausgang_fenster.h"
 #include "sond_durchschrift.h"
+#include "sond_notiz_fenster.h"
 #include "../sond_akten.h"
 #include "../sond_import.h"
 #include "../kalender/sond_kalender_hilfen.h"
@@ -176,13 +177,16 @@ static void datei_oeffnen(Stand *s, const gchar *datei) {
 }
 
 static void entwurf_bearbeiten(Stand *s, gint64 id);
+static void notiz_zeigen(Stand *s, gint64 id);
 
 /* ein eigener E-Mail-Entwurf öffnet sich zum Weiterschreiben, sonst die Datei */
 static void zeile_oeffnen(Stand *s, GtkListBoxRow *row) {
 	SondDokument *d = row ?
 			g_object_get_data(G_OBJECT(gtk_list_box_row_get_child(row)), "dokument") : NULL;
 
-	if (d && s->aenderbar && sond_email_ist_entwurf(d))
+	if (d && g_strcmp0(d->richtung, SOND_DOKUMENT_INTERN) == 0)
+		notiz_zeigen(s, d->id);
+	else if (d && s->aenderbar && sond_email_ist_entwurf(d))
 		entwurf_bearbeiten(s, d->id);
 	else if (d && d->dateien)
 		datei_oeffnen(s, d->dateien[0]);
@@ -228,7 +232,8 @@ typedef enum {
 	RICHTUNG_EINGANG,
 	RICHTUNG_AUSGANG,
 	RICHTUNG_HIER,  /* ausgefertigt, noch nicht versandt */
-	RICHTUNG_ENTWURF
+	RICHTUNG_ENTWURF,
+	RICHTUNG_NOTIZ
 } Richtung;
 
 /* Pfeil nach links oder rechts bzw. Punkt oder Ring; gezeichnet, weil Windows die Pfeilzeichen als
@@ -238,6 +243,13 @@ static void zeichen_malen(GtkDrawingArea *area, cairo_t *cr, int breite, int hoe
 	Richtung richtung = GPOINTER_TO_INT(user_data);
 	double x = breite / 2.0, y = hoehe / 2.0;
 
+	if (richtung == RICHTUNG_NOTIZ) {
+		cairo_set_source_rgb(cr, 0.45, 0.45, 0.45);
+		cairo_rectangle(cr, x - 5, y - 5, 10, 10);
+		cairo_fill(cr);
+
+		return;
+	}
 	if (richtung == RICHTUNG_HIER || richtung == RICHTUNG_ENTWURF) {
 		cairo_set_source_rgb(cr, 0.90, 0.38, 0.0);
 		if (richtung == RICHTUNG_HIER) {
@@ -282,7 +294,8 @@ static GtkWidget* zeichen_neu(Richtung richtung) {
 }
 
 static GtkWidget* zeichen(const SondDokument *d) {
-	return zeichen_neu(g_strcmp0(d->richtung, "eingang") == 0 ? RICHTUNG_EINGANG :
+	return zeichen_neu(g_strcmp0(d->richtung, SOND_DOKUMENT_INTERN) == 0 ? RICHTUNG_NOTIZ :
+			g_strcmp0(d->richtung, "eingang") == 0 ? RICHTUNG_EINGANG :
 			g_strcmp0(d->stand, SOND_DOKUMENT_VERSANDT) == 0 ? RICHTUNG_AUSGANG :
 			g_strcmp0(d->stand, SOND_DOKUMENT_ENTWURF) == 0 ? RICHTUNG_ENTWURF :
 			RICHTUNG_HIER);
@@ -366,11 +379,15 @@ void sond_schriftverkehr_laden(GtkWidget *seite, SondClient *client, gint64 akte
 	/* was noch nicht verfügt ist, ist noch nicht in der Akte */
 	guint im_korb = 0;
 
-	for (guint i = liste->len; i > 0; i--)
-		if (((SondDokument*) g_ptr_array_index(liste, i - 1))->neu) {
+	for (guint i = liste->len; i > 0; i--) {
+		const SondDokument *x = g_ptr_array_index(liste, i - 1);
+
+		/* Aktenvermerke stehen gleich in der Akte */
+		if (x->neu && g_strcmp0(x->richtung, SOND_DOKUMENT_INTERN) != 0) {
 			g_ptr_array_remove_index(liste, i - 1);
 			im_korb++;
 		}
+	}
 	if (im_korb) {
 		g_autofree gchar *text = g_strdup_printf(im_korb == 1 ?
 				"%u Eingang noch im Eingangskorb" : "%u Eingänge noch im Eingangskorb", im_korb);
@@ -408,6 +425,28 @@ static void nachladen(gpointer data) {
 		sond_schriftverkehr_laden(n->seite, s->client, n->akte_id);
 }
 
+static void notiz_zeigen(Stand *s, gint64 id) {
+	GError *error = NULL;
+	/* frisch: ein anderer kann sie schon erledigt haben */
+	SondDokument *d = sond_schriftverkehr_laden_dokument(s->client, id, &error);
+	Nachladen *n = NULL;
+
+	if (!d) {
+		g_autofree gchar *grund = error ? kal_fehlertext(error) : g_strdup("unbekannter Fehler");
+		GtkAlertDialog *dialog = gtk_alert_dialog_new("Nicht geladen: %s", grund);
+
+		gtk_alert_dialog_show(dialog, fenster_von(s));
+		g_object_unref(dialog);
+		g_clear_error(&error);
+
+		return;
+	}
+	n = g_new0(Nachladen, 1);
+	n->seite = g_object_ref(s->seite);
+	n->akte_id = s->akte_id;
+	sond_notiz_fenster(fenster_von(s), s->client, d, NULL, nachladen, n, nachladen_free);
+}
+
 static void neues_schreiben(gpointer user_data) {
 	Stand *s = user_data;
 	Nachladen *n = g_new0(Nachladen, 1);
@@ -428,9 +467,20 @@ static void neue_mail(gpointer user_data) {
 			nachladen_free);
 }
 
-static void on_neu_wahl(gboolean email, gpointer user_data) {
-	if (email)
+static void neuer_vermerk(gpointer user_data) {
+	Stand *s = user_data;
+	Nachladen *n = g_new0(Nachladen, 1);
+
+	n->seite = g_object_ref(s->seite);
+	n->akte_id = s->akte_id;
+	sond_notiz_fenster_neu(fenster_von(s), s->client, s->akte_id, nachladen, n, nachladen_free);
+}
+
+static void on_neu_wahl(SondNeuArt art, gpointer user_data) {
+	if (art == SOND_NEU_EMAIL)
 		neue_mail(user_data);
+	else if (art == SOND_NEU_VERMERK)
+		neuer_vermerk(user_data);
 	else
 		neues_schreiben(user_data);
 }

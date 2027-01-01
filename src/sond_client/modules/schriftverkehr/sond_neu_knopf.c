@@ -28,15 +28,15 @@ static void on_wahl(GtkButton *button, gpointer user_data) {
 	Neu *n = user_data;
 	SondNeuWahl waehlen = n->waehlen;
 	gpointer daten = n->user_data;
-	gboolean email = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "email"));
+	SondNeuArt art = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "art"));
 
 	/* erst zu: @waehlen darf das Fenster mit dem Knopf schließen */
 	gtk_popover_popdown(GTK_POPOVER(n->popover));
-	waehlen(email, daten);
+	waehlen(art, daten);
 }
 
 GtkWidget* sond_neu_knopf(SondNeuWahl waehlen, gpointer user_data) {
-	static const gchar *const texte[] = { "Schreiben …", "E-Mail …" };
+	static const gchar *const texte[] = { "Schreiben …", "E-Mail …", "Aktenvermerk …" };
 	Neu *n = g_new0(Neu, 1);
 	GtkWidget *knopf = gtk_menu_button_new();
 	GtkWidget *wahl = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
@@ -48,7 +48,7 @@ GtkWidget* sond_neu_knopf(SondNeuWahl waehlen, gpointer user_data) {
 		GtkWidget *eintrag = gtk_button_new_with_label(texte[i]);
 
 		gtk_button_set_has_frame(GTK_BUTTON(eintrag), FALSE);
-		g_object_set_data(G_OBJECT(eintrag), "email", GINT_TO_POINTER(i == 1));
+		g_object_set_data(G_OBJECT(eintrag), "art", GINT_TO_POINTER((gint) i));
 		g_signal_connect(eintrag, "clicked", G_CALLBACK(on_wahl), n);
 		gtk_box_append(GTK_BOX(wahl), eintrag);
 	}

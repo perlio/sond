@@ -69,6 +69,37 @@ static gint64 zahl(SondGraphNode *node, const gchar *key) {
 	return text ? g_ascii_strtoll(text, NULL, 10) : 0;
 }
 
+SondVormerkung* sond_vormerkung_aus_buchung(const SondBuchung *b) {
+	SondVormerkung *v = sond_vormerkung_new(SOND_VORMERKUNG_AUSLAGE);
+
+	v->id = b->id;
+	v->datum = g_strdup(b->datum);
+	v->text = g_strdup(b->text);
+	v->betrag = sond_buchung_steuer(b->betrag, b->ust) - b->betrag;
+	v->bearbeiter = g_strdup(b->sb);
+	v->buchung = b->nummer;
+	v->aus_journal = TRUE;
+	v->grau = !sond_buchung_gilt(b);
+	v->storno_zu = b->storno_zu;
+
+	return v;
+}
+
+void sond_vormerkung_vorwahl(GPtrArray *liste) {
+	for (guint i = 0; i < liste->len; i++) {
+		SondVormerkung *gegen = g_ptr_array_index(liste, i);
+
+		if (!gegen->storno_zu || gegen->rechnung)
+			continue;
+		for (guint k = 0; k < liste->len; k++) {
+			SondVormerkung *alt = g_ptr_array_index(liste, k);
+
+			if (alt->id == gegen->storno_zu && !alt->rechnung)
+				alt->ohne_haken = gegen->ohne_haken = TRUE;
+		}
+	}
+}
+
 void sond_vormerkung_in_knoten(const SondVormerkung *v, SondGraphNode *node) {
 	gboolean zeit = g_strcmp0(v->art, SOND_VORMERKUNG_ZEIT) == 0;
 
@@ -131,7 +162,7 @@ gboolean sond_vormerkung_pruefen(const SondVormerkung *v, GError **error) {
 	if (!v->datum || !v->datum[0])
 		return fehlt(error, "Bitte ein gültiges Datum angeben.");
 	if (g_str_equal(v->art, SOND_VORMERKUNG_AUSLAGE)) {
-		if (v->betrag <= 0)
+		if (!v->betrag)
 			return fehlt(error, "Der Betrag fehlt.");
 	} else if (g_str_equal(v->art, SOND_VORMERKUNG_ZEIT)) {
 		if (sond_vormerkung_minuten(v) < 0)

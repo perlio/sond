@@ -24,12 +24,26 @@
 
 G_BEGIN_DECLS
 
-/* alle gültigen Buchungen (mit Auszug) und alle Auszüge */
+/* alle gültigen Buchungen (mit Auszug, Storno gesetzt) und alle Auszüge */
 gboolean sond_buchung_laden(SondClient *client, GPtrArray **buchungen, GPtrArray **auszuege,
 		GError **error);
 
 /* die gültigen Buchungen, die an der Akte hängen; NULL bei Fehler */
 GPtrArray* sond_buchung_der_akte(SondClient *client, gint64 akte_id, GError **error);
+
+/* Akte und gewählte Rechnung aus den Kanten an die Buchungen */
+gboolean sond_buchung_zuordnen(SondClient *client, GPtrArray *buchungen, GError **error);
+
+/* @originale (sond_buchung_gruppe, zugeordnet) stornieren; mit @neu (nicht leer) zugleich
+ * berichtigen, die Summe bleibt. Ist eine Rechnung betroffen, entsteht je Akte eine
+ * Aktenvermerk. Was zu beachten ist, steht in @hinweis (darf leer sein).
+ * Returns: die erste neue Buchungsnummer, 0 mit @error */
+guint sond_buchung_stornieren(SondClient *client, const SondKonto *konto, GPtrArray *originale,
+		GPtrArray *neu, gchar **hinweis, GError **error);
+
+/* @rechnungen: die Nummern, mit denen Auslagen aus @originale schon abgerechnet sind, sonst NULL */
+gboolean sond_buchung_abgerechnet(SondClient *client, GPtrArray *originale, gchar **rechnungen,
+		GError **error);
 
 /* den Auszug buchen: sperrt das Konto, prüft gegen den Stand am Server, vergibt die Nummern und
  * merkt Auslagen im Kostenblatt vor.

@@ -339,6 +339,27 @@ static void test_konto_buchungen(void) {
 	g_assert_cmpint(h, ==, 0);
 	g_assert_cmpint(aus, ==, 0);
 	g_assert_cmpint(fremd, ==, 500000);
+
+	/* Storniertes und Gegenbuchung stehen grau da und heben sich auf */
+	{
+		SondBuchung *alt = g_ptr_array_index(buchungen, 0);
+		SondBuchung *gegen = sond_buchung_kopie(alt);
+		g_autoptr(GPtrArray) neu = sond_konto_zeilen(rechnungen);
+		guint grau = 0;
+
+		alt->storniert = TRUE;
+		gegen->storno_zu = 1;
+		gegen->betrag = -alt->betrag;
+		g_ptr_array_add(buchungen, gegen);
+		sond_konto_buchungen(neu, buchungen, konten);
+		g_assert_cmpuint(neu->len, ==, 6);
+		for (guint i = 0; i < neu->len; i++)
+			grau += konto_zeile(neu, i)->grau;
+		g_assert_cmpuint(grau, ==, 2);
+		sond_konto_saldo(neu, &h, &aus, &fremd);
+		g_assert_cmpint(h, ==, -119000);    /* die Zahlung ist storniert: die Rechnung steht */
+		g_assert_cmpint(fremd, ==, 500000);
+	}
 }
 
 /* gewählte Rechnung vor § 366, Überzahlung und Rest auf die älteste, Rückzahlung */
@@ -382,6 +403,11 @@ static void test_konto_offen(void) {
 	g_ptr_array_add(buchungen, b);
 	sond_konto_offen(r, buchungen, konten, offen);
 	g_assert_cmpint(offen[0] + offen[1] + offen[2], ==, 35000);
+
+	b->storno_zu = 1;                        /* eine Gegenbuchung zählt nicht */
+	((SondBuchung*) g_ptr_array_index(buchungen, 0))->storniert = TRUE;
+	sond_konto_offen(r, buchungen, konten, offen);
+	g_assert_cmpint(offen[0] + offen[1] + offen[2], ==, 60000);
 }
 
 static SondVormerkung* posten(gint64 id, const gchar *art, const gchar *datum, gint64 menge) {
@@ -552,13 +578,88 @@ static void test_gezahlt(void) {
 	}
 	sond_rvg_ergebnis_free(erg);
 	sond_rvg_datei_free(d);
+
+	/* Gegenposten: negativ übernommen, die Rechnung schreibt gut */
+	{
+		SondVormerkung *g = sond_vormerkung_new(SOND_VORMERKUNG_AUSLAGE);
+
+		g->id = 10;
+		g->datum = g_strdup("2026-12-31");
+		g->text = g_strdup("Storno: Bahnfahrt Bonn");
+		g->betrag = -1500;
+		g_assert_true(sond_vormerkung_pruefen(g, NULL));
+		g_ptr_array_add(liste, g);
+	}
+	g_assert_true(sond_rvg_posten_uebernehmen(abr, ang, liste, 0, &error));
+	erg = sond_rvg_berechnen(abr, &error);
+	g_assert_no_error(error);
+	g_assert_cmpint(erg->netto, ==, 2500);
+	g_assert_cmpint(erg->ust, ==, 475);
+	{
+		g_autoptr(GPtrArray) auslagen = sond_rvg_auslagen(abr, erg);
+		g_autofree gchar *betrag = sond_rvg_betrag_text(-1500);
+
+		/* eine Gruppe, beide Zeilen, saldiert */
+		g_assert_cmpuint(auslagen->len, ==, 1);
+		g_assert_cmpuint(((SondRvgAuslage*) g_ptr_array_index(auslagen, 0))->zeilen->len, ==, 2);
+		g_assert_cmpint(((SondRvgAuslage*) g_ptr_array_index(auslagen, 0))->betrag, ==, 2500);
+		g_assert_cmpstr(betrag, ==, "-15,00");
+	}
+	sond_rvg_ergebnis_free(erg);
 	sond_rvg_abrechnung_free(abr);
+}
+
+/* Auslagen sind die Buchungen selbst; Buchung und Storno ohne Rechnung ohne Haken */
+static void test_aus_buchung(void) {
+	g_autoptr(GPtrArray) liste = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_vormerkung_free);
+	const struct {
+		gint64 id, betrag, storno_zu;
+		gboolean storniert;
+	} faelle[] = { { 1, -11900, 0, TRUE }, { 2, 11900, 1, FALSE }, { 3, -11900, 0, FALSE } };
+	SondVormerkung *alt = NULL, *gegen = NULL, *neu = NULL;
+
+	for (guint i = 0; i < G_N_ELEMENTS(faelle); i++) {
+		SondBuchung *b = sond_buchung_new();
+
+		b->id = faelle[i].id;
+		b->nummer = i + 1;
+		b->datum = g_strdup("2026-12-30");
+		b->text = g_strdup("Bahn");
+		b->sb = g_strdup("AB");
+		b->betrag = faelle[i].betrag;
+		b->ust = 19;
+		b->storno_zu = faelle[i].storno_zu;
+		b->storniert = faelle[i].storniert;
+		g_ptr_array_add(liste, sond_vormerkung_aus_buchung(b));
+		sond_buchung_free(b);
+	}
+	alt = g_ptr_array_index(liste, 0);
+	gegen = g_ptr_array_index(liste, 1);
+	neu = g_ptr_array_index(liste, 2);
+	g_assert_cmpint(alt->id, ==, 1);
+	g_assert_cmpstr(alt->art, ==, SOND_VORMERKUNG_AUSLAGE);
+	g_assert_cmpint(alt->betrag, ==, 10000);
+	g_assert_cmpint(gegen->betrag, ==, -10000);
+	g_assert_cmpstr(alt->bearbeiter, ==, "AB");
+	g_assert_true(alt->aus_journal && alt->grau && gegen->grau);
+	g_assert_false(neu->grau);
+	sond_vormerkung_vorwahl(liste);
+	g_assert_true(alt->ohne_haken && gegen->ohne_haken);
+	g_assert_false(neu->ohne_haken);
+
+	/* abgerechnet: das Storno ist eine Gutschrift und bleibt vorgewählt */
+	alt->ohne_haken = gegen->ohne_haken = FALSE;
+	alt->rechnung = g_strdup("2026-0001");
+	sond_vormerkung_vorwahl(liste);
+	g_assert_false(gegen->ohne_haken);
 }
 
 void test_sond_vormerkung_register(void) {
 	g_test_add_func("/sond_vormerkung/takt", test_takt);
 	g_test_add_func("/sond_vormerkung/posten", test_posten);
 	g_test_add_func("/sond_vormerkung/gezahlt", test_gezahlt);
+	g_test_add_func("/sond_vormerkung/aus_buchung", test_aus_buchung);
 	g_test_add_func("/sond_vormerkung/konto", test_konto);
 	g_test_add_func("/sond_vormerkung/konto_betrag", test_konto_betrag);
 	g_test_add_func("/sond_vormerkung/konto_knoten", test_konto_knoten);
