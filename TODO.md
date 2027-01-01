@@ -497,6 +497,9 @@ Akte) mit "Stornieren" und "Berichtigen".
 - Beteiligte: das Fenster öffnet direkt, der Kontakt wird darin gesucht oder über "Neuer Kontakt …" angelegt.
 - Auszugnummer entfallen (01.01.2027). Buchungen ohne Knoten "Auszug" (abgebrochenes Speichern)
   werden beim nächsten Buchen oder Berichtigen auf demselben Konto gelöscht.
+- Kontaktseite (01.01.2027): geteilt, links ein Suchfeld (Name, Vorname, Ort, Rufnummer) mit
+  Treffern bzw. den zuletzt geöffneten (je Arbeitsplatz, Datei sond/kontakte_zuletzt), rechts die
+  Kontaktansicht; dieselbe Ansicht im Kontaktfenster. "Neuer Kontakt …" ohne Zwischenfenster.
 - Jahresabschluss (01.01.2027): Knoten "Abschluss" je Jahr mit den Salden als Properties
   ("saldo_1200"), keine Buchungen, keine Kanten. Saldo = letzter Abschluss + Buchungen danach; nur
   Konten mit Haken "Saldo ins neue Jahr übertragen" (Bank, Kasse, Nummern unter 1700), die anderen

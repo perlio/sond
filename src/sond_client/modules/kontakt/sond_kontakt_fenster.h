@@ -27,6 +27,18 @@ G_BEGIN_DECLS
 /* Fenster mit allem zu einem Kontakt, zum Ansehen (Bearbeiten über den Knopf); verbundene Kontakte öffnen ein eigenes */
 void sond_kontakt_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 kontakt_id);
 
+/* Dieselbe Ansicht als Baustein einer Seite. @oeffnen: ein verbundener Kontakt wurde angeklickt
+ * (NULL = eigenes Fenster); @geaendert: gespeichert oder gelöscht. */
+typedef void (*KontaktOeffnen)(gint64 kontakt_id, gpointer user_data);
+GtkWidget* sond_kontakt_ansicht_new(SondClient *client, KontaktOeffnen oeffnen,
+        GDestroyNotify geaendert, gpointer user_data);
+
+/* Kontakt neu laden und zeigen, 0 = leer. FALSE mit Meldung, wenn er sich nicht laden lässt. */
+gboolean sond_kontakt_ansicht_zeigen(GtkWidget *ansicht, gint64 kontakt_id);
+
+/* die zuletzt gezeigten Kontakte dieses Arbeitsplatzes, der neueste zuerst; element-type gint64 */
+GArray* sond_kontakt_zuletzt(void);
+
 G_END_DECLS
 
 #endif

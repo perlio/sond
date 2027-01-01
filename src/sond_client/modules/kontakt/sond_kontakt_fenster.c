@@ -24,13 +24,25 @@
 
 #include <string.h>
 
+#define MAX_ZULETZT 20
+
 typedef struct {
     SondClient *client;
-    GtkWindow *fenster;
+    GtkWidget *box;             /* die Ansicht selbst */
     GtkWidget *grid;
     gint reihe;
-    gint64 id;
+    gint64 id;                  /* 0: nichts gezeigt */
+    gchar *name;
+    KontaktOeffnen oeffnen;
+    GDestroyNotify geaendert;
+    gpointer user_data;
 } Fenster;
+
+static GtkWindow* fenster_von(const Fenster *f) {
+    GtkRoot *root = gtk_widget_get_root(f->box);
+
+    return GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL;
+}
 
 /* ========================================================================
  * Aufbau des Rasters
@@ -76,7 +88,10 @@ static void on_verweis_clicked(GtkButton *button, gpointer user_data) {
     Fenster *f = user_data;
     gint64 id = (gint64)GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(button), "kontakt"));
 
-    sond_kontakt_fenster_zeigen(f->fenster, f->client, id);
+    if (f->oeffnen != NULL)
+        f->oeffnen(id, f->user_data);
+    else
+        sond_kontakt_fenster_zeigen(fenster_von(f), f->client, id);
 }
 
 /* Anklickbarer Name eines verbundenen Kontakts */
@@ -449,10 +464,11 @@ static void abschnitt_akten(Fenster *f, GPtrArray *eingehend) {
  * Fenster
  * ======================================================================== */
 
-static void fenster_free(gpointer data) {
+static void ansicht_free(gpointer data) {
     Fenster *f = data;
 
     g_object_unref(f->client);
+    g_free(f->name);
     g_free(f);
 }
 
@@ -463,22 +479,18 @@ static void fehler_zeigen(GtkWindow *parent, const gchar *text, GError *error) {
     g_object_unref(dialog);
 }
 
-/* Nach dem Speichern: Fenster mit frischen Daten neu öffnen */
 static void on_bearbeitet(gpointer user_data) {
     Fenster *f = user_data;
-    GtkWindow *parent = gtk_window_get_transient_for(f->fenster);
-    SondClient *client = g_object_ref(f->client);
-    gint64 id = f->id;
 
-    gtk_window_destroy(f->fenster);     /* gibt f frei */
-    sond_kontakt_fenster_zeigen(parent, client, id);
-    g_object_unref(client);
+    sond_kontakt_ansicht_zeigen(f->box, f->id);
+    if (f->geaendert != NULL)
+        f->geaendert(f->user_data);
 }
 
 static void on_bearbeiten_clicked(GtkButton *button, gpointer user_data) {
     Fenster *f = user_data;
 
-    sond_kontakt_bearbeiten(f->fenster, f->client, f->id, on_bearbeitet, f);
+    sond_kontakt_bearbeiten(fenster_von(f), f->client, f->id, on_bearbeitet, f);
 }
 
 /* Wie ein Fremdschlüssel: Was auf den Kontakt zeigt, als Text; NULL, wenn nichts. FALSE bei Fehler */
@@ -537,7 +549,7 @@ static void meldung_zeigen(Fenster *f, const gchar *kopf, const gchar *text) {
     GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", kopf);
 
     gtk_alert_dialog_set_detail(dialog, text);
-    gtk_alert_dialog_show(dialog, f->fenster);
+    gtk_alert_dialog_show(dialog, fenster_von(f));
     g_object_unref(dialog);
 }
 
@@ -596,7 +608,9 @@ static void loeschen(Fenster *f) {
         if (node != NULL)
             g_object_unref(node);
         if (ok) {
-            gtk_window_destroy(f->fenster);
+            sond_kontakt_ansicht_zeigen(f->box, 0);
+            if (f->geaendert != NULL)
+                f->geaendert(f->user_data);   /* kann die Ansicht schließen */
 
             return;
         }
@@ -606,15 +620,15 @@ static void loeschen(Fenster *f) {
 }
 
 static void on_loeschen_antwort(GObject *quelle, GAsyncResult *res, gpointer user_data) {
-    GtkWindow *fenster = user_data;
-    Fenster *f = g_object_get_data(G_OBJECT(fenster), "kontaktfenster");
+    GtkWidget *ansicht = user_data;
+    Fenster *f = g_object_get_data(G_OBJECT(ansicht), "kontaktansicht");
     GError *error = NULL;
     gint wahl = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(quelle), res, &error);
 
     g_clear_error(&error);
-    if (wahl == 0 && f != NULL)
+    if (wahl == 0 && gtk_widget_get_root(ansicht) != NULL)
         loeschen(f);
-    g_object_unref(fenster);
+    g_object_unref(ansicht);
 }
 
 static void on_loeschen_clicked(GtkButton *button, gpointer user_data) {
@@ -629,63 +643,112 @@ static void on_loeschen_clicked(GtkButton *button, gpointer user_data) {
     gtk_alert_dialog_set_buttons(dialog, knoepfe);
     gtk_alert_dialog_set_default_button(dialog, 1);
     gtk_alert_dialog_set_cancel_button(dialog, 1);
-    gtk_alert_dialog_choose(dialog, f->fenster, NULL, on_loeschen_antwort, g_object_ref(f->fenster));
+    gtk_alert_dialog_choose(dialog, fenster_von(f), NULL, on_loeschen_antwort, g_object_ref(f->box));
     g_object_unref(dialog);
 }
 
-void sond_kontakt_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 kontakt_id) {
+static gchar* zuletzt_pfad(void) {
+    return g_build_filename(g_get_user_config_dir(), "sond", "kontakte_zuletzt", NULL);
+}
+
+GArray* sond_kontakt_zuletzt(void) {
+    GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+    g_autofree gchar *pfad = zuletzt_pfad();
+    g_autofree gchar *text = NULL;
+
+    if (g_file_get_contents(pfad, &text, NULL, NULL)) {
+        g_auto(GStrv) zeilen = g_strsplit(text, "\n", -1);
+
+        for (guint i = 0; zeilen[i] != NULL && ids->len < MAX_ZULETZT; i++) {
+            gint64 id = g_ascii_strtoll(zeilen[i], NULL, 10);
+
+            if (id > 0)
+                g_array_append_val(ids, id);
+        }
+    }
+
+    return ids;
+}
+
+/* nur eine Bequemlichkeit: Fehler beim Schreiben bleiben ohne Meldung */
+static void zuletzt_merken(gint64 kontakt_id) {
+    g_autoptr(GArray) alt = sond_kontakt_zuletzt();
+    g_autofree gchar *pfad = zuletzt_pfad();
+    g_autofree gchar *ordner = g_path_get_dirname(pfad);
+    GString *s = g_string_new(NULL);
+
+    g_string_append_printf(s, "%" G_GINT64_FORMAT "\n", kontakt_id);
+    for (guint i = 0, n = 1; i < alt->len && n < MAX_ZULETZT; i++) {
+        gint64 id = g_array_index(alt, gint64, i);
+
+        if (id == kontakt_id)
+            continue;
+        g_string_append_printf(s, "%" G_GINT64_FORMAT "\n", id);
+        n++;
+    }
+    g_mkdir_with_parents(ordner, 0700);
+    g_file_set_contents(pfad, s->str, -1, NULL);
+    g_string_free(s, TRUE);
+}
+
+static void leeren(Fenster *f) {
+    GtkWidget *kind = NULL;
+
+    while ((kind = gtk_widget_get_first_child(f->box)) != NULL)
+        gtk_box_remove(GTK_BOX(f->box), kind);
+    f->grid = NULL;
+    f->reihe = 0;
+    f->id = 0;
+    g_clear_pointer(&f->name, g_free);
+}
+
+gboolean sond_kontakt_ansicht_zeigen(GtkWidget *ansicht, gint64 kontakt_id) {
+    Fenster *f = g_object_get_data(G_OBJECT(ansicht), "kontaktansicht");
     GError *error = NULL;
-    SondGraphNode *kontakt = sond_client_load_node(client, kontakt_id, &error);
+    SondGraphNode *kontakt = NULL;
     GPtrArray *eingehend = NULL;
     KontaktUmfeld *u = NULL;
 
+    leeren(f);
+    if (kontakt_id == 0)
+        return TRUE;
+
+    kontakt = sond_client_load_node(f->client, kontakt_id, &error);
     if (kontakt != NULL)
-        eingehend = sond_client_load_edges(client, kontakt_id, NULL, TRUE, &error);
+        eingehend = sond_client_load_edges(f->client, kontakt_id, NULL, TRUE, &error);
     if (eingehend != NULL) {
         GArray *start = g_array_new(FALSE, FALSE, sizeof(gint64));
 
         u = kontakt_umfeld_new();
         kontakt_umfeld_merken(u, kontakt);
         g_array_append_val(start, kontakt_id);
-        if (!kontakt_umfeld_laden(u, client, start, &error)) {
+        if (!kontakt_umfeld_laden(u, f->client, start, &error)) {
             kontakt_umfeld_free(u);
             u = NULL;
         }
         g_array_unref(start);
     }
     if (u == NULL) {
-        fehler_zeigen(parent, "Der Kontakt konnte nicht geladen werden.", error);
+        fehler_zeigen(fenster_von(f), "Der Kontakt konnte nicht geladen werden.", error);
         g_clear_error(&error);
         if (eingehend != NULL)
             g_ptr_array_unref(eingehend);
         if (kontakt != NULL)
             g_object_unref(kontakt);
 
-        return;
+        return FALSE;
     }
 
-    Fenster *f = g_new0(Fenster, 1);
     GArray *ids = kontakt_kette(u, kontakt_id);
-    gchar *name = kontakt_name(u, ids);
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    GtkWidget *kopf = text_label(name);
+    GtkWidget *kopf = NULL;
     GtkWidget *scroll = gtk_scrolled_window_new();
 
-    f->client = g_object_ref(client);
     f->id = kontakt_id;
-    f->fenster = GTK_WINDOW(gtk_window_new());
+    f->name = kontakt_name(u, ids);
+    kopf = text_label(f->name);
     f->grid = gtk_grid_new();
-    gtk_window_set_title(f->fenster, name);
-    gtk_window_set_default_size(f->fenster, 600, 680);
-    gtk_window_set_transient_for(f->fenster, parent);
-    gtk_window_set_destroy_with_parent(f->fenster, TRUE);
-    g_object_set_data_full(G_OBJECT(f->fenster), "kontaktfenster", f, fenster_free);
 
     gtk_widget_add_css_class(kopf, "title-3");
-    gtk_widget_set_margin_top(box, 14);
-    gtk_widget_set_margin_bottom(box, 14);
-    gtk_widget_set_margin_start(box, 14);
-    gtk_widget_set_margin_end(box, 14);
     gtk_widget_set_hexpand(kopf, TRUE);
 
     GtkWidget *kopfzeile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -701,7 +764,7 @@ void sond_kontakt_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 k
     gtk_widget_set_valign(entfernen, GTK_ALIGN_START);
     g_signal_connect(entfernen, "clicked", G_CALLBACK(on_loeschen_clicked), f);
     gtk_box_append(GTK_BOX(kopfzeile), entfernen);
-    gtk_box_append(GTK_BOX(box), kopfzeile);
+    gtk_box_append(GTK_BOX(f->box), kopfzeile);
     gtk_grid_set_row_spacing(GTK_GRID(f->grid), 4);
     gtk_grid_set_column_spacing(GTK_GRID(f->grid), 12);
 
@@ -723,13 +786,68 @@ void sond_kontakt_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 k
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), f->grid);
     gtk_widget_set_vexpand(scroll, TRUE);
-    gtk_box_append(GTK_BOX(box), scroll);
-    gtk_window_set_child(f->fenster, box);
-    gtk_window_present(f->fenster);
+    gtk_box_append(GTK_BOX(f->box), scroll);
+    zuletzt_merken(kontakt_id);
 
-    g_free(name);
     g_array_unref(ids);
     kontakt_umfeld_free(u);
     g_ptr_array_unref(eingehend);
     g_object_unref(kontakt);
+
+    return TRUE;
+}
+
+GtkWidget* sond_kontakt_ansicht_new(SondClient *client, KontaktOeffnen oeffnen,
+        GDestroyNotify geaendert, gpointer user_data) {
+    Fenster *f = g_new0(Fenster, 1);
+
+    f->client = g_object_ref(client);
+    f->oeffnen = oeffnen;
+    f->geaendert = geaendert;
+    f->user_data = user_data;
+    f->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_top(f->box, 14);
+    gtk_widget_set_margin_bottom(f->box, 14);
+    gtk_widget_set_margin_start(f->box, 14);
+    gtk_widget_set_margin_end(f->box, 14);
+    g_object_set_data_full(G_OBJECT(f->box), "kontaktansicht", f, ansicht_free);
+
+    return f->box;
+}
+
+/* ---- als Fenster ---------------------------------------------------------------------------- */
+
+static void fenster_titel(GtkWidget *ansicht) {
+    Fenster *f = g_object_get_data(G_OBJECT(ansicht), "kontaktansicht");
+    GtkWindow *fenster = fenster_von(f);
+
+    if (f->id == 0)     /* gelöscht */
+        gtk_window_destroy(fenster);
+    else
+        gtk_window_set_title(fenster, f->name);
+}
+
+static void on_fenster_geaendert(gpointer user_data) {
+    fenster_titel(user_data);
+}
+
+void sond_kontakt_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 kontakt_id) {
+    GtkWidget *fenster = gtk_window_new();
+    GtkWidget *ansicht = sond_kontakt_ansicht_new(client, NULL, NULL, NULL);
+    Fenster *f = g_object_get_data(G_OBJECT(ansicht), "kontaktansicht");
+
+    f->geaendert = on_fenster_geaendert;
+    f->user_data = ansicht;
+    gtk_window_set_default_size(GTK_WINDOW(fenster), 600, 680);
+    gtk_window_set_transient_for(GTK_WINDOW(fenster), parent);
+    gtk_window_set_destroy_with_parent(GTK_WINDOW(fenster), TRUE);
+    gtk_window_set_child(GTK_WINDOW(fenster), ansicht);
+
+    if (!sond_kontakt_ansicht_zeigen(ansicht, kontakt_id)) {
+        gtk_window_destroy(GTK_WINDOW(fenster));
+
+        return;
+    }
+    fenster_titel(ansicht);
+    gtk_window_present(GTK_WINDOW(fenster));
 }
