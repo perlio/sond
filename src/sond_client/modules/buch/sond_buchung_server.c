@@ -34,13 +34,17 @@
 
 #define ZAEHLER "Buchungszaehler"
 
-static GPtrArray* suchen(SondClient *client, const gchar *label, GError **error) {
+/* alle Knoten @label; mit @key nur die, deren Wert passt (@op) */
+static GPtrArray* suchen_wo(SondClient *client, const gchar *label, const gchar *key,
+		const gchar *wert, SondFilterOp op, GError **error) {
 	SondGraphNodeSearchCriteria *criteria = sond_graph_node_search_criteria_new();
 	GError *local = NULL;
 	GPtrArray *knoten = NULL;
 
 	criteria->label = g_strdup(label);
 	criteria->limit = 0;
+	if (key)
+		sond_graph_node_search_criteria_add_property_filter_op(criteria, key, wert, op);
 	knoten = sond_client_search_nodes(client, criteria, &local);
 	sond_graph_node_search_criteria_free(criteria);
 	if (!knoten) {
@@ -53,34 +57,59 @@ static GPtrArray* suchen(SondClient *client, const gchar *label, GError **error)
 	return knoten;
 }
 
+static GPtrArray* suchen(SondClient *client, const gchar *label, GError **error) {
+	return suchen_wo(client, label, NULL, NULL, SOND_FILTER_OP_EQ, error);
+}
+
 static gboolean stornos_zuordnen(SondClient *client, GPtrArray *buchungen, GError **error);
 
-gboolean sond_buchung_laden(SondClient *client, GPtrArray **buchungen, GPtrArray **auszuege,
-		GError **error) {
-	g_autoptr(GPtrArray) a = suchen(client, SOND_AUSZUG_LABEL, error);
-	g_autoptr(GPtrArray) b = a ? suchen(client, SOND_BUCHUNG_LABEL, error) : NULL;
+/* die gültigen aus @knoten (Buchung) anhand der Auszüge @auszuege */
+static GPtrArray* gueltige(GPtrArray *knoten, GPtrArray *auszuege) {
 	g_autoptr(GHashTable) kennungen = g_hash_table_new(g_str_hash, g_str_equal);
+	GPtrArray *buchungen = g_ptr_array_new_with_free_func((GDestroyNotify) sond_buchung_free);
+
+	for (guint i = 0; i < auszuege->len; i++) {
+		const SondAuszug *a = g_ptr_array_index(auszuege, i);
+
+		if (a->kennung)
+			g_hash_table_add(kennungen, a->kennung);
+	}
+	for (guint i = 0; i < knoten->len; i++) {
+		SondBuchung *b = sond_buchung_aus_knoten(g_ptr_array_index(knoten, i));
+
+		if (b->auszug && g_hash_table_contains(kennungen, b->auszug))
+			g_ptr_array_add(buchungen, b);
+		else
+			sond_buchung_free(b);
+	}
+
+	return buchungen;
+}
+
+static GPtrArray* auszuege_aus(GPtrArray *knoten) {
+	GPtrArray *auszuege = g_ptr_array_new_with_free_func((GDestroyNotify) sond_auszug_free);
+
+	for (guint i = 0; i < knoten->len; i++)
+		g_ptr_array_add(auszuege, sond_auszug_aus_knoten(g_ptr_array_index(knoten, i)));
+
+	return auszuege;
+}
+
+gboolean sond_buchung_laden(SondClient *client, const gchar *ab, gboolean stornos,
+		GPtrArray **buchungen, GPtrArray **auszuege, GError **error) {
+	/* ein Auszug ist nie ein Jahr älter als seine Zeilen */
+	g_autofree gchar *auszug_ab = ab ? g_strdup_printf("%u-01-01",
+			(guint) g_ascii_strtoull(ab, NULL, 10) - 1) : NULL;
+	g_autoptr(GPtrArray) a = suchen_wo(client, SOND_AUSZUG_LABEL, ab ? "datum" : NULL,
+			auszug_ab, SOND_FILTER_OP_GE, error);
+	g_autoptr(GPtrArray) b = a ? suchen_wo(client, SOND_BUCHUNG_LABEL, ab ? "datum" : NULL,
+			ab, SOND_FILTER_OP_GE, error) : NULL;
 
 	if (!b)
 		return FALSE;
-	*auszuege = g_ptr_array_new_with_free_func((GDestroyNotify) sond_auszug_free);
-	*buchungen = g_ptr_array_new_with_free_func((GDestroyNotify) sond_buchung_free);
-	for (guint i = 0; i < a->len; i++) {
-		SondAuszug *auszug = sond_auszug_aus_knoten(g_ptr_array_index(a, i));
-
-		g_ptr_array_add(*auszuege, auszug);
-		if (auszug->kennung)
-			g_hash_table_add(kennungen, auszug->kennung);
-	}
-	for (guint i = 0; i < b->len; i++) {
-		SondBuchung *buchung = sond_buchung_aus_knoten(g_ptr_array_index(b, i));
-
-		if (buchung->auszug && g_hash_table_contains(kennungen, buchung->auszug))
-			g_ptr_array_add(*buchungen, buchung);
-		else
-			sond_buchung_free(buchung);
-	}
-	if (!stornos_zuordnen(client, *buchungen, error)) {
+	*auszuege = auszuege_aus(a);
+	*buchungen = gueltige(b, *auszuege);
+	if (stornos && !stornos_zuordnen(client, *buchungen, error)) {
 		g_clear_pointer(buchungen, g_ptr_array_unref);
 		g_clear_pointer(auszuege, g_ptr_array_unref);
 
@@ -88,6 +117,55 @@ gboolean sond_buchung_laden(SondClient *client, GPtrArray **buchungen, GPtrArray
 	}
 
 	return TRUE;
+}
+
+gboolean sond_buchung_konto_bebucht(SondClient *client, const gchar *nummer, gboolean *bebucht,
+		GError **error) {
+	const gchar *keys[] = { "konto", "gegenkonto" };
+
+	*bebucht = FALSE;
+	for (guint i = 0; i < G_N_ELEMENTS(keys) && !*bebucht; i++) {
+		g_autoptr(GPtrArray) knoten = suchen_wo(client, SOND_BUCHUNG_LABEL, keys[i], nummer,
+				SOND_FILTER_OP_EQ, error);
+
+		if (!knoten)
+			return FALSE;
+		*bebucht = knoten->len > 0;
+	}
+
+	return TRUE;
+}
+
+GPtrArray* sond_abschluss_liste(SondClient *client, GPtrArray *konten, GError **error) {
+	g_autoptr(GPtrArray) knoten = suchen(client, SOND_ABSCHLUSS_LABEL, error);
+	GPtrArray *liste = NULL;
+
+	if (!knoten)
+		return NULL;
+	liste = g_ptr_array_new_with_free_func((GDestroyNotify) sond_abschluss_free);
+	for (guint i = 0; i < knoten->len; i++)
+		g_ptr_array_add(liste,
+				sond_abschluss_aus_knoten(g_ptr_array_index(knoten, i), konten));
+
+	return liste;
+}
+
+/* die Abschlüsse und die Buchungen seit dem letzten vor @jahr (0 = überhaupt); mit @frueh
+ * zusätzlich ab diesem Datum */
+static gboolean stand_laden(SondClient *client, GPtrArray *konten, guint jahr, const gchar *frueh,
+		GPtrArray **abschluesse, GPtrArray **buchungen, GPtrArray **auszuege, GError **error) {
+	g_autofree gchar *ab = NULL;
+
+	*abschluesse = sond_abschluss_liste(client, konten, error);
+	if (!*abschluesse)
+		return FALSE;
+	ab = sond_abschluss_ab(sond_abschluss_vor(*abschluesse, jahr));
+	if (ab && frueh && strcmp(frueh, ab) < 0) {
+		g_free(ab);
+		ab = g_strdup(frueh);
+	}
+
+	return sond_buchung_laden(client, ab, TRUE, buchungen, auszuege, error);
 }
 
 static SondBuchung* mit_id(GPtrArray *buchungen, gint64 id) {
@@ -101,40 +179,67 @@ static SondBuchung* mit_id(GPtrArray *buchungen, gint64 id) {
 	return NULL;
 }
 
-/* die eingehenden Kanten @label aller @buchungen; NULL bei Fehler */
-static GPtrArray* kanten_zu(SondClient *client, GPtrArray *buchungen, const gchar *label,
-		GError **error) {
-	g_autofree gint64 *ids = g_new(gint64, buchungen->len);
-	GError *local = NULL;
-	GPtrArray *kanten = NULL;
+/* die Kanten @label aller @buchungen, eingehend oder ausgehend, in Paketen (die IDs stehen in
+ * der Adresszeile); NULL bei Fehler */
+static GPtrArray* kanten_richtung(SondClient *client, GPtrArray *buchungen, const gchar *label,
+		gboolean eingehend, GError **error) {
+	GPtrArray *alle = NULL;
 
-	for (guint i = 0; i < buchungen->len; i++)
-		ids[i] = ((SondBuchung*) g_ptr_array_index(buchungen, i))->id;
-	kanten = sond_client_load_edges_multi(client, ids, buchungen->len, label, TRUE, &local);
-	if (!kanten)
-		g_propagate_error(error, local);
+	for (guint ab = 0; ab < buchungen->len; ab += 200) {
+		gint64 ids[200];
+		guint n = MIN(200, buchungen->len - ab);
+		GError *local = NULL;
+		GPtrArray *kanten = NULL;
 
-	return kanten;
+		for (guint i = 0; i < n; i++)
+			ids[i] = ((SondBuchung*) g_ptr_array_index(buchungen, ab + i))->id;
+		kanten = sond_client_load_edges_multi(client, ids, n, label, eingehend, &local);
+		if (!kanten) {
+			g_propagate_error(error, local);
+			g_clear_pointer(&alle, g_ptr_array_unref);
+
+			return NULL;
+		}
+		if (!alle)
+			alle = kanten;
+		else {
+			g_ptr_array_extend_and_steal(alle, kanten);
+		}
+	}
+
+	return alle;
 }
 
-/* storniert und Gegenbuchung; beide Enden müssen gültige Buchungen sein */
+static GPtrArray* kanten_zu(SondClient *client, GPtrArray *buchungen, const gchar *label,
+		GError **error) {
+	return kanten_richtung(client, buchungen, label, TRUE, error);
+}
+
+/* storniert (eingehend) und Gegenbuchung (ausgehend): beide Richtungen, weil das Storno in einem
+ * späteren Jahr liegen kann als das Original und dann nur eines von beiden geladen ist */
 static gboolean stornos_zuordnen(SondClient *client, GPtrArray *buchungen, GError **error) {
-	g_autoptr(GPtrArray) kanten = NULL;
+	g_autoptr(GPtrArray) ein = NULL;
+	g_autoptr(GPtrArray) aus = NULL;
 
 	if (!buchungen->len)
 		return TRUE;
-	kanten = kanten_zu(client, buchungen, SOND_BUCHUNG_STORNIERT, error);
-	if (!kanten)
+	ein = kanten_zu(client, buchungen, SOND_BUCHUNG_STORNIERT, error);
+	aus = ein ? kanten_richtung(client, buchungen, SOND_BUCHUNG_STORNIERT, FALSE, error) : NULL;
+	if (!aus)
 		return FALSE;
-	for (guint i = 0; i < kanten->len; i++) {
-		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
+	for (guint i = 0; i < ein->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(ein, i);
 		SondBuchung *alt = mit_id(buchungen, sond_graph_edge_get_target_id(en->edge));
+
+		if (alt)
+			alt->storniert = TRUE;
+	}
+	for (guint i = 0; i < aus->len; i++) {
+		SondClientEdgeNode *en = g_ptr_array_index(aus, i);
 		SondBuchung *gegen = mit_id(buchungen, sond_graph_edge_get_source_id(en->edge));
 
-		if (alt && gegen) {
-			alt->storniert = TRUE;
-			gegen->storno_zu = alt->id;
-		}
+		if (gegen)
+			gegen->storno_zu = sond_graph_edge_get_target_id(en->edge);
 	}
 
 	return TRUE;
@@ -181,37 +286,35 @@ GPtrArray* sond_buchung_der_akte(SondClient *client, gint64 akte_id, GError **er
 	GError *local = NULL;
 	g_autoptr(GPtrArray) kanten = sond_client_load_edges(client, akte_id, SOND_BUCHUNG_KANTE,
 			FALSE, &local);
-	g_autoptr(GHashTable) ids = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
+	g_autoptr(GPtrArray) knoten = g_ptr_array_new();
+	g_autoptr(GPtrArray) a = NULL;
 	g_autoptr(GPtrArray) auszuege = NULL;
-	GPtrArray *alle = NULL;
+	GPtrArray *buchungen = NULL;
 
 	if (!kanten) {
 		g_propagate_error(error, local);
 
 		return NULL;
 	}
-	for (guint i = 0; i < kanten->len; i++) {
-		SondClientEdgeNode *en = g_ptr_array_index(kanten, i);
-		gint64 id = sond_graph_node_get_id(en->node);
-
-		g_hash_table_add(ids, g_memdup2(&id, sizeof(id)));
-	}
-	if (!sond_buchung_laden(client, &alle, &auszuege, error))
-		return NULL;
-	for (guint i = alle->len; i > 0; i--) {
-		const SondBuchung *b = g_ptr_array_index(alle, i - 1);
-
-		if (!g_hash_table_contains(ids, &b->id))
-			g_ptr_array_remove_index(alle, i - 1);
-	}
-
-	if (!sond_buchung_zuordnen(client, alle, error)) {
-		g_ptr_array_unref(alle);
+	/* die Buchungen hängen an den Kanten; geladen werden nur die dieser Akte */
+	for (guint i = 0; i < kanten->len; i++)
+		g_ptr_array_add(knoten, ((SondClientEdgeNode*) g_ptr_array_index(kanten, i))->node);
+	if (knoten->len) {
+		a = suchen(client, SOND_AUSZUG_LABEL, error);
+		if (!a)
+			return NULL;
+		auszuege = auszuege_aus(a);
+		buchungen = gueltige(knoten, auszuege);
+	} else
+		buchungen = g_ptr_array_new_with_free_func((GDestroyNotify) sond_buchung_free);
+	if (!stornos_zuordnen(client, buchungen, error)
+			|| !sond_buchung_zuordnen(client, buchungen, error)) {
+		g_ptr_array_unref(buchungen);
 
 		return NULL;
 	}
 
-	return alle;
+	return buchungen;
 }
 
 static gboolean sperren(SondClient *client, gint64 id, const gchar *grund, GError **error) {
@@ -232,13 +335,10 @@ static gboolean sperren(SondClient *client, gint64 id, const gchar *grund, GErro
 	}
 }
 
-/* @anzahl Buchungsnummern reservieren; Returns: die erste, 0 mit @error */
-static guint nummern(SondClient *client, guint anzahl, GError **error) {
+/* der Zählerknoten, angelegt falls nötig; er sperrt auch das Abschließen. 0 mit @error */
+static gint64 zaehler_id(SondClient *client, GError **error) {
 	g_autoptr(GPtrArray) knoten = suchen(client, ZAEHLER, error);
-	SondGraphNode *node = NULL;
-	g_autofree gchar *letzte = NULL, *neu = NULL;
 	gint64 id = 0;
-	guint erste = 0;
 
 	if (!knoten)
 		return 0;
@@ -257,10 +357,19 @@ static guint nummern(SondClient *client, guint anzahl, GError **error) {
 			sond_client_unlock_node(client, id, NULL);
 		}
 		g_object_unref(zaehler);
-		if (!id)
-			return 0;
 	}
-	if (!sperren(client, id, "Buchungsnummer", error))
+
+	return id;
+}
+
+/* @anzahl Buchungsnummern reservieren; Returns: die erste, 0 mit @error */
+static guint nummern(SondClient *client, guint anzahl, GError **error) {
+	SondGraphNode *node = NULL;
+	g_autofree gchar *letzte = NULL, *neu = NULL;
+	gint64 id = zaehler_id(client, error);
+	guint erste = 0;
+
+	if (!id || !sperren(client, id, "Buchungsnummer", error))
 		return 0;
 	node = sond_client_load_node(client, id, error);
 	if (node) {
@@ -360,9 +469,11 @@ static gboolean stand_pruefen(SondClient *client, const SondKonto *konto, const 
 		GPtrArray *zeilen, GPtrArray *konten, GError **error) {
 	g_autoptr(GPtrArray) buchungen = NULL;
 	g_autoptr(GPtrArray) auszuege = NULL;
+	g_autoptr(GPtrArray) abschluesse = NULL;
 	const SondKonto *jetzt = NULL;
 
-	if (!konten || !sond_buchung_laden(client, &buchungen, &auszuege, error))
+	if (!konten || !stand_laden(client, konten, 0, NULL, &abschluesse, &buchungen, &auszuege,
+			error) || !sond_abschluss_pruefen(zeilen, sond_abschluss_bis(abschluesse), error))
 		return FALSE;
 	for (guint i = 0; i < konten->len; i++) {
 		const SondKonto *k = g_ptr_array_index(konten, i);
@@ -371,7 +482,8 @@ static gboolean stand_pruefen(SondClient *client, const SondKonto *konto, const 
 			jetzt = k;
 	}
 	if (jetzt && sond_konto_ist_geld(jetzt)
-			&& sond_buchung_saldo(jetzt, buchungen) != auszug->anfang) {
+			&& sond_buchung_saldo(jetzt, sond_abschluss_vor(abschluesse, 0), 0, buchungen)
+					!= auszug->anfang) {
 		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				"Auf das Konto wurde inzwischen gebucht; der Anfangssaldo stimmt nicht mehr.");
 
@@ -654,6 +766,7 @@ guint sond_buchung_stornieren(SondClient *client, const SondKonto *konto, GPtrAr
 	g_autoptr(GPtrArray) konten = NULL;
 	g_autoptr(GPtrArray) buchungen = NULL;
 	g_autoptr(GPtrArray) auszuege = NULL;
+	g_autoptr(GPtrArray) abschluesse = NULL;
 	g_autoptr(GPtrArray) gegen = sond_buchung_gegenbuchungen(originale);
 	g_autoptr(GPtrArray) alle = g_ptr_array_new();
 	GString *rechnungen = g_string_new(NULL);
@@ -671,7 +784,21 @@ guint sond_buchung_stornieren(SondClient *client, const SondKonto *konto, GPtrAr
 	if (!sperren(client, konto->id, "Stornieren", error))
 		goto fertig;
 	konten = sond_konto_liste(client, error);
-	ok = konten && sond_buchung_laden(client, &buchungen, &auszuege, error);
+	{
+		const gchar *frueh = NULL;
+
+		for (guint i = 0; i < originale->len; i++) {
+			const SondBuchung *o = g_ptr_array_index(originale, i);
+
+			if (o->datum && (!frueh || strcmp(o->datum, frueh) < 0))
+				frueh = o->datum;
+		}
+		ok = konten && stand_laden(client, konten, 0, frueh, &abschluesse, &buchungen,
+				&auszuege, error);
+	}
+	/* in ein abgeschlossenes Jahr wird auch nicht berichtigt */
+	ok = ok && sond_abschluss_pruefen(originale, sond_abschluss_bis(abschluesse), error)
+			&& (!neu || sond_abschluss_pruefen(neu, sond_abschluss_bis(abschluesse), error));
 	for (guint i = 0; ok && i < konten->len; i++) {
 		const SondKonto *x = g_ptr_array_index(konten, i);
 
@@ -692,7 +819,8 @@ guint sond_buchung_stornieren(SondClient *client, const SondKonto *konto, GPtrAr
 	for (guint i = 0; ok && neu && i < neu->len; i++)
 		dazu += ((SondBuchung*) g_ptr_array_index(neu, i))->betrag;
 	if (ok) {
-		saldo = sond_konto_ist_geld(k) ? sond_buchung_saldo(k, buchungen) : 0;
+		saldo = sond_konto_ist_geld(k) ?
+				sond_buchung_saldo(k, sond_abschluss_vor(abschluesse, 0), 0, buchungen) : 0;
 		auszug->datum = g_strdup(heute);
 		if (neu) {
 			/* geprüft wie ein Auszug ohne die alten Zeilen */
@@ -702,11 +830,6 @@ guint sond_buchung_stornieren(SondClient *client, const SondKonto *konto, GPtrAr
 			auszug->ende = saldo - alt + dazu;
 			ok = sond_buchung_pruefen(k, auszug, neu, konten, error);
 			g_clear_pointer(&auszug->nummer, g_free);
-			if (ok && alt != dazu) {
-				g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-						"Beim Berichtigen bleibt die Summe gleich.");
-				ok = FALSE;
-			}
 		} else if (g_strcmp0(k->art, SOND_KONTO_KASSE) == 0 && saldo - alt < 0) {
 			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
 					"Die Kasse wäre danach im Minus.");
@@ -775,4 +898,98 @@ fertig:
 	g_string_free(rechnungen, TRUE);
 
 	return ok ? erste : 0;
+}
+
+/* ein Knoten je Jahr, ein Speichern: ganz da oder gar nicht */
+static gboolean abschluss_anlegen(SondClient *client, SondAbschluss *a, GError **error) {
+	SondGraphNode *node = sond_graph_node_new();
+	gboolean ok = FALSE;
+
+	sond_abschluss_in_knoten(a, node);
+	ok = sond_client_create_and_lock_node(client, node, "Jahresabschluss", error);
+	if (ok)
+		sond_client_unlock_node(client, sond_graph_node_get_id(node), NULL);
+	g_object_unref(node);
+
+	return ok;
+}
+
+gboolean sond_abschluss_speichern(SondClient *client, guint jahr, GError **error) {
+	g_autoptr(GPtrArray) konten = NULL;
+	g_autoptr(GPtrArray) abschluesse = NULL;
+	g_autoptr(GPtrArray) buchungen = NULL;
+	g_autoptr(GPtrArray) auszuege = NULL;
+	g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+	g_autofree gchar *am = g_date_time_format(jetzt, "%Y-%m-%d %H:%M:%S");
+	gint64 sperre = zaehler_id(client, error);
+	gboolean ok = FALSE;
+
+	if (!sperre || !sperren(client, sperre, "Jahresabschluss", error))
+		return FALSE;
+	konten = sond_konto_liste(client, error);
+	if (konten && stand_laden(client, konten, jahr, NULL, &abschluesse, &buchungen, &auszuege,
+			error)) {
+		if (jahr >= (guint) g_date_time_get_year(jetzt))
+			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+					"Abgeschlossen werden nur vergangene Jahre.");
+		else if (jahr <= sond_abschluss_bis(abschluesse))
+			g_set_error(error, G_IO_ERROR, G_IO_ERROR_EXISTS,
+					"Das Jahr %u ist schon abgeschlossen.", jahr);
+		else {
+			ok = TRUE;
+			/* fehlende Jahre davor gleich mit, das älteste zuerst */
+			for (guint j = sond_abschluss_erstes(abschluesse, konten, buchungen, jahr);
+					ok && j <= jahr; j++) {
+				SondAbschluss *a = sond_abschluss_bilden(j, konten,
+						sond_abschluss_vor(abschluesse, j), buchungen);
+
+				a->am = g_strdup(am);
+				a->von = g_strdup(sond_client_get_user_id(client));
+				ok = abschluss_anlegen(client, a, error);
+				g_ptr_array_add(abschluesse, a);
+			}
+		}
+	}
+	sond_client_unlock_node(client, sperre, NULL);
+
+	return ok;
+}
+
+static gint juengster_zuerst(gconstpointer a, gconstpointer b) {
+	const SondAbschluss *x = *(SondAbschluss* const*) a, *y = *(SondAbschluss* const*) b;
+
+	return (y->jahr > x->jahr) - (y->jahr < x->jahr);
+}
+
+gboolean sond_abschluss_aufheben(SondClient *client, guint jahr, GError **error) {
+	g_autoptr(GPtrArray) abschluesse = NULL;
+	gint64 sperre = zaehler_id(client, error);
+	gboolean ok = FALSE;
+
+	if (!sperre || !sperren(client, sperre, "Abschluss aufheben", error))
+		return FALSE;
+	abschluesse = sond_abschluss_liste(client, NULL, error);
+	ok = abschluesse != NULL;
+	if (ok)
+		g_ptr_array_sort(abschluesse, juengster_zuerst);
+	/* das jüngste zuerst: bricht es ab, bleibt bis zu einem Jahr alles abgeschlossen */
+	for (guint i = 0; ok && i < abschluesse->len; i++) {
+		const SondAbschluss *a = g_ptr_array_index(abschluesse, i);
+		SondGraphNode *node = NULL;
+
+		if (a->jahr < jahr)
+			break;
+		if (!sperren(client, a->id, "Abschluss aufheben", error)) {
+			ok = FALSE;
+			break;
+		}
+		node = sond_client_load_node(client, a->id, error);
+		ok = node && sond_client_delete_node(client, node, error);
+		if (!ok)
+			sond_client_unlock_node(client, a->id, NULL);
+		g_clear_object(&node);
+	}
+	sond_client_unlock_node(client, sperre, NULL);
+
+	return ok;
 }

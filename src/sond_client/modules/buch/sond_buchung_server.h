@@ -24,9 +24,23 @@
 
 G_BEGIN_DECLS
 
-/* alle gültigen Buchungen (mit Auszug, Storno gesetzt) und alle Auszüge */
-gboolean sond_buchung_laden(SondClient *client, GPtrArray **buchungen, GPtrArray **auszuege,
+/* die gültigen Buchungen (mit Auszug) ab Datum @ab (NULL = alle) und die Auszüge dazu; mit
+ * @stornos sind storniert und storno_zu gesetzt */
+gboolean sond_buchung_laden(SondClient *client, const gchar *ab, gboolean stornos,
+		GPtrArray **buchungen, GPtrArray **auszuege, GError **error);
+
+/* ob auf das Konto je gebucht wurde */
+gboolean sond_buchung_konto_bebucht(SondClient *client, const gchar *nummer, gboolean *bebucht,
 		GError **error);
+
+/* die Abschlüsse (SondAbschluss*), NULL bei Fehler */
+GPtrArray* sond_abschluss_liste(SondClient *client, GPtrArray *konten, GError **error);
+
+/* das Jahr und alle offenen davor abschließen: Salden vom Stand am Server */
+gboolean sond_abschluss_speichern(SondClient *client, guint jahr, GError **error);
+
+/* die Abschlüsse von @jahr und allen späteren aufheben */
+gboolean sond_abschluss_aufheben(SondClient *client, guint jahr, GError **error);
 
 /* die gültigen Buchungen, die an der Akte hängen; NULL bei Fehler */
 GPtrArray* sond_buchung_der_akte(SondClient *client, gint64 akte_id, GError **error);
@@ -34,9 +48,10 @@ GPtrArray* sond_buchung_der_akte(SondClient *client, gint64 akte_id, GError **er
 /* Akte und gewählte Rechnung aus den Kanten an die Buchungen */
 gboolean sond_buchung_zuordnen(SondClient *client, GPtrArray *buchungen, GError **error);
 
-/* @originale (sond_buchung_gruppe, zugeordnet) stornieren; mit @neu (nicht leer) zugleich
- * berichtigen, die Summe bleibt. Ist eine Rechnung betroffen, entsteht je Akte eine
- * Aktenvermerk. Was zu beachten ist, steht in @hinweis (darf leer sein).
+/* @originale (sond_buchung_gruppe, zugeordnet) berichtigen: Gegenbuchungen und die Zeilen @neu,
+ * ohne @neu (NULL) ersatzlos storniert. In ein abgeschlossenes Jahr geht beides nicht. Ist eine
+ * Rechnung betroffen, entsteht je Akte ein Aktenvermerk. Was zu beachten ist, steht in @hinweis
+ * (darf leer sein).
  * Returns: die erste neue Buchungsnummer, 0 mit @error */
 guint sond_buchung_stornieren(SondClient *client, const SondKonto *konto, GPtrArray *originale,
 		GPtrArray *neu, gchar **hinweis, GError **error);

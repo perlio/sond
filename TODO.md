@@ -488,6 +488,18 @@ Akte) mit "Stornieren" und "Berichtigen".
   Er hält eine Information fest; wer etwas tun soll, bekommt einen Auftrag. Adressat ist der
   Sachbearbeiter der Akte, ein Empfängerfeld gibt es nicht. Haken "Dem Sachbearbeiter vorlegen"
   (Eingangskorb) ist an, außer er schreibt selbst. Ändern geht nach dem Speichern nicht.
+- Kasse (01.01.2027): "Gezählter Bestand" ist freiwillig; ohne Eingabe ergibt er sich aus den
+  Zeilen. Eine Nummer je Zahlungsfluss; aufgeteilte Buchungen heißen 12.1, 12.2, sonst 12.
+- Jahresabschluss (01.01.2027): Knoten "Abschluss" je Jahr mit den Salden als Properties
+  ("saldo_1200"), keine Buchungen, keine Kanten. Saldo = letzter Abschluss + Buchungen danach; nur
+  Konten mit Haken "Saldo ins neue Jahr übertragen" (Bank, Kasse, Nummern unter 1700), die anderen
+  zählen je Jahr neu. Seite Konten: Jahreswahl. Abschließen legt fehlende Vorjahre mit an,
+  Aufheben hebt auch alle späteren auf. Im abgeschlossenen Jahr wird weder gebucht noch
+  berichtigt. Geladen wird nur das Nötige: ab dem Abschluss, Journal ab "Von", Aktenkonto und
+  Kostenblatt nur die Akte; Stornokanten in Paketen.
+- Nur noch "Berichtigen" (01.01.2027), "Stornieren" entfällt: Die Summe darf sich ändern, ohne
+  Zeilen wird ersatzlos storniert. Rückfrage bei Saldoänderung, Wegfall oder abgerechneter
+  Auslage. Das ersetzt frühere Angaben zum Storno und "Summe bleibt gleich".
 - Filter im Journal (01.01.2027): "Geldkonto" und "Gegenkonto" mit Haken je Konto, "Alle",
   "Keines", beim Gegenkonto Haken je Kontenklasse; sichtbar ist, was auf beiden Seiten angehakt ist.
 - Kostenblatt: Schalter "Abgerechnete ausblenden" (zunächst aus).

@@ -49,6 +49,7 @@ typedef struct {
 	gchar *rechnung;            /* ihre Nummer zur Anzeige */
 	gint64 storno_zu;           /* Gegenbuchung zu dieser ID; aus der Kante */
 	gboolean storniert;         /* aus der Kante */
+	gboolean geteilt;           /* beim Laden: es gibt weitere Teile derselben Nummer */
 	gchar *text;
 	gchar *auszug;              /* Kennung des Auszugs */
 	gchar *erfasst_am, *erfasst_von;
@@ -62,6 +63,36 @@ typedef struct {
 	gchar *datum;
 	gint64 anfang, ende;
 } SondAuszug;
+
+/* festgestellte Salden am Ende eines Jahres; bis dahin ist zugebucht */
+#define SOND_ABSCHLUSS_LABEL "Abschluss"
+
+typedef struct {
+	gint64 id;
+	guint jahr;
+	gchar *am, *von;
+	GHashTable *salden;         /* Kontonummer -> gint64*, nur Konten mit Vortrag */
+} SondAbschluss;
+
+SondAbschluss* sond_abschluss_new(guint jahr);
+void sond_abschluss_free(SondAbschluss *a);
+void sond_abschluss_setzen(SondAbschluss *a, const gchar *nummer, gint64 saldo);
+void sond_abschluss_in_knoten(const SondAbschluss *a, SondGraphNode *node);
+SondAbschluss* sond_abschluss_aus_knoten(SondGraphNode *node, GPtrArray *konten);
+/* der jüngste Abschluss vor @jahr (0 = überhaupt), NULL ohne */
+const SondAbschluss* sond_abschluss_vor(GPtrArray *abschluesse, guint jahr);
+/* das letzte abgeschlossene Jahr, 0 ohne */
+guint sond_abschluss_bis(GPtrArray *abschluesse);
+/* ab diesem Tag braucht es nach @a (nullable) noch Buchungen; NULL = alle */
+gchar* sond_abschluss_ab(const SondAbschluss *a);
+/* die Salden aller Konten mit Vortrag am Ende von @jahr */
+SondAbschluss* sond_abschluss_bilden(guint jahr, GPtrArray *konten, const SondAbschluss *basis,
+		GPtrArray *buchungen);
+/* das erste Jahr, das beim Abschließen von @jahr mit abzuschließen ist */
+guint sond_abschluss_erstes(GPtrArray *abschluesse, GPtrArray *konten, GPtrArray *buchungen,
+		guint jahr);
+/* FALSE mit Meldung, wenn eine Zeile in ein abgeschlossenes Jahr fällt */
+gboolean sond_abschluss_pruefen(GPtrArray *zeilen, guint bis, GError **error);
 
 /* die erste Auslage in @neu für die Akte mit diesem Nettobetrag, die in @vergeben noch frei ist;
  * sie wird dort belegt. Returns: der Index, -1 ohne */
@@ -79,6 +110,8 @@ SondBuchung* sond_buchung_aus_knoten(SondGraphNode *node);
 void sond_auszug_in_knoten(const SondAuszug *a, SondGraphNode *node);
 SondAuszug* sond_auszug_aus_knoten(SondGraphNode *node);
 
+/* "12", bei aufgeteilten Buchungen "12.1", "12.2" */
+gchar* sond_buchung_nummer_text(const SondBuchung *b);
 /* weder storniert noch Gegenbuchung */
 gboolean sond_buchung_gilt(const SondBuchung *b);
 /* FALSE, wenn alles aus dem Auszug storniert ist; seine Nummer ist dann wieder frei */
@@ -94,8 +127,10 @@ gboolean sond_buchung_betrag_lesen(const gchar *text, gint64 *cent);
 gboolean sond_buchung_ist_auslage(const SondBuchung *b, GPtrArray *konten);
 /* im Bruttobetrag enthaltene Umsatzsteuer, mit dem Vorzeichen des Betrags */
 gint64 sond_buchung_steuer(gint64 brutto, gint ust);
-/* Geldkonto: Anfangsbestand und seine Buchungen; Sachkonto: was darauf gegengebucht ist */
-gint64 sond_buchung_saldo(const SondKonto *k, GPtrArray *buchungen);
+/* Stand von @k am Ende von @jahr (0 = alles). Mit Vortrag: aus @abschluss (nullable) und den
+ * Buchungen danach, sonst nur die Buchungen des Jahres */
+gint64 sond_buchung_saldo(const SondKonto *k, const SondAbschluss *abschluss, guint jahr,
+		GPtrArray *buchungen);
 gboolean sond_buchung_bebucht(GPtrArray *buchungen, const gchar *nummer);
 /* FALSE mit Meldung, wenn ein bebuchtes Konto so nicht geändert werden darf */
 gboolean sond_buchung_konto_aenderbar(const SondKonto *alt, const SondKonto *neu, GError **error);

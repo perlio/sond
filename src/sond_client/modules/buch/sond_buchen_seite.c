@@ -44,6 +44,7 @@ typedef struct {
 	GtkSizeGroup *spalten[SPALTEN - 1];
 	GPtrArray *konten;          /* SondKonto* */
 	GPtrArray *buchungen;       /* SondBuchung*, gebucht */
+	GPtrArray *abschluesse;     /* SondAbschluss* */
 	GPtrArray *auszuege;        /* SondAuszug*, gebucht */
 	GPtrArray *geld;            /* SondKonto* aus konten, in der Reihenfolge der Auswahl */
 	GPtrArray *gegen;           /* ebenso für das Gegenkonto */
@@ -59,6 +60,7 @@ typedef struct {
 static void seite_free(gpointer data) {
 	Seite *s = data;
 
+	g_clear_pointer(&s->abschluesse, g_ptr_array_unref);
 	for (guint i = 0; i < SPALTEN - 1; i++)
 		g_object_unref(s->spalten[i]);
 	g_ptr_array_unref(s->geld);
@@ -123,7 +125,8 @@ static const SondKonto* konto_mit(Seite *s, const gchar *nummer) {
 static gint64 anfangssaldo(Seite *s) {
 	SondKonto *k = geldkonto(s);
 
-	return k && sond_konto_ist_geld(k) ? sond_buchung_saldo(k, s->buchungen) : 0;
+	return k && sond_konto_ist_geld(k) ?
+			sond_buchung_saldo(k, sond_abschluss_vor(s->abschluesse, 0), 0, s->buchungen) : 0;
 }
 
 static gint64 summe_von(GPtrArray *buchungen) {
@@ -135,6 +138,21 @@ static gint64 summe_von(GPtrArray *buchungen) {
 	return summe;
 }
 
+/* der Bestand am Ende: eingegeben, bei der Kasse ohne Eingabe aus den Zeilen. FALSE, wenn er
+ * fehlt oder unlesbar ist */
+static gboolean endbestand(Seite *s, gint64 *ende) {
+	SondKonto *k = geldkonto(s);
+	g_autofree gchar *text = g_strstrip(g_strdup(feld_text(s->ende)));
+
+	if (!text[0] && k && g_strcmp0(k->art, SOND_KONTO_KASSE) == 0) {
+		*ende = anfangssaldo(s) + summe_von(s->zeilen);
+
+		return TRUE;
+	}
+
+	return sond_buchung_betrag_lesen(text, ende);
+}
+
 static void summe_zeigen(Seite *s) {
 	SondKonto *k = geldkonto(s);
 	gboolean geld = k && sond_konto_ist_geld(k);
@@ -144,12 +162,11 @@ static void summe_zeigen(Seite *s) {
 	gebucht = summe_von(s->zeilen);
 	a = sond_rvg_betrag_text(gebucht);
 	if (s->berichtigt) {
-		gint64 rest = summe_von(s->berichtigt) - gebucht;
-
-		b = sond_rvg_betrag_text(rest);
-		text = g_strdup_printf("Erfasst: %s    Differenz: %s", a, b);
+		b = sond_rvg_betrag_text(summe_von(s->berichtigt));
+		text = g_strdup_printf("Erfasst: %s    vorher: %s", a, b);
 		gtk_label_set_text(GTK_LABEL(s->summe), text);
-		gtk_widget_set_sensitive(s->btn_buchen, k && s->zeilen->len && !rest);
+		/* ohne Zeilen wird ersatzlos storniert; Umbuchungen bleiben ausgeglichen */
+		gtk_widget_set_sensitive(s->btn_buchen, k && (geld || gebucht == 0));
 		gtk_widget_set_sensitive(s->btn_abbrechen, TRUE);
 		gtk_widget_set_sensitive(s->konto, FALSE);
 
@@ -157,7 +174,7 @@ static void summe_zeigen(Seite *s) {
 	}
 	if (!geld) {
 		text = g_strdup_printf("Summe: %s (muss 0,00 sein)", a);
-	} else if (sond_buchung_betrag_lesen(feld_text(s->ende), &ende)) {
+	} else if (endbestand(s, &ende)) {
 		b = sond_rvg_betrag_text(ende - anfangssaldo(s) - gebucht);
 		text = g_strdup_printf("Erfasst: %s    Differenz: %s", a, b);
 	} else
@@ -545,7 +562,7 @@ static void kopf_zeigen(Seite *s) {
 	gtk_widget_set_visible(s->anfang, geld);
 	gtk_widget_set_visible(s->l_ende, geld);
 	gtk_widget_set_visible(s->ende, geld);
-	gtk_label_set_text(GTK_LABEL(s->l_ende), bank ? "Endsaldo" : "Gezählter Bestand");
+	gtk_label_set_text(GTK_LABEL(s->l_ende), bank ? "Endsaldo" : "Gezählter Bestand (freiwillig)");
 	gtk_label_set_text(GTK_LABEL(s->anfang), anfang);
 }
 
@@ -605,15 +622,22 @@ static void laden(Seite *s) {
 	g_autofree gchar *wahl = g_strdup(bisher ? bisher->nummer : NULL);
 	g_autofree gchar *gegen = g_strdup(gegenkonto(s) ? gegenkonto(s)->nummer : NULL);
 	GError *error = NULL;
-	GPtrArray *konten = NULL, *buchungen = NULL, *auszuege = NULL;
+	GPtrArray *konten = NULL, *buchungen = NULL, *auszuege = NULL, *abschluesse = NULL;
+	g_autofree gchar *ab = NULL;
 
 	melden(s, "");
 	if (!sond_client_login(s->client, NULL))
 		return;
 	konten = sond_konto_liste(s->client, &error);
-	if (!konten || !sond_buchung_laden(s->client, &buchungen, &auszuege, &error)) {
+	if (konten)
+		abschluesse = sond_abschluss_liste(s->client, konten, &error);
+	if (abschluesse)
+		ab = sond_abschluss_ab(sond_abschluss_vor(abschluesse, 0));
+	if (!abschluesse
+			|| !sond_buchung_laden(s->client, ab, TRUE, &buchungen, &auszuege, &error)) {
 		/* das Geladene und die Erfassung bleiben */
 		g_clear_pointer(&konten, g_ptr_array_unref);
+		g_clear_pointer(&abschluesse, g_ptr_array_unref);
 		fehler_melden(s, "Nicht geladen", &error);
 
 		return;
@@ -622,6 +646,8 @@ static void laden(Seite *s) {
 	g_clear_pointer(&s->konten, g_ptr_array_unref);
 	g_clear_pointer(&s->buchungen, g_ptr_array_unref);
 	g_clear_pointer(&s->auszuege, g_ptr_array_unref);
+	g_clear_pointer(&s->abschluesse, g_ptr_array_unref);
+	s->abschluesse = abschluesse;
 	s->konten = konten;
 	s->buchungen = buchungen;
 	s->auszuege = auszuege;
@@ -682,8 +708,8 @@ gboolean sond_buchen_seite_berichtigen(GtkWidget *seite, GPtrArray *originale,
 	eingabe_leeren(s);
 	text_setzen(s->z_datum, datum);
 	betrag = sond_rvg_betrag_text(summe_von(s->berichtigt));
-	titel = g_strdup_printf("Berichtigung von Nr. %u (Summe %s). Zeile anklicken zum Ändern.",
-			erste->nummer, betrag);
+	titel = g_strdup_printf("Berichtigung von Nr. %u (Summe %s). Zeile anklicken zum Ändern; "
+			"ohne Zeilen wird ersatzlos storniert.", erste->nummer, betrag);
 	gtk_label_set_text(GTK_LABEL(s->titel), titel);
 	kopf_zeigen(s);
 	liste_zeigen(s);
@@ -691,15 +717,17 @@ gboolean sond_buchen_seite_berichtigen(GtkWidget *seite, GPtrArray *originale,
 	return TRUE;
 }
 
-static void berichtigen(Seite *s) {
+static void berichtigen_speichern(Seite *s) {
 	SondKonto *k = geldkonto(s);
 	g_autofree gchar *hinweis = NULL, *text = NULL;
 	GError *error = NULL;
+	gboolean ersatzlos = !s->zeilen->len;
 	guint erste = 0;
 
-	if (!k || !s->zeilen->len)
+	if (!k || !s->berichtigt)
 		return;
-	erste = sond_buchung_stornieren(s->client, k, s->berichtigt, s->zeilen, &hinweis, &error);
+	erste = sond_buchung_stornieren(s->client, k, s->berichtigt,
+			ersatzlos ? NULL : s->zeilen, &hinweis, &error);
 	if (!erste) {
 		if (error && g_error_matches(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT)) {
 			melden(s, error->message);
@@ -709,10 +737,65 @@ static void berichtigen(Seite *s) {
 
 		return;
 	}
-	text = g_strdup_printf("Berichtigt, neue Nummern ab %u.%s", erste, hinweis);
+	text = g_strdup_printf("%s%u.%s", ersatzlos ? "Storniert mit Nr. " :
+			"Berichtigt, neue Nummern ab ", erste, hinweis);
 	berichtigen_ende(s);
 	laden(s);
 	melden(s, text);
+}
+
+static void on_berichtigen_antwort(GObject *source, GAsyncResult *result, gpointer user_data) {
+	GtkWidget *seite = user_data;
+
+	if (gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, NULL) == 0)
+		berichtigen_speichern(g_object_get_data(G_OBJECT(seite), "seite"));
+	g_object_unref(seite);
+}
+
+/* nachfragen, wenn die Buchung entfällt, sich ein Saldo ändert oder eine Rechnung betroffen ist */
+static void berichtigen(Seite *s) {
+	SondKonto *k = geldkonto(s);
+	const char *wahl[] = { NULL, "Abbrechen", NULL };
+	GtkRoot *root = gtk_widget_get_root(s->seite);
+	GtkAlertDialog *dialog = NULL;
+	g_autofree gchar *rechnungen = NULL;
+	GString *detail = NULL;
+	GError *error = NULL;
+	gint64 mehr = 0;
+
+	if (!k || !s->berichtigt)
+		return;
+	if (!sond_buchung_abgerechnet(s->client, s->berichtigt, &rechnungen, &error)) {
+		fehler_melden(s, "Kostenblatt nicht geladen", &error);
+
+		return;
+	}
+	detail = g_string_new(NULL);
+	mehr = summe_von(s->zeilen) - summe_von(s->berichtigt);
+	if (sond_konto_ist_geld(k) && mehr) {
+		g_autofree gchar *betrag = sond_rvg_betrag_text(mehr);
+
+		g_string_append_printf(detail, "Der Saldo von %s %s ändert sich um %s%s.\n",
+				k->nummer, k->name, mehr > 0 ? "+" : "", betrag);
+	}
+	if (rechnungen)
+		g_string_append_printf(detail, "Die Auslage ist abgerechnet (%s).\n", rechnungen);
+	if (s->zeilen->len && !detail->len) {
+		g_string_free(detail, TRUE);
+		berichtigen_speichern(s);
+
+		return;
+	}
+	wahl[0] = s->zeilen->len ? "Berichtigen" : "Stornieren";
+	dialog = gtk_alert_dialog_new(s->zeilen->len ? "Berichtigen?" : "Ersatzlos stornieren?");
+	gtk_alert_dialog_set_detail(dialog, detail->str);
+	g_string_free(detail, TRUE);
+	gtk_alert_dialog_set_buttons(dialog, wahl);
+	gtk_alert_dialog_set_default_button(dialog, 1);
+	gtk_alert_dialog_set_cancel_button(dialog, 1);
+	gtk_alert_dialog_choose(dialog, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, NULL,
+			on_berichtigen_antwort, g_object_ref(s->seite));
+	g_object_unref(dialog);
 }
 
 /* ---- Buchen und Abbrechen ------------------------------------------------------------------- */
@@ -739,7 +822,7 @@ static void on_buchen(GtkButton *button, gpointer user_data) {
 		a->nummer = g_strstrip(g_strdup(feld_text(s->nummer)));
 	if (sond_konto_ist_geld(k)) {
 		a->anfang = anfangssaldo(s);
-		if (!sond_buchung_betrag_lesen(feld_text(s->ende), &a->ende)) {
+		if (!endbestand(s, &a->ende)) {
 			melden(s, "Der Endsaldo fehlt.");
 			sond_auszug_free(a);
 

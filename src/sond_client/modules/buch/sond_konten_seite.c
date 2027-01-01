@@ -31,7 +31,11 @@
 typedef struct {
 	SondClient *client;
 	GtkWidget *seite, *liste, *hinweis, *alle;
-	GtkWidget *btn_neu, *btn_aendern, *btn_loeschen, *btn_vorschlag;
+	GtkWidget *btn_neu, *btn_aendern, *btn_loeschen, *btn_vorschlag, *btn_abschluss;
+	GtkWidget *jahr, *stand;    /* Jahreswahl und "abgeschlossen am" */
+	guint jahr_gewaehlt;
+	gboolean fuellt;
+	GPtrArray *abschluesse;     /* SondAbschluss* */
 	GtkSizeGroup *spalten[SPALTEN - 1];
 	GPtrArray *konten;          /* SondKonto*, wie zuletzt geladen */
 	GPtrArray *buchungen;       /* SondBuchung*, für Saldo und Sperren */
@@ -44,6 +48,7 @@ static void seite_free(gpointer data) {
 		g_object_unref(s->spalten[i]);
 	g_clear_pointer(&s->konten, g_ptr_array_unref);
 	g_clear_pointer(&s->buchungen, g_ptr_array_unref);
+	g_clear_pointer(&s->abschluesse, g_ptr_array_unref);
 	g_object_unref(s->client);
 	g_free(s);
 }
@@ -96,8 +101,71 @@ static void knoepfe(Seite *s) {
 
 	gtk_widget_set_sensitive(s->btn_neu, s->konten != NULL);
 	gtk_widget_set_sensitive(s->btn_aendern, da);
-	gtk_widget_set_sensitive(s->btn_loeschen, da
-			&& !sond_buchung_bebucht(s->buchungen, gewaehlt(s)->nummer));
+	gtk_widget_set_sensitive(s->btn_loeschen, da);
+}
+
+static guint dieses_jahr(void) {
+	g_autofree gchar *heute = kal_heute_iso();
+
+	return (guint) g_ascii_strtoull(heute, NULL, 10);
+}
+
+/* abschließen geht nur für vergangene, offene Jahre; aufheben für jedes abgeschlossene */
+static void abschluss_zeigen(Seite *s) {
+	guint bis = sond_abschluss_bis(s->abschluesse);
+	const SondAbschluss *a = NULL;
+	g_autofree gchar *text = NULL;
+
+	for (guint i = 0; s->abschluesse && i < s->abschluesse->len; i++) {
+		const SondAbschluss *x = g_ptr_array_index(s->abschluesse, i);
+
+		if (x->jahr == s->jahr_gewaehlt)
+			a = x;
+	}
+	if (a) {
+		g_autofree gchar *tag = g_strndup(a->am ? a->am : "", 10);
+		g_autofree gchar *am = kal_datum_anzeige(tag);
+
+		text = g_strdup_printf("abgeschlossen am %s von %s", am, a->von ? a->von : "?");
+	} else if (s->jahr_gewaehlt <= bis)
+		text = g_strdup_printf("abgeschlossen mit %u", bis);
+	gtk_label_set_text(GTK_LABEL(s->stand), text ? text : "");
+	gtk_button_set_label(GTK_BUTTON(s->btn_abschluss),
+			s->jahr_gewaehlt <= bis ? "Abschluss aufheben …" : "Jahr abschließen …");
+	gtk_widget_set_sensitive(s->btn_abschluss, s->konten && s->konten->len
+			&& (s->jahr_gewaehlt <= bis || s->jahr_gewaehlt < dieses_jahr()));
+}
+
+/* vom laufenden Jahr zurück bis zum ältesten, von dem etwas bekannt ist */
+static void jahre_fuellen(Seite *s) {
+	GtkStringList *jahre = gtk_string_list_new(NULL);
+	guint heute = dieses_jahr(), erstes = heute - 1, wahl = 0;
+
+	for (guint i = 0; s->abschluesse && i < s->abschluesse->len; i++)
+		erstes = MIN(erstes, ((SondAbschluss*) g_ptr_array_index(s->abschluesse, i))->jahr);
+	for (guint i = 0; s->konten && i < s->konten->len; i++) {
+		const SondKonto *k = g_ptr_array_index(s->konten, i);
+
+		if (k->anfang_datum && g_ascii_strtoull(k->anfang_datum, NULL, 10) > 2000)
+			erstes = MIN(erstes, (guint) g_ascii_strtoull(k->anfang_datum, NULL, 10));
+	}
+	erstes = MAX(erstes, 2000);
+	for (guint j = heute; j >= erstes; j--) {
+		g_autofree gchar *text = g_strdup_printf("%u", j);
+
+		if (j == s->jahr_gewaehlt)
+			wahl = heute - j;
+		gtk_string_list_append(jahre, text);
+	}
+	s->fuellt = TRUE;
+	if (!gtk_drop_down_get_model(GTK_DROP_DOWN(s->jahr))
+			|| g_list_model_get_n_items(gtk_drop_down_get_model(GTK_DROP_DOWN(s->jahr)))
+					!= g_list_model_get_n_items(G_LIST_MODEL(jahre)))
+		gtk_drop_down_set_model(GTK_DROP_DOWN(s->jahr), G_LIST_MODEL(jahre));
+	gtk_drop_down_set_selected(GTK_DROP_DOWN(s->jahr), wahl);
+	s->fuellt = FALSE;
+	s->jahr_gewaehlt = heute - wahl;
+	g_object_unref(jahre);
 }
 
 static void zeigen(Seite *s) {
@@ -107,21 +175,25 @@ static void zeigen(Seite *s) {
 	for (guint i = 0; s->konten && i < s->konten->len; i++) {
 		SondKonto *k = g_ptr_array_index(s->konten, i);
 		g_autofree gchar *ust = k->ust ? g_strdup_printf("%d %%", k->ust) : g_strdup("");
-		g_autofree gchar *betrag = NULL, *datum = NULL, *anfang = NULL, *name = NULL,
-				*saldo = NULL;
+		g_autofree gchar *anfang = NULL, *name = NULL, *saldo = NULL;
+		gboolean geld = sond_konto_ist_geld(k);
+		gint64 stand = 0, ende = 0;
 		GtkWidget *row = NULL;
 
 		if (k->ausgeblendet && !alle)
 			continue;
-		if (k->anfang_datum) {
-			betrag = sond_rvg_betrag_text(k->anfang);
-			datum = kal_datum_anzeige(k->anfang_datum);
-			anfang = g_strdup_printf("%s am %s", betrag, datum);
-		}
+		const SondAbschluss *basis = sond_abschluss_vor(s->abschluesse, s->jahr_gewaehlt);
+
+		/* der Stand am 1.1. nur bei Konten, deren Saldo vorgetragen wird */
+		if (geld || k->vortrag)
+			stand = sond_buchung_saldo(k, basis, s->jahr_gewaehlt - 1, s->buchungen);
+		ende = sond_buchung_saldo(k, basis, s->jahr_gewaehlt, s->buchungen);
+		if (geld || stand)
+			anfang = sond_rvg_betrag_text(stand);
 		name = k->ausgeblendet ? g_strconcat(k->name, " (ausgeblendet)", NULL) :
 				g_strdup(k->name);
-		saldo = sond_konto_ist_geld(k) || sond_buchung_bebucht(s->buchungen, k->nummer) ?
-				sond_rvg_betrag_text(sond_buchung_saldo(k, s->buchungen)) : g_strdup("");
+		saldo = geld || ende || sond_buchung_bebucht(s->buchungen, k->nummer) ?
+				sond_rvg_betrag_text(ende) : g_strdup("");
 		const gchar *texte[SPALTEN] = { k->nummer, name, k->art,
 				k->spalte ? k->spalte : "", ust,
 				anfang ? anfang : "", saldo };
@@ -131,6 +203,7 @@ static void zeigen(Seite *s) {
 		g_object_set_data(G_OBJECT(row), "konto", k);
 		gtk_list_box_append(GTK_LIST_BOX(s->liste), row);
 	}
+	abschluss_zeigen(s);
 	knoepfe(s);
 }
 
@@ -141,19 +214,26 @@ static void laden(Seite *s) {
 	gtk_list_box_remove_all(GTK_LIST_BOX(s->liste));
 	g_clear_pointer(&s->konten, g_ptr_array_unref);
 	g_clear_pointer(&s->buchungen, g_ptr_array_unref);
+	g_clear_pointer(&s->abschluesse, g_ptr_array_unref);
 	melden(s, "");
 	gtk_widget_set_visible(s->btn_vorschlag, FALSE);
 	if (sond_client_login(s->client, NULL)) {
 		s->konten = sond_konto_liste(s->client, &error);
-		if (s->konten) {
+		if (s->konten)
+			s->abschluesse = sond_abschluss_liste(s->client, s->konten, &error);
+		if (s->abschluesse) {
 			GPtrArray *auszuege = NULL;
+			g_autofree gchar *ab = NULL;
 
-			/* ohne Buchungen lieber nichts ändern lassen */
-			if (sond_buchung_laden(s->client, &s->buchungen, &auszuege, &error))
+			jahre_fuellen(s);
+			/* nur, was seit dem Abschluss davor gebucht ist */
+			ab = sond_abschluss_ab(sond_abschluss_vor(s->abschluesse, s->jahr_gewaehlt));
+			if (sond_buchung_laden(s->client, ab, FALSE, &s->buchungen, &auszuege, &error))
 				g_ptr_array_unref(auszuege);
-			else
-				g_clear_pointer(&s->konten, g_ptr_array_unref);
 		}
+		/* ohne Buchungen lieber nichts ändern lassen */
+		if (!s->buchungen)
+			g_clear_pointer(&s->konten, g_ptr_array_unref);
 		if (!s->konten && error)
 			fehler_melden(s, "Nicht geladen", &error);
 	}
@@ -195,8 +275,9 @@ static void on_vorschlag(GtkButton *button, gpointer user_data) {
 typedef struct {
 	GtkWidget *seite;       /* mit Referenz */
 	GtkWidget *fenster, *nummer, *name, *art, *spalte, *ust, *anfang, *datum,
-			*ausgeblendet, *status;
-	GtkWidget *l_spalte, *l_anfang, *l_datum;
+			*ausgeblendet, *vortrag, *status;
+	GtkWidget *l_spalte, *l_anfang, *l_datum, *l_vortrag;
+	gboolean bebucht;
 	gint64 id;
 } Eintrag;
 
@@ -237,6 +318,20 @@ static void on_art(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	paar_zeigen(e->l_spalte, e->spalte, g_strcmp0(art, SOND_KONTO_SACH) == 0);
 	paar_zeigen(e->l_anfang, e->anfang, geld);
 	paar_zeigen(e->l_datum, e->datum, geld);
+	paar_zeigen(e->l_vortrag, e->vortrag, g_strcmp0(art, SOND_KONTO_SACH) == 0);
+}
+
+/* bei einem neuen Konto folgt der Haken der Nummer */
+static void vortrag_vorgeben(Eintrag *e) {
+	g_autofree gchar *nummer = g_strstrip(g_strdup(feld_text(e->nummer)));
+
+	if (!e->id)
+		gtk_check_button_set_active(GTK_CHECK_BUTTON(e->vortrag),
+				sond_konto_vortrag_vorgabe(nummer, art_gewaehlt(e)));
+}
+
+static void on_nummer(GtkEditable *feld, gpointer user_data) {
+	vortrag_vorgeben(user_data);
 }
 
 static SondKonto* eintrag_lesen(Eintrag *e, Seite *s, GError **error) {
@@ -248,6 +343,8 @@ static SondKonto* eintrag_lesen(Eintrag *e, Seite *s, GError **error) {
 	gboolean minus = betrag[0] == '-';
 
 	k->id = e->id;
+	k->vortrag = sond_konto_ist_geld(k) || (g_strcmp0(k->art, SOND_KONTO_SACH) == 0
+			&& gtk_check_button_get_active(GTK_CHECK_BUTTON(e->vortrag)));
 	if (spalte > 0 && g_strcmp0(k->art, SOND_KONTO_SACH) == 0)
 		k->spalte = g_strdup(sond_konto_spalten[spalte]);
 	k->ust = ust_saetze[gtk_drop_down_get_selected(GTK_DROP_DOWN(e->ust))];
@@ -270,7 +367,7 @@ static SondKonto* eintrag_lesen(Eintrag *e, Seite *s, GError **error) {
 	for (guint i = 0; k && s->konten && i < s->konten->len; i++) {
 		const SondKonto *alt = g_ptr_array_index(s->konten, i);
 
-		if (alt->id == k->id && sond_buchung_bebucht(s->buchungen, alt->nummer)
+		if (alt->id == k->id && e->bebucht
 				&& !sond_buchung_konto_aenderbar(alt, k, error))
 			g_clear_pointer(&k, sond_konto_free);
 	}
@@ -352,6 +449,17 @@ static void fenster_zeigen(Seite *s, const SondKonto *alt) {
 	e->anfang = gtk_entry_new();
 	e->datum = sond_datum_feld_new();
 	e->ausgeblendet = gtk_check_button_new_with_label("nicht mehr anbieten");
+	e->vortrag = gtk_check_button_new_with_label("Saldo ins neue Jahr übertragen");
+	if (alt) {
+		GError *error = NULL;
+
+		/* im Zweifel sperren */
+		if (!sond_buchung_konto_bebucht(s->client, alt->nummer, &e->bebucht, &error)) {
+			e->bebucht = TRUE;
+			g_clear_error(&error);
+		}
+		gtk_check_button_set_active(GTK_CHECK_BUTTON(e->vortrag), alt->vortrag);
+	}
 	if (alt) {
 		text_setzen(e->nummer, alt->nummer);
 		text_setzen(e->name, alt->name);
@@ -379,8 +487,9 @@ static void fenster_zeigen(Seite *s, const SondKonto *alt) {
 	zeile(grid, nr++, "USt-Vorschlag", e->ust);
 	e->l_anfang = zeile(grid, nr++, "Anfangsbestand €", e->anfang);
 	e->l_datum = zeile(grid, nr++, "Stand vom", e->datum);
+	e->l_vortrag = zeile(grid, nr++, "Jahreswechsel", e->vortrag);
 	zeile(grid, nr++, "Ausblenden", e->ausgeblendet);
-	if (alt && sond_buchung_bebucht(s->buchungen, alt->nummer)) {
+	if (alt && e->bebucht) {
 		gtk_widget_set_sensitive(e->nummer, FALSE);
 		gtk_widget_set_sensitive(e->art, FALSE);
 		gtk_widget_set_sensitive(e->spalte, FALSE);
@@ -389,6 +498,9 @@ static void fenster_zeigen(Seite *s, const SondKonto *alt) {
 	}
 	on_art(NULL, NULL, e);
 	g_signal_connect(e->art, "notify::selected", G_CALLBACK(on_art), e);
+	vortrag_vorgeben(e);
+	g_signal_connect(e->nummer, "changed", G_CALLBACK(on_nummer), e);
+	g_signal_connect_swapped(e->art, "notify::selected", G_CALLBACK(vortrag_vorgeben), e);
 
 	e->status = gtk_label_new("");
 	gtk_label_set_xalign(GTK_LABEL(e->status), 0.0f);
@@ -460,6 +572,21 @@ static void on_loeschen(GtkButton *button, gpointer user_data) {
 
 	if (!k)
 		return;
+	{
+		gboolean bebucht = FALSE;
+		GError *error = NULL;
+
+		if (!sond_buchung_konto_bebucht(s->client, k->nummer, &bebucht, &error)) {
+			fehler_melden(s, "Nicht gelöscht", &error);
+
+			return;
+		}
+		if (bebucht) {
+			melden(s, "Auf das Konto ist gebucht; es lässt sich nur ausblenden.");
+
+			return;
+		}
+	}
 	detail = g_strdup_printf("%s %s", k->nummer, k->name);
 	l = g_new0(Loeschen, 1);
 	l->seite = g_object_ref(s->seite);
@@ -472,6 +599,90 @@ static void on_loeschen(GtkButton *button, gpointer user_data) {
 	gtk_alert_dialog_choose(dialog, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, NULL,
 			on_loeschen_antwort, l);
 	g_object_unref(dialog);
+}
+
+typedef struct {
+	GtkWidget *seite;       /* mit Referenz */
+	guint jahr;
+	gboolean aufheben;
+} Abschliessen;
+
+static void on_abschluss_antwort(GObject *source, GAsyncResult *result, gpointer user_data) {
+	Abschliessen *a = user_data;
+	Seite *s = g_object_get_data(G_OBJECT(a->seite), "seite");
+
+	if (gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, NULL) == 0) {
+		GError *error = NULL;
+		gboolean ok = a->aufheben ? sond_abschluss_aufheben(s->client, a->jahr, &error) :
+				sond_abschluss_speichern(s->client, a->jahr, &error);
+
+		/* auch nach einem Abbruch kann sich etwas geändert haben */
+		laden(s);
+		if (!ok)
+			fehler_melden(s, a->aufheben ? "Nicht aufgehoben" : "Nicht abgeschlossen", &error);
+	}
+	g_object_unref(a->seite);
+	g_free(a);
+}
+
+/* "2022" oder "die Jahre 2022 bis 2026" */
+static gchar* jahre_text(guint von, guint bis) {
+	return von < bis ? g_strdup_printf("die Jahre %u bis %u", von, bis) :
+			g_strdup_printf("das Jahr %u", bis);
+}
+
+static void on_abschluss(GtkButton *button, gpointer user_data) {
+	Seite *s = user_data;
+	GtkRoot *root = gtk_widget_get_root(s->seite);
+	Abschliessen *a = g_new0(Abschliessen, 1);
+	const char *wahl[] = { NULL, "Abbrechen", NULL };
+	GtkAlertDialog *dialog = NULL;
+	guint bis = sond_abschluss_bis(s->abschluesse);
+	g_autofree gchar *jahre = NULL, *detail = NULL;
+
+	a->seite = g_object_ref(s->seite);
+	a->jahr = s->jahr_gewaehlt;
+	a->aufheben = a->jahr <= bis;
+	wahl[0] = a->aufheben ? "Aufheben" : "Abschließen";
+	dialog = a->aufheben ? gtk_alert_dialog_new("Abschluss %u aufheben?", a->jahr) :
+			gtk_alert_dialog_new("Jahr %u abschließen?", a->jahr);
+	if (a->aufheben) {
+		jahre = jahre_text(a->jahr, bis);
+		detail = g_strdup_printf("Damit werden %s wieder geöffnet. Die Buchungen bleiben "
+				"unberührt.", jahre);
+	} else {
+		/* ohne früheren Abschluss ist alles geladen, auch die ältesten Buchungen */
+		jahre = jahre_text(sond_abschluss_erstes(s->abschluesse, s->konten, s->buchungen,
+				a->jahr), a->jahr);
+		detail = g_strdup_printf("Abgeschlossen werden %s. Die Salden werden festgehalten; bis "
+				"zum 31.12.%u kann dann weder gebucht noch berichtigt werden.", jahre, a->jahr);
+	}
+	gtk_alert_dialog_set_detail(dialog, detail);
+	gtk_alert_dialog_set_buttons(dialog, wahl);
+	gtk_alert_dialog_set_default_button(dialog, 1);
+	gtk_alert_dialog_set_cancel_button(dialog, 1);
+	gtk_alert_dialog_choose(dialog, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, NULL,
+			on_abschluss_antwort, a);
+	g_object_unref(dialog);
+}
+
+static void nachladen(gpointer user_data) {
+	GtkWidget *seite = user_data;
+
+	laden(g_object_get_data(G_OBJECT(seite), "seite"));
+	g_object_unref(seite);
+}
+
+static void on_jahr(GObject *dd, GParamSpec *pspec, gpointer user_data) {
+	Seite *s = user_data;
+	guint jahr = dieses_jahr() - gtk_drop_down_get_selected(GTK_DROP_DOWN(s->jahr));
+
+	/* die Meldung kommt auch nachträglich, wenn nur die Liste neu gefüllt wurde */
+	if (s->fuellt || jahr == s->jahr_gewaehlt)
+		return;
+	s->jahr_gewaehlt = jahr;
+	/* erst danach: das Laden kann die Liste ersetzen, aus der gerade gewählt wird */
+	g_idle_add_once(nachladen, g_object_ref(s->seite));
 }
 
 static void on_auswahl(GtkListBox *liste, GtkListBoxRow *row, gpointer user_data) {
@@ -503,7 +714,7 @@ static GtkWidget* knopf(Seite *s, GtkWidget *leiste, const gchar *text, GCallbac
 
 GtkWidget* sond_konten_seite_new(SondClient *client) {
 	static const gchar *const koepfe[SPALTEN] = { "Nummer", "Name", "Art", "Aktenkonto", "USt",
-			"Anfangsbestand €", "Saldo €" };
+			"Stand 1.1. €", "Saldo €" };
 	Seite *s = g_new0(Seite, 1);
 	GtkWidget *leiste = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -516,6 +727,13 @@ GtkWidget* sond_konten_seite_new(SondClient *client) {
 	s->seite = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 
 	/* oben, was Neues anlegt; unten, was die markierte Zeile betrifft */
+	s->jahr_gewaehlt = dieses_jahr();
+	gtk_box_append(GTK_BOX(leiste), gtk_label_new("Jahr"));
+	s->jahr = gtk_drop_down_new(NULL, NULL);
+	g_signal_connect(s->jahr, "notify::selected", G_CALLBACK(on_jahr), s);
+	gtk_box_append(GTK_BOX(leiste), s->jahr);
+	s->stand = gtk_label_new("");
+	gtk_widget_add_css_class(s->stand, "dim-label");
 	s->btn_neu = knopf(s, leiste, "Neu …", G_CALLBACK(on_neu));
 	s->btn_vorschlag = knopf(s, leiste, "Vorschlag SKR03 anlegen",
 			G_CALLBACK(on_vorschlag));
@@ -523,6 +741,8 @@ GtkWidget* sond_konten_seite_new(SondClient *client) {
 	s->alle = gtk_check_button_new_with_label("auch ausgeblendete");
 	g_signal_connect(s->alle, "toggled", G_CALLBACK(on_alle), s);
 	gtk_box_append(GTK_BOX(leiste), s->alle);
+	s->btn_abschluss = knopf(s, leiste, "Jahr abschließen …", G_CALLBACK(on_abschluss));
+	gtk_box_append(GTK_BOX(leiste), s->stand);
 	s->hinweis = gtk_label_new("");
 	gtk_widget_add_css_class(s->hinweis, "dim-label");
 	gtk_box_append(GTK_BOX(leiste), s->hinweis);

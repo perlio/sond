@@ -169,9 +169,9 @@ static void test_saldo_sperren(void) {
 	b->konto = g_strdup("1200");
 	b = zeile(zeilen, "2026-12-30", -2000, "4210", 0);
 	b->konto = g_strdup("1200");
-	g_assert_cmpint(sond_buchung_saldo(bank, zeilen), ==, 13000);
-	g_assert_cmpint(sond_buchung_saldo(konto(konten, "1592"), zeilen), ==, 5000);
-	g_assert_cmpint(sond_buchung_saldo(konto(konten, "4210"), zeilen), ==, -2000);
+	g_assert_cmpint(sond_buchung_saldo(bank, NULL, 0, zeilen), ==, 13000);
+	g_assert_cmpint(sond_buchung_saldo(konto(konten, "1592"), NULL, 0, zeilen), ==, 5000);
+	g_assert_cmpint(sond_buchung_saldo(konto(konten, "4210"), NULL, 0, zeilen), ==, -2000);
 	g_assert_true(sond_buchung_bebucht(zeilen, "1200"));
 	g_assert_true(sond_buchung_bebucht(zeilen, "4210"));
 	g_assert_false(sond_buchung_bebucht(zeilen, "8400"));
@@ -182,6 +182,85 @@ static void test_saldo_sperren(void) {
 	neu->anfang = 1;
 	g_assert_false(sond_buchung_konto_aenderbar(bank, neu, NULL));
 	sond_konto_free(neu);
+}
+
+static void buche(GPtrArray *alle, const gchar *datum, const gchar *konto_nr,
+		const gchar *gegen, gint64 betrag) {
+	SondBuchung *b = sond_buchung_new();
+
+	g_free(b->datum);
+	b->datum = g_strdup(datum);
+	g_free(b->konto);
+	b->konto = g_strdup(konto_nr);
+	g_free(b->gegenkonto);
+	b->gegenkonto = g_strdup(gegen);
+	b->betrag = betrag;
+	g_ptr_array_add(alle, b);
+}
+
+/* Bestände werden vorgetragen, Erlöse beginnen jedes Jahr bei null */
+static void test_abschluss(void) {
+	g_autoptr(GPtrArray) konten = g_ptr_array_new_with_free_func((GDestroyNotify) sond_konto_free);
+	g_autoptr(GPtrArray) alle = g_ptr_array_new_with_free_func((GDestroyNotify) sond_buchung_free);
+	g_autoptr(GPtrArray) abschluesse =
+			g_ptr_array_new_with_free_func((GDestroyNotify) sond_abschluss_free);
+	SondKonto *bank = sond_konto_new("1200", "Bank", SOND_KONTO_BANK);
+	SondKonto *fremd = sond_konto_new("1592", "Fremdgeld", SOND_KONTO_SACH);
+	SondKonto *erloes = sond_konto_new("8400", "Erlöse", SOND_KONTO_SACH);
+	SondKonto *privat = sond_konto_new("1800", "Privat", SOND_KONTO_SACH);
+	SondAbschluss *a = NULL;
+	SondGraphNode *node = sond_graph_node_new();
+	SondAbschluss *gelesen = NULL;
+	GError *error = NULL;
+
+	g_assert_true(bank->vortrag);
+	g_assert_true(fremd->vortrag);
+	g_assert_false(erloes->vortrag);
+	g_assert_false(privat->vortrag);
+	bank->anfang = 10000;
+	g_ptr_array_add(konten, bank);
+	g_ptr_array_add(konten, fremd);
+	g_ptr_array_add(konten, erloes);
+	g_ptr_array_add(konten, privat);
+	buche(alle, "2025-03-01", "1200", "8400", 5000);
+	buche(alle, "2025-04-01", "1200", "1592", 2000);
+	buche(alle, "2026-02-01", "1200", "8400", 300);
+
+	g_assert_cmpuint(sond_abschluss_bis(abschluesse), ==, 0);
+	g_assert_cmpint(sond_buchung_saldo(bank, NULL, 2025, alle), ==, 17000);
+	g_assert_cmpint(sond_buchung_saldo(bank, NULL, 2026, alle), ==, 17300);
+	g_assert_cmpint(sond_buchung_saldo(erloes, NULL, 2025, alle), ==, 5000);
+	g_assert_cmpint(sond_buchung_saldo(erloes, NULL, 2026, alle), ==, 300);
+
+	a = sond_abschluss_bilden(2025, konten, NULL, alle);
+	g_ptr_array_add(abschluesse, a);
+	g_assert_cmpuint(g_hash_table_size(a->salden), ==, 2);
+	g_assert_true(sond_abschluss_vor(abschluesse, 2025) == NULL);
+	g_assert_true(sond_abschluss_vor(abschluesse, 2026) == a);
+	/* die Buchungen von 2025 werden nicht mehr gebraucht */
+	g_ptr_array_remove_range(alle, 0, 2);
+	g_assert_cmpint(sond_buchung_saldo(bank, a, 2026, alle), ==, 17300);
+	g_assert_cmpint(sond_buchung_saldo(bank, a, 0, alle), ==, 17300);
+	g_assert_cmpint(sond_buchung_saldo(fremd, a, 2026, alle), ==, 2000);
+	g_assert_cmpint(sond_buchung_saldo(erloes, a, 2026, alle), ==, 300);
+	g_autofree gchar *ab = sond_abschluss_ab(a);
+	g_assert_cmpstr(ab, ==, "2026-01-01");
+
+	sond_abschluss_in_knoten(a, node);
+	gelesen = sond_abschluss_aus_knoten(node, konten);
+	g_assert_cmpuint(gelesen->jahr, ==, 2025);
+	g_assert_cmpint(sond_buchung_saldo(bank, gelesen, 2026, alle), ==, 17300);
+
+	/* ohne Abschluss beginnt es bei der ältesten Buchung, danach beim nächsten Jahr */
+	g_assert_cmpuint(sond_abschluss_erstes(NULL, konten, alle, 2028), ==, 2026);
+	g_assert_cmpuint(sond_abschluss_erstes(abschluesse, konten, alle, 2028), ==, 2026);
+	g_assert_true(sond_abschluss_pruefen(alle, 2025, NULL));
+	g_assert_false(sond_abschluss_pruefen(alle, 2026, &error));
+	g_assert_cmpstr(error->message, ==, "Das Jahr 2026 ist "
+			"abgeschlossen. Erst den Abschluss auf der Seite Konten aufheben.");
+	g_clear_error(&error);
+	sond_abschluss_free(gelesen);
+	g_object_unref(node);
 }
 
 /* abgerechnete Auslagen: nur dieselbe Akte mit demselben Netto übernimmt sie */
@@ -287,6 +366,23 @@ static void test_storno(void) {
 	sond_auszug_free(a);
 }
 
+/* geteilt: auch der erste Teil nennt seine Unternummer */
+static void test_nummer_text(void) {
+	SondBuchung *b = sond_buchung_new();
+
+	b->nummer = 12;
+	b->unter = 1;
+	g_autofree gchar *einzeln = sond_buchung_nummer_text(b);
+	g_assert_cmpstr(einzeln, ==, "12");
+	b->geteilt = TRUE;
+	g_autofree gchar *erster = sond_buchung_nummer_text(b);
+	g_assert_cmpstr(erster, ==, "12.1");
+	b->unter = 2;
+	g_autofree gchar *zweiter = sond_buchung_nummer_text(b);
+	g_assert_cmpstr(zweiter, ==, "12.2");
+	sond_buchung_free(b);
+}
+
 void test_sond_buchung_register(void) {
 	g_test_add_func("/sond_buchung/storno", test_storno);
 	g_test_add_func("/sond_buchung/betrag", test_betrag);
@@ -296,4 +392,6 @@ void test_sond_buchung_register(void) {
 	g_test_add_func("/sond_buchung/saldo_sperren", test_saldo_sperren);
 	g_test_add_func("/sond_buchung/nummern_knoten", test_nummern_knoten);
 	g_test_add_func("/sond_buchung/passende_zeile", test_passende_zeile);
+	g_test_add_func("/sond_buchung/nummer_text", test_nummer_text);
+	g_test_add_func("/sond_buchung/abschluss", test_abschluss);
 }

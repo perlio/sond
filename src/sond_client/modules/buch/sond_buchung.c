@@ -105,6 +105,8 @@ void sond_buchung_in_knoten(const SondBuchung *b, SondGraphNode *node) {
 	sond_graph_node_set_label(node, SOND_BUCHUNG_LABEL);
 	setzen_zahl(node, "nummer", b->nummer);
 	setzen_zahl(node, "unter", b->unter);
+	if (b->geteilt)
+		setzen_zahl(node, "geteilt", 1);
 	setzen(node, "datum", b->datum);
 	setzen(node, "konto", b->konto);
 	setzen(node, "gegenkonto", b->gegenkonto);
@@ -123,6 +125,7 @@ SondBuchung* sond_buchung_aus_knoten(SondGraphNode *node) {
 	b->id = sond_graph_node_get_id(node);
 	b->nummer = (guint) zahl(node, "nummer");
 	b->unter = (guint) zahl(node, "unter");
+	b->geteilt = b->unter > 1 || zahl(node, "geteilt") != 0;
 	b->datum = sond_graph_node_get_property_string(node, "datum");
 	b->konto = sond_graph_node_get_property_string(node, "konto");
 	b->gegenkonto = sond_graph_node_get_property_string(node, "gegenkonto");
@@ -275,19 +278,177 @@ gint64 sond_buchung_steuer(gint64 brutto, gint ust) {
 	return brutto < 0 ? -steuer : steuer;
 }
 
-gint64 sond_buchung_saldo(const SondKonto *k, GPtrArray *buchungen) {
+static guint jahr_von(const gchar *datum) {
+	return datum ? (guint) g_ascii_strtoull(datum, NULL, 10) : 0;
+}
+
+gint64 sond_buchung_saldo(const SondKonto *k, const SondAbschluss *abschluss, guint jahr,
+		GPtrArray *buchungen) {
 	gboolean geld = sond_konto_ist_geld(k)
 			|| g_strcmp0(k->art, SOND_KONTO_UMBUCHUNG) == 0;
 	gint64 saldo = sond_konto_ist_geld(k) ? k->anfang : 0;
+	guint nach = 0;             /* nur Jahre danach zählen */
 
+	if (!k->vortrag && !sond_konto_ist_geld(k)) {
+		saldo = 0;
+		nach = jahr ? jahr - 1 : 0;
+	} else if (abschluss) {
+		const gint64 *fest = g_hash_table_lookup(abschluss->salden, k->nummer);
+
+		/* ein später angelegtes Konto beginnt mit seinem Anfangsbestand */
+		if (fest)
+			saldo = *fest;
+		nach = abschluss->jahr;
+	}
 	for (guint i = 0; buchungen && i < buchungen->len; i++) {
 		const SondBuchung *b = g_ptr_array_index(buchungen, i);
+		guint j = jahr_von(b->datum);
 
-		if (g_strcmp0(geld ? b->konto : b->gegenkonto, k->nummer) == 0)
+		if (g_strcmp0(geld ? b->konto : b->gegenkonto, k->nummer) == 0
+				&& (!nach || j > nach) && (!jahr || j <= jahr))
 			saldo += b->betrag;
 	}
 
 	return saldo;
+}
+
+SondAbschluss* sond_abschluss_new(guint jahr) {
+	SondAbschluss *a = g_new0(SondAbschluss, 1);
+
+	a->jahr = jahr;
+	a->salden = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+
+	return a;
+}
+
+void sond_abschluss_free(SondAbschluss *a) {
+	if (!a)
+		return;
+	g_free(a->am);
+	g_free(a->von);
+	g_hash_table_unref(a->salden);
+	g_free(a);
+}
+
+void sond_abschluss_setzen(SondAbschluss *a, const gchar *nummer, gint64 saldo) {
+	g_hash_table_insert(a->salden, g_strdup(nummer), g_memdup2(&saldo, sizeof(saldo)));
+}
+
+static void eigenschaft(SondGraphNode *node, const gchar *key, const gchar *wert) {
+	if (wert)
+		sond_graph_node_set_property_string(node, key, wert);
+}
+
+void sond_abschluss_in_knoten(const SondAbschluss *a, SondGraphNode *node) {
+	g_autofree gchar *jahr = g_strdup_printf("%u", a->jahr);
+	GHashTableIter iter;
+	gpointer nummer = NULL, saldo = NULL;
+
+	sond_graph_node_set_label(node, SOND_ABSCHLUSS_LABEL);
+	eigenschaft(node, "jahr", jahr);
+	eigenschaft(node, "am", a->am);
+	eigenschaft(node, "von", a->von);
+	g_hash_table_iter_init(&iter, a->salden);
+	while (g_hash_table_iter_next(&iter, &nummer, &saldo)) {
+		g_autofree gchar *key = g_strconcat("saldo_", (const gchar*) nummer, NULL);
+		g_autofree gchar *wert = g_strdup_printf("%" G_GINT64_FORMAT, *(gint64*) saldo);
+
+		eigenschaft(node, key, wert);
+	}
+}
+
+SondAbschluss* sond_abschluss_aus_knoten(SondGraphNode *node, GPtrArray *konten) {
+	g_autofree gchar *jahr = sond_graph_node_get_property_string(node, "jahr");
+	SondAbschluss *a = sond_abschluss_new(jahr_von(jahr));
+
+	a->id = sond_graph_node_get_id(node);
+	a->am = sond_graph_node_get_property_string(node, "am");
+	a->von = sond_graph_node_get_property_string(node, "von");
+	for (guint i = 0; konten && i < konten->len; i++) {
+		const SondKonto *k = g_ptr_array_index(konten, i);
+		g_autofree gchar *key = g_strconcat("saldo_", k->nummer, NULL);
+		g_autofree gchar *wert = sond_graph_node_get_property_string(node, key);
+
+		if (wert)
+			sond_abschluss_setzen(a, k->nummer, g_ascii_strtoll(wert, NULL, 10));
+	}
+
+	return a;
+}
+
+const SondAbschluss* sond_abschluss_vor(GPtrArray *abschluesse, guint jahr) {
+	const SondAbschluss *treffer = NULL;
+
+	for (guint i = 0; abschluesse && i < abschluesse->len; i++) {
+		const SondAbschluss *a = g_ptr_array_index(abschluesse, i);
+
+		if ((!jahr || a->jahr < jahr) && (!treffer || a->jahr > treffer->jahr))
+			treffer = a;
+	}
+
+	return treffer;
+}
+
+guint sond_abschluss_bis(GPtrArray *abschluesse) {
+	const SondAbschluss *a = sond_abschluss_vor(abschluesse, 0);
+
+	return a ? a->jahr : 0;
+}
+
+gchar* sond_abschluss_ab(const SondAbschluss *a) {
+	return a ? g_strdup_printf("%u-01-01", a->jahr + 1) : NULL;
+}
+
+SondAbschluss* sond_abschluss_bilden(guint jahr, GPtrArray *konten, const SondAbschluss *basis,
+		GPtrArray *buchungen) {
+	SondAbschluss *a = sond_abschluss_new(jahr);
+
+	for (guint i = 0; konten && i < konten->len; i++) {
+		const SondKonto *k = g_ptr_array_index(konten, i);
+
+		if (k->vortrag || sond_konto_ist_geld(k))
+			sond_abschluss_setzen(a, k->nummer,
+					sond_buchung_saldo(k, basis, jahr, buchungen));
+	}
+
+	return a;
+}
+
+guint sond_abschluss_erstes(GPtrArray *abschluesse, GPtrArray *konten, GPtrArray *buchungen,
+		guint jahr) {
+	guint bis = sond_abschluss_bis(abschluesse), erstes = jahr;
+
+	if (bis)
+		return MIN(bis + 1, jahr);
+	for (guint i = 0; buchungen && i < buchungen->len; i++) {
+		guint j = jahr_von(((SondBuchung*) g_ptr_array_index(buchungen, i))->datum);
+
+		if (j > 2000)
+			erstes = MIN(erstes, j);
+	}
+	for (guint i = 0; konten && i < konten->len; i++) {
+		guint j = jahr_von(((SondKonto*) g_ptr_array_index(konten, i))->anfang_datum);
+
+		if (j > 2000)
+			erstes = MIN(erstes, j);
+	}
+
+	return erstes;
+}
+
+gboolean sond_abschluss_pruefen(GPtrArray *zeilen, guint bis, GError **error) {
+	for (guint i = 0; bis && i < zeilen->len; i++) {
+		guint jahr = jahr_von(((SondBuchung*) g_ptr_array_index(zeilen, i))->datum);
+
+		if (jahr && jahr <= bis) {
+			g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Das Jahr %u ist "
+					"abgeschlossen. Erst den Abschluss auf der Seite Konten aufheben.", jahr);
+
+			return FALSE;
+		}
+	}
+
+	return TRUE;
 }
 
 gboolean sond_buchung_bebucht(GPtrArray *buchungen, const gchar *nummer) {
@@ -412,6 +573,11 @@ gboolean sond_buchung_pruefen(const SondKonto *konto, const SondAuszug *auszug, 
 	return TRUE;
 }
 
+gchar* sond_buchung_nummer_text(const SondBuchung *b) {
+	return b->geteilt || b->unter > 1 ? g_strdup_printf("%u.%u", b->nummer, b->unter) :
+			g_strdup_printf("%u", b->nummer);
+}
+
 guint sond_buchung_nummerieren(GPtrArray *zeilen, guint erste) {
 	guint nummer = erste, unter = 0;
 
@@ -427,6 +593,9 @@ guint sond_buchung_nummerieren(GPtrArray *zeilen, guint erste) {
 		}
 		b->nummer = nummer;
 		b->unter = unter;
+		b->geteilt = unter > 1;
+		if (unter == 2)
+			((SondBuchung*) g_ptr_array_index(zeilen, i - 1))->geteilt = TRUE;
 	}
 
 	return zeilen->len ? nummer - erste + 1 : 0;

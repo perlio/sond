@@ -36,15 +36,17 @@ typedef struct {
 	SondClient *client;
 	GtkWidget *seite, *buchen, *notebook;
 	GtkWidget *von, *bis, *geld, *gegen, *akte, *sb;
-	GtkWidget *liste, *meldung, *btn_storno, *btn_berichtigen;
+	GtkWidget *liste, *meldung, *btn_berichtigen;
 	GtkSizeGroup *spalten[SPALTEN - 1];
 	GPtrArray *konten;          /* SondKonto* */
 	GPtrArray *buchungen;       /* SondBuchung* */
+	gchar *geladen_ab;          /* NULL = alles geladen */
 } Seite;
 
 static void seite_free(gpointer data) {
 	Seite *s = data;
 
+	g_free(s->geladen_ab);
 	for (guint i = 0; i < SPALTEN - 1; i++)
 		g_object_unref(s->spalten[i]);
 	g_clear_pointer(&s->konten, g_ptr_array_unref);
@@ -86,7 +88,6 @@ static void knoepfe(Seite *s) {
 	SondBuchung *b = gewaehlt(s);
 	gboolean geht = b && sond_buchung_gilt(b);
 
-	gtk_widget_set_sensitive(s->btn_storno, geht);
 	gtk_widget_set_sensitive(s->btn_berichtigen, geht);
 }
 
@@ -162,8 +163,7 @@ static void liste_zeigen(Seite *s) {
 				|| (akte[0] && !(b->akte && strstr(b->akte, akte)))
 				|| (sb && g_strcmp0(b->sb, sb) != 0))
 			continue;
-		nummer = b->unter > 1 ? g_strdup_printf("%u.%u", b->nummer, b->unter) :
-				g_strdup_printf("%u", b->nummer);
+		nummer = sond_buchung_nummer_text(b);
 		datum = kal_datum_anzeige(b->datum);
 		betrag = sond_rvg_betrag_text(b->betrag);
 		konto = g_strdup_printf("%s %s", b->konto, k ? k->name : "");
@@ -194,8 +194,24 @@ static void liste_zeigen(Seite *s) {
 	knoepfe(s);
 }
 
+static void laden(Seite *s);
+
 static void on_filter(GtkEditable *feld, gpointer user_data) {
-	liste_zeigen(user_data);
+	Seite *s = user_data;
+
+	/* reicht "Von" weiter zurück als das Geladene, wird nachgeladen; ein halb getipptes Datum
+	 * zählt nicht */
+	if (GTK_WIDGET(feld) == s->von && s->geladen_ab) {
+		const gchar *text = feld_text(s->von);
+		g_autofree gchar *von = strlen(text) >= 10 ? kal_datum_zu_iso(text) : NULL;
+
+		if (!text[0] || (von && strcmp(von, s->geladen_ab) < 0)) {
+			laden(s);
+
+			return;
+		}
+	}
+	liste_zeigen(s);
 }
 
 static void on_haken(gpointer user_data) {
@@ -223,7 +239,12 @@ static void laden(Seite *s) {
 	if (!sond_client_login(s->client, NULL))
 		return;
 	konten = sond_konto_liste(s->client, &error);
-	if (!konten || !sond_buchung_laden(s->client, &buchungen, &auszuege, &error)
+	g_free(s->geladen_ab);
+	s->geladen_ab = kal_datum_zu_iso(feld_text(s->von));
+	if (s->geladen_ab && !s->geladen_ab[0])    /* ohne "Von" alles */
+		g_clear_pointer(&s->geladen_ab, g_free);
+	if (!konten || !sond_buchung_laden(s->client, s->geladen_ab, TRUE, &buchungen, &auszuege,
+			&error)
 			|| !sond_buchung_zuordnen(s->client, buchungen, &error)) {
 		g_clear_pointer(&konten, g_ptr_array_unref);
 		g_clear_pointer(&buchungen, g_ptr_array_unref);
@@ -268,7 +289,7 @@ static void laden(Seite *s) {
 	liste_zeigen(s);
 }
 
-/* ---- Storno und Berichtigen ----------------------------------------------------------------- */
+/* ---- Berichtigen ----------------------------------------------------------------- */
 
 /* die betroffenen Zeilen, als Kopien mit Akte und Rechnung; NULL mit Meldung */
 static GPtrArray* gruppe_holen(Seite *s) {
@@ -291,97 +312,28 @@ static GPtrArray* gruppe_holen(Seite *s) {
 	return gruppe;
 }
 
-static void stornieren(Seite *s, GPtrArray *gruppe) {
-	const SondBuchung *erste = g_ptr_array_index(gruppe, 0);
-	const SondKonto *k = konto_mit(s, erste->konto);
-	g_autofree gchar *hinweis = NULL, *text = NULL;
-	GError *error = NULL;
-	guint neu = 0;
-
-	if (!k)
-		return;
-	neu = sond_buchung_stornieren(s->client, k, gruppe, NULL, &hinweis, &error);
-	if (!neu) {
-		fehler_melden(s, "Nicht storniert", &error);
-
-		return;
-	}
-	text = g_strdup_printf("Storniert mit Nr. %u.%s", neu, hinweis);
-	laden(s);
-	melden(s, text);
-}
-
-static void on_storno_antwort(GObject *source, GAsyncResult *result, gpointer user_data) {
-	GtkWidget *seite = user_data;
-	Seite *s = g_object_get_data(G_OBJECT(seite), "seite");
-	GPtrArray *gruppe = g_object_steal_data(G_OBJECT(source), "gruppe");
-
-	if (gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, NULL) == 0)
-		stornieren(s, gruppe);
-	g_ptr_array_unref(gruppe);
-	g_object_unref(seite);
-}
-
-static void on_storno(GtkButton *button, gpointer user_data) {
-	static const char *const wahl[] = { "Stornieren", "Abbrechen", NULL };
-	Seite *s = user_data;
-	GtkRoot *root = gtk_widget_get_root(s->seite);
-	GPtrArray *gruppe = gruppe_holen(s);
-	GtkAlertDialog *dialog = NULL;
-	const SondBuchung *erste = NULL, *letzte = NULL;
-	const SondKonto *k = NULL;
-	g_autofree gchar *rechnungen = NULL, *betrag = NULL;
-	GString *detail = NULL;
-	GError *error = NULL;
-	gint64 summe = 0;
-
-	if (!gruppe)
-		return;
-	if (!sond_buchung_abgerechnet(s->client, gruppe, &rechnungen, &error)) {
-		fehler_melden(s, "Kostenblatt nicht geladen", &error);
-		g_ptr_array_unref(gruppe);
-
-		return;
-	}
-	erste = g_ptr_array_index(gruppe, 0);
-	letzte = g_ptr_array_index(gruppe, gruppe->len - 1);
-	k = konto_mit(s, erste->konto);
-	for (guint i = 0; i < gruppe->len; i++)
-		summe += ((SondBuchung*) g_ptr_array_index(gruppe, i))->betrag;
-	dialog = erste->nummer == letzte->nummer ?
-			gtk_alert_dialog_new("Buchung Nr. %u stornieren?", erste->nummer) :
-			gtk_alert_dialog_new("Buchungen Nr. %u bis %u stornieren?", erste->nummer,
-					letzte->nummer);
-	detail = g_string_new(NULL);
-	if (gruppe->len > 1)
-		g_string_append_printf(detail, "Es sind %u Zeilen.\n", gruppe->len);
-	if (k && sond_konto_ist_geld(k) && summe) {
-		betrag = sond_rvg_betrag_text(-summe);
-		g_string_append_printf(detail, "Der Saldo von %s %s ändert sich um %s. Stimmt die "
-				"Bewegung und nur die Zuordnung nicht, ist \"Berichtigen\" richtig.\n",
-				k->nummer, k->name, betrag);
-	}
-	if (rechnungen)
-		g_string_append_printf(detail, "Die Auslage ist abgerechnet (%s); es entsteht ein "
-				"Aktenvermerk.\n", rechnungen);
-	gtk_alert_dialog_set_detail(dialog, detail->str);
-	g_string_free(detail, TRUE);
-	gtk_alert_dialog_set_buttons(dialog, wahl);
-	gtk_alert_dialog_set_default_button(dialog, 1);
-	gtk_alert_dialog_set_cancel_button(dialog, 1);
-	g_object_set_data(G_OBJECT(dialog), "gruppe", gruppe);
-	gtk_alert_dialog_choose(dialog, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, NULL,
-			on_storno_antwort, g_object_ref(s->seite));
-	g_object_unref(dialog);
-}
-
 static void on_berichtigen(GtkButton *button, gpointer user_data) {
 	Seite *s = user_data;
 	g_autoptr(GPtrArray) gruppe = gruppe_holen(s);
+	g_autoptr(GPtrArray) abschluesse = NULL;
+	GError *error = NULL;
 	const gchar *grund = NULL;
 
 	if (!gruppe)
 		return;
+	/* schon hier, nicht erst nach dem Ändern */
+	abschluesse = sond_abschluss_liste(s->client, s->konten, &error);
+	if (!abschluesse) {
+		fehler_melden(s, "Nicht geladen", &error);
+
+		return;
+	}
+	if (!sond_abschluss_pruefen(gruppe, sond_abschluss_bis(abschluesse), &error)) {
+		melden(s, error->message);
+		g_clear_error(&error);
+
+		return;
+	}
 	if (!sond_buchen_seite_berichtigen(s->buchen, gruppe, &grund)) {
 		melden(s, grund);
 
@@ -452,10 +404,8 @@ GtkWidget* sond_journal_seite_new(SondClient *client, GtkWidget *buchen, GtkWidg
 	gtk_widget_set_hexpand(s->meldung, TRUE);
 	gtk_label_set_xalign(GTK_LABEL(s->meldung), 0.0f);
 	s->btn_berichtigen = gtk_button_new_with_label("Berichtigen …");
-	s->btn_storno = gtk_button_new_with_label("Stornieren …");
 	gtk_box_append(GTK_BOX(fuss), s->meldung);
 	gtk_box_append(GTK_BOX(fuss), s->btn_berichtigen);
-	gtk_box_append(GTK_BOX(fuss), s->btn_storno);
 	gtk_box_append(GTK_BOX(s->seite), fuss);
 
 	gtk_widget_set_margin_start(s->seite, 12);
@@ -469,7 +419,6 @@ GtkWidget* sond_journal_seite_new(SondClient *client, GtkWidget *buchen, GtkWidg
 	g_signal_connect(s->akte, "changed", G_CALLBACK(on_filter), s);
 	g_signal_connect(s->sb, "notify::selected", G_CALLBACK(on_konto), s);
 	g_signal_connect(s->liste, "row-selected", G_CALLBACK(on_auswahl), s);
-	g_signal_connect(s->btn_storno, "clicked", G_CALLBACK(on_storno), s);
 	g_signal_connect(s->btn_berichtigen, "clicked", G_CALLBACK(on_berichtigen), s);
 	g_signal_connect(s->seite, "map", G_CALLBACK(on_map), s);
 	knoepfe(s);

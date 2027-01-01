@@ -26,12 +26,22 @@ const gchar *const sond_konto_arten[] = { SOND_KONTO_SACH, SOND_KONTO_BANK, SOND
 const gchar *const sond_konto_spalten[] = { "", SOND_KONTO_HONORAR, SOND_KONTO_AUSLAGEN,
 		SOND_KONTO_FREMDGELD, NULL };
 
+gboolean sond_konto_vortrag_vorgabe(const gchar *nummer, const gchar *art) {
+	if (g_strcmp0(art, SOND_KONTO_BANK) == 0 || g_strcmp0(art, SOND_KONTO_KASSE) == 0)
+		return TRUE;
+
+	return g_strcmp0(art, SOND_KONTO_SACH) == 0 && nummer && nummer[0]
+			&& g_strcmp0(nummer, "1700") < 0;
+}
+
 SondKonto* sond_konto_new(const gchar *nummer, const gchar *name, const gchar *art) {
 	SondKonto *k = g_new0(SondKonto, 1);
 
 	k->nummer = g_strdup(nummer);
 	k->name = g_strdup(name);
 	k->art = g_strdup(art);
+
+	k->vortrag = sond_konto_vortrag_vorgabe(k->nummer, k->art);
 
 	return k;
 }
@@ -82,6 +92,7 @@ void sond_konto_in_knoten(const SondKonto *k, SondGraphNode *node) {
 	setzen_zahl(node, "anfang", geld ? k->anfang : 0);
 	setzen(node, "anfang_datum", geld ? k->anfang_datum : NULL);
 	setzen_zahl(node, "ausgeblendet", k->ausgeblendet ? 1 : 0);
+	setzen_zahl(node, "vortrag", geld || k->vortrag ? 1 : 0);
 }
 
 SondKonto* sond_konto_aus_knoten(SondGraphNode *node) {
@@ -96,6 +107,12 @@ SondKonto* sond_konto_aus_knoten(SondGraphNode *node) {
 	k->anfang = zahl(node, "anfang");
 	k->anfang_datum = sond_graph_node_get_property_string(node, "anfang_datum");
 	k->ausgeblendet = zahl(node, "ausgeblendet") != 0;
+	{
+		g_autofree gchar *v = sond_graph_node_get_property_string(node, "vortrag");
+
+		k->vortrag = v ? g_strcmp0(v, "0") != 0 :
+				sond_konto_vortrag_vorgabe(k->nummer, k->art);
+	}
 
 	return k;
 }

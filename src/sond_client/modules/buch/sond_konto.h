@@ -53,10 +53,14 @@ typedef struct {
 	gint64 anfang;              /* Anfangsbestand in Cent; nur Bank und Kasse */
 	gchar *anfang_datum;        /* "JJJJ-MM-TT" oder NULL */
 	gboolean ausgeblendet;
+	gboolean vortrag;           /* der Saldo geht ins neue Jahr */
 } SondKonto;
 
 SondKonto* sond_konto_new(const gchar *nummer, const gchar *name, const gchar *art);
 void sond_konto_free(SondKonto *k);
+
+/* Vorschlag für "vortrag" nach SKR03: Bank, Kasse und Bestandskonten (unter 1700) */
+gboolean sond_konto_vortrag_vorgabe(const gchar *nummer, const gchar *art);
 
 /* Bank oder Kasse: mit Anfangsbestand und Saldo */
 gboolean sond_konto_ist_geld(const SondKonto *k);

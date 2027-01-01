@@ -396,8 +396,9 @@ void sond_konto_buchungen(GPtrArray *zeilen, GPtrArray *buchungen, GPtrArray *ko
 		z = g_new0(SondKontoZeile, 1);
 		z->datum = g_strdup(b->datum);
 		z->grau = !sond_buchung_gilt(b);
-		z->text = g_strdup_printf("%s (%s, Nr. %u%s%s)%s", b->text ? b->text : "",
-				konto ? konto->name : b->konto, b->nummer, b->rechnung ? ", auf " : "",
+		g_autofree gchar *nummer = sond_buchung_nummer_text(b);
+		z->text = g_strdup_printf("%s (%s, Nr. %s%s%s)%s", b->text ? b->text : "",
+				konto ? konto->name : b->konto, nummer, b->rechnung ? ", auf " : "",
 				b->rechnung ? b->rechnung : "", b->storniert ? " – storniert" : "");
 		z->folge = (gint64) b->nummer * 1000 + b->unter;
 		/* aus Sicht der Bank wie im Konto: Eingang Plus, Ausgang Minus */
