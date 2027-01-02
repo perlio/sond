@@ -400,7 +400,7 @@ static void on_akte_gewaehlt(const SondAkteTreffer *t, SondSucheServer server, g
     gtk_editable_set_text(GTK_EDITABLE(p->entry), t->regnr_display);
     sond_client_set_last_regnr(p->client, t->lfd_nr, t->year);
     akte_waehlen(p, t->lfd_nr, t->year, t->kurzbezeichnung, t->gegenstand,
-            t->node ? sond_graph_node_get_id(t->node) : 0, abgelegt);
+            t->node ? sond_graph_node_get_id(t->node) : t->id, abgelegt);
 }
 
 //Keine Akte mit dieser RegNr (und auch kein Suchtreffer)

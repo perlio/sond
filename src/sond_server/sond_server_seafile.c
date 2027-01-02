@@ -26,7 +26,6 @@
 #include <string.h>
 
 #include "../sond_zond_schema.h"
-#include "../sond_akte_name.h"
 
 /* Forward declarations */
 typedef struct _SondServer SondServer;
@@ -818,141 +817,6 @@ out:
     return ok;
 }
 
-/**
- * seafile_set_name_file:
- * @art: SOND_AKTE_NAME_BEZEICHNUNG oder SOND_AKTE_NAME_GEGENSTAND
- * @wert: Bezeichnung bzw. Gegenstand
- * @entfernen_wenn_leer: bei leerem Wert die vorhandene Datei dieser Art
- *   löschen (sonst bleibt alles unverändert)
- *
- * Legt den Wert als leere Datei .sond/akte/<Art>~<kodierter Wert> in der
- * Library ab (s. sond_akte_name.h). Eine andere Datei derselben Art (auch
- * eine ältere ohne Vorsilbe, die als Bezeichnung gilt) wird gelöscht, der Wert
- * ersetzt also den bisherigen; ist er schon so eingetragen, geschieht nichts.
- * Dateien der anderen Art bleiben unberührt.
- */
-static gboolean seafile_set_name_file(SondServer *server,
-                                      const gchar *library_id,
-                                      gchar art,
-                                      const gchar *wert,
-                                      gboolean entfernen_wenn_leer,
-                                      GError **error) {
-    const gchar *dir = "/" SOND_AKTE_NAME_DIR;
-    gchar *name = sond_akte_name_make(art, wert);
-    gchar *dir_esc = NULL;
-    gchar *query = NULL;
-    gchar *body = NULL;
-    guint status = 0;
-    gboolean present = FALSE;
-    gboolean ok = FALSE;
-    GPtrArray *others = g_ptr_array_new_with_free_func(g_free);
-
-    if (!name && !entfernen_wenn_leer) {
-        g_ptr_array_unref(others);
-
-        return TRUE;
-    }
-
-    //zum Anlegen müssen die Verzeichnisse da sein; zum bloßen Entfernen nicht
-    if (name && (!seafile_ensure_dir(server, library_id, "/.sond", error) ||
-            !seafile_ensure_dir(server, library_id, dir, error)))
-        goto out;
-
-    //vorhandene Einträge
-    dir_esc = g_uri_escape_string(dir, "/", FALSE);
-    query = g_strdup_printf("/api2/repos/%s/dir/?p=%s", library_id, dir_esc);
-    if (!seafile_api_call(server, "GET", query, NULL, &status, &body, error))
-        goto out;
-
-    if (status == 200 && body) {
-        JsonParser *parser = json_parser_new();
-
-        if (json_parser_load_from_data(parser, body, -1, NULL)) {
-            JsonNode *root = json_parser_get_root(parser);
-
-            if (root && JSON_NODE_HOLDS_ARRAY(root)) {
-                JsonArray *arr = json_node_get_array(root);
-
-                for (guint i = 0; i < json_array_get_length(arr); i++) {
-                    JsonObject *entry = json_array_get_object_element(arr, i);
-                    const gchar *entry_name = NULL;
-
-                    if (!entry || !json_object_has_member(entry, "name"))
-                        continue;
-                    entry_name = json_object_get_string_member(entry, "name");
-                    if (!entry_name)
-                        continue;
-
-                    //nur Einträge derselben Art betreffen den neuen Wert
-                    if (sond_akte_name_parse(entry_name, NULL, NULL) != art)
-                        continue;
-
-                    if (name && g_strcmp0(entry_name, name) == 0)
-                        present = TRUE;
-                    else
-                        g_ptr_array_add(others, g_strdup(entry_name));
-                }
-            }
-        }
-        g_object_unref(parser);
-    }
-
-    if (name && !present && !seafile_upload_bytes(server, library_id, dir, name,
-            (const guchar*) "", 0, error))
-        goto out;
-
-    //erst nach erfolgreichem Anlegen den bisherigen Wert entfernen
-    for (guint i = 0; i < others->len; i++) {
-        gchar *path = g_strconcat(dir, "/",
-                (gchar*) g_ptr_array_index(others, i), NULL);
-        gchar *path_esc = g_uri_escape_string(path, "/", FALSE);
-        gchar *del_query = g_strdup_printf("/api2/repos/%s/file/?p=%s",
-                library_id, path_esc);
-        gchar *del_body = NULL;
-        GError *del_error = NULL;
-
-        if (!seafile_api_call(server, "DELETE", del_query, NULL, &status,
-                &del_body, &del_error) || (status != 200 && status != 204))
-            LOG_ERROR("Alter Eintrag '%s' konnte nicht entfernt werden: "
-                      "%s\n", path, del_error ? del_error->message :
-                      (del_body ? del_body : "unknown"));
-        g_clear_error(&del_error);
-        g_free(del_body);
-        g_free(del_query);
-        g_free(path_esc);
-        g_free(path);
-    }
-
-    ok = TRUE;
-
-out:
-    g_ptr_array_unref(others);
-    g_free(dir_esc);
-    g_free(query);
-    g_free(body);
-    g_free(name);
-
-    return ok;
-}
-
-/* Bezeichnung und Gegenstand (je nullable = unverändert; Gegenstand leer =
- * Eintrag entfernen, Bezeichnung leer = unverändert) */
-static gboolean seafile_set_akte_names(SondServer *server,
-                                       const gchar *library_id,
-                                       const gchar *bezeichnung,
-                                       const gchar *gegenstand,
-                                       GError **error) {
-    if (bezeichnung && !seafile_set_name_file(server, library_id,
-            SOND_AKTE_NAME_BEZEICHNUNG, bezeichnung, FALSE, error))
-        return FALSE;
-
-    if (gegenstand && !seafile_set_name_file(server, library_id,
-            SOND_AKTE_NAME_GEGENSTAND, gegenstand, TRUE, error))
-        return FALSE;
-
-    return TRUE;
-}
-
 /* ========================================================================
  * Request Handlers
  * ======================================================================== */
@@ -1266,24 +1130,6 @@ static void handle_seafile_library_create(SoupServer *soup_server,
         return;
     }
 
-    /* Aktenbezeichnung als Dateiname ablegen. Reine Zusatzangabe für die
-     * Suche ohne Server: ein Fehlschlag lässt die Akte bestehen (der Client
-     * kann die Bezeichnung über /seafile/library-bezeichnung nachtragen). */
-    {
-        const gchar *bezeichnung = json_object_has_member(obj, "bezeichnung") ?
-                json_object_get_string_member(obj, "bezeichnung") : NULL;
-        const gchar *gegenstand = json_object_has_member(obj, "gegenstand") ?
-                json_object_get_string_member(obj, "gegenstand") : NULL;
-
-        if ((bezeichnung || gegenstand) && !seafile_set_akte_names(server,
-                library_id, bezeichnung, gegenstand, &error)) {
-            LOG_ERROR("Aktenbezeichnung/Gegenstand fuer Library '%s' nicht "
-                      "abgelegt: %s\n", name,
-                      error ? error->message : "unknown");
-            g_clear_error(&error);
-        }
-    }
-
     /* Response */
     JsonBuilder *response_builder = json_builder_new();
     json_builder_begin_object(response_builder);
@@ -1305,102 +1151,6 @@ static void handle_seafile_library_create(SoupServer *soup_server,
     g_free(response_json);
     g_object_unref(gen);
     g_object_unref(response_builder);
-}
-
-/**
- * handle_seafile_library_bezeichnung:
- * POST /seafile/library-bezeichnung
- *
- * Body: {"name": "2026-23", "bezeichnung": "Meier ./. Müller",
- *        "gegenstand": "Kündigungsschutz"}   (mindestens eines von beiden)
- * Setzt bzw. ersetzt die Aktenbezeichnung (.sond/akte) und/oder den Gegenstand
- * (jeweils in .sond/akte; Gegenstand leer = entfernen) der Library.
- * Response: {"success": true, "data": {"name": "2026-23"}}
- */
-static void handle_seafile_library_bezeichnung(SoupServer *soup_server,
-                                               SoupServerMessage *msg,
-                                               const char *path,
-                                               GHashTable *query,
-                                               gpointer user_data) {
-    SondServer *server = (SondServer*)user_data;
-    const gchar *username = NULL;
-    SoupMessageBody *body = NULL;
-    GError *error = NULL;
-    JsonParser *parser = NULL;
-    JsonObject *obj = NULL;
-    const gchar *name = NULL;
-    const gchar *bezeichnung = NULL;
-    const gchar *gegenstand = NULL;
-    gchar *library_id = NULL;
-
-    if (strcmp(soup_server_message_get_method(msg), "POST") != 0) {
-        send_error_response(msg, SOUP_STATUS_METHOD_NOT_ALLOWED, "Only POST allowed");
-        return;
-    }
-
-    if (!sond_server_check_authorization(server, msg, &username))
-        return;  /* 401 wurde bereits gesendet */
-
-    body = soup_server_message_get_request_body(msg);
-    if (!body->data) {
-        send_error_response(msg, SOUP_STATUS_BAD_REQUEST, "Empty request body");
-        return;
-    }
-
-    parser = json_parser_new();
-    if (!json_parser_load_from_data(parser, body->data, -1, &error) ||
-            !JSON_NODE_HOLDS_OBJECT(json_parser_get_root(parser))) {
-        send_error_response(msg, SOUP_STATUS_BAD_REQUEST, "Invalid JSON");
-        g_clear_error(&error);
-        g_object_unref(parser);
-        return;
-    }
-
-    obj = json_node_get_object(json_parser_get_root(parser));
-    name = json_object_has_member(obj, "name") ?
-            json_object_get_string_member(obj, "name") : NULL;
-    bezeichnung = json_object_has_member(obj, "bezeichnung") ?
-            json_object_get_string_member(obj, "bezeichnung") : NULL;
-
-    gegenstand = json_object_has_member(obj, "gegenstand") ?
-            json_object_get_string_member(obj, "gegenstand") : NULL;
-
-    if (!name || !*name || (!bezeichnung && !gegenstand)) {
-        send_error_response(msg, SOUP_STATUS_BAD_REQUEST,
-                "Missing 'name' or 'bezeichnung'/'gegenstand' field");
-        g_object_unref(parser);
-        return;
-    }
-
-    library_id = sond_server_seafile_get_library_id_by_name(server, name, &error);
-    if (!library_id) {
-        gchar *err_msg = g_strdup_printf("Library '%s' not found: %s", name,
-                error ? error->message : "unknown");
-
-        send_error_response(msg, SOUP_STATUS_NOT_FOUND, err_msg);
-        g_free(err_msg);
-        g_clear_error(&error);
-        g_object_unref(parser);
-        return;
-    }
-
-    if (!seafile_set_akte_names(server, library_id, bezeichnung, gegenstand,
-            &error)) {
-        gchar *err_msg = g_strdup_printf("Failed to set Aktenbezeichnung: %s",
-                error ? error->message : "unknown");
-
-        send_error_response(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, err_msg);
-        g_free(err_msg);
-        g_clear_error(&error);
-    } else {
-        gchar *response_json = g_strdup("{\"ok\":true}");
-
-        send_success_response(msg, response_json);
-        g_free(response_json);
-    }
-
-    g_free(library_id);
-    g_object_unref(parser);
 }
 
 /**
@@ -1497,8 +1247,6 @@ void sond_server_seafile_register_handlers(SondServer *server) {
     
     soup_server_add_handler(soup_server, "/seafile/library-id",
                             handle_seafile_library_id_get, server, NULL);
-    soup_server_add_handler(soup_server, "/seafile/library-bezeichnung",
-                            handle_seafile_library_bezeichnung, server, NULL);
     soup_server_add_handler(soup_server, "/seafile/library",
                            handle_seafile_library_create, server, NULL);
 

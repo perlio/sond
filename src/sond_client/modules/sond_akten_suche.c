@@ -17,32 +17,23 @@
  */
 
 #include "sond_akten_suche.h"
-#include "sond_archiv_kandidaten.h"
-#include "akte/sond_module_akte.h"
+#include "sond_akten_db.h"
+#include "sond_akten_kopie.h"
 
 #include <string.h>
 
 #include "sond_akten.h"
-#include "sond_import.h"
 #include "../../sond_graph/sond_graph_db.h"
 #include "../../sond_graph/sond_graph_property.h"
 
-/* Zeitgrenze für Suche und Laden einer Akte (Sekunden), damit das Fenster bei
- * toter Verbindung nicht minutenlang steht; andere Serveraufrufe behalten
- * ihre Voreinstellung */
+/* Zeitgrenze beim Laden einer Akte (Sekunden), damit das Fenster bei toter Verbindung nicht
+ * minutenlang steht */
 #define SERVER_KURZ_TIMEOUT 5
-
-/* Zustand der Serververbindung für die Suche, einmal je Client (alle Suchfelder teilen ihn) */
-typedef struct {
-    gint64 server_pause_bis;         /* bis dahin (monotone Zeit) wird der Server nicht erneut versucht */
-    gboolean merkliste_abgeglichen;  /* Merkliste in dieser Sitzung auf den Serverstand gekürzt */
-} SucheServerState;
 
 /* Daten eines Suchfeldes */
 typedef struct {
     SondClient *client;
     GtkWidget *entry;
-    SucheServerState *state;
     SondAkteGewaehltFunc gewaehlt;
     SondAkteUnbekanntFunc unbekannt;
     gpointer data;
@@ -54,25 +45,7 @@ typedef struct {
     SucheCtx *c;
     GPtrArray *results;
     GtkWidget *dialog;
-    GtkWidget *listbox;
-    SondSucheServer server;      /* für den Zusatz in der Trefferliste */
 } SearchDialogData;
-
-static void on_search_result_selected(GtkListBox *listbox, GtkListBoxRow *row,
-        SearchDialogData *data);
-static void ergebnisse_zeigen(SucheCtx *c, GPtrArray *results, const gchar *search_term,
-        SondSucheServer server);
-
-static SucheServerState* server_state(SondClient *client) {
-    SucheServerState *st = g_object_get_data(G_OBJECT(client), "sond-akten-suche-state");
-
-    if (!st) {
-        st = g_new0(SucheServerState, 1);
-        g_object_set_data_full(G_OBJECT(client), "sond-akten-suche-state", st, g_free);
-    }
-
-    return st;
-}
 
 static void info_dialog(SucheCtx *c, const gchar *title, const gchar *message) {
     GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", title);
@@ -132,17 +105,11 @@ void sond_akten_suche_stil_apply(GtkWidget *widget, gboolean active) {
 /*  Suche                                                              */
 /* ------------------------------------------------------------------ */
 
-/**
- * treffer_free:
- * 
- * Gibt Speicher eines Suchergebnisses frei.
- */
 static void treffer_free(SondAkteTreffer *result) {
-    if (!result) return;
-    
-    if (result->node) {
-        g_object_unref(result->node);
-    }
+    if (!result)
+        return;
+
+    g_clear_object(&result->node);
     g_free(result->regnr_display);
     g_free(result->kurzbezeichnung);
     g_free(result->gegenstand);
@@ -150,613 +117,213 @@ static void treffer_free(SondAkteTreffer *result) {
     g_free(result);
 }
 
+static SondAkteTreffer* treffer_aus_eintrag(const SondAkteEintrag *e) {
+    SondAkteTreffer *r = g_new0(SondAkteTreffer, 1);
 
-/**
- * search_akten_by_property:
- * 
- * Sucht Akten anhand einer Eigenschaft (z. B. "kurzb" oder "ggstd"; serverseitige Suche).
- * Die Datenbank führt die Teilstring-Suche durch.
- * 
- * Returns: (transfer full): Array von SondAkteTreffer oder NULL bei Fehler
- */
-static GPtrArray* search_akten_by_property(SucheCtx *c, 
-                                            const gchar *key, 
-                                            const gchar *search_term, 
-                                            GError **error) {
-    /* Suche Akten mit Property-Filter auf "kurzb" */
-    SondGraphNodeSearchCriteria *criteria = sond_graph_node_search_criteria_new();
-    criteria->label = g_strdup("Akte");
-    
-    /* Wildcard-Pattern für Teilstring-Suche erstellen: *search_term* */
-    gchar *pattern = g_strdup_printf("*%s*", search_term);
-    
-    /* Property-Filter für Kurzbezeichnung (Teilstring-Suche via Wildcards) */
-    sond_graph_node_search_criteria_add_property_filter(criteria, key, pattern);
-    g_free(pattern);
-
-    criteria->limit = 100;  /* Maximal 100 Ergebnisse */
-    
-    GPtrArray *nodes = sond_client_search_nodes(c->client, criteria, error);
-    sond_graph_node_search_criteria_free(criteria);
-    
-    if (!nodes) {
-        return NULL;
-    }
-    
-    /* Ergebnis-Array erstellen */
-    GPtrArray *results = g_ptr_array_new_with_free_func((GDestroyNotify)treffer_free);
-    
-    /* Alle zurückgegebenen Nodes sind bereits gefiltert */
-    for (guint i = 0; i < nodes->len; i++) {
-        SondGraphNode *node = g_ptr_array_index(nodes, i);
-        
-        /* Kurzbezeichnung holen */
-        gchar *kurzb = sond_graph_node_get_property_string(node, "kurzb");
-        
-        /* RegNr extrahieren */
-            GPtrArray *regnr_values = sond_graph_node_get_property(node, "regnr");
-            if (regnr_values && regnr_values->len == 2) {
-                guint year = (guint)g_ascii_strtoull(g_ptr_array_index(regnr_values, 0), NULL, 10);
-                guint lfd_nr = (guint)g_ascii_strtoull(g_ptr_array_index(regnr_values, 1), NULL, 10);
-                
-                /* Suchergebnis erstellen */
-                SondAkteTreffer *result = g_new0(SondAkteTreffer, 1);
-                result->node = g_object_ref(node);
-                result->lfd_nr = lfd_nr;
-                result->year = year;
-                result->regnr_display = sond_akten_regnr_anzeige(lfd_nr, year);
-                result->kurzbezeichnung = kurzb;  /* Ownership übernehmen */
-                result->gegenstand = sond_graph_node_get_property_string(node, "ggstd");
-                kurzb = NULL;  /* Nicht freigeben */
-                
-                g_ptr_array_add(results, result);
-                
-                g_ptr_array_unref(regnr_values);
-            }
-
-        g_free(kurzb);
-    }
-    
-    g_ptr_array_unref(nodes);
-    
-    return results;
-}
-
-
-/* Ergebnis für RegNr suchen oder neu anlegen; bei Treffer gleicher RegNr
- * werden Server- und SeaDrive-Angaben zusammengeführt. */
-static SondAkteTreffer* find_or_add_result(GPtrArray *results, guint lfd_nr,
-                                             guint year) {
-    SondAkteTreffer *r = NULL;
-
-    for (guint i = 0; i < results->len; i++) {
-        r = g_ptr_array_index(results, i);
-        if (r->lfd_nr == lfd_nr && r->year == year)
-            return r;
-    }
-
-    r = g_new0(SondAkteTreffer, 1);
-    r->lfd_nr = lfd_nr;
-    r->year = year;
-    r->regnr_display = sond_akten_regnr_anzeige(lfd_nr, year);
-    g_ptr_array_add(results, r);
+    r->id = e->id;
+    r->lfd_nr = e->lfd_nr;
+    r->year = e->year;
+    r->regnr_display = sond_akten_regnr_anzeige(e->lfd_nr, e->year);
+    r->kurzbezeichnung = g_strdup(e->bezeichnung);
+    r->gegenstand = g_strdup(e->gegenstand);
+    r->zustand = e->zustand;
+    r->archiv = g_strdup(e->archiv);
 
     return r;
 }
 
-static gint search_result_compare(gconstpointer a, gconstpointer b) {
-    const SondAkteTreffer *ra = *(SondAkteTreffer* const*) a;
-    const SondAkteTreffer *rb = *(SondAkteTreffer* const*) b;
-
-    if (ra->year != rb->year)
-        return ra->year < rb->year ? 1 : -1;
-    if (ra->lfd_nr != rb->lfd_nr)
-        return ra->lfd_nr < rb->lfd_nr ? 1 : -1;
-
-    return 0;
-}
-
-
-//Nach einem Fehlschlag wird der Server so lange nicht erneut versucht (Mikrosekunden),
-//damit die Suche offline nicht jedes Mal auf die Zeitgrenze wartet
-#define SERVER_PAUSE_US (120 * G_USEC_PER_SEC)
-
-/* Verbindung zum Server herstellen (Anmeldung, falls noch keine Sitzung besteht;
- * kurze Zeitgrenze). FALSE: nicht erreichbar oder Anmeldung gescheitert, *fehler
- * (nullable) erhält die Meldung. */
-static gboolean server_verbinden(SucheCtx *c, gchar **fehler) {
+/* gesucht wird immer in der lokalen Kopie, mit und ohne Verbindung */
+static GPtrArray* lokal_suchen(const gchar *text) {
+    GPtrArray *results = g_ptr_array_new_with_free_func((GDestroyNotify) treffer_free);
+    g_autofree gchar *pfad = sond_akten_db_pfad();
     GError *error = NULL;
-    guint alt = 0;
-    gboolean ok = FALSE;
+    GPtrArray *alle = sond_akten_db_lesen(pfad, &error);
+    GPtrArray *treffer = NULL;
 
-    if (sond_client_is_logged_in(c->client))
-        return TRUE;
-
-    if (g_get_monotonic_time() < c->state->server_pause_bis) {
-        if (fehler)
-            *fehler = g_strdup("Server zuletzt nicht erreichbar");
-
-        return FALSE;
-    }
-
-    alt = sond_client_set_io_timeout(c->client, SERVER_KURZ_TIMEOUT);
-    ok = sond_client_login(c->client, &error);
-    sond_client_set_io_timeout(c->client, alt);
-
-    if (!ok) {
-        c->state->server_pause_bis = g_get_monotonic_time() + SERVER_PAUSE_US;
-        if (fehler)
-            *fehler = g_strdup(error ? error->message : "Anmeldung nicht möglich");
-    }
-    g_clear_error(&error);
-
-    return ok;
-}
-
-/* Kennung der Datenbank des Servers: ein Knoten "Instanz", der beim ersten Bedarf
- * angelegt wird. Neue Volumes bedeuten eine neue Kennung. g_free() oder NULL. */
-static gchar* server_instanz_id(SucheCtx *c) {
-    SondGraphNodeSearchCriteria *criteria = sond_graph_node_search_criteria_new();
-    GPtrArray *nodes = NULL;
-    SondGraphNode *best = NULL;
-    gchar *id = NULL;
-    GError *error = NULL;
-
-    criteria->label = g_strdup("Instanz");
-    criteria->limit = 0;
-    nodes = sond_client_search_nodes(c->client, criteria, &error);
-    sond_graph_node_search_criteria_free(criteria);
-
-    if (!nodes) {
+    if (!alle) {
+        g_warning("%s", error->message);
         g_clear_error(&error);
 
-        return NULL;
+        return results;
     }
-
-    //bei Dubletten (gleichzeitig angelegt) gilt der Knoten mit der kleinsten ID
-    for (guint i = 0; i < nodes->len; i++) {
-        SondGraphNode *node = g_ptr_array_index(nodes, i);
-
-        if (!best || sond_graph_node_get_id(node) < sond_graph_node_get_id(best))
-            best = node;
-    }
-    if (best)
-        id = sond_graph_node_get_property_string(best, "uuid");
-    g_ptr_array_unref(nodes);
-
-    if (id && *id)
-        return id;
-    g_free(id);
-
-    {
-        SondGraphNode *neu = sond_graph_node_new();
-
-        id = g_uuid_string_random();
-        sond_graph_node_set_label(neu, "Instanz");
-        sond_graph_node_set_property_string(neu, "uuid", id);
-        if (!sond_client_save_node(c->client, neu, &error)) {
-            g_free(id);
-            id = NULL;
-            g_clear_error(&error);
-        }
-        g_object_unref(neu);
-    }
-
-    return id;
-}
-
-/* Merkliste auf die Akten kürzen, die der Server kennt (einmal je Sitzung) */
-static void merkliste_abgleichen(SucheCtx *c, const gchar *merkliste) {
-    SondGraphNodeSearchCriteria *criteria = sond_graph_node_search_criteria_new();
-    GPtrArray *nodes = NULL;
-    GPtrArray *namen = NULL;
-    GError *error = NULL;
-
-    criteria->label = g_strdup("Akte");
-    criteria->limit = 0;
-    nodes = sond_client_search_nodes(c->client, criteria, &error);
-    sond_graph_node_search_criteria_free(criteria);
-
-    if (!nodes) {
-        g_clear_error(&error);
-
-        return;
-    }
-
-    namen = g_ptr_array_new_with_free_func(g_free);
-    for (guint i = 0; i < nodes->len; i++) {
-        GPtrArray *regnr = sond_graph_node_get_property(g_ptr_array_index(nodes, i),
-                "regnr");
-
-        if (regnr && regnr->len == 2)
-            g_ptr_array_add(namen, sond_akten_library_name(
-                    (guint) g_ascii_strtoull(g_ptr_array_index(regnr, 1), NULL, 10),
-                    (guint) g_ascii_strtoull(g_ptr_array_index(regnr, 0), NULL, 10)));
-        if (regnr)
-            g_ptr_array_unref(regnr);
-    }
-
-    sond_akten_bereinigen(merkliste, namen);
-    c->state->merkliste_abgeglichen = TRUE;
-
-    g_ptr_array_unref(namen);
-    g_ptr_array_unref(nodes);
-}
-
-/**
- * collect_results:
- *
- * Eine Suche für online und offline. Zuerst wird der Server befragt (mit
- * Anmeldung, falls nötig, und kurzer Zeitgrenze); antwortet er, ist seine
- * Antwort maßgeblich: Libraries im SeaDrive, die er nicht kennt, erscheinen
- * nicht, und die Merkliste wird auf seinen Stand gekürzt. Nur wenn der Server
- * nicht erreichbar ist, gilt die lokale Liste (Libraries im SeaDrive mit der
- * Bezeichnung aus .sond/akte oder der Merkliste). Gleiche Akten erscheinen
- * einmal. @server sagt, ob und wie der Server beteiligt war; bei einem Fehler
- * enthält @fehler (nullable) die Meldung.
- *
- * Returns: (transfer full): Array von SondAkteTreffer, neueste zuerst
- */
-static GPtrArray* collect_results(SucheCtx *c, const gchar *text,
-                                  SondSucheServer *server, gchar **fehler) {
-    GPtrArray *results = g_ptr_array_new_with_free_func(
-            (GDestroyNotify)treffer_free);
-    gchar *root = sond_client_find_seadrive_root(c->client, NULL);
-    gchar *merkliste = sond_akten_merkliste_pfad();
-    guint lfd_nr = 0;
-    guint year = 0;
-
-    *server = SOND_SUCHE_SERVER_NICHT_BEFRAGT;
-    if (fehler)
-        *fehler = NULL;
-
-    /* 1. Server zuerst */
-    if (server_verbinden(c, fehler)) {
-        GError *error = NULL;
-        guint alt_timeout = sond_client_set_io_timeout(c->client,
-                                                       SERVER_KURZ_TIMEOUT);
-
-        gboolean ist_regnr = sond_akten_ist_regnr(text) &&
-                sond_akten_parse_regnr(text, &lfd_nr, &year);
-
-        *server = SOND_SUCHE_SERVER_OK;
-
-        //eine wohlgeformte RegNr wird vorrangig als RegNr gesucht
-        if (ist_regnr) {
-            SondGraphNode *node = sond_akten_suche_node_by_regnr(c->client, lfd_nr, year, &error);
-
-            if (node) {
-                SondAkteTreffer *r = find_or_add_result(results, lfd_nr, year);
-                gchar *kurzb = sond_graph_node_get_property_string(node, "kurzb");
-
-                if (r->node)
-                    g_object_unref(r->node);
-                r->node = node;
-                if (kurzb) {
-                    g_free(r->kurzbezeichnung);
-                    r->kurzbezeichnung = kurzb;
-                }
-                g_free(r->gegenstand);
-                r->gegenstand = sond_graph_node_get_property_string(node, "ggstd");
-            } else if (error && error->code != G_IO_ERROR_NOT_FOUND) {
-                *server = SOND_SUCHE_SERVER_FEHLER;
-                if (fehler)
-                    *fehler = g_strdup(error->message);
-            }
-        }
-        g_clear_error(&error);
-
-        //keine Akte mit dieser RegNr: die Eingabe gilt als Suchtext (z. B. "Müll4/26Meier")
-        if (!ist_regnr || (results->len == 0 && *server == SOND_SUCHE_SERVER_OK)) {
-            //Suchtext in Kurzbezeichnung und in Gegenstand
-            static const gchar *felder[] = { "kurzb", "ggstd" };
-
-            for (guint k = 0; k < G_N_ELEMENTS(felder) && *server == SOND_SUCHE_SERVER_OK; k++) {
-                GPtrArray *srv = search_akten_by_property(c, felder[k], text,
-                                                          &error);
-
-                if (srv) {
-                    for (guint i = 0; i < srv->len; i++) {
-                        SondAkteTreffer *s = g_ptr_array_index(srv, i);
-                        SondAkteTreffer *r = find_or_add_result(results, s->lfd_nr,
-                                                                 s->year);
-
-                        if (r->node)
-                            g_object_unref(r->node);
-                        r->node = s->node ? g_object_ref(s->node) : NULL;
-                        if (s->kurzbezeichnung) {
-                            g_free(r->kurzbezeichnung);
-                            r->kurzbezeichnung = g_strdup(s->kurzbezeichnung);
-                        }
-                        g_free(r->gegenstand);
-                        r->gegenstand = g_strdup(s->gegenstand);
-                    }
-                    g_ptr_array_unref(srv);
-                } else if (error) {
-                    *server = SOND_SUCHE_SERVER_FEHLER;
-                    if (fehler)
-                        *fehler = g_strdup(error->message);
-                }
-                g_clear_error(&error);
-            }
-        }
-        g_clear_error(&error);
-
-        if (*server == SOND_SUCHE_SERVER_OK) {
-            //Die Merkliste gehört zu genau diesem Server (Kennung der Datenbank)
-            //und enthält nur, was er kennt
-            if (!c->state->merkliste_abgeglichen) {
-                gchar *instanz = server_instanz_id(c);
-
-                if (instanz) {
-                    sond_akten_instanz_pruefen(merkliste, instanz);
-                    g_free(instanz);
-                }
-                merkliste_abgleichen(c, merkliste);
-            }
-
-            for (guint i = 0; i < results->len; i++) {
-                SondAkteTreffer *r = g_ptr_array_index(results, i);
-                gchar *lib = sond_akten_library_name(r->lfd_nr, r->year);
-
-                //Bezeichnungen vom Server auch für die Offline-Suche merken
-                if (r->node && r->kurzbezeichnung)
-                    sond_akten_merken(merkliste, lib, r->kurzbezeichnung,
-                                      r->gegenstand ? r->gegenstand : "");
-
-                //Zustand laut Server, auch für die Arbeit ohne Server
-                if (r->node) {
-                    SondAkteStatus status = sond_module_akte_get_status(r->node);
-
-                    g_clear_pointer(&r->archiv, g_free);
-                    if (status == SOND_AKTE_STATUS_NICHT_ANGELEGT)
-                        r->zustand = SOND_AKTE_ZUSTAND_NICHT_ANGELEGT;
-                    else if (sond_archiv_ist_archiviert(r->node, &r->archiv))
-                        r->zustand = SOND_AKTE_ZUSTAND_ARCHIVIERT;
-                    else
-                        r->zustand = status == SOND_AKTE_STATUS_ABGELEGT ?
-                                SOND_AKTE_ZUSTAND_ABGELEGT : SOND_AKTE_ZUSTAND_AKTIV;
-                    sond_akten_zustand_merken(merkliste, lib, r->zustand, r->archiv);
-                }
-
-                //liegt die Library auch im SeaDrive?
-                if (root) {
-                    gchar *dir = sond_import_find_library_dir(root, lib, NULL);
-
-                    r->lokal = (dir != NULL);
-                    g_free(dir);
-                }
-                g_free(lib);
-            }
-        } else {
-            c->state->server_pause_bis = g_get_monotonic_time() + SERVER_PAUSE_US;
-        }
-
-        sond_client_set_io_timeout(c->client, alt_timeout);
-    } else {
-        *server = SOND_SUCHE_SERVER_FEHLER;
-    }
-
-    /* 2. Rückfall: der Server hat nicht geantwortet, dann gilt die lokale Liste */
-    if (*server != SOND_SUCHE_SERVER_OK && root) {
-        GPtrArray *alle = sond_akten_scan(root, merkliste, NULL);
-
-        if (alle) {
-            GPtrArray *treffer = sond_akten_suchen(alle, text);
-
-            for (guint i = 0; i < treffer->len; i++) {
-                SondAkteEintrag *e = g_ptr_array_index(treffer, i);
-                SondAkteTreffer *r = find_or_add_result(results, e->lfd_nr,
-                                                         e->year);
-
-                r->lokal = (e->library_dir != NULL);
-                r->zustand = e->zustand;
-                if (!r->archiv && e->archiv)
-                    r->archiv = g_strdup(e->archiv);
-                if (!r->kurzbezeichnung && e->bezeichnung)
-                    r->kurzbezeichnung = g_strdup(e->bezeichnung);
-                if (!r->gegenstand && e->gegenstand)
-                    r->gegenstand = g_strdup(e->gegenstand);
-            }
-            g_ptr_array_unref(treffer);
-            g_ptr_array_unref(alle);
-        }
-    }
-
-    g_free(root);
-    g_free(merkliste);
-    g_ptr_array_sort(results, search_result_compare);
+    treffer = sond_akten_suchen(alle, text);
+    for (guint i = 0; i < treffer->len; i++)
+        g_ptr_array_add(results, treffer_aus_eintrag(g_ptr_array_index(treffer, i)));
+    g_ptr_array_unref(treffer);
+    g_ptr_array_unref(alle);
 
     return results;
 }
 
+/* angemeldet, notfalls jetzt; "ohne Verbindung arbeiten" bleibt dabei */
+static gboolean angemeldet(SucheCtx *c) {
+    if (sond_client_is_logged_in(c->client))
+        return TRUE;
 
-/**
- * show_akte_search_results:
- * 
- * Zeigt Suchergebnisse in einem Dialog an.
- */
-static void ergebnisse_zeigen(SucheCtx *c, GPtrArray *results, const gchar *search_term, SondSucheServer server) {
-    if (!results || results->len == 0) {
-        gchar *msg = g_strdup_printf(
-            "Keine Akten gefunden mit Suchbegriff: \"%s\"",
-            search_term);
-        info_dialog(c, "Keine Ergebnisse", msg);
-        g_free(msg);
+    return !sond_client_ist_ohne_verbindung(c->client) && sond_client_login(c->client, NULL);
+}
+
+static SondGraphNode* vom_server(SucheCtx *c, guint lfd_nr, guint year, GError **error) {
+    guint alt = sond_client_set_io_timeout(c->client, SERVER_KURZ_TIMEOUT);
+    SondGraphNode *node = sond_akten_suche_node_by_regnr(c->client, lfd_nr, year, error);
+
+    sond_client_set_io_timeout(c->client, alt);
+
+    return node;
+}
+
+/* Die gewählte Akte weitergeben: angemeldet mit dem Knoten und dem Stand vom Server */
+static void waehlen(SucheCtx *c, SondAkteTreffer *r) {
+    SondSucheServer server = SOND_SUCHE_SERVER_NICHT_BEFRAGT;
+
+    if (angemeldet(c)) {
+        GError *error = NULL;
+        SondGraphNode *node = vom_server(c, r->lfd_nr, r->year, &error);
+
+        if (node) {
+            SondAkteEintrag *e = sond_akten_kopie_eintrag(node);
+
+            server = SOND_SUCHE_SERVER_OK;
+            g_set_object(&r->node, node);
+            if (e) {
+                g_free(r->kurzbezeichnung);
+                r->kurzbezeichnung = g_strdup(e->bezeichnung);
+                g_free(r->gegenstand);
+                r->gegenstand = g_strdup(e->gegenstand);
+                g_free(r->archiv);
+                r->archiv = g_strdup(e->archiv);
+                r->zustand = e->zustand;
+                sond_akte_eintrag_free(e);
+            }
+            sond_akten_kopie_merken(node);
+            g_object_unref(node);
+        } else if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)) {
+            sond_akten_kopie_vergessen(r->id);
+            info_dialog(c, "Akte nicht gefunden", "Diese Akte gibt es auf dem Server nicht mehr.");
+            g_clear_error(&error);
+
+            return;
+        } else
+            server = SOND_SUCHE_SERVER_FEHLER;
+        g_clear_error(&error);
+    } else if (sond_client_ist_ohne_verbindung(c->client))
+        server = SOND_SUCHE_SERVER_FEHLER;
+
+    if (c->gewaehlt)
+        c->gewaehlt(r, server, c->data);
+}
+
+static void on_search_result_selected(GtkListBox *listbox, GtkListBoxRow *row,
+        SearchDialogData *data) {
+    GtkWidget *dialog = data->dialog;
+    gint index = row ? gtk_list_box_row_get_index(row) : -1;
+
+    (void) listbox;
+
+    if (index < 0 || index >= (gint) data->results->len)
         return;
-    }
-    
-    /* Dialog erstellen */
+
+    waehlen(data->c, g_ptr_array_index(data->results, index));
+
+    gtk_window_close(GTK_WINDOW(dialog));
+}
+
+static void dialog_daten_free(gpointer data) {
+    SearchDialogData *d = data;
+
+    g_ptr_array_unref(d->results);
+    g_free(d);
+}
+
+static void ergebnisse_zeigen(SucheCtx *c, GPtrArray *results, const gchar *search_term) {
     GtkWidget *dialog = gtk_window_new();
-    gchar *title = g_strdup_printf("Aktensuche: \"%s\" (%u Ergebnisse)%s", search_term, results->len, server == SOND_SUCHE_SERVER_FEHLER ? " - Server nicht erreichbar, nur lokale Treffer" : "");
+    GtkWidget *scrolled = gtk_scrolled_window_new();
+    GtkWidget *listbox = gtk_list_box_new();
+    g_autofree gchar *title = g_strdup_printf("Aktensuche: \"%s\" (%u Ergebnisse)",
+            search_term, results->len);
+    SearchDialogData *data = g_new0(SearchDialogData, 1);
+
     gtk_window_set_title(GTK_WINDOW(dialog), title);
-    g_free(title);
-    
     gtk_window_set_default_size(GTK_WINDOW(dialog), 600, 400);
     gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_transient_for(GTK_WINDOW(dialog), 
-                                 GTK_WINDOW(gtk_widget_get_root(c->entry)));
-    
-    /* ScrolledWindow für Liste */
-    GtkWidget *scrolled = gtk_scrolled_window_new();
+    gtk_window_set_transient_for(GTK_WINDOW(dialog),
+            GTK_WINDOW(gtk_widget_get_root(c->entry)));
     gtk_window_set_child(GTK_WINDOW(dialog), scrolled);
-    
-    /* ListBox für Ergebnisse */
-    GtkWidget *listbox = gtk_list_box_new();
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), listbox);
-    
-    /* Callback-Daten */
-    SearchDialogData *data = g_new0(SearchDialogData, 1);
+
     data->c = c;
-    data->results = g_ptr_array_ref(results);  /* Referenz erhöhen */
+    data->results = g_ptr_array_ref(results);
     data->dialog = dialog;
-    data->listbox = listbox;
-    data->server = server;
-    
-    /* Ergebnisse in ListBox einfügen */
+    g_object_set_data_full(G_OBJECT(dialog), "daten", data, dialog_daten_free);
+
     for (guint i = 0; i < results->len; i++) {
         SondAkteTreffer *result = g_ptr_array_index(results, i);
-        
-        gchar *label_text = g_strdup_printf("%s - %s%s%s%s", result->regnr_display,
-                                           result->kurzbezeichnung ? result->kurzbezeichnung : "",
-                                           (result->gegenstand && *result->gegenstand) ? "  |  " : "",
-                                           result->gegenstand ? result->gegenstand : "",
-                                           result->node ? "" : (server == SOND_SUCHE_SERVER_OK ? "   (nur im SeaDrive)" :
-                                               server == SOND_SUCHE_SERVER_FEHLER ? "   (Server nicht erreichbar)" : ""));
-        GtkWidget *label = gtk_label_new(label_text);
-        gtk_label_set_xalign(GTK_LABEL(label), 0.0);  /* Links ausrichten */
+        g_autofree gchar *text = g_strdup_printf("%s - %s%s%s", result->regnr_display,
+                result->kurzbezeichnung ? result->kurzbezeichnung : "",
+                (result->gegenstand && *result->gegenstand) ? "  |  " : "",
+                result->gegenstand ? result->gegenstand : "");
+        GtkWidget *label = gtk_label_new(text);
+
+        gtk_label_set_xalign(GTK_LABEL(label), 0.0);
         gtk_widget_set_margin_start(label, 10);
         gtk_widget_set_margin_end(label, 10);
         gtk_widget_set_margin_top(label, 5);
         gtk_widget_set_margin_bottom(label, 5);
-        g_free(label_text);
-        
         gtk_list_box_append(GTK_LIST_BOX(listbox), label);
     }
-    
-    /* Signal verbinden */
-    g_signal_connect(listbox, "row-activated", 
-                    G_CALLBACK(on_search_result_selected), data);
-    
-    /* Cleanup bei Dialog-Schließung */
-    g_signal_connect_swapped(dialog, "destroy", 
-                             G_CALLBACK(g_ptr_array_unref), data->results);
-    g_signal_connect_swapped(dialog, "destroy", 
-                             G_CALLBACK(g_free), data);
-    
+
+    g_signal_connect(listbox, "row-activated", G_CALLBACK(on_search_result_selected), data);
     gtk_window_present(GTK_WINDOW(dialog));
 }
 
-
-
-/**
- * on_search_result_selected:
- *
- * Callback wenn Benutzer ein Suchergebnis auswählt (Doppelklick oder Enter).
- */
-static void on_search_result_selected(GtkListBox *listbox, GtkListBoxRow *row,
-        SearchDialogData *data) {
-    SondAkteTreffer *result = NULL;
-    gint index = 0;
-
-    (void) listbox;
-
-    if (!row)
-        return;
-
-    index = gtk_list_box_row_get_index(row);
-    if (index < 0 || index >= (gint) data->results->len)
-        return;
-
-    result = g_ptr_array_index(data->results, index);
-    if (data->c->gewaehlt)
-        data->c->gewaehlt(result, data->server, data->c->data);
-
-    /* Dialog schließen */
-    gtk_window_close(GTK_WINDOW(data->dialog));
-}
-
-/* Nachfrage nach einer Suche ohne Treffer, wenn der Server nicht geantwortet
- * hat: erneut suchen? */
-typedef struct {
-    SucheCtx *c;
-    gchar *such;
-} ServerSucheData;
-
-static void such_ausfuehren(SucheCtx *c, const gchar *such);
-
-static void on_server_suche_response(GObject *source, GAsyncResult *result,
-        gpointer user_data) {
-    ServerSucheData *d = user_data;
-    GError *error = NULL;
-    int button = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, &error);
-
-    g_clear_error(&error);
-
-    if (button == 0) {
-        d->c->state->server_pause_bis = 0;   //ausdrücklich noch einmal versuchen
-        such_ausfuehren(d->c, d->such);
-    }
-
-    g_free(d->such);
-    g_free(d);
-}
-
-static void frage_server_suche(SucheCtx *c, const gchar *such, const gchar *fehler) {
-    GtkAlertDialog *dialog = gtk_alert_dialog_new("Server nicht erreichbar");
-    ServerSucheData *d = g_new0(ServerSucheData, 1);
-    gchar *detail = g_strdup_printf("Im SeaDrive-Laufwerk wurde nichts gefunden, "
-            "und der Server hat nicht geantwortet (%s). Erneut suchen?",
-            fehler ? fehler : "unbekannter Fehler");
-    const char *buttons[] = {"Erneut suchen", "Abbrechen", NULL};
-    GtkRoot *root = gtk_widget_get_root(c->entry);
-
-    d->c = c;
-    d->such = g_strdup(such);
-
-    gtk_alert_dialog_set_detail(dialog, detail);
-    g_free(detail);
-    gtk_alert_dialog_set_buttons(dialog, buttons);
-    gtk_alert_dialog_set_default_button(dialog, 0);
-    gtk_alert_dialog_set_cancel_button(dialog, 1);
-    gtk_alert_dialog_set_modal(dialog, TRUE);
-
-    gtk_alert_dialog_choose(dialog, root && GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL,
-            NULL, on_server_suche_response, d);
-    g_object_unref(dialog);
-}
-
-/* Suche ausführen: RegNr oder Suchtext, zuerst auf dem Server (mit Anmeldung),
- * nur bei Nichterreichbarkeit im SeaDrive (s. collect_results). Ein einziger
- * Treffer wird gleich gewählt, bei mehreren erscheint die Trefferliste. Ohne
- * Treffer und ohne Antwort des Servers wird gefragt, ob erneut gesucht werden soll. */
-static void such_ausfuehren(SucheCtx *c, const gchar *such) {
+/* Nichts in der Kopie: bei einer Registernummer entscheidet der Server */
+static void nichts_gefunden(SucheCtx *c, const gchar *such) {
     guint lfd_nr = 0;
     guint year = 0;
-    gchar *fehler = NULL;
-    SondSucheServer server = SOND_SUCHE_SERVER_NICHT_BEFRAGT;
-    GPtrArray *results = collect_results(c, such, &server, &fehler);
+    g_autofree gchar *msg = g_strdup_printf("Keine Akten gefunden mit Suchbegriff: \"%s\"",
+            such);
 
-    if (results->len == 1) {
-        SondAkteTreffer *r = g_ptr_array_index(results, 0);
+    if (sond_akten_ist_regnr(such) && sond_akten_parse_regnr(such, &lfd_nr, &year)
+            && angemeldet(c)) {
+        GError *error = NULL;
+        SondGraphNode *node = vom_server(c, lfd_nr, year, &error);
 
-        if (c->gewaehlt)
-            c->gewaehlt(r, server, c->data);
-    } else if (results->len > 1) {
-        ergebnisse_zeigen(c, results, such, server);
-    } else if (server != SOND_SUCHE_SERVER_OK) {
-        frage_server_suche(c, such, fehler);
-    } else if (c->unbekannt && sond_akten_ist_regnr(such) &&
-            sond_akten_parse_regnr(such, &lfd_nr, &year)) {
-        c->unbekannt(lfd_nr, year, c->data);
-    } else {
-        gchar *msg = g_strdup_printf("Keine Akten gefunden mit Suchbegriff: \"%s\"", such);
+        if (node) {
+            SondAkteEintrag *e = sond_akten_kopie_eintrag(node);
 
-        info_dialog(c, "Keine Ergebnisse", msg);
-        g_free(msg);
+            if (e) {
+                SondAkteTreffer *r = treffer_aus_eintrag(e);
+
+                waehlen(c, r);
+                treffer_free(r);
+                sond_akte_eintrag_free(e);
+            }
+            g_object_unref(node);
+        } else if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
+            info_dialog(c, "Server nicht erreichbar", error ? error->message : msg);
+        else if (c->unbekannt)
+            c->unbekannt(lfd_nr, year, c->data);
+        else
+            info_dialog(c, "Keine Ergebnisse", msg);
+        g_clear_error(&error);
+
+        return;
     }
 
-    g_free(fehler);
+    info_dialog(c, "Keine Ergebnisse", msg);
+}
+
+/* Ein einziger Treffer wird gleich gewählt, bei mehreren erscheint die Trefferliste */
+static void such_ausfuehren(SucheCtx *c, const gchar *such) {
+    GPtrArray *results = lokal_suchen(such);
+
+    if (results->len == 1)
+        waehlen(c, g_ptr_array_index(results, 0));
+    else if (results->len > 1)
+        ergebnisse_zeigen(c, results, such);
+    else
+        nichts_gefunden(c, such);
+
     g_ptr_array_unref(results);
 }
 
@@ -789,7 +356,6 @@ GtkWidget* sond_akten_suche_new(SondClient *client) {
 
     c->client = g_object_ref(client);
     c->entry = entry;
-    c->state = server_state(client);
 
     sond_akten_suche_stil_ref();
     sond_akten_suche_stil_apply(entry, TRUE);

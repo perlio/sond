@@ -47,7 +47,7 @@ void test_projekt_index_register(void);
 void test_index_nodes_register(void);
 void test_tvfm_fileparts_register(void);
 void test_process_teile_register(void);
-void test_akten_merkliste_register(void);
+void test_sond_akten_register(void);
 void test_fileparts_root_register(void);
 void test_sond_rvg_register(void);
 void test_sond_vormerkung_register(void);
@@ -88,7 +88,7 @@ main(int argc, char *argv[])
     test_index_nodes_register();
     test_tvfm_fileparts_register();
     test_process_teile_register();
-    test_akten_merkliste_register();
+    test_sond_akten_register();
     test_fileparts_root_register();
     test_sond_rvg_register();
     test_sond_vormerkung_register();

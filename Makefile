@@ -173,7 +173,7 @@ SRCS += $(SRC_DIRS)/tests/test_main.c \
 	$(SRC_DIRS)/znd/sond_projekt_auswahl.c \
 	$(SRC_DIRS)/tests/test_tvfm_fileparts.c \
 	$(SRC_DIRS)/tests/test_process_teile.c \
-	$(SRC_DIRS)/tests/test_akten_merkliste.c \
+	$(SRC_DIRS)/tests/test_sond_akten.c \
 	$(SRC_DIRS)/tests/test_sond_rvg.c \
 	$(SRC_DIRS)/tests/test_sond_vormerkung.c \
 	$(SRC_DIRS)/tests/test_sond_konto.c \
@@ -205,6 +205,7 @@ SRCS += $(SRC_DIRS)/tests/test_main.c \
 	$(SRC_DIRS)/sond_client/modules/rvg/sond_rvg_odt.c \
 	$(SRC_DIRS)/sond_client/modules/rvg/sond_rvg_datei.c \
 	$(SRC_DIRS)/sond_client/modules/sond_akten.c \
+	$(SRC_DIRS)/sond_client/modules/sond_akten_db.c \
 	$(SRC_DIRS)/sond_akte_name.c \
 	$(SRC_DIRS)/tvfm/sond_tvfm_fileparts.c \
 	$(SRC_DIRS)/tests/test_akte_lease.c \

@@ -849,4 +849,9 @@ Neue Einträge: ein Stichpunkt je Thema mit Nummer und Datum.
    "Auszuführen"; Rolle je Mitarbeiter, SB an der Akte; Ablage in der Aktenbibliothek unter Eingang/,
    Intern/, Entwürfe/, Ausgang/; Bibliotheken werden nur unter den Gruppen-Bibliotheken gesucht; neue
    Eingangsstempel erscheinen im offenen Dokumentenfenster von selbst.
+ - Client, #306 bis #312 (31.12.2026, vom Nutzer als ausprobiert bestätigt 02.01.2027): Anmeldung
+   beim Start und Arbeiten ohne Verbindung, abbrechbare Anmeldung, eigene Sperren werden beim
+   Anmelden gelöst; Verbindungsanzeige und einheitliche Meldungen; ungespeicherte Änderungen an
+   der Akte sichtbar; Kontakt beim Beteiligten wählen, neu erfassen, wechseln; Seite
+   "Rechnungen" über alle Akten; Rechnung mit Gebühren, dann Auslagen und Anlage.
 ```

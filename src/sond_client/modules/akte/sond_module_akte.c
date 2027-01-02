@@ -41,7 +41,6 @@
 #include "../kontakt/sond_kontakt_fenster.h"
 #include "../../sond_module.h"
 #include "../../sond_zond_prozess.h"
-#include "../../../sond_akte_name.h"
 
 #include <libsoup/soup.h>
 #include <json-glib/json-glib.h>
@@ -1403,8 +1402,6 @@ static gboolean get_next_regnr(SondModuleAktePrivate *priv, guint *lfd_nr, guint
  */
 static gchar* create_seafile_library(SondModuleAktePrivate *priv,
                                       guint year, guint lfd_nr,
-                                      const gchar *bezeichnung,
-                                      const gchar *gegenstand,
                                       GError **error) {
     /* Library-Name: Jahr-LfdNr */
     gchar *library_name = g_strdup_printf("%u-%u", year, lfd_nr);
@@ -1416,8 +1413,6 @@ static gchar* create_seafile_library(SondModuleAktePrivate *priv,
     gchar *library_id = sond_client_create_seafile_library(priv->client,
                                                             library_name,
                                                             desc,
-                                                            bezeichnung,
-                                                            gegenstand,
                                                             error);
     
     g_free(desc);
@@ -2214,100 +2209,6 @@ static void on_break_lock_dialog_response(GObject *source, GAsyncResult *result,
     }
 }
 
-/* Wert so, wie er nach dem Kodieren als Dateiname und Zurücklesen aussieht
- * (getrimmt, bei Überlänge gekürzt); NULL bei leerem Wert */
-static gchar* name_normalisiert(const gchar *wert) {
-    gchar *kodiert = sond_akte_name_escape(wert);
-    gchar *norm = NULL;
-
-    if (!kodiert)
-        return NULL;
-    norm = sond_akte_name_unescape(kodiert);
-    g_free(kodiert);
-
-    return norm;
-}
-
-/* Stimmen die Dateien .sond/akte/B~... und G~... der Library mit Bezeichnung und
- * Gegenstand des (vom Server geladenen) Akten-Knotens überein? Nur wenn nicht,
- * wird der Server einmal gebeten, sie zu setzen; stimmt alles, geht nichts über
- * das Netz. So werden Akten nachgezogen, die vor dieser Funktion angelegt
- * wurden oder bei denen das Ablegen der Dateien einmal fehlgeschlagen ist.
- * Ohne erreichbare Library im SeaDrive lässt sich nichts vergleichen; dann
- * geschieht nichts. Ein Fehlschlag wird nur protokolliert. */
-static void namensdateien_abgleichen(SondModuleAktePrivate *priv) {
-    GPtrArray *rn = NULL;
-    gchar *kurzb = NULL;
-    gchar *ggstd = NULL;
-    gchar *lib_name = NULL;
-    gchar *root = NULL;
-    gchar *lib_dir = NULL;
-    gchar *bez_lokal = NULL;
-    gchar *geg_lokal = NULL;
-    gchar *kurzb_norm = NULL;
-    gchar *ggstd_norm = NULL;
-    const gchar *send_b = NULL;
-    const gchar *send_g = NULL;
-
-    if (!priv->current_node)
-        return;
-
-    rn = sond_graph_node_get_property(priv->current_node, "regnr");
-    if (!rn || rn->len != 2) {
-        if (rn)
-            g_ptr_array_unref(rn);
-        return;
-    }
-    lib_name = sond_akten_library_name(
-            (guint)g_ascii_strtoull(g_ptr_array_index(rn, 1), NULL, 10),
-            (guint)g_ascii_strtoull(g_ptr_array_index(rn, 0), NULL, 10));
-    g_ptr_array_unref(rn);
-
-    root = sond_client_find_seadrive_root(priv->client, NULL);
-    if (!root)
-        goto out;
-    lib_dir = sond_import_find_library_dir(root, lib_name, NULL);
-    if (!lib_dir)
-        goto out;
-
-    kurzb = sond_graph_node_get_property_string(priv->current_node, "kurzb");
-    ggstd = sond_graph_node_get_property_string(priv->current_node, "ggstd");
-    kurzb_norm = name_normalisiert(kurzb);
-    ggstd_norm = name_normalisiert(ggstd);
-
-    bez_lokal = sond_akten_lese_bezeichnung(lib_dir);
-    geg_lokal = sond_akten_lese_gegenstand(lib_dir);
-
-    //Bezeichnung: nur setzen, nicht entfernen; Gegenstand: auch entfernen
-    if (kurzb_norm && g_strcmp0(bez_lokal, kurzb_norm) != 0)
-        send_b = kurzb;
-    if (g_strcmp0(geg_lokal, ggstd_norm) != 0)
-        send_g = ggstd ? ggstd : "";
-
-    if (send_b || send_g) {
-        GError *error = NULL;
-
-        LOG_INFO("Namensdateien der Library '%s' weichen von den Serverdaten "
-                 "ab, werden gesetzt\n", lib_name);
-        if (!sond_client_set_library_bezeichnung(priv->client, lib_name,
-                send_b, send_g, &error))
-            LOG_ERROR("Namensdateien der Library '%s' nicht abgeglichen: %s\n",
-                      lib_name, error ? error->message : "Unbekannt");
-        g_clear_error(&error);
-    }
-
-out:
-    g_free(geg_lokal);
-    g_free(bez_lokal);
-    g_free(ggstd_norm);
-    g_free(kurzb_norm);
-    g_free(ggstd);
-    g_free(kurzb);
-    g_free(lib_dir);
-    g_free(root);
-    g_free(lib_name);
-}
-
 /* Lock versuchen und - erst NACH erfolgreichem Lock - die Akte vom Server neu
  * laden (sonst koennte zwischen Laden und Sperren ein anderer speichern und wir
  * wuerden veraltete Daten bearbeiten). Die Lock-Logik liegt im generischen
@@ -2400,7 +2301,6 @@ static gboolean reload_and_try_lock(SondModuleAktePrivate *priv) {
         return FALSE;
 
     //Akte ist gesperrt und frisch geladen: Namensdateien in der Library prüfen
-    namensdateien_abgleichen(priv);
 
     priv->unsaved_conflict = FALSE;
     update_ui_from_node(priv);
@@ -2830,7 +2730,7 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
             gchar *library_id = NULL;
             GError *lib_error = NULL;
             library_id = create_seafile_library(priv, year, lfd_nr,
-                    kurzbezeichnung, gegenstand, &lib_error);
+                    &lib_error);
 
             if (!library_id) {
                 /* Library-Erstellung fehlgeschlagen - Node wieder löschen (Rollback) */
@@ -2933,7 +2833,7 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
 
             /* Node gespeichert - JETZT Library erstellen */
             gchar *library_id = create_seafile_library(priv, year, lfd,
-                    kurzbezeichnung, gegenstand, &error);
+                    &error);
 
             if (!library_id) {
                 /* Library-Erstellung fehlgeschlagen - Node wieder löschen (Rollback).
@@ -2986,8 +2886,6 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
 
     /* RegNr vorhanden (manuelle Eingabe oder bereits gespeichert) */
     const gchar *kurzbezeichnung = gtk_editable_get_text(GTK_EDITABLE(priv->entry_kurzbezeichnung));
-    gchar *kurzb_alt = sond_graph_node_get_property_string(priv->current_node, "kurzb");
-    gchar *ggstd_alt = sond_graph_node_get_property_string(priv->current_node, "ggstd");
     if (kurzbezeichnung && strlen(kurzbezeichnung) > 0) {
         sond_graph_node_set_property_string(priv->current_node, "kurzb", kurzbezeichnung);
     }
@@ -3024,8 +2922,6 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
         show_error_dialog(priv->main_widget, "Speichern fehlgeschlagen", msg);
         g_free(msg);
         g_clear_error(&error);
-        g_free(kurzb_alt);
-        g_free(ggstd_alt);
         return;
     }
 
@@ -3051,36 +2947,6 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
         if (aktion_war_vorgemerkt)
             aktion_neu_darstellen(priv);   /* Ablegen/Reaktivieren ist jetzt gespeichert */
 
-        /* Geänderte Bezeichnung oder geänderter Gegenstand: auch die Dateien in
-         * der Library nachführen (nur Zusatzangaben für die Suche ohne Server;
-         * Fehler nur melden) */
-        gboolean kurzb_neu = kurzbezeichnung && *kurzbezeichnung &&
-                g_strcmp0(kurzb_alt, kurzbezeichnung) != 0;
-        gboolean ggstd_neu = gegenstand && *gegenstand &&
-                g_strcmp0(ggstd_alt, gegenstand) != 0;
-
-        if (kurzb_neu || ggstd_neu) {
-            GPtrArray *rn = sond_graph_node_get_property(priv->current_node, "regnr");
-
-            if (rn && rn->len == 2) {
-                guint year = (guint)g_ascii_strtoull(g_ptr_array_index(rn, 0), NULL, 10);
-                guint lfd = (guint)g_ascii_strtoull(g_ptr_array_index(rn, 1), NULL, 10);
-                gchar *lib_name = sond_akten_library_name(lfd, year);
-                GError *name_error = NULL;
-
-                if (!sond_client_set_library_bezeichnung(priv->client, lib_name,
-                        kurzb_neu ? kurzbezeichnung : NULL,
-                        ggstd_neu ? gegenstand : NULL, &name_error))
-                    LOG_ERROR("Aktenbezeichnung in Library '%s' nicht "
-                            "nachgeführt: %s\n", lib_name, name_error ?
-                            name_error->message : "Unbekannt");
-                g_clear_error(&name_error);
-                g_free(lib_name);
-            }
-            if (rn)
-                g_ptr_array_unref(rn);
-        }
-
         speicher_hinweis(priv, "Akte wurde erfolgreich gespeichert.");
     } else {
         gchar *msg = g_strdup_printf("Fehler: %s", error ? error->message : "Unbekannt");
@@ -3091,8 +2957,6 @@ static void on_speichern_clicked(GtkButton *button, SondModuleAktePrivate *priv)
         g_free(msg);
         if (error) g_error_free(error);
     }
-    g_free(kurzb_alt);
-    g_free(ggstd_alt);
 }
 
 /* Akte freigeben (Lock abgeben) und Maske zuruecksetzen - gemeinsamer

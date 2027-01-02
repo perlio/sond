@@ -150,7 +150,7 @@ Eingang und Verfügung (25.12.2026, mit Nutzer besprochen; ersetzt oben "Stand o
 Stufen: (1) Knoten anlegen, lesen, speichern mit Tests; E-Akte; neues Schreiben mit Adressat und
 Vorlage. Danach Eingangskorb, Ausfertigen/Ausgang, Benachrichtigung und Messenger (#299).
 
-Ausfertigen und Ausgang (26.12.2026, gebaut, noch nicht ausprobiert):
+Ausfertigen und Ausgang (26.12.2026, gebaut, ausprobiert):
 - Stände eines Ausgangs: Entwurf, ausgefertigt, versandt. Ausfertigen (E-Akte): {{datum}} wird in
   einer Kopie eingesetzt, LibreOffice macht daraus die PDF in Ausgang/ (eigenes Profil; ist der
   Entwurf geöffnet, Abbruch). Die ODT bleibt in Entwürfe/. "Neues Schreiben" hat kein Datumsfeld mehr.
@@ -191,7 +191,7 @@ schlägt die Briefanrede vor; Postfach vor Straße (abwählbar), "Herrn" in eige
 Organisationen Ansprechpartner je Akte als Text ("z. Hd.", zweite Anredezeile). Gemeinsames Anschreiben mehrerer Personen erst
 beim Erstellen eines Schreibens.
 
-- In andere Akte verschieben (27.12.2026, gebaut, noch nicht ausprobiert): Knopf in der E-Akte und
+- In andere Akte verschieben (27.12.2026, gebaut, ausprobiert): Knopf in der E-Akte und
   unter "Eingang". Dateien kopieren, Eintrag umhängen, alte löschen, Eingangsstempel umsetzen. Der
   Eingang ist danach neu zu verfügen, offene Punkte entfallen. Warnung, wenn die Datei in zond
   angebunden ist. In Seafile bleibt die Datei im Verlauf der alten Bibliothek.
@@ -200,8 +200,7 @@ beim Erstellen eines Schreibens.
 
 ### #299 Benachrichtigung per WebSocket und Messenger (Client)
 
-Status: WebSocket und Messenger gebaut (01.01.2027), gegen den echten Server nicht ausprobiert; der
-Server muss in WSL neu gebaut werden.
+Status: WebSocket und Messenger gebaut (01.01.2027), ausprobiert.
 
 - Server "/ws" (sond_server_ws.c): meldet Art, Aktion, ID, Label und bei Kanten Quelle und Ziel an
   alle angemeldeten Clients. save-with-edges meldet nur den Knoten. Hinter einem Reverse-Proxy
@@ -245,7 +244,16 @@ der SQLite. Offline Erfasstes steht dort in einer Ausgangsliste und wird beim Ve
 Reihenfolge nachgetragen (ohne Doppeleinträge); die E-Akte geht offline aus der Lesekopie.
 Es entfallen: die Zettel unter .sond/schriftverkehr (entfernt 26.12.2026) und,
 erst wenn die SQLite gebaut ist, die Namensdateien unter .sond/akte (nur für die Aktensuche ohne
-Server; bis dahin bleiben sie). Folge: ohne die Datenbank fehlen Absender, Verfügungen und Aufgaben,
+Server; bis dahin bleiben sie).
+
+Stufe 1 gebaut (02.01.2027), ausprobiert: Aktenliste als SQLite je Arbeitsplatz
+(%LOCALAPPDATA%/sond/kopie.db: ID, RegNr, Kurzbezeichnung, Gegenstand, SB, Zustand, Archiv,
+Ablagenummer; sond_akten_db, sond_akten_kopie). Nach jeder Verbindung ganz ersetzt, danach je
+Änderungsmeldung nachgeführt. Die Aktensuche liest nur noch daraus. Entfallen: Namensdateien (Client
+und Server, Endpunkt /seafile/library-bezeichnung), Merkliste akten.json. Vorhandene
+Namensdateien und akten.json bleiben liegen. Der Server muss neu gebaut werden.
+
+Folge: ohne die Datenbank fehlen Absender, Verfügungen und Aufgaben,
 auf ihre Sicherung kommt es an.
 
 Lokale Kopie je Arbeitsplatz (%LOCALAPPDATA%/sond, SQLite und Vorlagen-Ordner), nur zum Lesen,
@@ -331,18 +339,18 @@ Damit braucht das Journal (#303) je Zeile den gezahlten USt-Satz.
 Reihenfolge: 1. Vormerkung, 2. Aktenkonto mit Rechnungen und Abzug, 3. Zahlungen mit Journal.
 ```
 
-Schritt 1 gebaut (30.12.2026, nicht in der App ausprobiert): Seite "Vormerkung" der Akte
+Schritt 1 gebaut (30.12.2026, ausprobiert): Seite "Vormerkung" der Akte
 (Neu, Ändern, Löschen; Knoten "Vormerkung", Kante von der Akte), Feld "Stundensatz €" an der
 Akte. Geht wie die Aufträge auch ohne Sperre auf die Akte.
 
 Die Seite heißt jetzt "Kostenblatt" (31.12.2026). Vorgewählt ist der Sachbearbeiter der Akte.
-Übernahme in die Rechnung (31.12.2026, nicht in der App ausprobiert): im Abrechnungsfenster
+Übernahme in die Rechnung (31.12.2026, ausprobiert): im Abrechnungsfenster
 "Aus Kostenblatt …"; Kilometer und Kopien zusammengezählt, Abwesenheiten einzeln, Zeiten als
 freie Position "Zeitvergütung", je Eintrag auf den frei einzugebenden Takt aufgerundet.
 Beim Ausfertigen entsteht die Kante "berechnet" von der Rechnung zum Posten; abgerechnet ist,
 was eine nicht stornierte Rechnung berechnet.
 
-Stoppuhr und Leistungsnachweis (01.01.2027, nicht in der App ausprobiert; ersetzt "Keine
+Stoppuhr und Leistungsnachweis (01.01.2027, ausprobiert; ersetzt "Keine
 Schnellerfassung"):
 - "Uhr starten" im Kostenblatt legt einen Zeitposten mit "laeuft" ohne "bis" an. Je
   Sachbearbeiter läuft eine Uhr; Anzeige in der Titelleiste, Klick stoppt. Bei einer zweiten
@@ -350,7 +358,7 @@ Schnellerfassung"):
 - Das Kostenblatt lädt sich bei Änderungen selbst neu.
 - Gezahlte Auslagen in der Rechnung (02.01.2027): Konto hat "Auslage in Rechnung" (7004, 7006
   oder Vorb. 7); ohne Nummer steht "Vorb. 7 Abs. 1 S. 2 VV RVG" dabei, hinter den nummerierten.
-- Kontoarten neu (02.01.2027, Fenster nicht angesehen): Bestand, Aufwand, Erlös; bei Beständen
+- Kontoarten neu (02.01.2027, ausprobiert): Bestand, Aufwand, Erlös; bei Beständen
   "Finanzkonto" (Bank, Kasse, Umbuchung). Salden wie gebucht, kein Vermögen/Schuld, Vortrag =
   Bestand. Umbuchung auch als Gegenkonto; Buchungen darauf ergeben 0 oder räumen Geparktes.
   Alte Konten werden beim Lesen zugeordnet, Anfangsbestände von Anlagen brauchen ein Minus.
@@ -361,7 +369,7 @@ Schnellerfassung"):
   "Zeiten als Anlage" im Abrechnungsfenster. Knopf heißt "Abrechnung ...".
 - Ohne Gebühr nach dem VV entfällt im Einleitungssatz "nach dem RVG".
 
-Schritt 2 gebaut (30.12.2026, nicht in der App ausprobiert): Seite "Aktenkonto" ersetzt
+Schritt 2 gebaut (30.12.2026, ausprobiert): Seite "Aktenkonto" ersetzt
 "Abrechnung". Jede Rechnung wird als Knoten "Rechnung" an der Akte gebucht. Im Dialog "Rechnung
 erstellen" werden frühere Rechnungen angehakt, je mit "noch offen €" (Pflichtfeld). Stornieren
 nur im Aktenkonto (eigene Nummer, Vorlage "Storno.ott" im Rechnungsordner); wird eine Rechnung
@@ -370,7 +378,7 @@ Rechnung" im RVG-Fenster, von Hand. Abgezogen wird nur, wenn die neue Rechnung d
 Positionen wieder enthält (Hinweis am Haken); ergibt der Abzug ein Guthaben, ist es zu
 bestätigen.
 
-Rechnung als dritte Art der E-Akte gebaut (31.12.2026, nicht in der App ausprobiert; ersetzt
+Rechnung als dritte Art der E-Akte gebaut (31.12.2026, ausprobiert; ersetzt
 Rechnungsordner und sofortige Buchung aus Schritt 2):
 - Im Rechnungsdialog "In die E-Akte legen": Entwurf (ODT in "Entwürfe", Eingaben als JSON
   daneben) ohne Nummer. Vorlagen "Rechnung.ott" und "Storno.ott" im Ordner "Vorlagen", ohne
@@ -384,7 +392,7 @@ Rechnungsordner und sofortige Buchung aus Schritt 2):
   wirksam mit dem Ausfertigen).
 - Kein Rechnungsordner und keine Bibliothek "Rechnungen" mehr.
 
-Geändert am 31.12.2026 (nicht in der App ausprobiert):
+Geändert am 31.12.2026 (ausprobiert):
 - Eine Briefvorlage für Schreiben, Rechnung und Storno ("Schreiben.ott"; "Rechnung.ott" und
   "Storno.ott" entfallen): Tabelle und Zahlungssatz kommen nach einer Leerzeile hinter den
   Absatz mit {{anrede}}; Nummer und Leistungszeitraum sind weitere Zeilen in
@@ -409,7 +417,7 @@ Unternehmer (Übergangsfristen 2027/2028 prüfen).
 
 ### #302 Akte beim Anwählen sperren (Client)
 
-Status: gebaut (26.12.2026), noch nicht ausprobiert
+Status: gebaut (26.12.2026), ausprobiert
 
 ```text
 Entweder alles bearbeitbar oder nichts (Nutzer): Beim Anwählen wird die Akte gesperrt und bleibt
@@ -478,11 +486,11 @@ Kontenplan (31.12.2026): in der Datenbank, je Konto ein Knoten "Konto".
   4600, 4670, 4910, 4920, 4930, 4940, 4945, 4950, 4955, 4970 Kosten, 0420, 0480 Anschaffungen.
 - Mit dem Steuerberater klären: freie Nummer für "Umbuchungen", Nummer des Anderkontos.
 
-Schritt 1 gebaut (31.12.2026, nicht in der App ausprobiert): Modul "Buchhaltung" mit Register
+Schritt 1 gebaut (31.12.2026, ausprobiert): Modul "Buchhaltung" mit Register
 "Konten" (buch/); "Vorschlag SKR03 anlegen" bei leerem Plan, "Umbuchungen" vorläufig 1399.
 Die Sperren für bebuchte Konten und der Saldo je Konto folgen mit den Buchungen (Schritt 2).
 
-Schritt 2 gebaut (31.12.2026, nicht in der App ausprobiert): Register "Buchen" mit Auszug und
+Schritt 2 gebaut (31.12.2026, ausprobiert): Register "Buchen" mit Auszug und
 Saldoprüfung; Knoten "Buchung" (Kante von der Akte), "Auszug" (zuletzt, Buchungen ohne ihn
 gelten nicht), "Buchungszaehler". Eine Nummer je Zeile, Aufteilung über "Teil der Zeile
 darüber". Gegenkonto ist immer ein Sachkonto (Bank/Kasse über Geldtransit). Bebuchte Konten
@@ -493,7 +501,7 @@ Aktenkonto, als Art "Auslage" (netto, Buchungsnummer), direkt aus der Buchung ge
 gezahlte Auslage, mit Umsatzsteuer der Rechnung. Ein Haken "weiterberechenbar" am Konto entfällt.
 Rückzahlungen: auf dasselbe Erlöskonto mit Minus und demselben USt-Satz.
 
-Buchungen im Aktenkonto (31.12.2026, nicht in der App ausprobiert): die Buchungen der Akte auf
+Buchungen im Aktenkonto (31.12.2026, ausprobiert): die Buchungen der Akte auf
 Konten mit Spalte stehen neben den Rechnungen, je Zeile eine. Die Rechnung steht seither ohne
 durchlaufende Posten im Honorar (die stehen mit der Zahlung unter Auslagen); zahlt der Mandant
 die Rechnung, ist deren durchlaufender Teil auf 1590 zu buchen ("Teil der Zeile darüber").
@@ -501,7 +509,7 @@ Zuordnung zu Rechnungen (31.12.2026): beim Buchen auf ein Erlöskonto mit Akte W
 (offene Rechnung oder "nach § 366 BGB"); Kante "bezahlt" von der Rechnung zur Buchung. Ohne Wahl
 und für Überzahlungen gilt: älteste zuerst. Das Aktenkonto zeigt je Rechnung "bezahlt" oder
 "offen", das Abrechnungsfenster belegt "noch offen €" vor (nicht bei durchlaufenden Posten).
-Schritt 3 gebaut (31.12.2026, nicht in der App ausprobiert): Register "Journal" (Von/bis, Konto,
+Schritt 3 gebaut (31.12.2026, ausprobiert): Register "Journal" (Von/bis, Konto,
 Akte) mit "Stornieren" und "Berichtigen".
 - Storno: Gegenbuchung mit neuer Nummer und dem Datum des Originals, Text "Storno Nr. n: …",
   Kante "storniert" von der Gegenbuchung zum Original (ersetzt "keine Angabe Storno von").
@@ -580,11 +588,11 @@ Offen: Hinweis/Liste zu nicht weitergeleitetem Fremdgeld (Vorschlag).
 
 ### #304 Arbeitsvorrat: Verfügungen, Stapel, Fristen (Client, zu #298)
 
-Status: Konzept (27.12.2026); gebaut ist nur der Erledigt-Vermerk für Fristen (nicht ausprobiert):
+Status: Konzept (27.12.2026); gebaut ist nur der Erledigt-Vermerk für Fristen (ausprobiert):
 Knopf "Erledigt" bzw. "Wieder öffnen" im Fristfenster, Vermerk erledigt_am (Zeitpunkt) und erledigt_von am Termin;
 im Kalender mit Haken, gedämpft, in der Akte "erledigt am".
 
-Stapel (01.01.2027, gebaut, gegen den Server nicht ausprobiert; ersetzt, was sonst zu Stapel,
+Stapel (01.01.2027, gebaut, ausprobiert; ersetzt, was sonst zu Stapel,
 Vorlage und "weglegen" steht):
 - Kante "Stapel" Sachbearbeiter -> Akte, Eigenschaft "weggelegt". Gesperrt wird dazu nur der
   Sachbearbeiter-Knoten. Code: modules/vorrat/sond_stapel*.
@@ -622,23 +630,23 @@ Aufbau (27.12.2026, mit Nutzer abgestimmt):
 - Modul "Schreibtisch" ("Mein Stapel", "Aufträge"), zwischen "Eingang" und "Ausgang".
 
 Bauschritte: 1 Datenschicht (gebaut: modules/vorrat/sond_aufgabe*); 2 Verfügen-Fenster
-(gebaut, nicht ausprobiert: Abheften, Akte vorlegen, Auftrag, Durchschrift an Beteiligten,
+(gebaut, ausprobiert: Abheften, Akte vorlegen, Auftrag, Durchschrift an Beteiligten,
 Wiedervorlage/Frist, "auf Fristen geprüft" mit Name und Zeit am Dokument; Vorlage, Auftrag und
 Durchschrift werden Aufgaben, die bis Schritt 3 weiter unter "Auszuführen" und in der E-Akte
 erscheinen; Verschieben löscht die offenen Aufgaben wie bisher die offenen Punkte); 3 Modul
-"Schreibtisch" (gebaut, nicht ausprobiert: "Stapel" je Akte mit Vorlagen, fälligen
+"Schreibtisch" (gebaut, ausprobiert: "Stapel" je Akte mit Vorlagen, fälligen
 Wiedervorlagen und Fristen bis 7 Tage vorher, Anwälte wählbar; "Aufträge" mit Aufträgen und
 Durchschriften; "Auszuführen" ist entfallen, alte offene Verfügungspunkte stehen nur noch in
-der E-Akte); 4 Akte (gebaut, nicht ausprobiert: "Akte vorlegen …" auf der Seite E-Akte, offene
+der E-Akte); 4 Akte (gebaut, ausprobiert: "Akte vorlegen …" auf der Seite E-Akte, offene
 Aufgaben ohne Eingang über der Liste; Verschieben nimmt keine Aufgaben mit, die des Eingangs
 entfallen beim Neuverfügen).
 
-Nach der Erprobung umgebaut (27.12.2026, nicht ausprobiert): "auf Fristen geprüft" (freiwillig)
+Nach der Erprobung umgebaut (27.12.2026, ausprobiert): "auf Fristen geprüft" (freiwillig)
 und "Frist anlegen" im Import-Dialog, unter "Neu" steht sonst "Fristen ungeprüft"; Verfügen:
 Akte "in den Schrank" oder "vorlegen an" mit Stichworten ohne Datum (später heißt Schrank und
 Wiedervorlage), darunter beliebig viele Aufträge (Sonstiges oder Durchschrift an).
 
-Vom Nutzer bestätigt und umgebaut (nicht ausprobiert): Vorlegen ist mit dem Verfügen geschehen;
+Vom Nutzer bestätigt und umgebaut (ausprobiert): Vorlegen ist mit dem Verfügen geschehen;
 in der E-Akte steht "vorgelegt an ...", nichts "offen". Die Akte bleibt im Stapel, bis nichts
 sie mehr hält. Akten mit Frist stehen oben (nächste zuerst), dann die am längsten
 liegende. Liegt eine Akte im Stapel, stehen alle ihre offenen Fristen dabei, die nächste auch in
@@ -646,13 +654,13 @@ der Überschrift. Der Knopf heißt "Vorlage erledigt" (nur der Anlass entfällt;
 wegen einer Frist liegen, sagt das eine Meldung). Im Stapel zählt bei Wiedervorlage und Frist das
 Ende des Termins, nicht der Beginn.
 
-Umbau Stapel (nicht ausprobiert): Zeilen als Sätze statt Spalten; nur "Bearbeiten …" bzw.
+Umbau Stapel (ausprobiert): Zeilen als Sätze statt Spalten; nur "Bearbeiten …" bzw.
 Doppelklick (Frist und Wiedervorlage ihr Fenster, Vorlage ein eigenes mit Öffnen, Neues
 Schreiben, In andere Akte, Vorlage erledigt). "Akte vorlegen …" steht in der Akte neben
 "Import …" statt auf der Seite E-Akte und geht auch ohne die Sperre der Akte. "Aufträge"
 ebenso als Sätze mit "Bearbeiten …". Zeilen mit Eingang tragen den blauen Pfeil der E-Akte.
 
-Vom Stapel und Auftrag (nicht ausprobiert; ersetzt "Vorlage erledigt" und "Diktat"): Je Akte
+Vom Stapel und Auftrag (ausprobiert; ersetzt "Vorlage erledigt" und "Diktat"): Je Akte
 stehen in der Überschrift "Vom Stapel" und "Auftrag …". Beide erledigen die angezeigten
 Vorlagewünsche und Wiedervorlagen. Fristen bleiben offen und kommen zwei Arbeitstage (ohne
 NRW-Feiertage) vor Ablauf wieder. Der Auftrag (Text, an wen, Fristen, die er wahren soll) steht
@@ -660,11 +668,11 @@ unter "Aufträge"; die Fristen sind erst mit "Erledigt" am Auftrag oder dem Hake
 des Versands erledigt. "Zurück in den Stapel" macht aus dem Auftrag einen Vorlagewunsch an mich.
 Stapelzeile: "Vorlagewunsch V am ...: Text [Eingang 'datei']", V = wer verfügt hat.
 
-Fristenwarnung (nicht ausprobiert): Sobald angemeldet, und an jedem neuen Tag wieder, ein
+Fristenwarnung (ausprobiert): Sobald angemeldet, und an jedem neuen Tag wieder, ein
 Fenster mit allen nicht erledigten Fristen, die bis heute ablaufen, für alle Anwälte, mit
 "Drucken …".
 
-Akten-Fenster (nicht ausprobiert; ersetzt "Vom Stapel"/"Auftrag" in der Überschrift): Im Stapel
+Akten-Fenster (ausprobiert; ersetzt "Vom Stapel"/"Auftrag" in der Überschrift): Im Stapel
 ist jede Akte ein Eintrag. Ein Klick öffnet ein Fenster mit den Gründen, den Aufträgen und
 "+ Wiedervorlage"; "Ok" legt die Aufträge an und nimmt die Akte vom Stapel, auch ohne Auftrag.
 Seit 28.12.2026 statt "Ok": "Vom Stapel nehmen" und "Auf dem Stapel lassen" (Aufträge anlegen,
@@ -678,59 +686,57 @@ ist das Dokument) oder per Post (Anschreiben anlegen, ausfertigen, mit Anlage dr
 Rückfrage); danach Versandvermerk und Auftrag erledigt.
 Halbfertig: die Liste "Aufträge" zeigt den Stand des Anschreibens; wird es versandt, egal wo,
 ist der Auftrag erledigt; wird der Auftrag anders erledigt, Rückfrage, ob das unversandte
-Anschreiben (Knoten und Dateien) verworfen wird (nicht ausprobiert).
-"Ausgang": "Drucken …" druckt Schreiben samt Anlagen, für Post und Fax (nicht ausprobiert).
+Anschreiben (Knoten und Dateien) verworfen wird (ausprobiert).
+"Ausgang": "Drucken …" druckt Schreiben samt Anlagen, für Post und Fax (ausprobiert).
 Anlagen sind Kanten "Anlage" (Dokument -> Dokument) statt der Property "anlage"; Druck und Mail
 folgen ihnen. Eine eml braucht keine, ihre Anhänge stecken darin.
-Seit 29.12.2026 heißt ausgefertigt: alles für den Versand fertig (gebaut, nicht ausprobiert).
+Seit 29.12.2026 heißt ausgefertigt: alles für den Versand fertig (gebaut, ausprobiert).
 "Ausfertigen" wählt die Wege: E-Mail wird verfasst und als eml unter Ausgang abgelegt, Post, Fax
 und Übergabe werden gedruckt, beA ist nur die PDF; bricht etwas ab, bleibt es Entwurf. Die Wege
 stehen ohne "datum" an den Kanten "An". "Ausgang": je offenem Weg eine Zeile; E-Mail "Senden"
 (sofort gefragt, sonst später, automatisch vermerkt), sonst "Versand vermerken". "Weiterer Weg"
 bereitet nach. "Zurücknehmen" löscht PDF und ungesendete eml. Der Text einer erzeugten eml ist
 nicht mehr änderbar (zurücknehmen, neu ausfertigen).
-E-Akte "Neu": "Schreiben …" oder "E-Mail …" (29.12.2026, gebaut, nicht ausprobiert): an einen
+E-Akte "Neu": "Schreiben …" oder "E-Mail …" (29.12.2026, gebaut, ausprobiert): an einen
 Beteiligten, Anlagen aus den PDF-Dokumenten der Akte. "Als Entwurf speichern" (eml unter
 Entwürfe, per Doppelklick weiterzuschreiben, "Verwerfen" löscht) oder "Senden" (eml unter
 Ausgang, sofort versandt). Offen: "Antworten" auf eingegangene E-Mails.
 
 Ausgang straffen (29.12.2026, Zielbild Ablauf_E-Akte_Ziel.svg): ein Ausgang entsteht nur durch
 "Neu", die Durchschrift ist ein vorausgefülltes "Neu".
-1. "Neu" (Schreiben oder E-Mail) auch in jeder Aufgabe, außer Durchschrift (gebaut, nicht
-   ausprobiert); das Ergebnis hängt an der Aufgabe.
-2. Durchschrift = vorausgefülltes "Neu" (gebaut, nicht ausprobiert); "Durchschrift ausführen"
+1. "Neu" (Schreiben oder E-Mail) auch in jeder Aufgabe, außer Durchschrift (gebaut, ausprobiert); das Ergebnis hängt an der Aufgabe.
+2. Durchschrift = vorausgefülltes "Neu" (gebaut, ausprobiert); "Durchschrift ausführen"
    ist weg, der Versand erledigt die Aufgabe. Per Post: Entwurf, Ausfertigen, Versand.
 3. Beim Ausfertigen per E-Mail "Neue E-Mail" mit PDF; "E-Mail verfassen" fällt weg.
 4. "Weiterer Weg" im Versandfenster; "Durchschrift an" legt nur eine Aufgabe an.
-5. Ein Import-Fenster; Büro und Aktenmodul öffnen beide dasselbe (gebaut 29.12.2026, nicht
-   ausprobiert). Im Aktenmodul sitzt "Import" in der E-Akte neben "Neu", die Akte ist dort fest. Eine Mehrfachauswahl über die Knöpfe wird ganz
+5. Ein Import-Fenster; Büro und Aktenmodul öffnen beide dasselbe (gebaut 29.12.2026, ausprobiert). Im Aktenmodul sitzt "Import" in der E-Akte neben "Neu", die Akte ist dort fest. Eine Mehrfachauswahl über die Knöpfe wird ganz
    durchgenommen ("Importieren und weiter" oder "Abbrechen"). Bis zum Offline-Block (#300) geht damit kein Import ohne Server mehr.
    Jeder Import kommt in den Eingangskorb, das Häkchen "muss verfügt werden" ist weg.
    Offen für die Übernahme von Altbeständen: ein eigener Weg am Korb vorbei.
 
-Zustellung (29.12.2026, gebaut, nicht ausprobiert): Eigenschaften zustellung (PZU/EB) und
+Zustellung (29.12.2026, gebaut, ausprobiert): Eigenschaften zustellung (PZU/EB) und
 zugestellt_am am Eingang. PZU nur per Post, Datum beim Import. EB per Post, Fax, beA oder
 persönlich; Datum offen, bis beim Import, beim Verfügen oder in der E-Akte ("Zustelldatum …")
 eingetragen (Anwalt oder auf dessen Anweisung Sekretariat). Beim Verfügen Auftrag "EB abgeben";
 neue Fristen werden mit dem Zustelltag vorbelegt. Offen: falsches Datum korrigieren.
 
 Spaltenköpfe in E-Akte und E-Mail-Liste; der Posteingangsordner zeigt Verstecktes nicht mehr
-(29.12.2026, nicht ausprobiert).
+(29.12.2026, ausprobiert).
 
-Seite "Aufträge" in der Akte (29.12.2026, gebaut, nicht ausprobiert): alle Aufträge der Akte mit
+Seite "Aufträge" in der Akte (29.12.2026, gebaut, ausprobiert): alle Aufträge der Akte mit
 und ohne Dokument, offene zuerst, "auch erledigte"; Doppelklick wie unter "Büro"; "Neuer Auftrag"
 ohne Dokument. Der Text über der E-Akte-Liste ist dafür weg. Offen: eine Vorlage lässt sich dort
 nur ansehen, erledigt wird sie weiter über den Stapel.
 
-Frist und Auftrag (29.12.2026, gebaut, nicht ausprobiert): im Auftragsfenster öffnet ein Klick auf
+Frist und Auftrag (29.12.2026, gebaut, ausprobiert): im Auftragsfenster öffnet ein Klick auf
 die Frist deren Fenster; "Erledigt" und "Löschen" nennen die offenen Aufträge, die daran hängen
 (die bleiben offen, ohne Frist).
 
-Zuletzt verwendete Akte (29.12.2026, nicht ausprobiert): Import, Verfügen, Akte im Stapel und
+Zuletzt verwendete Akte (29.12.2026, ausprobiert): Import, Verfügen, Akte im Stapel und
 Auftragsfenster merken die Nummer; das Aktenmodul schlägt sie beim Anzeigen vor, wenn dort keine
 Akte offen ist.
 
-Gemeinsames Fenster "Akte bearbeiten" (29.12.2026, gebaut, nicht ausprobiert;
+Gemeinsames Fenster "Akte bearbeiten" (29.12.2026, gebaut, ausprobiert;
 vorrat/sond_bearbeiten_fenster.c): Anlass je nach Einstieg, Fristen und Wiedervorlagen (sofort
 gespeichert), Aufträge samt "Vorlage" und "wahrt". Einstiege: Verfügen, Stapel, "Auftrag …" in der
 E-Akte, "Neuer Auftrag". Das Auftrags- und das Vorlegen-Fenster sind weg. Das
@@ -739,7 +745,7 @@ stehen Herkunft, Dateien, Fristenvermerk und Zustellung oben, bei beiden gleich.
 jedem Einstieg "Warum liegt sie auf dem Stapel?" mit "Vom Stapel nehmen" und "Auf dem Stapel lassen"
 (Ermittlung wie auf der Stapel-Seite, außerhalb von ihr mit den vorgegebenen Häkchen).
 
-Fenster zum Erledigen eines Auftrags (29.12.2026, gebaut, nicht ausprobiert): Aktenzeile und
+Fenster zum Erledigen eines Auftrags (29.12.2026, gebaut, ausprobiert): Aktenzeile und
 Dokument wie in "Akte bearbeiten", Empfänger und Text änderbar ("Speichern"; "Schließen"
 verwirft), Fristen, Arbeitsknöpfe; unten "Erledigt" (nennt die Fristen, die mit erledigt werden),
 "Auftrag löschen", "Speichern", "Schließen". Offen: Vorlage ohne
@@ -749,9 +755,9 @@ In "Akte bearbeiten" steht bei einem Dokument "Aufträge zu diesem Dokument" (di
 öffnet das Erledigungsfenster); eine Frist mit auslösendem Dokument nennt es: "(zu ...)".
 
 Schreibtisch und Bearbeiten-Fenster zeigen nur, was die Akte herbringt (30.12.2026,
-gebaut, nicht ausprobiert): ferne und weggelegte Fristen nicht mehr.
+gebaut, ausprobiert): ferne und weggelegte Fristen nicht mehr.
 
-Vereinfachung (gebaut 30.12.2026, am Bildschirm noch nicht geprüft; ersetzt, was oben zu den Auftragsarten,
+Vereinfachung (gebaut 30.12.2026, ausprobiert; ersetzt, was oben zu den Auftragsarten,
 zur Durchschrift als Auftrag und zur Vorlage steht):
 - Nur eine Art Auftrag: Empfänger, Text, wahlweise Tondatei, Dokument, zu wahrende Fristen;
   "Erledigt".
@@ -766,7 +772,7 @@ zur Durchschrift als Auftrag und zur Vorlage steht):
   einer E-Mail wird danach gefragt. Unter "Stand" steht, wie weit das Schreiben ist.
 - Die Wiedervorlage ist heute zulässig und dafür vorbelegt.
 
-Verfügung (31.12.2026, gebaut, nicht ausprobiert; ersetzt, was unten zu Dokument und Auftrag
+Verfügung (31.12.2026, gebaut, ausprobiert; ersetzt, was unten zu Dokument und Auftrag
 steht):
 - Eingangskorb "Verfügen …" öffnet das Fenster "Verfügung": Dokument, Fristen (samt "zu diesem
   Dokument"), "Durchschrift an" (Beteiligter, E-Mail oder Post), "Akte mit Eingang vorlegen an",
@@ -776,7 +782,7 @@ steht):
 - Die E-Akte zeigt Unverfügtes nicht, nur "N Eingänge noch im Eingangskorb". Nach dem Import aus
   der E-Akte öffnet sich die Verfügung (bei mehreren nach dem letzten, nacheinander).
 
-Vereinfacht (31.12.2026, gebaut, nicht ausprobiert; ersetzt, was oben und unten dazu steht):
+Vereinfacht (31.12.2026, gebaut, ausprobiert; ersetzt, was oben und unten dazu steht):
 - Wiedervorlagen haben keine Verbindung zu Dokumenten; nur Fristen. Damit auf dem Stapel kein
   "Öffnen"/"In andere Akte …" mehr; "Zur Durchsicht" nennt den Entwurf im Grundtext.
 - Die E-Akte hat keine Spalte "Offen" mehr und lädt keine Fristen ("EB offen" steht rot unter
@@ -785,50 +791,50 @@ Vereinfacht (31.12.2026, gebaut, nicht ausprobiert; ersetzt, was oben und unten 
 - Das Aktenmodul zeigt "Akte liegt auf dem Stapel", mehr nicht.
 - Kein Import mehr aus der Akte, nur über Büro; damit auch kein automatisches "Verfügung".
 
-Postausgang und Aufträge (31.12.2026, gebaut, nicht ausprobiert; ersetzt, was dazu sonst steht):
+Postausgang und Aufträge (31.12.2026, gebaut, ausprobiert; ersetzt, was dazu sonst steht):
 - Büro "Postausgang" zeigt jedes Schreiben ab dem Entwurf (Stand, "Ausfertigen …", "Versand …"),
   darunter das Postausgangsbuch.
 - Aufträge haben keine Verbindung zu Schreiben: kein "Neu", keine Entwurfsliste, kein "Zur
   Durchsicht"; beim Versenden und Senden wird nach keinem Auftrag gefragt. Erledigt ist ein
   Auftrag nur mit "Erledigt".
 
-Versandvermerk (31.12.2026, gebaut, nicht ausprobiert): Die Vorlagen haben {{vermerk}} über
+Versandvermerk (31.12.2026, gebaut, ausprobiert): Die Vorlagen haben {{vermerk}} über
 der Anschrift; "Ausfertigen" füllt ihn aus den angehakten Wegen (reine Post: leer). Ohne das Feld
 (eigene oder früher angelegte Vorlagen) bleibt der Vermerk in der Anschrift, und das Fenster warnt,
 wenn die Haken davon abweichen. Diese Vorlagen noch um {{vermerk}} ergänzen.
 
-Übersendungsmail (31.12.2026, gebaut, nicht ausprobiert): Wird die E-Mail eines Schreibens
+Übersendungsmail (31.12.2026, gebaut, ausprobiert): Wird die E-Mail eines Schreibens
 gesendet, bekommt sie einen eigenen Eintrag der E-Akte (Feld "begleitmail", nicht im
 Postausgangsbuch); beim Schreiben bleiben PDF und Entwurf. .eml öffnet sich im eigenen Betrachter.
 
-Ausfertigen und Versand (31.12.2026, gebaut, nicht ausprobiert): "Ausfertigen" erzeugt nur die
+Ausfertigen und Versand (31.12.2026, gebaut, ausprobiert): "Ausfertigen" erzeugt nur die
 PDF und öffnet das Versandfenster. Dort "Drucken …" (Post, Fax, Übergabe) und "E-Mail schreiben …"
 (Senden vermerkt). Statt "Weiterer Weg" heißt es in der E-Akte bei Versandtem "Erneut versenden …".
 
-beA (31.12.2026, gebaut, nicht ausprobiert): Versandfenster "Dateien bereitstellen" (PDF und
+beA (31.12.2026, gebaut, ausprobiert): Versandfenster "Dateien bereitstellen" (PDF und
 Anlagen nach %TEMP%\\sond-beA\\<Name>) und "Eingangsbestätigung …" (je beA-Empfänger, Feld
 "bestaetigung" an der Kante "An"). Fehlt sie, zeigt die E-Akte "Bestätigung fehlt"; dort auch
 nachtragen. Der Postausgang führt je Empfänger eine Zeile "Bestätigung fehlt".
 
-Anlagen (31.12.2026, gebaut, nicht ausprobiert): Auswahl im Fenster "Ausfertigen" aus den
+Anlagen (31.12.2026, gebaut, ausprobiert): Auswahl im Fenster "Ausfertigen" aus den
 Dokumenten der Akte mit PDF. Offen: Bezeichnung "K 1", "K 2" (Stempel auf der PDF, Dateiname).
 
-Briefbogen und Direktdruck (31.12.2026, gebaut, nicht am Drucker ausprobiert): Liegt
+Briefbogen und Direktdruck (31.12.2026, gebaut, ausprobiert): Liegt
 Vorlagen/Briefbogen.pdf vor, erzeugt "Ausfertigen" "x.pdf" (mit Briefkopf auf Seite 1) und
 "x (ohne Briefkopf).pdf". "Drucken" druckt ohne Dialog, einseitig; bei Post/Übergabe die Fassung
 ohne Briefkopf mit Seite 1 aus dem Briefbogen-Behälter. Einstellungen je Arbeitsplatz:
 %LOCALAPPDATA%\\sond\\drucken.conf.
 
 Auftragsfenster unten "Speichern" (speichert und schließt) und "Abbrechen" (verwirft); auch
-"E-Mail-Entwurf öffnen" speichert vorher (30.12.2026, gebaut, nicht ausprobiert).
+"E-Mail-Entwurf öffnen" speichert vorher (30.12.2026, gebaut, ausprobiert).
 
-Büro "Aufträge" in Spalten (30.12.2026, gebaut, nicht ausprobiert): vorn "Erteilt", danach
+Büro "Aufträge" in Spalten (30.12.2026, gebaut, ausprobiert): vorn "Erteilt", danach
 geordnet (ältester oben, Fälliges rot); "Erledigte anzeigen" nimmt die der letzten 30 Tage dazu.
 
 "Zurück in den Stapel" ist weg (30.12.2026): Ein Auftrag wird nicht zurück- oder weitergegeben;
 fehlt dem Empfänger etwas, muss er sich melden.
 
-Frist -> Dokument ("Anlass") bleibt (30.12.2026, gebaut, nicht ausprobiert): Das Fenster heißt
+Frist -> Dokument ("Anlass") bleibt (30.12.2026, gebaut, ausprobiert): Das Fenster heißt
 "Eingang bearbeiten" bzw. "Dokument bearbeiten", ohne Dokument "Akte bearbeiten". Mit Dokument je
 Frist/Wiedervorlage der Haken "zu diesem Dokument" (sofort gespeichert, höchstens ein Dokument).
 Im Fristfenster "Ausgelöst durch" mit "Öffnen" und "Entfernen" (wirkt beim Speichern).
@@ -839,18 +845,18 @@ Eingangskorb, mit "Verfügen" (30.12.2026, vorher blieb er "zu verfügen").
 "Akte vorlegen" ist weg (29.12.2026): Vorlegen ist ein Auftrag, "Neuer Auftrag …" geht dafür auch
 ohne Sperre der Akte.
 
-Keine Sammelknöpfe mehr bei vorliegender Akte (30.12.2026, gebaut, nicht ausprobiert): unter "Warum
+Keine Sammelknöpfe mehr bei vorliegender Akte (30.12.2026, gebaut, ausprobiert): unter "Warum
 liegt sie auf dem Stapel?" je Zeile ein Haken, der beim Speichern wirkt. Unten nur "Speichern" bzw.
 "Verfügen" und "Abbrechen". Eine Wiedervorlage hat keinen Erledigt-Vermerk, sie besteht oder nicht:
 "löschen", angehakt bei denen, die beim Öffnen fällig sind (mit der Vorlage erfüllt), nicht bei im
 Fenster neu angelegten. Vortragen heißt neues Datum. Nahe Frist: "weglegen", nie vorausgewählt,
 ausgegraut ab zwei Arbeitstage vor Ablauf.
 
-Register der Akte (29.12.2026, gebaut, nicht ausprobiert): über der Liste, was Neues anlegt,
+Register der Akte (29.12.2026, gebaut, ausprobiert): über der Liste, was Neues anlegt,
 darunter "Markiert:" mit dem, was die markierte Zeile betrifft (Beteiligte, Termine, E-Akte,
 Aufträge; "Bearbeiten …" bei Termine und Aufträge neu).
 
-E-Mail-Liste (29.12.2026, nicht ausprobiert): zeigt die Eingangszeit des Postfachs
+E-Mail-Liste (29.12.2026, ausprobiert): zeigt die Eingangszeit des Postfachs
 (INTERNALDATE), neueste oben. "Ansehen" zeigt Mails im eigenen Renderer statt im Programm aus
 Windows; unter den Kopfzeilen stehen die Namen der Anhänge (auch in zond;
 öffnen kann man sie dort nicht).
@@ -875,7 +881,7 @@ Noch offen:
 Heute: Fristen und Wiedervorlagen sind Knoten "Termin" (typ, beginn, ende, grund, ausloeser, sb)
 an der Akte, "Löschen" erledigt sie; Verfügungen hängen am Dokument.
 
-Vereinheitlichtes Modell (27.12.2026, nicht ausprobiert; ersetzt die Knoten "Verfuegung"):
+Vereinheitlichtes Modell (27.12.2026, ausprobiert; ersetzt die Knoten "Verfuegung"):
 - Alles Zutuende ist eine Aufgabe, am Dokument steht nur, dass verfügt wurde. "ergebnis" ist
   entfallen (28.12.2026): "in den Schrank" ist keine Eigenschaft des Schriftstücks.
 - Verbindungen: Aufgabe bzw. Termin "Anlass" -> Dokument; Aufgabe "wahrt" -> Frist, "Folge" ->
@@ -889,18 +895,18 @@ Vereinheitlichtes Modell (27.12.2026, nicht ausprobiert; ersetzt die Knoten "Ver
   für die Antwort auf eine Durchsicht (freigeben, mit Anmerkung zurück) gibt es keine eigenen
   Knöpfe.
 
-Verfügen-Fenster, Termine (28.12.2026, nicht ausprobiert): Liste der offenen Fristen und
+Verfügen-Fenster, Termine (28.12.2026, ausprobiert): Liste der offenen Fristen und
 Wiedervorlagen der Akte; beliebig viele neue, die erst mit "Verfügen" gespeichert werden.
 "Ändern …" an gespeicherten wirkt sofort.
 
-Posteingang (28.12.2026, nicht ausprobiert): obere Hälfte des Moduls "Eingang". Je Datei oder
+Posteingang (28.12.2026, ausprobiert): obere Hälfte des Moduls "Eingang". Je Datei oder
 Ordner des Posteingangsordners (je Arbeitsplatz) und je hinzugefügter Quelle eine Zeile = ein
 Eingang mit eigener Akte; ZIP (beA) und .eml bleiben, wie sie sind. Aus dem Ordner Importiertes
 wandert nach "importiert". Der Import aus der Akte bleibt (auch ohne Verbindung). Offen:
 Vorschläge für Akte und Absender aus .eml und beA-ZIP (dafür Beispielexport nötig),
 Empfangsbekenntnis, mehrere Dateien zu einem Eingang zusammenfassen.
 
-Umbau (28.12.2026, nicht ausprobiert): Seiten Dateien, E-Mail, Eingangskorb. Die Listen zeigen
+Umbau (28.12.2026, ausprobiert): Seiten Dateien, E-Mail, Eingangskorb. Die Listen zeigen
 nur die Eingänge, Doppelklick öffnet das Eingangsfenster; "Importieren und weiter" schlägt die
 gewählte Akte für den nächsten vor. Das Postfach liest der Client selbst (IMAP, TLS 993), Zugang samt Passwort in [imap] der
 SondClient.conf jedes Arbeitsplatzes (host, user, password, port, trash).
@@ -908,10 +914,10 @@ Importiert -> Papierkorb, Ausblenden
 je Arbeitsplatz. Aktenvorschlag beim Öffnen: Aktenzeichen im Betreff, sonst Absenderadresse.
 Offen: beA als weitere Seite (ZIP-Beispiel nötig), Empfangsbekenntnis.
 
-Modul "Büro" (28.12.2026, nicht ausprobiert): Register Import (Dateien oben, E-Mail unten),
+Modul "Büro" (28.12.2026, ausprobiert): Register Import (Dateien oben, E-Mail unten),
 Eingangskorb, Schreibtisch, Aufträge, Ausgang; das zuletzt benutzte Register wird je Arbeitsplatz gemerkt.
 
-Von anderswo (28.12.2026, nicht ausprobiert): "Dateien/Ordner importieren …" öffnet gleich das
+Von anderswo (28.12.2026, ausprobiert): "Dateien/Ordner importieren …" öffnet gleich das
 Eingangsfenster. "Importieren und weiter" gibt es dort wie in den Listen, solange noch Eingänge
 übrig sind.
 Den Posteingangsordner legt man in der Verwaltung, Register "Arbeitsplatz", fest.
@@ -1448,7 +1454,7 @@ Bau durch den Nutzer steht aus); Rest aus #265 zurückgestellt
 
 ### #294 Graph-Viewer (sond_graph_viewer)
 
-Status: erste Fassung gebaut, noch nicht erprobt. Eigenes GTK4-Programm (src/sond_graph_viewer,
+Status: erste Fassung gebaut und ausprobiert. Eigenes GTK4-Programm (src/sond_graph_viewer,
 `make sond_graph_viewer`), liest die Graph-DB direkt und nur lesend (Sitzung READ ONLY, Konto nur mit
 SELECT). Knotenansicht: ID, Label, Properties als Baum, ausgehende und eingehende Kanten (eingehende
 seitenweise zu 200); Doppelklick auf Kante öffnet die Kantenansicht (beide Knoten mit Properties, ohne
@@ -1461,7 +1467,7 @@ Bearbeiten.
 
 ### #295 Termine im Aktenmodul (Client)
 
-Status: gebaut, noch nicht erprobt. Server: GET /node/edges/{id}?label=&direction=out|in liefert die
+Status: gebaut und ausprobiert. Server: GET /node/edges/{id}?label=&direction=out|in liefert die
 Kanten eines Knotens samt Gegenknoten; der Server kennt keine Bedeutung von Labels und Properties
 (label filtert nur auf Gleichheit). Neu in sond_graph_db: load_edges. Client: sond_client_load_edges.
 Aktenmodul: Liste "Termine" unter den Feldern (nur Anzeige, nach beginn sortiert, aufgehobene
@@ -1470,7 +1476,7 @@ Beteiligte der Akte anzeigen.
 
 ### #296 Kalendermodul (Client)
 
-Status: gebaut, noch nicht erprobt. Modul "Kalender" im Hauptfenster mit Tages-, Wochen- und
+Status: gebaut und ausprobiert. Modul "Kalender" im Hauptfenster mit Tages-, Wochen- und
 Monatsansicht (eigene Zeichenflächen mit Cairo und Pango). Datum eingeben, im Kalender-Popover wählen
 oder mit "<" und ">" verschieben ("Heute"); Doppelklick auf einen Tag im Monat und Klick auf eine
 Tagesüberschrift in der Woche öffnen die Tagesansicht. Tag und Woche: Stundenraster (überlappende
@@ -1549,7 +1555,7 @@ Sachbearbeiter (Verwaltungsmodul), Klick auf einen Eintrag (Akte öffnen), Serve
 
 ### #297 CalDAV-Brücke (nur lesend)
 
-Status: gebaut (Syntaxprüfung), noch nicht erprobt. Eigenes Programm src/sond_caldav/sond_caldav.c,
+Status: gebaut und ausprobiert. Eigenes Programm src/sond_caldav/sond_caldav.c,
 Make-Ziel `make CONFIG=Debug sond_caldav` (oder Debug_Linux), Conf SondCaldav.dev.conf (url des
 SondServers, port 8008, Zeitfenster, Cache). Spricht wie der Client mit dem SondServer (POST /auth/login,
 POST /node/search, GET /node/edges?ids=); der Server bleibt unverändert und kennt keine Termine.
@@ -1633,63 +1639,7 @@ Status: Idee
  #233 Viewer: Rummalen (13.10.2026, Nutzer).
 ```
 
-## #306 Anmeldung abbrechen, Programmende, liegengebliebene Sperren (31.12.2026)
-Gebaut, in der App noch nicht ausprobiert; der Server muss in WSL neu gebaut werden.
-- X im Anmeldefenster wirkt wie "Abbrechen" (vorher lief der Prozess unsichtbar weiter). Nach
-  "Abbrechen" kein neues Fenster für die übrigen Anfragen derselben Aktion.
-- Beim Beenden wird nicht nach der Anmeldung gefragt.
-- Feste Kennung je Benutzer und Rechner (%LOCALAPPDATA%/sond/client_id); nach der ersten
-  Anmeldung POST /node/unlock_mine. Nur ein Prozess bekommt die Kennung.
-- Offen: Ohne Anmeldung beendet, bleiben die Sperren bis zum nächsten Start bestehen.
-
-## #307 Anmeldung beim Start, Arbeiten ohne Verbindung (31.12.2026)
-Gebaut, in der App noch nicht ausprobiert.
-- Anmeldefenster beim Programmstart. Es prüft zuerst, ob der Server antwortet (5 s), und bietet
-  immer "Ohne Verbindung arbeiten" an (auch X), bei totem Server "Erneut versuchen".
-- Ohne Verbindung ist nur "Projekt" wählbar; kein Fenster mehr von selbst. Anmelden über den
-  Knopf in der Titelleiste.
-- Sitzung: session_inactivity_minutes=600 in SondServer.conf und SondServer.dev.conf.
-- Schreibberechtigung offline bleibt bei 48 Stunden.
-
-## #308 Verbindungsanzeige und Meldungen (31.12.2026)
-Gebaut, in der App noch nicht ausprobiert.
-- Alle Anfragen laufen in sond_client.c durch senden(): Zeitgrenze 30 s, einheitliche deutsche
-  Meldung ohne Verbindung (beim Speichern "Nicht gespeichert" bzw. "unklar").
-- Titelleiste "Keine Verbindung"; der Client fragt alle 15 s nach, Klick fragt sofort.
-- Eingabefenster bleiben bei gescheitertem Speichern offen (stichprobenartig im Code gesehen);
-  Kontakt: "nur ein Teil gespeichert" nur noch, wenn wirklich etwas geschrieben wurde.
-- Offen, nur vorgeschlagen: Kurzbez/Gegenstand der Akte als "nicht gespeichert" kenntlich
-  machen (akte_geaendert gibt es schon).
-
-## #309 Akte: ungespeicherte Änderungen sichtbar (31.12.2026)
-Gebaut, in der App noch nicht ausprobiert.
-- "Nicht gespeichert" neben den Knöpfen; "Speichern" nur dann aktiv und hervorgehoben
-  (Kurzbez, Gegenstand, SB, Stundensatz, vorgemerktes Ablegen/Reaktivieren).
-- #308 Nachtrag: Die Prüfung nach einem Ausfall schickt die Sitzung mit; ist sie ungültig,
-  kommt sofort das Anmeldefenster.
-
-## #310 Beteiligte: Kontakt wählen, neu erfassen, wechseln (31.12.2026)
-Gebaut, in der App noch nicht ausprobiert.
-- Kontaktsuche: "Auswählen" (Doppelklick bleibt), "Abbrechen"; "Neuer Kontakt …" statt "Anlegen"
-  öffnet das Kontaktfenster mit den Angaben der Suche, angelegt wird erst mit "Speichern".
-- Beteiligtenfenster: "Kontakt bearbeiten …" und "Anderer Kontakt …". Ein Wechsel legt eine neue
-  Kante an und löscht die alte.
-
-## #311 Büro: Seite "Rechnungen" über alle Akten (31.12.2026)
-Gebaut, in der App noch nicht ausprobiert.
-- Ausgefertigte Rechnungen und Stornos aller Akten aus den Knoten "Rechnung", Auswahl nach Jahr mit
-  Summen (Netto, USt, Brutto), "Öffnen" (PDF aus der E-Akte).
-- Bewusst kein "Zur Akte": die Akte bleibt beim Wechsel des Moduls offen, ein Sprung müsste
-  den Aktenwechsel behandeln.
-- Nicht enthalten: bezahlt/offen (Zahlungen werden noch nicht gebucht).
-
-## #312 Rechnung: erst Gebühren, dann Auslagen, Anlage (31.12.2026)
-Gebaut, in der App noch nicht ausprobiert.
-- "Aus Kostenblatt": Fahrten und Abwesenheiten einzeln in einen Block "Auslagen (Anlage)",
-  Zeiten und Kopien in die gewählte Angelegenheit (Staffel der Nr. 7000 je Angelegenheit).
-- Dokument und Vorschau: Gebühren je Angelegenheit, "Gesamt Gebühren netto" (mit
-  Zeitvergütung und freien Positionen), je VV-Nummer eine Auslagenzeile, "Gesamt Auslagen
-  netto". Anlage: 7003-7006 je Posten, 7000-7002 und 7007 nur bei mehreren, dann mit
-  Angelegenheit.
-- Die Gebührensumme steht an der Rechnung (Eigenschaft "gebuehren", vor den Abzügen), für
-  spätere Festsetzungsanträge (§ 58 RVG).
+## Reste aus #306 bis #312 (ausprobiert, Rest in HISTORY.md)
+- #306: Ohne Anmeldung beendet, bleiben die Sperren bis zum nächsten Start bestehen.
+- #308, nur vorgeschlagen: Kurzbez/Gegenstand der Akte als "nicht gespeichert" kenntlich machen.
+- #311: Die Seite "Rechnungen" zeigt nicht, ob bezahlt oder offen.

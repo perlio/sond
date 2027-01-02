@@ -28,6 +28,7 @@
 #include "modules/vorrat/sond_fristwarnung.h"
 #include "modules/nachricht/sond_nachricht_leiste.h"
 #include "modules/rvg/sond_uhr.h"
+#include "modules/sond_akten_kopie.h"
 #include "../sond_log_and_error.h"
 
 struct _SondClientWindow {
@@ -306,6 +307,8 @@ SondClientWindow* sond_client_window_new(GtkApplication *app, SondClient *client
 
     gtk_header_bar_pack_end(GTK_HEADER_BAR(gtk_window_get_titlebar(GTK_WINDOW(window))),
             sond_uhr_knopf_new(client));
+    g_object_set_data_full(G_OBJECT(window), "akten-kopie", sond_akten_kopie_starten(client),
+            (GDestroyNotify) sond_ereignisse_free);
     window->leiste = sond_nachricht_leiste_new(client, on_ungelesen, window);
     gtk_widget_set_visible(window->leiste, FALSE);
     gtk_paned_set_end_child(GTK_PANED(window->teilung), window->leiste);

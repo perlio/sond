@@ -52,13 +52,13 @@ typedef enum {
 /* Ein Treffer der Suche */
 typedef struct {
     SondGraphNode *node;    /* (nullable) nur, wenn der Server die Akte lieferte */
+    gint64 id;
     guint lfd_nr;
     guint year;
     gchar *regnr_display;   /* Format: "23/26" */
     gchar *kurzbezeichnung; /* (nullable) */
     gchar *gegenstand;      /* (nullable) unterscheidet gleiche Bezeichnungen */
-    gboolean lokal;         /* Library im SeaDrive vorhanden */
-    SondAkteZustand zustand; /* laut Server, ohne Server der zuletzt gemerkte Stand */
+    SondAkteZustand zustand; /* laut Server, ohne Server der Stand der lokalen Kopie */
     gchar *archiv;          /* (nullable) Name des Archivs, wenn archiviert */
 } SondAkteTreffer;
 

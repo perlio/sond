@@ -17,14 +17,8 @@
  */
 
 /*
- * Akten-Liste des Clients, ohne Server: Die Akten ergeben sich aus den
- * Libraries im SeaDrive-Laufwerk (Verzeichnisnamen der Form "Jahr-Nr"); die
- * Bezeichnung und der Gegenstand stehen als Dateinamen (B~..., G~...) in
- * <Library>/.sond/akte (s. sond_akte_name.h), ein Verzeichnis für beide. Sind sie
- * offline nicht lesbar, greift eine lokale Merkliste (Library-Name -> Bezeichnung und
- * Gegenstand), die bei jedem erfolgreichen Lesen nachgeführt wird.
- *
- * Frei von GTK; nur glib und json-glib.
+ * Akten, wie sie die lokale Kopie liefert (s. sond_akten_db.h), samt Suche darin und
+ * Registernummern. Frei von GTK.
  */
 
 #ifndef SOND_AKTEN_H
@@ -32,8 +26,7 @@
 
 #include <glib.h>
 
-/* Zustand einer Akte laut Server; die Merkliste hält den letzten bekannten Stand fest, damit er
- * auch ohne Server zur Verfügung steht (NICHT_ANGELEGT wird nie gemerkt) */
+/* Zustand einer Akte laut Server */
 typedef enum {
     SOND_AKTE_ZUSTAND_UNBEKANNT = 0,
     SOND_AKTE_ZUSTAND_NICHT_ANGELEGT,
@@ -43,70 +36,23 @@ typedef enum {
 } SondAkteZustand;
 
 typedef struct {
+    gint64   id;                  /* Knoten der Akte */
     gchar   *library_name;        /* "2026-23" */
     guint    lfd_nr;              /* 23 */
     guint    year;                /* 2026 */
-    gchar   *library_dir;         /* Verzeichnis der Library im SeaDrive */
     gchar   *bezeichnung;         /* nullable: Aktenbezeichnung */
     gchar   *gegenstand;          /* nullable: Gegenstand (unterscheidet gleiche Bezeichnungen) */
-    gboolean bezeichnung_gemerkt; /* aus der Merkliste, nicht aus der Library */
-    SondAkteZustand zustand;      /* zuletzt bekannter Stand (Merkliste) */
+    SondAkteZustand zustand;
     gchar   *archiv;              /* nullable: Name des Archivs, wenn archiviert */
+    gchar   *sb;                  /* nullable: Kürzel, durch Komma getrennt */
+    gchar   *ablnr;               /* nullable: Ablagenummer der letzten Ablage */
 } SondAkteEintrag;
 
 void sond_akte_eintrag_free(SondAkteEintrag *eintrag);
 
 /**
- * sond_akten_merkliste_pfad:
- *
- * Returns: (transfer full): Standardpfad der Merkliste
- *          (<Konfigurationsverzeichnis>/sond/akten.json)
- */
-gchar* sond_akten_merkliste_pfad(void);
-
-/**
- * sond_akten_lese_bezeichnung:
- * @library_dir: Verzeichnis einer Library
- *
- * Liest die Aktenbezeichnung aus dem einzigen Eintrag von .sond/akte. Bei
- * mehreren Einträgen gilt der in der Sortierung erste.
- *
- * Returns: (transfer full) (nullable): Bezeichnung oder NULL (kein Eintrag,
- *          Verzeichnis nicht lesbar)
- */
-gchar* sond_akten_lese_bezeichnung(const gchar *library_dir);
-
-/**
- * sond_akten_lese_gegenstand:
- * @library_dir: Verzeichnis einer Library
- *
- * Wie sond_akten_lese_bezeichnung(), für den G~-Eintrag in .sond/akte.
- *
- * Returns: (transfer full) (nullable): Gegenstand oder NULL
- */
-gchar* sond_akten_lese_gegenstand(const gchar *library_dir);
-
-/**
- * sond_akten_scan:
- * @seadrive_root: Wurzel des SeaDrive-Laufwerks
- * @merkliste: (nullable): Pfad der Merkliste; NULL = keine
- * @error: (nullable)
- *
- * Alle Akten-Libraries im SeaDrive, neueste zuerst (Jahr, dann Nummer
- * absteigend). Eine Library, die in mehreren Kategorien auftaucht, zählt
- * einmal. Gelesene Bezeichnungen werden in die Merkliste übernommen. Als archiviert gemerkte Akten,
- * die es im SeaDrive nicht mehr gibt, stehen ebenfalls in der Liste (library_dir NULL); liegt die
- * Library trotz "archiviert" im SeaDrive, ist der Stand veraltet (zustand UNBEKANNT).
- *
- * Returns: (transfer full) (element-type SondAkteEintrag) (nullable): Liste
- *          (g_ptr_array_unref()); NULL, wenn die Wurzel nicht lesbar ist
- */
-GPtrArray* sond_akten_scan(const gchar *seadrive_root, const gchar *merkliste,
-        GError **error);
-
-/**
  * sond_akten_suchen:
- * @alle: Liste aus sond_akten_scan()
+ * @alle: (element-type SondAkteEintrag)
  * @text: Suchtext
  *
  * Erkennt RegNr ("23/26", "23/2026", "2026-23", nur "23" = jedes Jahr) und
@@ -118,50 +64,6 @@ GPtrArray* sond_akten_scan(const gchar *seadrive_root, const gchar *merkliste,
  *          Reihenfolge von @alle; die Einträge gehören @alle
  */
 GPtrArray* sond_akten_suchen(GPtrArray *alle, const gchar *text);
-
-/**
- * sond_akten_merken:
- * @merkliste: Pfad der Merkliste
- *
- * @bezeichnung: (nullable): NULL oder leer = unverändert
- * @gegenstand: (nullable): NULL = unverändert, "" = löschen
- *
- * Trägt Angaben in die Merkliste ein (z. B. nach einer Serverabfrage).
- */
-void sond_akten_merken(const gchar *merkliste, const gchar *library_name,
-        const gchar *bezeichnung, const gchar *gegenstand);
-
-/**
- * sond_akten_zustand_merken:
- * @merkliste: Pfad der Merkliste
- * @zustand: Stand laut Server; UNBEKANNT und NICHT_ANGELEGT werden nicht gemerkt
- * @archiv: (nullable): Name des Archivs, nur bei ARCHIVIERT
- *
- * Merkt den Zustand einer Akte für die Arbeit ohne Server.
- */
-void sond_akten_zustand_merken(const gchar *merkliste, const gchar *library_name,
-        SondAkteZustand zustand, const gchar *archiv);
-
-/**
- * sond_akten_bereinigen:
- * @merkliste: Pfad der Merkliste
- * @bekannt: (element-type utf8): Library-Namen, die der Server kennt
- *
- * Entfernt alle Merkeinträge, die nicht in @bekannt stehen. Nur aufrufen, wenn
- * der Server die vollständige Liste geliefert hat.
- */
-void sond_akten_bereinigen(const gchar *merkliste, GPtrArray *bekannt);
-
-/**
- * sond_akten_instanz_pruefen:
- * @merkliste: Pfad der Merkliste
- * @instanz_id: Kennung der Datenbank des Servers
- *
- * Die Merkliste gehört zu einem bestimmten Server. Weicht die gemerkte Kennung
- * ab (neue Volumes, anderer Server), wird die Merkliste verworfen; die Kennung
- * liegt in <merkliste>.instanz.
- */
-void sond_akten_instanz_pruefen(const gchar *merkliste, const gchar *instanz_id);
 
 /**
  * sond_akten_parse_regnr:
