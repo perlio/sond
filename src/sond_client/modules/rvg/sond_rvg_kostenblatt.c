@@ -109,7 +109,7 @@ void sond_rvg_kostenblatt_fenster(GtkWindow *parent, SondClient *client, gint64 
 	for (guint i = alle->len; i > 0; i--) {
 		SondVormerkung *v = g_ptr_array_index(alle, i - 1);
 
-		if (!v->rechnung && !sond_rvg_posten_enthalten(abr, v->id))
+		if (!v->rechnung && !v->laeuft && !sond_rvg_posten_enthalten(abr, v->id))
 			g_ptr_array_add(offen, v);
 	}
 	if (!offen->len) {

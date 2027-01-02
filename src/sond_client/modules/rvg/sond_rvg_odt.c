@@ -112,35 +112,108 @@ static gchar* zugehoerigkeit(const Fuellen *f, guint i) {
 	return i == SOND_RVG_GESAMTMANDAT ? g_strdup("Gesamtmandat") : ueberschrift(f->abr, i);
 }
 
+/* stehen die Zeiten im Leistungsnachweis und in der Rechnung nur als Summe? */
+static gboolean im_nachweis(const Fuellen *f, const SondRvgZeile *z) {
+	return z->leistung && !f->abr->zeiten_einzeln;
+}
+
+/* Überschrift auf neuer Seite und Tabelle mit Kopfzeile; die Nummer setzt notfalls erst das
+ * Ausfertigen ein */
+static xmlNodePtr anlage_beginnen(const Fuellen *f, xmlNodePtr rumpf, const gchar *was,
+		const gchar *name) {
+	g_autofree gchar *kopf = g_strconcat("Anlage zur Rechnung Nr. ",
+			f->r->nummer ? f->r->nummer : "{{rechnungsnummer}}", ": ", was, NULL);
+	xmlNodePtr p = sond_odt_element(rumpf, SOND_ODT_NS_TEXT, "text", "p"), t = NULL;
+
+	sond_odt_attribut(p, SOND_ODT_NS_TEXT, "text", "style-name", "rvg_anlage");
+	xmlNodeAddContent(p, BAD_CAST kopf);
+	t = sond_odt_element(rumpf, SOND_ODT_NS_TABLE, "table", "table");
+	sond_odt_attribut(t, SOND_ODT_NS_TABLE, "table", "name", name);
+	sond_odt_attribut(t, SOND_ODT_NS_TABLE, "table", "style-name", "rvg_tabelle");
+	spalten_anlegen(t);
+
+	return t;
+}
+
+static xmlNodePtr rumpf_suchen(xmlNodePtr bei) {
+	xmlNodePtr rumpf = bei->parent;
+
+	while (rumpf && !sond_odt_ist(rumpf, SOND_ODT_NS_OFFICE, "text"))
+		rumpf = rumpf->parent;
+
+	return rumpf;
+}
+
+/* Datum, Tätigkeit, Dauer, Stundensatz und Betrag je Zeiteintrag */
+static void nachweis_bauen(const Fuellen *f, xmlNodePtr bei) {
+	xmlNodePtr rumpf = rumpf_suchen(bei), t = NULL, r = NULL;
+	guint angelegenheit = G_MAXUINT - 1, minuten = 0;
+	gint64 gesamt = 0;
+
+	for (guint i = 0; i < f->erg->zeilen->len; i++) {
+		const SondRvgZeile *z = g_ptr_array_index(f->erg->zeilen, i);
+		const SondRvgPosition *p = z->leistung;
+
+		if (!im_nachweis(f, z) || !rumpf)
+			continue;
+		if (!t) {
+			t = anlage_beginnen(f, rumpf, "Leistungsnachweis", "Leistungsnachweis");
+			r = reihe(sond_odt_element(t, SOND_ODT_NS_TABLE, "table", "table-header-rows"));
+			zelle(r, "rvg_linie_unten", "rvg_fett", "Datum", 2);
+			zelle(r, "rvg_linie_unten", "rvg_fett", "Tätigkeit", 1);
+			zelle(r, "rvg_linie_unten", "rvg_rechts_fett", "Std.", 1);
+			zelle(r, "rvg_linie_unten", "rvg_rechts_fett", "Satz €", 1);
+			zelle(r, "rvg_linie_unten", "rvg_rechts_fett", "Betrag €", 1);
+		}
+		if (sond_rvg_anzahl(f->abr) > 1 && z->angelegenheit != angelegenheit) {
+			g_autofree gchar *wozu = zugehoerigkeit(f, z->angelegenheit);
+
+			angelegenheit = z->angelegenheit;
+			if (wozu)
+				zelle(reihe(t), "rvg_zelle", "rvg_fett", wozu, SPALTEN);
+		}
+
+		g_autofree gchar *dauer = sond_rvg_dauer_text(p->minuten);
+		g_autofree gchar *satz = sond_rvg_betrag_text(p->stundensatz);
+		g_autofree gchar *betrag = sond_rvg_betrag_text(z->betrag);
+		g_autofree gchar *text = p->bearbeiter && p->bearbeiter[0] ?
+				g_strdup_printf("%s%s(%s)", p->text ? p->text : "",
+						p->text && p->text[0] ? " " : "", p->bearbeiter) :
+				g_strdup(p->text);
+
+		r = reihe(t);
+		zelle(r, "rvg_zelle", "rvg_text", p->tag, 2);
+		zelle(r, "rvg_zelle", "rvg_text", text, 1);
+		zelle(r, "rvg_zelle", "rvg_rechts", dauer, 1);
+		zelle(r, "rvg_zelle", "rvg_rechts", satz, 1);
+		zelle(r, "rvg_zelle", "rvg_rechts", betrag, 1);
+		minuten += p->minuten;
+		gesamt += z->betrag;
+	}
+	if (t) {
+		g_autofree gchar *dauer = sond_rvg_dauer_text(minuten);
+		g_autofree gchar *text = g_strdup_printf("Summe, %s Std.", dauer);
+
+		summe(t, text, gesamt, TRUE, "rvg_linie_oben");
+	}
+}
+
 /* die Aufschlüsselung auf eigener Seite am Ende des Dokuments */
 static void anlage_bauen(const Fuellen *f, xmlNodePtr bei) {
 	g_autoptr(GPtrArray) auslagen = sond_rvg_auslagen(f->abr, f->erg);
 	gint64 gesamt = 0;
 	gboolean noetig = FALSE;
-	xmlNodePtr rumpf = bei->parent;
-	xmlNodePtr p = NULL, t = NULL, r = NULL;
-	g_autofree gchar *kopf = NULL;
+	xmlNodePtr rumpf = rumpf_suchen(bei);
+	xmlNodePtr t = NULL, r = NULL;
 
 	for (guint i = 0; i < auslagen->len; i++)
 		noetig |= ((SondRvgAuslage*) g_ptr_array_index(auslagen, i))->anlage;
 	if (!noetig)
 		return;
-	while (rumpf && !sond_odt_ist(rumpf, SOND_ODT_NS_OFFICE, "text"))
-		rumpf = rumpf->parent;
 	if (!rumpf)
 		return;
 
-	/* die Nummer setzt notfalls erst das Ausfertigen ein */
-	kopf = g_strconcat("Anlage zur Rechnung Nr. ",
-			f->r->nummer ? f->r->nummer : "{{rechnungsnummer}}", ": Auslagen", NULL);
-	p = sond_odt_element(rumpf, SOND_ODT_NS_TEXT, "text", "p");
-	sond_odt_attribut(p, SOND_ODT_NS_TEXT, "text", "style-name", "rvg_anlage");
-	xmlNodeAddContent(p, BAD_CAST kopf);
-
-	t = sond_odt_element(rumpf, SOND_ODT_NS_TABLE, "table", "table");
-	sond_odt_attribut(t, SOND_ODT_NS_TABLE, "table", "name", "Anlage");
-	sond_odt_attribut(t, SOND_ODT_NS_TABLE, "table", "style-name", "rvg_tabelle");
-	spalten_anlegen(t);
+	t = anlage_beginnen(f, rumpf, "Auslagen", "Anlage");
 	r = reihe(sond_odt_element(t, SOND_ODT_NS_TABLE, "table", "table-header-rows"));
 	zelle(r, "rvg_linie_unten", "rvg_fett", "VV", 2);
 	zelle(r, "rvg_linie_unten", "rvg_fett", "Auslage", SPALTEN - 3);
@@ -166,11 +239,10 @@ static void anlage_bauen(const Fuellen *f, xmlNodePtr bei) {
 			zelle(r, "rvg_zelle", "rvg_text", text, SPALTEN - 3);
 			zelle(r, "rvg_zelle", "rvg_rechts", betrag, 1);
 		}
-		if (a->nummer) {
-			g_autofree gchar *text = g_strdup_printf("Summe Nr. %s", a->nummer);
+		g_autofree gchar *zwischen = a->nummer ?
+				g_strdup_printf("Summe Nr. %s", a->nummer) : g_strdup_printf("Summe %s", a->text);
 
-			summe(t, text, a->betrag, FALSE, "rvg_linie_oben");
-		}
+		summe(t, zwischen, a->betrag, FALSE, "rvg_linie_oben");
 		gesamt += a->betrag;
 	}
 	summe(t, "Summe der Anlage", gesamt, TRUE, "rvg_linie_oben");
@@ -183,6 +255,8 @@ static xmlNodePtr tabelle_bauen(const Fuellen *f, xmlNodePtr bei) {
 	xmlNodePtr t = xmlNewDocNode(bei->doc, NULL, BAD_CAST "table", NULL);
 	xmlNodePtr r = NULL;
 	guint angelegenheit = G_MAXUINT - 1;    /* noch keine */
+	guint minuten = 0;      /* Zeiten, die zur Summenzeile auflaufen */
+	gint64 zeiten = 0;
 
 	/* erst einhängen, dann kennen die Kinder die Namensräume */
 	xmlAddPrevSibling(bei, t);
@@ -216,6 +290,32 @@ static xmlNodePtr tabelle_bauen(const Fuellen *f, xmlNodePtr bei) {
 			if (kopf)
 				zelle(reihe(t), "rvg_zelle", "rvg_fett", kopf, SPALTEN);
 			g_free(kopf);
+		}
+		if (im_nachweis(f, z)) {
+			const SondRvgZeile *n = i + 1 < erg->zeilen->len ?
+					g_ptr_array_index(erg->zeilen, i + 1) : NULL;
+
+			minuten += z->leistung->minuten;
+			zeiten += z->betrag;
+			/* eine Zeile je Angelegenheit, sobald keine Zeit mehr folgt */
+			if (!n || !im_nachweis(f, n) || n->angelegenheit != z->angelegenheit) {
+				g_autofree gchar *dauer = sond_rvg_dauer_text(minuten);
+				g_autofree gchar *text = g_strdup_printf(
+						"Zeitvergütung, %s Std. (siehe Anlage)", dauer);
+				g_autofree gchar *summe_text = sond_rvg_betrag_text(zeiten);
+
+				r = reihe(t);
+				zelle(r, "rvg_zelle", "rvg_text", NULL, 2);
+				zelle(r, "rvg_zelle", "rvg_text", text, SPALTEN - 3);
+				zelle(r, "rvg_zelle", "rvg_rechts", summe_text, 1);
+				minuten = 0;
+				zeiten = 0;
+			}
+			g_free(pos);
+			g_free(wert);
+			g_free(satz);
+			g_free(betrag);
+			continue;
 		}
 		r = reihe(t);
 		zelle(r, "rvg_zelle", "rvg_text", pos, 1);
@@ -444,16 +544,33 @@ static void zeile_davor(xmlNodePtr bei, const gchar *text) {
 	xmlNodeAddContent(p, BAD_CAST text);
 }
 
+/* Zeitvergütung ohne eine Gebühr nach dem VV: die Rechnung beruft sich nicht auf das RVG */
+static gboolean nur_zeiten(const Fuellen *f) {
+	gboolean zeit = FALSE;
+
+	for (guint i = 0; i < f->erg->zeilen->len; i++) {
+		const SondRvgZeile *z = g_ptr_array_index(f->erg->zeilen, i);
+
+		if (z->art == SOND_RVG_ZEILE_GEBUEHR)
+			return FALSE;
+		zeit |= z->leistung != NULL;
+	}
+
+	return zeit;
+}
+
 static void rechnungstext_bauen(const Fuellen *f, xmlNodePtr p) {
 	gboolean storno = f->r->storno;
 	gint64 zahlen = f->erg->zahlbetrag + f->erg->offen;
 
 	zeile_davor(p, "");
 	if (!storno) {
-		zeile_davor(p, "Für unsere Tätigkeit berechnen wir nach dem RVG:");
+		zeile_davor(p, nur_zeiten(f) ? "Für unsere Tätigkeit berechnen wir:" :
+				"Für unsere Tätigkeit berechnen wir nach dem RVG:");
 		zeile_davor(p, "");
 	}
 	tabelle_bauen(f, p);
+	nachweis_bauen(f, p);
 	anlage_bauen(f, p);
 	if (!storno && zahlen > 0) {
 		g_autofree gchar *betrag = sond_rvg_betrag_text(zahlen);

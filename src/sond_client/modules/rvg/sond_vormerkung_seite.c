@@ -22,8 +22,10 @@
 #include <string.h>
 
 #include "../../../gtk4/sond_datum_feld.h"
+#include "../../sond_client_auffrischen.h"
 #include "../kalender/sond_kalender_hilfen.h"
 #include "sond_rvg.h"
+#include "sond_uhr.h"
 #include "sond_vormerkung_server.h"
 
 #define SPALTEN 6
@@ -34,10 +36,11 @@ typedef struct {
 	GtkWidget *sb_box;      /* Haken der Sachbearbeiter der Akte */
 	GtkWidget *seite, *liste, *hinweis;
 	GtkWidget *ausblenden;
-	GtkWidget *btn_neu, *btn_aendern, *btn_loeschen;
+	GtkWidget *btn_neu, *btn_uhr, *btn_aendern, *btn_loeschen;
 	GtkSizeGroup *spalten[SPALTEN - 1];
 	gint64 akte_id;
 	gboolean aenderbar;
+	SondAuffrischen *auffrischen;
 } Seite;
 
 static void seite_free(gpointer data) {
@@ -45,6 +48,7 @@ static void seite_free(gpointer data) {
 
 	for (guint i = 0; i < SPALTEN - 1; i++)
 		g_object_unref(s->spalten[i]);
+	sond_auffrischen_free(s->auffrischen);
 	g_object_unref(s->client);
 	g_free(s);
 }
@@ -93,6 +97,7 @@ static void knoepfe(Seite *s) {
 	gboolean da = s->aenderbar && v && !v->rechnung && !v->aus_journal;
 
 	gtk_widget_set_sensitive(s->btn_neu, s->aenderbar);
+	gtk_widget_set_sensitive(s->btn_uhr, s->aenderbar);
 	/* was aus dem Journal kommt, wird nicht geändert */
 	gtk_widget_set_sensitive(s->btn_aendern, da
 			&& g_strcmp0(v->art, SOND_VORMERKUNG_AUSLAGE) != 0);
@@ -135,7 +140,11 @@ static void laden(Seite *s) {
 				v->text ? v->text : "" };
 		GtkWidget *row = gtk_list_box_row_new();
 
-		gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), zeile_bauen(s, texte));
+		GtkWidget *inhalt = zeile_bauen(s, texte);
+
+		g_object_set_data(G_OBJECT(inhalt), SOND_AUFFRISCHEN_SCHLUESSEL,
+				GSIZE_TO_POINTER((gsize) v->id));
+		gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), inhalt);
 		if (v->grau)
 			gtk_widget_add_css_class(row, "dim-label");
 		g_object_set_data_full(G_OBJECT(row), "vormerkung", v,
@@ -159,7 +168,11 @@ static void laden(Seite *s) {
 /* ---- Fenster für einen Eintrag -------------------------------------------------------------- */
 
 typedef struct {
-	GtkWidget *seite;       /* mit Referenz */
+	SondClient *client;
+	gint64 akte_id;
+	SondVormerkungFertig fertig;
+	gpointer data;
+	GDestroyNotify data_free;
 	GtkWidget *fenster, *art, *datum, *bearbeiter, *von, *bis, *satz, *menge, *stufe,
 			*text, *status;
 	GtkWidget *l_von, *l_bis, *l_satz, *l_menge, *l_stufe;
@@ -169,7 +182,9 @@ typedef struct {
 static void eintrag_free(gpointer data) {
 	Eintrag *e = data;
 
-	g_object_unref(e->seite);
+	if (e->data_free)
+		e->data_free(e->data);
+	g_object_unref(e->client);
 	g_free(e);
 }
 
@@ -232,11 +247,10 @@ static SondVormerkung* eintrag_lesen(Eintrag *e, GError **error) {
 
 static void on_speichern(GtkButton *button, gpointer user_data) {
 	Eintrag *e = user_data;
-	Seite *s = g_object_get_data(G_OBJECT(e->seite), "seite");
 	GError *error = NULL;
 	SondVormerkung *v = eintrag_lesen(e, &error);
 
-	if (!v || !sond_vormerkung_speichern(s->client, s->akte_id, v, &error)) {
+	if (!v || !sond_vormerkung_speichern(e->client, e->akte_id, v, &error)) {
 		g_autofree gchar *grund = error ? (v ? kal_fehlertext(error) :
 				g_strdup(error->message)) : g_strdup("Nicht gespeichert");
 
@@ -247,7 +261,8 @@ static void on_speichern(GtkButton *button, gpointer user_data) {
 		return;
 	}
 	sond_vormerkung_free(v);
-	laden(s);
+	if (e->fertig)
+		e->fertig(e->data);
 	gtk_window_destroy(GTK_WINDOW(e->fenster));
 }
 
@@ -291,10 +306,10 @@ static const gchar* akte_sb(GtkWidget *sb_box, const gchar *eigenes) {
 }
 
 /* die Kürzel; vorgewählt @wahl, sonst der Sachbearbeiter der Akte, sonst das eigene */
-static GtkWidget* bearbeiter_liste(Seite *s, const gchar *wahl) {
+static GtkWidget* bearbeiter_liste(SondClient *client, GtkWidget *sb_box, const gchar *wahl) {
 	gchar *eigenes = NULL;
-	GPtrArray *kuerzel = kal_sb_kuerzel_laden(s->client, &eigenes);
-	const gchar *sb = akte_sb(s->sb_box, eigenes);
+	GPtrArray *kuerzel = kal_sb_kuerzel_laden(client, &eigenes);
+	const gchar *sb = sb_box ? akte_sb(sb_box, eigenes) : NULL;
 	const gchar *gesucht = wahl ? wahl : sb ? sb : eigenes;
 	GtkStringList *liste = gtk_string_list_new(NULL);
 	guint nr = GTK_INVALID_LIST_POSITION;
@@ -319,9 +334,10 @@ static GtkWidget* bearbeiter_liste(Seite *s, const gchar *wahl) {
 	return dd;
 }
 
-static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
+static void eintrag_fenster(GtkWindow *parent, SondClient *client, gint64 akte_id,
+		const SondVormerkung *alt, const gchar *satz_vorschlag, GtkWidget *sb_box,
+		SondVormerkungFertig fertig, gpointer data, GDestroyNotify data_free, const gchar *hinweis) {
 	Eintrag *e = g_new0(Eintrag, 1);
-	GtkRoot *root = gtk_widget_get_root(s->seite);
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	GtkWidget *grid = gtk_grid_new();
 	GtkWidget *fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -331,13 +347,17 @@ static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
 	g_autofree gchar *datum = kal_datum_anzeige(alt ? alt->datum : heute);
 	guint nr = 0;
 
-	e->seite = g_object_ref(s->seite);
+	e->client = g_object_ref(client);
+	e->akte_id = akte_id;
+	e->fertig = fertig;
+	e->data = data;
+	e->data_free = data_free;
 	e->id = alt ? alt->id : 0;
 	e->fenster = gtk_window_new();
-	gtk_window_set_title(GTK_WINDOW(e->fenster), alt ? "Posten ändern" : "Neuer Posten");
+	gtk_window_set_title(GTK_WINDOW(e->fenster), alt && alt->laeuft ? "Uhr stoppen" :
+			alt ? "Posten ändern" : "Neuer Posten");
 	gtk_window_set_default_size(GTK_WINDOW(e->fenster), 420, -1);
-	gtk_window_set_transient_for(GTK_WINDOW(e->fenster),
-			GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL);
+	gtk_window_set_transient_for(GTK_WINDOW(e->fenster), parent);
 	gtk_window_set_modal(GTK_WINDOW(e->fenster), TRUE);
 	g_object_set_data_full(G_OBJECT(e->fenster), "daten", e, eintrag_free);
 
@@ -348,7 +368,7 @@ static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
 	gtk_widget_set_sensitive(e->art, !alt);
 	e->datum = sond_datum_feld_new();
 	text_setzen(e->datum, datum);
-	e->bearbeiter = bearbeiter_liste(s, alt ? alt->bearbeiter : NULL);
+	e->bearbeiter = bearbeiter_liste(client, sb_box, alt ? alt->bearbeiter : NULL);
 	e->von = gtk_entry_new();
 	e->bis = gtk_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(e->von), "09:00");
@@ -360,6 +380,13 @@ static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
 	if (alt) {
 		text_setzen(e->von, alt->von);
 		text_setzen(e->bis, alt->bis);
+		if (alt->laeuft) {
+			g_autoptr(GDateTime) jetzt = g_date_time_new_now_local();
+			g_autofree gchar *uhrzeit = g_date_time_format(jetzt, "%H:%M");
+			g_autofree gchar *ende = sond_vormerkung_ende(alt, heute, uhrzeit);
+
+			text_setzen(e->bis, ende);
+		}
 		text_setzen(e->text, alt->text);
 		if (alt->satz) {
 			g_autofree gchar *t = sond_rvg_betrag_text(alt->satz);
@@ -375,7 +402,7 @@ static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
 			text_setzen(e->menge, t);
 		}
 	} else
-		text_setzen(e->satz, feld_text(s->satz));
+		text_setzen(e->satz, satz_vorschlag);
 
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
@@ -391,7 +418,7 @@ static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
 	on_art(NULL, NULL, e);
 	g_signal_connect(e->art, "notify::selected", G_CALLBACK(on_art), e);
 
-	e->status = gtk_label_new("");
+	e->status = gtk_label_new(hinweis ? hinweis : "");
 	gtk_label_set_xalign(GTK_LABEL(e->status), 0.0f);
 	gtk_label_set_wrap(GTK_LABEL(e->status), TRUE);
 	gtk_widget_add_css_class(ja, "suggested-action");
@@ -410,6 +437,36 @@ static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
 	gtk_window_set_child(GTK_WINDOW(e->fenster), box);
 	gtk_window_set_default_widget(GTK_WINDOW(e->fenster), ja);
 	gtk_window_present(GTK_WINDOW(e->fenster));
+	/* beim Stoppen fehlt meist nur noch der Text */
+	if (alt && alt->laeuft)
+		gtk_widget_grab_focus(e->text);
+}
+
+void sond_vormerkung_fenster(GtkWindow *parent, SondClient *client, gint64 akte_id,
+		const SondVormerkung *v, const gchar *hinweis, SondVormerkungFertig fertig,
+		gpointer data, GDestroyNotify data_free) {
+	eintrag_fenster(parent, client, akte_id, v, NULL, NULL, fertig, data, data_free, hinweis);
+}
+
+static void seite_neu_laden(gpointer seite) {
+	laden(g_object_get_data(seite, "seite"));
+}
+
+static void fenster_zeigen(Seite *s, const SondVormerkung *alt) {
+	GtkRoot *root = gtk_widget_get_root(s->seite);
+
+	eintrag_fenster(GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, s->client, s->akte_id, alt,
+			feld_text(s->satz), s->sb_box, seite_neu_laden, g_object_ref(s->seite),
+			g_object_unref, NULL);
+}
+
+static void on_uhr(GtkButton *button, gpointer user_data) {
+	Seite *s = user_data;
+	GtkRoot *root = gtk_widget_get_root(s->seite);
+
+	sond_uhr_starten(s->client, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, s->akte_id,
+			feld_text(s->satz), seite_neu_laden, g_object_ref(s->seite),
+			g_object_unref);
 }
 
 /* ---- Seite ---------------------------------------------------------------------------------- */
@@ -509,6 +566,11 @@ static GtkWidget* knopf(Seite *s, GtkWidget *leiste, const gchar *text, GCallbac
 	return b;
 }
 
+/* auch ein Stopp über die Titelleiste oder von anderswo */
+static void auffrischen(gpointer user_data) {
+	laden(user_data);
+}
+
 GtkWidget* sond_vormerkung_seite_new(SondClient *client, GtkWidget *satz, GtkWidget *sb_box) {
 	static const gchar *const koepfe[SPALTEN] = { "Datum", "Bearbeiter", "Art", "Angabe", "Abgerechnet", "Text" };
 	Seite *s = g_new0(Seite, 1);
@@ -526,6 +588,7 @@ GtkWidget* sond_vormerkung_seite_new(SondClient *client, GtkWidget *satz, GtkWid
 
 	/* oben, was Neues anlegt; unten, was die markierte Zeile betrifft */
 	s->btn_neu = knopf(s, leiste, "Neu …", G_CALLBACK(on_neu));
+	s->btn_uhr = knopf(s, leiste, "Uhr starten", G_CALLBACK(on_uhr));
 	s->hinweis = gtk_label_new("");
 	gtk_widget_add_css_class(s->hinweis, "dim-label");
 	gtk_box_append(GTK_BOX(leiste), s->hinweis);
@@ -559,6 +622,7 @@ GtkWidget* sond_vormerkung_seite_new(SondClient *client, GtkWidget *satz, GtkWid
 	g_signal_connect(s->seite, "map", G_CALLBACK(on_map), s);
 	g_object_set_data_full(G_OBJECT(s->seite), "seite", s, seite_free);
 	knoepfe(s);
+	s->auffrischen = sond_auffrischen_new(client, s->seite, NULL, s->liste, NULL, auffrischen, s);
 
 	return s->seite;
 }

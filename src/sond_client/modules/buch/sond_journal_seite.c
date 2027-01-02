@@ -157,7 +157,7 @@ static void liste_zeigen(Seite *s) {
 		if ((von && g_strcmp0(b->datum, von) < 0) || (bis && g_strcmp0(b->datum, bis) > 0)
 				/* bei Umbuchungen zwischen Geldkonten zählt beim Geldkonto jede Seite */
 				|| !(sond_konto_wahl_hat(s->geld, b->konto)
-						|| (g && sond_konto_ist_geld(g)
+						|| (g && g->finanz
 								&& sond_konto_wahl_hat(s->geld, b->gegenkonto)))
 				|| !sond_konto_wahl_hat(s->gegen, b->gegenkonto)
 				|| (akte[0] && !(b->akte && strstr(b->akte, akte)))

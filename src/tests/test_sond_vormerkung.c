@@ -431,6 +431,40 @@ static SondVormerkung* zeitposten(gint64 id, const gchar *von, const gchar *bis,
 	return v;
 }
 
+static void test_uhr(void) {
+	SondVormerkung *v = zeit("23:50", "23:50"), *w = NULL;
+	SondGraphNode *node = sond_graph_node_new();
+	g_autofree gchar *ende = NULL, *frueh = NULL, *angabe = NULL;
+
+	g_clear_pointer(&v->bis, g_free);
+	g_free(v->datum);
+	v->datum = g_strdup("2026-12-31");
+	v->laeuft = TRUE;
+	g_assert_cmpint(sond_vormerkung_laufzeit(v, "2026-12-31", "23:55"), ==, 5);
+	g_assert_cmpint(sond_vormerkung_laufzeit(v, "2027-01-01", "00:05"), ==, 15);
+	g_assert_cmpint(sond_vormerkung_laufzeit(v, "2026-12-31", "23:00"), ==, 0);
+	ende = sond_vormerkung_ende(v, "2026-12-31", "23:50");
+	g_assert_cmpstr(ende, ==, "23:51");
+	g_assert_null(sond_vormerkung_ende(v, "2027-01-01", "00:05"));
+	angabe = sond_vormerkung_angabe(v);
+	g_assert_cmpstr(angabe, ==, "23:50 – läuft");
+
+	sond_vormerkung_in_knoten(v, node);
+	w = sond_vormerkung_aus_knoten(node);
+	g_assert_true(w->laeuft);
+	/* gestoppt: die Eigenschaft verschwindet */
+	w->laeuft = FALSE;
+	w->bis = g_strdup("23:59");
+	sond_vormerkung_in_knoten(w, node);
+	sond_vormerkung_free(w);
+	w = sond_vormerkung_aus_knoten(node);
+	g_assert_false(w->laeuft);
+
+	sond_vormerkung_free(w);
+	sond_vormerkung_free(v);
+	g_object_unref(node);
+}
+
 static void test_takt(void) {
 	g_assert_cmpint(sond_rvg_takt_minuten(1, 5), ==, 5);
 	g_assert_cmpint(sond_rvg_takt_minuten(5, 5), ==, 5);
@@ -480,7 +514,8 @@ static void test_posten(void) {
 	g_assert_false(anlage->pauschale);
 	g_assert_cmpuint(anlage->positionen->len, ==, 5);
 	p = g_ptr_array_index(ang->positionen, 0);
-	g_assert_cmpstr(p->text, ==, "Zeitvergütung 12.12.2026: 1:15 Std. zu 250,00 €");
+	g_assert_cmpuint(p->minuten, ==, 75);
+	g_assert_cmpstr(p->tag, ==, "12.12.2026");
 	g_assert_cmpint(p->betrag, ==, 31250);
 	p = g_ptr_array_index(ang->positionen, 1);
 	g_assert_cmpuint(p->menge, ==, 70);
@@ -574,7 +609,7 @@ static void test_gezahlt(void) {
 
 		g_assert_cmpuint(auslagen->len, ==, 1);
 		g_assert_cmpstr(((SondRvgAuslage*) g_ptr_array_index(auslagen, 0))->text, ==,
-				"30.12.2026 Bahnfahrt Bonn");
+				"30.12.2026 Bahnfahrt Bonn (Vorb. 7 Abs. 1 S. 2 VV RVG)");
 	}
 	sond_rvg_ergebnis_free(erg);
 	sond_rvg_datei_free(d);
@@ -670,6 +705,7 @@ void test_sond_vormerkung_register(void) {
 	g_test_add_func("/sond_vormerkung/abzug", test_abzug);
 	g_test_add_func("/sond_vormerkung/rechnung", test_rechnung);
 	g_test_add_func("/sond_vormerkung/zeit", test_zeit);
+	g_test_add_func("/sond_vormerkung/uhr", test_uhr);
 	g_test_add_func("/sond_vormerkung/arten", test_arten);
 	g_test_add_func("/sond_vormerkung/knoten", test_knoten);
 }

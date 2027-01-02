@@ -3535,7 +3535,7 @@ GtkWidget* sond_module_akte_new(SondClient *client) {
             priv->sb_box);
     gtk_stack_add_titled(GTK_STACK(stack), priv->vormerkung, "vormerkung", "Kostenblatt");
 
-    priv->btn_abrechnung = gtk_button_new_with_label("Abrechnung nach RVG ...");
+    priv->btn_abrechnung = gtk_button_new_with_label("Abrechnung ...");
     gtk_widget_set_halign(priv->btn_abrechnung, GTK_ALIGN_START);
     gtk_widget_set_sensitive(priv->btn_abrechnung, FALSE);
     g_signal_connect(priv->btn_abrechnung, "clicked", G_CALLBACK(on_abrechnung_clicked), priv);

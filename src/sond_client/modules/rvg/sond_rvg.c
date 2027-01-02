@@ -462,6 +462,9 @@ static void position_free(gpointer data) {
 
 	g_free(p->text);
 	g_free(p->posten);
+	g_free(p->tag);
+	g_free(p->gruppe);
+	g_free(p->bearbeiter);
 	g_ptr_array_unref(p->anrechnungen);
 	g_free(p);
 }
@@ -1399,6 +1402,26 @@ static void positionieren(SondRvgErgebnis *erg, guint *ab, guint position) {
 		((SondRvgZeile*) g_ptr_array_index(erg->zeilen, *ab))->position = position;
 }
 
+gchar* sond_rvg_dauer_text(guint minuten) {
+	return g_strdup_printf("%u:%02u", minuten / 60, minuten % 60);
+}
+
+static gchar* leistung_text(const SondRvgPosition *pos) {
+	g_autofree gchar *dauer = sond_rvg_dauer_text(pos->minuten);
+	g_autofree gchar *satz = sond_rvg_betrag_text(pos->stundensatz);
+	GString *text = g_string_new("Zeitvergütung");
+
+	if (pos->tag && pos->tag[0])
+		g_string_append_printf(text, " %s", pos->tag);
+	if (pos->bearbeiter && pos->bearbeiter[0])
+		g_string_append_printf(text, " (%s)", pos->bearbeiter);
+	g_string_append_printf(text, ": %s Std. zu %s €", dauer, satz);
+	if (pos->text && pos->text[0])
+		g_string_append_printf(text, ", %s", pos->text);
+
+	return g_string_free(text, FALSE);
+}
+
 static gboolean angelegenheit_berechnen(const SondRvgAbrechnung *abr, guint i_ang,
 		SondRvgErgebnis *erg, GPtrArray *uebertraege, GError **error) {
 	const SondRvgAngelegenheit *ang = g_ptr_array_index(abr->angelegenheiten, i_ang);
@@ -1426,13 +1449,17 @@ static gboolean angelegenheit_berechnen(const SondRvgAbrechnung *abr, guint i_an
 		positionieren(erg, &nummeriert, i);
 
 		if (!pos->vv) { /* freie Position */
-			if (!pos->text || pos->betrag == 0) {
+			if ((!pos->minuten && !pos->text) || pos->betrag == 0) {
 				fehler(error, SOND_RVG_ERROR_EINGABE, NULL, "Text oder Betrag fehlt");
 				goto ende;
 			}
+			g_autofree gchar *leistung = pos->minuten ? leistung_text(pos) : NULL;
+
 			z = zeile_new(erg, pos->auslage ? SOND_RVG_ZEILE_AUSLAGE : SOND_RVG_ZEILE_FREI,
-					i_ang, NULL, pos->text, pos->betrag);
+					i_ang, pos->auslage ? pos->gruppe : NULL,
+					leistung ? leistung : pos->text, pos->betrag);
 			z->ohne_ust = pos->ohne_ust;
+			z->leistung = pos->minuten ? pos : NULL;
 			continue;
 		}
 		if (pos->vv->typ == SOND_RVG_TYP_PAUSCHALE
@@ -1656,6 +1683,7 @@ static void auslage_free(gpointer data) {
 	SondRvgAuslage *a = data;
 
 	g_ptr_array_unref(a->zeilen);
+	g_free(a->eigener_text);
 	g_free(a);
 }
 
@@ -1663,12 +1691,28 @@ static gint nach_nummer(gconstpointer a, gconstpointer b) {
 	const SondRvgAuslage *x = *(const SondRvgAuslage *const *) a;
 	const SondRvgAuslage *y = *(const SondRvgAuslage *const *) b;
 
+	/* was keine Nummer hat (Vorb. 7), steht hinten */
+	if (!x->nummer != !y->nummer)
+		return x->nummer ? -1 : 1;
+
 	return g_strcmp0(x->nummer, y->nummer);
 }
 
 GPtrArray* sond_rvg_auslagen(const SondRvgAbrechnung *abr, const SondRvgErgebnis *erg) {
 	static const gchar *reise[] = { "7003", "7004", "7005", "7006", NULL };
 	GPtrArray *auslagen = g_ptr_array_new_with_free_func(auslage_free);
+
+	gboolean zeit = FALSE, gebuehr = FALSE;
+
+	for (guint i = 0; i < erg->zeilen->len; i++) {
+		const SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i);
+
+		zeit |= z->leistung != NULL;
+		gebuehr |= z->art == SOND_RVG_ZEILE_GEBUEHR;
+	}
+	/* bei reiner Zeitvergütung beruft sich die Rechnung nicht auf das VV */
+	const gchar *grund = zeit && !gebuehr ? "§§ 675, 670 BGB" :
+			"Vorb. 7 Abs. 1 S. 2 VV RVG";
 
 	for (guint i = 0; i < erg->zeilen->len; i++) {
 		SondRvgZeile *z = g_ptr_array_index(erg->zeilen, i);
@@ -1699,9 +1743,12 @@ GPtrArray* sond_rvg_auslagen(const SondRvgAbrechnung *abr, const SondRvgErgebnis
 		a->anlage = a->zeilen->len > 1 || sond_rvg_anzahl(abr) > 1
 				|| (a->nummer && g_strv_contains(reise, a->nummer));
 		a->text = vv && (a->zeilen->len > 1 || a->anlage) ? vv->text : erste->text;
-		/* ohne VV-Nummer: aus dem Journal */
-		if (!a->nummer && a->anlage)
-			a->text = "Gezahlte Auslagen";
+		/* ohne VV-Nummer: Aufwendungsersatz, mit Rechtsgrundlage */
+		if (!a->nummer) {
+			a->eigener_text = a->anlage ? g_strdup_printf("Auslagen nach %s", grund) :
+					g_strdup_printf("%s (%s)", erste->text, grund);
+			a->text = a->eigener_text;
+		}
 	}
 	g_ptr_array_sort(auslagen, nach_nummer);
 

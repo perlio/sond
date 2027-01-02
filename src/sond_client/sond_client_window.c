@@ -27,6 +27,7 @@
 #include "modules/buch/sond_module_buch.h"
 #include "modules/vorrat/sond_fristwarnung.h"
 #include "modules/nachricht/sond_nachricht_leiste.h"
+#include "modules/rvg/sond_uhr.h"
 #include "../sond_log_and_error.h"
 
 struct _SondClientWindow {
@@ -303,6 +304,8 @@ SondClientWindow* sond_client_window_new(GtkApplication *app, SondClient *client
     window->module_verwaltung = sond_module_verwaltung_new(client);
     gtk_stack_add_titled(GTK_STACK(window->main_stack), window->module_verwaltung, "verwaltung", "Verwaltung");
 
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(gtk_window_get_titlebar(GTK_WINDOW(window))),
+            sond_uhr_knopf_new(client));
     window->leiste = sond_nachricht_leiste_new(client, on_ungelesen, window);
     gtk_widget_set_visible(window->leiste, FALSE);
     gtk_paned_set_end_child(GTK_PANED(window->teilung), window->leiste);

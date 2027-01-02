@@ -76,8 +76,13 @@ static void position_schreiben(JsonBuilder *b, const SondRvgAbrechnung *abr,
 	zahl(b, "erhoehung_wert", p->erhoehung_wert);
 	text(b, "text", p->text);
 	text(b, "posten", p->posten);
+	zahl(b, "minuten", p->minuten);
+	zahl(b, "stundensatz", p->stundensatz);
+	text(b, "tag", p->tag);
+	text(b, "bearbeiter", p->bearbeiter);
 	ja(b, "ohne_ust", p->ohne_ust);
 	ja(b, "auslage", p->auslage);
+	text(b, "gruppe", p->gruppe);
 	ja(b, "abgewaehlt", abgewaehlt && g_hash_table_contains(abgewaehlt, p));
 
 	json_builder_set_member_name(b, "anrechnungen");
@@ -125,6 +130,7 @@ gchar* sond_rvg_datei_text(const SondRvgAbrechnung *abr, GHashTable *abgewaehlt,
 	zahl(b, "ust_prozent", abr->ust_prozent);
 	zahl(b, "vorschuss", abr->vorschuss);
 	zahl(b, "entgelte", abr->entgelte);
+	ja(b, "zeiten_einzeln", abr->zeiten_einzeln);
 	json_builder_set_member_name(b, "angelegenheiten");
 	json_builder_begin_array(b);
 	for (guint i = 0; i < abr->angelegenheiten->len; i++) {
@@ -203,7 +209,12 @@ static gboolean position_lesen(SondRvgDatei *d, SondRvgAngelegenheit *ang, JsonO
 	p->text = text_lesen(o, "text");
 	p->ohne_ust = ja_lesen(o, "ohne_ust");
 	p->auslage = ja_lesen(o, "auslage");
+	p->gruppe = text_lesen(o, "gruppe");
 	p->posten = text_lesen(o, "posten");
+	p->minuten = zahl_lesen(o, "minuten");
+	p->stundensatz = zahl_lesen(o, "stundensatz");
+	p->tag = text_lesen(o, "tag");
+	p->bearbeiter = text_lesen(o, "bearbeiter");
 	if (ja_lesen(o, "abgewaehlt"))
 		g_hash_table_add(d->abgewaehlt, p);
 
@@ -271,6 +282,7 @@ static gboolean inhalt_lesen(SondRvgDatei *d, JsonObject *o) {
 	d->abr->ust_prozent = zahl_lesen(o, "ust_prozent");
 	d->abr->vorschuss = zahl_lesen(o, "vorschuss");
 	d->abr->entgelte = zahl_lesen(o, "entgelte");
+	d->abr->zeiten_einzeln = ja_lesen(o, "zeiten_einzeln");
 
 	for (guint i = 0; i < json_array_get_length(angelegenheiten); i++) {
 		JsonObject *a = json_array_get_object_element(angelegenheiten, i);

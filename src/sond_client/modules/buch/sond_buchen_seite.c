@@ -123,7 +123,7 @@ static const SondKonto* konto_mit(Seite *s, const gchar *nummer) {
 static gint64 anfangssaldo(Seite *s) {
 	SondKonto *k = geldkonto(s);
 
-	return k && sond_konto_ist_geld(k) ?
+	return k ?
 			sond_buchung_saldo(k, sond_abschluss_vor(s->abschluesse, 0), 0, s->buchungen) : 0;
 }
 
@@ -142,7 +142,7 @@ static gboolean endbestand(Seite *s, gint64 *ende) {
 	SondKonto *k = geldkonto(s);
 	g_autofree gchar *text = g_strstrip(g_strdup(feld_text(s->ende)));
 
-	if (!text[0] && k && g_strcmp0(k->art, SOND_KONTO_KASSE) == 0) {
+	if (!text[0] && k && g_strcmp0(k->finanz, SOND_KONTO_KASSE) == 0) {
 		*ende = anfangssaldo(s) + summe_von(s->zeilen);
 
 		return TRUE;
@@ -455,7 +455,7 @@ static void on_uebernehmen(GtkWidget *widget, gpointer user_data) {
 		fehlt = "Das Gegenkonto fehlt.";
 	else if (!b->akte_id && feld_text(s->z_akte)[0])
 		fehlt = "Die Akte ist noch nicht gewählt (Eingabetaste im Feld).";
-	else if (gegen->spalte && !b->akte_id)
+	else if (gegen->spalte && !b->akte_id && g_strcmp0(gegen->art, SOND_KONTO_ERLOES) != 0)
 		fehlt = "Bei diesem Gegenkonto gehört eine Akte dazu.";
 	else if (!b->text[0])
 		fehlt = "Der Text fehlt.";
@@ -525,7 +525,7 @@ static void on_entfernen(GtkButton *button, gpointer user_data) {
 static void kopf_zeigen(Seite *s) {
 	SondKonto *k = geldkonto(s);
 	gboolean geld = k && sond_konto_ist_geld(k);
-	gboolean bank = k && g_strcmp0(k->art, SOND_KONTO_BANK) == 0;
+	gboolean bank = k && g_strcmp0(k->finanz, SOND_KONTO_BANK) == 0;
 	g_autofree gchar *anfang = sond_rvg_betrag_text(anfangssaldo(s));
 
 	/* beim Berichtigen gibt es keinen Auszug */
@@ -544,12 +544,23 @@ static void kopf_zeigen(Seite *s) {
 	gtk_label_set_text(GTK_LABEL(s->anfang), anfang);
 }
 
+static void auswahl_fuellen(Seite *s, GtkWidget *dd, GPtrArray *ziel, gboolean geld,
+		const gchar *wahl);
+
 static void on_konto(GObject *dd, GParamSpec *pspec, gpointer user_data) {
 	Seite *s = user_data;
 
 	if (s->fuellt)
 		return;
 	text_setzen(s->ende, "");
+	/* das gewählte Konto ist kein Gegenkonto */
+	{
+		g_autofree gchar *gegen = g_strdup(gegenkonto(s) ? gegenkonto(s)->nummer : NULL);
+
+		s->fuellt = TRUE;
+		auswahl_fuellen(s, s->z_gegen, s->gegen, FALSE, gegen);
+		s->fuellt = FALSE;
+	}
 	kopf_zeigen(s);
 	summe_zeigen(s);
 }
@@ -574,8 +585,9 @@ static void auswahl_fuellen(Seite *s, GtkWidget *dd, GPtrArray *ziel, gboolean g
 		SondKonto *k = g_ptr_array_index(s->konten, i);
 		g_autofree gchar *name = NULL;
 
-		/* oben Bank, Kasse, Umbuchungen; als Gegenkonto nur Sachkonten */
-		if (k->ausgeblendet || geld != (g_strcmp0(k->art, SOND_KONTO_SACH) != 0))
+		/* oben Bank, Kasse, Umbuchungen; als Gegenkonto alle außer Bank, Kasse und dem Konto */
+		if (k->ausgeblendet || (geld ? !k->finanz :
+				sond_konto_ist_geld(k) || k == geldkonto(s)))
 			continue;
 		if (g_strcmp0(k->nummer, wahl) == 0)
 			nr = ziel->len;
@@ -586,7 +598,7 @@ static void auswahl_fuellen(Seite *s, GtkWidget *dd, GPtrArray *ziel, gboolean g
 	gtk_drop_down_set_model(GTK_DROP_DOWN(dd), G_LIST_MODEL(namen));
 	/* beim Geldkonto ist eines gewählt, möglichst die Bank */
 	for (guint i = 0; geld && nr == GTK_INVALID_LIST_POSITION && i < ziel->len; i++)
-		if (g_strcmp0(((SondKonto*) g_ptr_array_index(ziel, i))->art, SOND_KONTO_BANK) == 0)
+		if (g_strcmp0(((SondKonto*) g_ptr_array_index(ziel, i))->finanz, SOND_KONTO_BANK) == 0)
 			nr = i;
 	if (geld && nr == GTK_INVALID_LIST_POSITION && ziel->len)
 		nr = 0;
@@ -754,6 +766,8 @@ static void berichtigen(Seite *s) {
 	}
 	if (rechnungen)
 		g_string_append_printf(detail, "Die Auslage ist abgerechnet (%s).\n", rechnungen);
+	if (sond_buchung_erloese_ohne_akte(s->zeilen, s->konten))
+		g_string_append(detail, "Ein Erlös steht ohne Akte und damit in keinem Aktenkonto.\n");
 	if (s->zeilen->len && !detail->len) {
 		g_string_free(detail, TRUE);
 		berichtigen_speichern(s);
@@ -774,8 +788,7 @@ static void berichtigen(Seite *s) {
 
 /* ---- Buchen und Abbrechen ------------------------------------------------------------------- */
 
-static void on_buchen(GtkButton *button, gpointer user_data) {
-	Seite *s = user_data;
+static void buchen(Seite *s) {
 	SondKonto *k = geldkonto(s);
 	SondAuszug *a = NULL;
 	GError *error = NULL;
@@ -783,17 +796,12 @@ static void on_buchen(GtkButton *button, gpointer user_data) {
 	g_autofree gchar *text = NULL;
 	guint auslagen = 0;
 
-	if (s->berichtigt) {
-		berichtigen(s);
-
-		return;
-	}
 	if (!k)
 		return;
 	a = sond_auszug_new(k->nummer);
 	a->datum = kal_datum_zu_iso(feld_text(s->datum));
+	a->anfang = anfangssaldo(s);
 	if (sond_konto_ist_geld(k)) {
-		a->anfang = anfangssaldo(s);
 		if (!endbestand(s, &a->ende)) {
 			melden(s, "Der Endsaldo fehlt.");
 			sond_auszug_free(a);
@@ -831,6 +839,43 @@ static void on_buchen(GtkButton *button, gpointer user_data) {
 	laden(s);
 	liste_zeigen(s);
 	melden(s, text);
+}
+
+static void on_ohne_akte_antwort(GObject *source, GAsyncResult *result, gpointer user_data) {
+	GtkWidget *seite = user_data;
+
+	if (gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, NULL) == 0)
+		buchen(g_object_get_data(G_OBJECT(seite), "seite"));
+	g_object_unref(seite);
+}
+
+static void on_buchen(GtkButton *button, gpointer user_data) {
+	static const gchar *const wahl[] = { "Ohne Akte buchen", "Abbrechen", NULL };
+	Seite *s = user_data;
+	GtkRoot *root = gtk_widget_get_root(s->seite);
+	GtkAlertDialog *dialog = NULL;
+	guint ohne = 0;
+
+	if (s->berichtigt) {
+		berichtigen(s);
+
+		return;
+	}
+	ohne = sond_buchung_erloese_ohne_akte(s->zeilen, s->konten);
+	if (!ohne) {
+		buchen(s);
+
+		return;
+	}
+	dialog = gtk_alert_dialog_new(ohne == 1 ? "Erlös ohne Akte?" : "Erlöse ohne Akte?");
+	gtk_alert_dialog_set_detail(dialog, "Ohne Akte erscheint die Zahlung in keinem "
+			"Aktenkonto, und keine Rechnung wird damit ausgeglichen.");
+	gtk_alert_dialog_set_buttons(dialog, wahl);
+	gtk_alert_dialog_set_default_button(dialog, 1);
+	gtk_alert_dialog_set_cancel_button(dialog, 1);
+	gtk_alert_dialog_choose(dialog, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL, NULL,
+			on_ohne_akte_antwort, g_object_ref(s->seite));
+	g_object_unref(dialog);
 }
 
 static void on_verwerfen_antwort(GObject *source, GAsyncResult *result, gpointer user_data) {

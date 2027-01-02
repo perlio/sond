@@ -22,6 +22,7 @@
 #include <gtk/gtk.h>
 
 #include "../../sond_client.h"
+#include "sond_vormerkung.h"
 
 G_BEGIN_DECLS
 
@@ -33,6 +34,14 @@ GtkWidget* sond_vormerkung_seite_new(SondClient *client, GtkWidget *satz, GtkWid
 void sond_vormerkung_seite_laden(GtkWidget *seite, gint64 akte_id);
 
 void sond_vormerkung_seite_set_aenderbar(GtkWidget *seite, gboolean aenderbar);
+
+typedef void (*SondVormerkungFertig)(gpointer data);
+
+/* das Fenster für einen vorhandenen Posten, auch zum Stoppen der Uhr. @hinweis steht unter den
+ * Feldern; @fertig nach dem Speichern, @data_free beim Schließen in jedem Fall */
+void sond_vormerkung_fenster(GtkWindow *parent, SondClient *client, gint64 akte_id,
+		const SondVormerkung *v, const gchar *hinweis, SondVormerkungFertig fertig,
+		gpointer data, GDestroyNotify data_free);
 
 G_END_DECLS
 

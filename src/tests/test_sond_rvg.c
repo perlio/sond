@@ -563,6 +563,130 @@ static void odt_aendern(const gchar *pfad, const gchar *content) {
 	g_assert_cmpint(zip_close(zip), ==, 0);
 }
 
+static void zeitposition(SondRvgAngelegenheit *a, const gchar *tag, guint minuten,
+		const gchar *text, gint64 betrag) {
+	SondRvgPosition *p = sond_rvg_position_new(a, NULL);
+
+	p->minuten = minuten;
+	p->stundensatz = EURO(250);
+	p->tag = g_strdup(tag);
+	p->bearbeiter = g_strdup("PK");
+	g_free(p->text);
+	p->text = g_strdup(text);
+	p->betrag = betrag;
+}
+
+static void test_nachweis(void) {
+	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "Beratung");
+	SondRvgRechnung r = { "2027-0002", "02.01.2027", "Frau Muster\nWeg 1\n12345 Ort", "23/26 Test",
+			"01.12.2026 – 02.01.2027", "Sehr geehrte Frau Muster,", "Muster ./. Meier",
+			"23/26 ab", "23/26", "Muster" };
+	g_autofree gchar *dir = g_dir_make_tmp("rvg-test-XXXXXX", NULL);
+	g_autofree gchar *vorlage = g_build_filename(dir, "Vorlage.ott", NULL);
+	g_autofree gchar *ziel = g_build_filename(dir, "n.odt", NULL);
+	g_autofree gchar *ziel2 = g_build_filename(dir, "e.odt", NULL);
+	g_autofree gchar *content = NULL, *json = NULL;
+	SondRvgErgebnis *erg = NULL;
+	SondRvgDatei *d = NULL;
+	GError *error = NULL;
+
+	zeitposition(a, "03.01.2027", 75, "Telefonat mit Gericht", EURO(312) + 50);
+	zeitposition(a, "04.01.2027", 30, NULL, EURO(125));
+	pos(a, "7000")->menge = 10;
+	a->pauschale = FALSE;
+	erg = rechnen(abr);
+	g_assert_cmpint(erg->netto, ==, 31250 + 12500 + 500);
+	g_assert_cmpint(erg->gebuehren, ==, 31250 + 12500);
+
+	g_assert_true(sond_ausfertigen_vorlage_anlegen(vorlage, &error));
+	g_assert_true(sond_rvg_odt_erstellen(vorlage, ziel, &r, abr, erg, &error));
+	g_assert_no_error(error);
+	content = odt_teil(ziel, "content.xml");
+	g_assert_nonnull(strstr(content, "Zeitvergütung, 1:45 Std. (siehe Anlage)"));
+	g_assert_nonnull(strstr(content, "Anlage zur Rechnung Nr. 2027-0002: Leistungsnachweis"));
+	g_assert_nonnull(strstr(content, "Telefonat mit Gericht (PK)"));
+	g_assert_nonnull(strstr(content, "Summe, 1:45 Std."));
+	g_assert_null(strstr(content, "nach dem RVG"));
+	g_assert_null(strstr(content, "Zeitvergütung 03.01.2027"));
+	g_clear_pointer(&content, g_free);
+	sond_rvg_ergebnis_free(erg);
+
+	/* einzeln in der Rechnung, und die Wahl übersteht das Speichern */
+	abr->zeiten_einzeln = TRUE;
+	json = sond_rvg_datei_text(abr, NULL, NULL);
+	d = sond_rvg_datei_aus_text(json, &error);
+	g_assert_no_error(error);
+	g_assert_true(d->abr->zeiten_einzeln);
+	erg = rechnen(d->abr);
+	g_assert_true(sond_rvg_odt_erstellen(vorlage, ziel2, &r, d->abr, erg, &error));
+	content = odt_teil(ziel2, "content.xml");
+	g_assert_null(strstr(content, "Leistungsnachweis"));
+	g_assert_nonnull(strstr(content,
+			"Zeitvergütung 03.01.2027 (PK): 1:15 Std. zu 250,00 €, Telefonat mit Gericht"));
+
+	sond_rvg_datei_free(d);
+	sond_rvg_ergebnis_free(erg);
+	sond_rvg_abrechnung_free(abr);
+}
+
+static void auslage_position(SondRvgAngelegenheit *a, const gchar *gruppe, const gchar *text,
+		gint64 betrag) {
+	SondRvgPosition *p = sond_rvg_position_new(a, NULL);
+
+	g_free(p->text);
+	p->text = g_strdup(text);
+	p->betrag = betrag;
+	p->auslage = TRUE;
+	p->gruppe = g_strdup(gruppe);
+}
+
+/* gezahlte Auslagen: nach der Gruppe des Kontos, der Rest nach Vorb. 7 und hinten */
+static void test_auslagen_gruppen(void) {
+	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
+	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, NULL);
+	SondRvgErgebnis *erg = NULL;
+	GPtrArray *g = NULL;
+	SondRvgAuslage *x = NULL;
+
+	a->pauschale = FALSE;
+	auslage_position(a, NULL, "Aktenversendung", EURO(12));
+	auslage_position(a, "7006", "Hotel", EURO(90));
+	auslage_position(a, "7004", "Bahn", EURO(80));
+	auslage_position(a, NULL, "Auskunft", EURO(5));
+	pos(a, "7000")->menge = 10;
+	erg = rechnen(abr);
+	g = sond_rvg_auslagen(abr, erg);
+	g_assert_cmpuint(g->len, ==, 4);
+	x = g_ptr_array_index(g, 0);
+	g_assert_cmpstr(x->nummer, ==, "7000");
+	x = g_ptr_array_index(g, 1);
+	g_assert_cmpstr(x->nummer, ==, "7004");
+	g_assert_true(x->anlage);
+	x = g_ptr_array_index(g, 2);
+	g_assert_cmpstr(x->nummer, ==, "7006");
+	x = g_ptr_array_index(g, 3);
+	g_assert_null(x->nummer);
+	g_assert_cmpstr(x->text, ==, "Auslagen nach Vorb. 7 Abs. 1 S. 2 VV RVG");
+	g_assert_cmpint(x->betrag, ==, EURO(17));
+	g_ptr_array_unref(g);
+	sond_rvg_ergebnis_free(erg);
+	sond_rvg_abrechnung_free(abr);
+
+	/* eine einzelne: ihr Text, dahinter die Grundlage */
+	abr = sond_rvg_abrechnung_new();
+	a = sond_rvg_angelegenheit_new(abr, NULL);
+	a->pauschale = FALSE;
+	auslage_position(a, NULL, "Aktenversendung", EURO(12));
+	erg = rechnen(abr);
+	g = sond_rvg_auslagen(abr, erg);
+	x = g_ptr_array_index(g, 0);
+	g_assert_cmpstr(x->text, ==, "Aktenversendung (Vorb. 7 Abs. 1 S. 2 VV RVG)");
+	g_ptr_array_unref(g);
+	sond_rvg_ergebnis_free(erg);
+	sond_rvg_abrechnung_free(abr);
+}
+
 static void test_odt(void) {
 	SondRvgAbrechnung *abr = sond_rvg_abrechnung_new();
 	SondRvgAngelegenheit *a = sond_rvg_angelegenheit_new(abr, "Klage <Müller & Co>");
@@ -886,5 +1010,7 @@ void test_sond_rvg_register(void) {
 	g_test_add_func("/sond_rvg/wert_vorschlag", test_wert_vorschlag);
 	g_test_add_func("/sond_rvg/entgelte", test_entgelte);
 	g_test_add_func("/sond_rvg/position", test_position);
+	g_test_add_func("/sond_rvg/nachweis", test_nachweis);
+	g_test_add_func("/sond_rvg/auslagen_gruppen", test_auslagen_gruppen);
 	g_test_add_func("/sond_rvg/straf", test_straf);
 }

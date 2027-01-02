@@ -128,10 +128,26 @@ static void test_kasse_umbuchung(void) {
 	g_assert_true(sond_buchung_pruefen(konto(konten, "1000"), a, zeilen, konten, NULL));
 
 	g_ptr_array_set_size(zeilen, 0);
+	a->anfang = 0;    /* nichts auf dem Umbuchungskonto */
 	zeile(zeilen, "2026-12-31", -120000, "1592", 7);
 	aus = zeile(zeilen, "2026-12-31", 120000, "8400", 7);
 	g_assert_true(sond_buchung_pruefen(konto(konten, "1399"), a, zeilen, konten, NULL));
 	aus->betrag++;
+	g_assert_false(sond_buchung_pruefen(konto(konten, "1399"), a, zeilen, konten, NULL));
+
+	/* -100 geparkt: davon darf ein Teil weg, nicht mehr und nicht in die andere Richtung */
+	g_ptr_array_set_size(zeilen, 0);
+	a->anfang = -10000;
+	aus = zeile(zeilen, "2026-12-31", -4000, "4210", 0);
+	g_assert_true(sond_buchung_pruefen(konto(konten, "1399"), a, zeilen, konten, NULL));
+	aus->betrag = -10001;
+	g_assert_false(sond_buchung_pruefen(konto(konten, "1399"), a, zeilen, konten, NULL));
+	aus->betrag = 4000;
+	g_assert_false(sond_buchung_pruefen(konto(konten, "1399"), a, zeilen, konten, NULL));
+	aus->gegenkonto[0] = '1';
+	g_free(aus->gegenkonto);
+	aus->gegenkonto = g_strdup("1399");    /* auf sich selbst */
+	aus->betrag = -4000;
 	g_assert_false(sond_buchung_pruefen(konto(konten, "1399"), a, zeilen, konten, NULL));
 	sond_auszug_free(a);
 }
@@ -202,18 +218,14 @@ static void test_abschluss(void) {
 	g_autoptr(GPtrArray) abschluesse =
 			g_ptr_array_new_with_free_func((GDestroyNotify) sond_abschluss_free);
 	SondKonto *bank = sond_konto_new("1200", "Bank", SOND_KONTO_BANK);
-	SondKonto *fremd = sond_konto_new("1592", "Fremdgeld", SOND_KONTO_SACH);
-	SondKonto *erloes = sond_konto_new("8400", "Erlöse", SOND_KONTO_SACH);
-	SondKonto *privat = sond_konto_new("1800", "Privat", SOND_KONTO_SACH);
+	SondKonto *fremd = sond_konto_new("1592", "Fremdgeld", NULL);
+	SondKonto *erloes = sond_konto_new("8400", "Erlöse", NULL);
+	SondKonto *privat = sond_konto_new("1800", "Privat", NULL);
 	SondAbschluss *a = NULL;
 	SondGraphNode *node = sond_graph_node_new();
 	SondAbschluss *gelesen = NULL;
 	GError *error = NULL;
 
-	g_assert_true(bank->vortrag);
-	g_assert_true(fremd->vortrag);
-	g_assert_false(erloes->vortrag);
-	g_assert_false(privat->vortrag);
 	bank->anfang = 10000;
 	g_ptr_array_add(konten, bank);
 	g_ptr_array_add(konten, fremd);
@@ -231,7 +243,7 @@ static void test_abschluss(void) {
 
 	a = sond_abschluss_bilden(2025, konten, NULL, alle);
 	g_ptr_array_add(abschluesse, a);
-	g_assert_cmpuint(g_hash_table_size(a->salden), ==, 2);
+	g_assert_cmpuint(g_hash_table_size(a->salden), ==, 3);    /* auch das Privatkonto */
 	g_assert_true(sond_abschluss_vor(abschluesse, 2025) == NULL);
 	g_assert_true(sond_abschluss_vor(abschluesse, 2026) == a);
 	/* die Buchungen von 2025 werden nicht mehr gebraucht */
@@ -372,43 +384,66 @@ static void test_nummer_text(void) {
 	sond_buchung_free(b);
 }
 
-/* Anlagen netto mit umgedrehtem Vorzeichen, Darlehen mit Restschuld */
+/* Anlagen netto; Plus heißt, das Geld kam von dort */
 static void test_bestand(void) {
-	SondKonto *anlage = sond_konto_new("0420", "Büroeinrichtung", SOND_KONTO_SACH);
-	SondKonto *kredit = sond_konto_new("0630", "Darlehen", SOND_KONTO_SACH);
+	SondKonto *anlage = sond_konto_new("0420", "Büroeinrichtung", NULL);
+	SondKonto *kredit = sond_konto_new("0630", "Darlehen", NULL);
+	SondKonto *umb = sond_konto_new("1399", "Umbuchungen", SOND_KONTO_UMBUCHUNG);
 	g_autoptr(GPtrArray) liste = g_ptr_array_new_with_free_func((GDestroyNotify) sond_buchung_free);
-	struct { const gchar *konto; gint64 betrag; gint ust; } z[] = {
-			{ "0420", -119000, 19 }, { "0630", 5000000, 0 }, { "0630", -100000, 0 } };
+	struct { const gchar *konto, *gegen; gint64 betrag; gint ust; } z[] = {
+			{ "1200", "0420", -119000, 19 }, { "1200", "0630", 5000000, 0 },
+			{ "1200", "0630", -100000, 0 }, { "1200", "1399", -10000, 0 },
+			{ "1399", "4910", -4000, 0 } };
 
 	for (guint i = 0; i < G_N_ELEMENTS(z); i++) {
 		SondBuchung *b = sond_buchung_new();
 
 		b->datum = g_strdup("2027-01-02");
-		b->gegenkonto = g_strdup(z[i].konto);
+		g_free(b->konto);
+		b->konto = g_strdup(z[i].konto);
+		b->gegenkonto = g_strdup(z[i].gegen);
 		b->betrag = z[i].betrag;
 		b->ust = z[i].ust;
 		g_ptr_array_add(liste, b);
 	}
-	g_assert_cmpstr(anlage->bestand, ==, SOND_KONTO_VERMOEGEN);
-	g_assert_cmpstr(kredit->bestand, ==, SOND_KONTO_SCHULD);
-	g_assert_true(anlage->vortrag && kredit->vortrag);
-	g_assert_true(sond_konto_ohne_ust(kredit));
+	g_assert_cmpstr(anlage->art, ==, SOND_KONTO_BESTAND);
 	g_assert_false(sond_konto_ohne_ust(anlage));
-	g_assert_cmpint(sond_konto_anzeige(anlage,
-			sond_buchung_saldo(anlage, NULL, 0, liste)), ==, 100000);
-	g_assert_cmpint(sond_konto_anzeige(kredit,
-			sond_buchung_saldo(kredit, NULL, 0, liste)), ==, 4900000);
-	anlage->anfang = 50000;
-	kredit->anfang = 20000;
-	g_assert_cmpint(sond_konto_anzeige(anlage,
-			sond_buchung_saldo(anlage, NULL, 0, liste)), ==, 150000);
-	g_assert_cmpint(sond_konto_anzeige(kredit,
-			sond_buchung_saldo(kredit, NULL, 0, liste)), ==, 4920000);
+	g_assert_true(sond_konto_ohne_ust(umb));
+	g_assert_cmpint(sond_buchung_saldo(anlage, NULL, 0, liste), ==, -100000);
+	g_assert_cmpint(sond_buchung_saldo(kredit, NULL, 0, liste), ==, 4900000);
+	/* -100 geparkt, davon 40 weggeräumt */
+	g_assert_cmpint(sond_buchung_saldo(umb, NULL, 0, liste), ==, -6000);
+	anlage->anfang = -50000;
+	g_assert_cmpint(sond_buchung_saldo(anlage, NULL, 0, liste), ==, -150000);
 	sond_konto_free(anlage);
 	sond_konto_free(kredit);
+	sond_konto_free(umb);
+}
+
+/* ein Erlös darf ohne Akte, Fremdgeld nicht */
+static void test_erloes_ohne_akte(void) {
+	g_autoptr(GPtrArray) konten = plan();
+	g_autoptr(GPtrArray) zeilen = g_ptr_array_new_with_free_func(
+			(GDestroyNotify) sond_buchung_free);
+	SondAuszug *a = sond_auszug_new("1200");
+	SondBuchung *b = NULL;
+
+	a->datum = g_strdup("2027-01-02");
+	a->ende = 1000;
+	b = zeile(zeilen, "2027-01-02", 1000, "8400", 0);
+	g_assert_cmpuint(sond_buchung_erloese_ohne_akte(zeilen, konten), ==, 1);
+	g_assert_true(sond_buchung_pruefen(konto(konten, "1200"), a, zeilen, konten, NULL));
+	b->akte_id = 7;
+	g_assert_cmpuint(sond_buchung_erloese_ohne_akte(zeilen, konten), ==, 0);
+	b->akte_id = 0;
+	g_free(b->gegenkonto);
+	b->gegenkonto = g_strdup("1592");
+	g_assert_false(sond_buchung_pruefen(konto(konten, "1200"), a, zeilen, konten, NULL));
+	sond_auszug_free(a);
 }
 
 void test_sond_buchung_register(void) {
+	g_test_add_func("/sond_buchung/erloes_ohne_akte", test_erloes_ohne_akte);
 	g_test_add_func("/sond_buchung/bestand", test_bestand);
 	g_test_add_func("/sond_buchung/storno", test_storno);
 	g_test_add_func("/sond_buchung/betrag", test_betrag);

@@ -42,12 +42,19 @@ static void test_vorschlag(void) {
 		k->id = i + 1;
 		g_assert_true(sond_konto_pruefen(k, liste, &error));
 		g_assert_no_error(error);
-		g_assert_true(!k->spalte || g_strcmp0(k->art, SOND_KONTO_SACH) == 0);
+		g_assert_true(!k->spalte || g_strcmp0(k->art,
+				g_strcmp0(k->spalte, SOND_KONTO_HONORAR) == 0 ?
+						SOND_KONTO_ERLOES : SOND_KONTO_BESTAND) == 0);
 	}
 	g_assert_cmpstr(finden(liste, "1592")->spalte, ==, SOND_KONTO_FREMDGELD);
 	g_assert_cmpstr(finden(liste, "1590")->spalte, ==, SOND_KONTO_AUSLAGEN);
 	g_assert_cmpstr(finden(liste, "8400")->spalte, ==, SOND_KONTO_HONORAR);
 	g_assert_cmpint(finden(liste, "8400")->ust, ==, 19);
+	g_assert_cmpstr(finden(liste, "4910")->art, ==, SOND_KONTO_AUFWAND);
+	g_assert_cmpstr(finden(liste, "2120")->art, ==, SOND_KONTO_AUFWAND);
+	g_assert_cmpstr(finden(liste, "1800")->art, ==, SOND_KONTO_BESTAND);
+	g_assert_cmpstr(finden(liste, "0420")->art, ==, SOND_KONTO_BESTAND);
+	g_assert_cmpstr(finden(liste, "1399")->finanz, ==, SOND_KONTO_UMBUCHUNG);
 	g_assert_true(sond_konto_ist_geld(finden(liste, "1000")));
 	g_assert_true(sond_konto_ist_geld(finden(liste, "1200")));
 }
@@ -103,14 +110,22 @@ static void test_knoten(void) {
 
 	/* aus Bank wird Sachkonto: der Anfangsbestand verschwindet */
 	g_free(k->art);
-	k->art = g_strdup(SOND_KONTO_SACH);
+	k->art = g_strdup(SOND_KONTO_ERLOES);
 	k->ausgeblendet = FALSE;
 	sond_konto_in_knoten(k, node);
 	z = sond_konto_aus_knoten(node);
 	g_assert_cmpint(z->anfang, ==, 0);
 	g_assert_null(z->anfang_datum);
-	g_assert_cmpstr(z->spalte, ==, SOND_KONTO_HONORAR);
+	g_assert_cmpstr(z->spalte, ==, SOND_KONTO_HONORAR);    /* jeder Erlös */
 	g_assert_false(z->ausgeblendet);
+	g_assert_null(z->finanz);
+	sond_konto_free(z);
+
+	/* ein Knoten aus der Zeit davor */
+	sond_graph_node_set_property_string(node, "art", "Kasse");
+	z = sond_konto_aus_knoten(node);
+	g_assert_cmpstr(z->art, ==, SOND_KONTO_BESTAND);
+	g_assert_cmpstr(z->finanz, ==, SOND_KONTO_KASSE);
 	sond_konto_free(z);
 	sond_konto_free(k);
 	g_object_unref(node);

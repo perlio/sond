@@ -29,10 +29,15 @@ G_BEGIN_DECLS
  * Spalte im Aktenkonto, und es wird nicht gelöscht; das setzt der Client durch. */
 #define SOND_KONTO_LABEL "Konto"
 
+/* Art eines Kontos; nur Bestände gehen ins neue Jahr */
+#define SOND_KONTO_BESTAND   "Bestand"
+#define SOND_KONTO_AUFWAND   "Aufwand"
+#define SOND_KONTO_ERLOES    "Erlös"
+
+/* Finanzkonten (Bestände): auf sie wird gebucht */
 #define SOND_KONTO_BANK      "Bank"
 #define SOND_KONTO_KASSE     "Kasse"
 #define SOND_KONTO_UMBUCHUNG "Umbuchung"
-#define SOND_KONTO_SACH      "Sachkonto"
 
 /* Spalte im Aktenkonto */
 #define SOND_KONTO_HONORAR   "Honorar"
@@ -43,40 +48,31 @@ G_BEGIN_DECLS
 extern const gchar *const sond_konto_arten[];
 extern const gchar *const sond_konto_spalten[];   /* der erste Eintrag "" = keine */
 
-/* Bestandskonto: Vermögen oder Schuld, sonst NULL */
-#define SOND_KONTO_VERMOEGEN "Vermögen"
-#define SOND_KONTO_SCHULD    "Schuld"
-
 typedef struct {
 	gint64 id;
 	gchar *nummer;              /* vier Ziffern, eindeutig */
 	gchar *name;
 	gchar *art;
-	gchar *spalte;              /* NULL = erscheint nicht im Aktenkonto; nur Sachkonten */
+	gchar *finanz;              /* Bank, Kasse, Umbuchung oder NULL; nur Bestände */
+	gchar *spalte;              /* NULL = nicht im Aktenkonto; bei Erlösen immer Honorar */
 	gint ust;                   /* Vorschlag in Prozent: 0, 7 oder 19 */
-	gchar *bestand;             /* Vermögen, Schuld oder NULL; nur Sachkonten */
-	gint64 anfang;              /* Anfangsbestand in Cent, so wie angezeigt; Bank, Kasse, Bestand */
+	gint64 anfang;              /* Anfangsbestand in Cent, mit Vorzeichen wie gebucht */
 	gchar *anfang_datum;        /* "JJJJ-MM-TT" oder NULL */
 	gboolean ausgeblendet;
-	gboolean vortrag;           /* der Saldo geht ins neue Jahr */
+	gchar *vv;                  /* Auslage in der Rechnung unter 7004 oder 7006; NULL = Vorb. 7 */
 } SondKonto;
 
+/* @art auch Bank, Kasse, Umbuchung (dann Bestand) oder NULL (Vorschlag nach der Nummer) */
 SondKonto* sond_konto_new(const gchar *nummer, const gchar *name, const gchar *art);
 void sond_konto_free(SondKonto *k);
 
-/* Vorschlag für "bestand" nach SKR03 (Anlagen, Finanzkonten, Verbindlichkeiten) */
-const gchar* sond_konto_bestand_vorgabe(const gchar *nummer, const gchar *art);
+/* Vorschlag nach SKR03: Klasse 2 bis 4 Aufwand, 8 Erlös, sonst Bestand */
+const gchar* sond_konto_art_vorgabe(const gchar *nummer);
 
-/* auf Finanz- und Privatkonten (Klasse 1) und Schulden gibt es keine Umsatzsteuer */
+/* auf Finanz- und Privatkonten (Klasse 1) gibt es keine Umsatzsteuer */
 gboolean sond_konto_ohne_ust(const SondKonto *k);
 
-/* der Saldo zählt den Geldfluss; bei Vermögen dreht die Anzeige das Vorzeichen */
-gint64 sond_konto_anzeige(const SondKonto *k, gint64 saldo);
-
-/* Vorschlag für "vortrag" nach SKR03: Bank, Kasse und Bestandskonten */
-gboolean sond_konto_vortrag_vorgabe(const gchar *nummer, const gchar *art);
-
-/* Bank oder Kasse: mit Anfangsbestand und Saldo */
+/* Bank oder Kasse: mit Saldo je Buchung */
 gboolean sond_konto_ist_geld(const SondKonto *k);
 
 void sond_konto_in_knoten(const SondKonto *k, SondGraphNode *node);

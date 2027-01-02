@@ -186,7 +186,7 @@ void sond_konto_wahl_fuellen(GtkWidget *wahl, GPtrArray *konten) {
 		g_autofree gchar *name = NULL;
 		GtkWidget *haken = NULL;
 
-		if (!k->nummer || (w->geld && g_strcmp0(k->art, SOND_KONTO_SACH) == 0))
+		if (!k->nummer || (w->geld && !k->finanz))
 			continue;
 		if (!w->geld && k->nummer[0] != klasse) {
 			g_autofree gchar *titel = g_strdup_printf("%c000er", k->nummer[0]);

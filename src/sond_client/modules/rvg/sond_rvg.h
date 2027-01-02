@@ -119,7 +119,12 @@ struct _SondRvgPosition {
 	gchar *text;                /* freie Position bzw. Zusatz */
 	gboolean ohne_ust;          /* durchlaufender Posten */
 	gboolean auslage;           /* freie Position: gezahlte Auslage, keine Vergütung */
+	gchar *gruppe;              /* gezahlte Auslage unter "7004"/"7006", NULL = Vorb. 7 */
 	gchar *posten;              /* ids aus dem Kostenblatt ("12,15"), NULL = keine */
+	/* freie Position aus einem Zeiteintrag (minuten > 0); text ist dann nur die Tätigkeit */
+	guint minuten;
+	gint64 stundensatz;
+	gchar *tag, *bearbeiter;    /* "TT.MM.JJJJ", Kürzel */
 	GPtrArray *anrechnungen;    /* SondRvgAnrechnung* */
 };
 
@@ -141,6 +146,8 @@ typedef struct {
 	/* tatsächliche Post- und Telekommunikationsentgelte des Mandats; sind sie höher als die
 	 * Pauschalen, tritt VV 7001 an deren Stelle */
 	gint64 entgelte;
+	/* Zeiten einzeln in der Rechnung statt als Leistungsnachweis in der Anlage */
+	gboolean zeiten_einzeln;
 } SondRvgAbrechnung;
 
 SondRvgAbrechnung* sond_rvg_abrechnung_new(void);
@@ -218,6 +225,7 @@ typedef struct {
 	gint satz;                  /* 0 = keine Wertgebühr */
 	gint64 betrag;
 	gboolean ohne_ust;
+	const SondRvgPosition *leistung;    /* Zeiteintrag, sonst NULL; gehört der Abrechnung */
 } SondRvgZeile;
 
 /* früher gestellte Rechnung, die von dieser abgezogen wird (§ 14 Abs. 5 UStG, § 14c) */
@@ -247,10 +255,14 @@ typedef struct {
 typedef struct {
 	const gchar *nummer;
 	const gchar *text;          /* bei nur einer Zeile deren Text, sonst der des VV */
+	gchar *eigener_text;        /* zusammengesetzt, s. text */
 	gint64 betrag;
 	gboolean anlage;            /* aufgeschlüsselt: 7003-7006 immer, sonst bei mehreren */
 	GPtrArray *zeilen;          /* SondRvgZeile*, gehören der Berechnung */
 } SondRvgAuslage;
+
+/* "1:15" */
+gchar* sond_rvg_dauer_text(guint minuten);
 
 /* Auslagenzeile, die nicht durchlaufend ist */
 gboolean sond_rvg_zeile_ist_auslage(const SondRvgZeile *z);

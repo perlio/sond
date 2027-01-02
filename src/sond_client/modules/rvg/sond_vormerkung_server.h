@@ -33,6 +33,11 @@ gboolean sond_vormerkung_speichern(SondClient *client, gint64 akte_id, SondVorme
 
 gboolean sond_vormerkung_loeschen(SondClient *client, gint64 id, GError **error);
 
+/* die laufende Stoppuhr des Sachbearbeiters @kuerzel samt ihrer Akte; NULL ohne Uhr oder mit
+ * @error */
+SondVormerkung* sond_vormerkung_laufend(SondClient *client, const gchar *kuerzel,
+		gint64 *akte_id, SondGraphNode **akte, GError **error);
+
 /* die noch offenen unter den Posten @ids (element-type gint64) an die Rechnung @rechnung_id
  * hängen. Ein Storno braucht nichts: die stornierte Rechnung zählt nicht mehr */
 gboolean sond_vormerkung_abrechnen(SondClient *client, gint64 akte_id, GArray *ids,

@@ -90,19 +90,14 @@ static gchar* tag(const gchar *iso) {
 
 static void zeit(SondRvgAngelegenheit *ang, const SondVormerkung *v, guint takt) {
 	SondRvgPosition *p = sond_rvg_position_new(ang, NULL);
-	gint min = sond_rvg_takt_minuten(MAX(sond_vormerkung_minuten(v), 0), takt);
-	g_autofree gchar *datum = tag(v->datum), *satz = sond_rvg_betrag_text(v->satz);
-	GString *text = g_string_new("Zeitvergütung ");
 
-	g_string_append(text, datum);
-	if (v->bearbeiter && v->bearbeiter[0])
-		g_string_append_printf(text, " (%s)", v->bearbeiter);
-	g_string_append_printf(text, ": %d:%02d Std. zu %s €", min / 60, min % 60, satz);
-	if (v->text && v->text[0])
-		g_string_append_printf(text, ", %s", v->text);
+	p->minuten = sond_rvg_takt_minuten(MAX(sond_vormerkung_minuten(v), 0), takt);
+	p->stundensatz = v->satz;
+	p->tag = tag(v->datum);
+	p->bearbeiter = g_strdup(v->bearbeiter);
 	g_free(p->text);
-	p->text = g_string_free(text, FALSE);
-	p->betrag = sond_rvg_zeitbetrag(min, v->satz);
+	p->text = g_strdup(v->text);
+	p->betrag = sond_rvg_zeitbetrag(p->minuten, v->satz);
 	merken(p, v->id);
 }
 
@@ -133,6 +128,7 @@ static void gezahlt(SondRvgAngelegenheit *ang, const SondVormerkung *v) {
 	p->text = g_strdup_printf("%s %s", datum, v->text ? v->text : "Auslage");
 	p->betrag = v->betrag;
 	p->auslage = TRUE;
+	p->gruppe = g_strdup(v->vv);
 	merken(p, v->id);
 }
 

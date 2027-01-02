@@ -515,7 +515,7 @@ static gboolean stand_pruefen(SondClient *client, const SondKonto *konto, const 
 		if (k->id == konto->id)
 			jetzt = k;
 	}
-	if (jetzt && sond_konto_ist_geld(jetzt)
+	if (jetzt && jetzt->finanz
 			&& sond_buchung_saldo(jetzt, sond_abschluss_vor(abschluesse, 0), 0, buchungen)
 					!= auszug->anfang) {
 		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
@@ -842,16 +842,17 @@ guint sond_buchung_stornieren(SondClient *client, const SondKonto *konto, GPtrAr
 	for (guint i = 0; ok && neu && i < neu->len; i++)
 		dazu += ((SondBuchung*) g_ptr_array_index(neu, i))->betrag;
 	if (ok) {
-		saldo = sond_konto_ist_geld(k) ?
+		saldo = k->finanz ?
 				sond_buchung_saldo(k, sond_abschluss_vor(abschluesse, 0), 0, buchungen) : 0;
 		auszug->datum = g_strdup(heute);
 		if (neu) {
 			/* geprüft wie ein Auszug ohne die alten Zeilen */
 			((SondBuchung*) g_ptr_array_index(neu, 0))->unter = 1;
-			auszug->anfang = saldo - alt;
+			/* beim Umbuchungskonto zählt die Buchung darauf mit umgekehrtem Vorzeichen */
+			auszug->anfang = sond_konto_ist_geld(k) ? saldo - alt : saldo + alt;
 			auszug->ende = saldo - alt + dazu;
 			ok = sond_buchung_pruefen(k, auszug, neu, konten, error);
-		} else if (g_strcmp0(k->art, SOND_KONTO_KASSE) == 0 && saldo - alt < 0) {
+		} else if (g_strcmp0(k->finanz, SOND_KONTO_KASSE) == 0 && saldo - alt < 0) {
 			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
 					"Die Kasse wäre danach im Minus.");
 			ok = FALSE;

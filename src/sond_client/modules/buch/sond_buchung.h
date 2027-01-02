@@ -109,6 +109,9 @@ SondBuchung* sond_buchung_aus_knoten(SondGraphNode *node);
 void sond_auszug_in_knoten(const SondAuszug *a, SondGraphNode *node);
 SondAuszug* sond_auszug_aus_knoten(SondGraphNode *node);
 
+/* so viele Zeilen gehen auf ein Erlöskonto, ohne dass eine Akte dabeisteht */
+guint sond_buchung_erloese_ohne_akte(GPtrArray *zeilen, GPtrArray *konten);
+
 /* "12", bei aufgeteilten Buchungen "12.1", "12.2" */
 gchar* sond_buchung_nummer_text(const SondBuchung *b);
 /* weder storniert noch Gegenbuchung */

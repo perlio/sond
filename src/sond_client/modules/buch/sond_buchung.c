@@ -187,7 +187,7 @@ static gint nach_nummer(gconstpointer a, gconstpointer b) {
 
 GPtrArray* sond_buchung_gruppe(GPtrArray *buchungen, const SondBuchung *b, GPtrArray *konten) {
 	const SondKonto *konto = konto_mit(konten, b->konto);
-	gboolean beleg = konto && g_strcmp0(konto->art, SOND_KONTO_UMBUCHUNG) == 0;
+	gboolean beleg = konto && g_strcmp0(konto->finanz, SOND_KONTO_UMBUCHUNG) == 0;
 	GPtrArray *gruppe = g_ptr_array_new();
 
 	for (guint i = 0; i < buchungen->len; i++) {
@@ -270,20 +270,17 @@ static guint jahr_von(const gchar *datum) {
 
 gint64 sond_buchung_saldo(const SondKonto *k, const SondAbschluss *abschluss, guint jahr,
 		GPtrArray *buchungen) {
-	gboolean geld = sond_konto_ist_geld(k)
-			|| g_strcmp0(k->art, SOND_KONTO_UMBUCHUNG) == 0;
-	/* Anlagen stehen netto im Konto, die Vorsteuer ist sofort Aufwand */
-	gboolean netto = g_strcmp0(k->bestand, SOND_KONTO_VERMOEGEN) == 0;
-	gint64 saldo = sond_konto_ist_geld(k) ? k->anfang : 0;
+	gboolean geld = sond_konto_ist_geld(k);
+	gboolean umbuchung = g_strcmp0(k->finanz, SOND_KONTO_UMBUCHUNG) == 0;
+	gboolean bestand = g_strcmp0(k->art, SOND_KONTO_BESTAND) == 0;
+	/* Anlagen stehen netto im Konto; ohne Steuersatz ist netto der volle Betrag */
+	gboolean netto = bestand && !k->finanz;
+	gint64 saldo = bestand ? k->anfang : 0;
 	guint nach = 0;             /* nur Jahre danach zählen */
 
-	/* der Anfangsbestand steht wie angezeigt, der Saldo zählt den Geldfluss */
-	if (k->bestand)
-		saldo = sond_konto_anzeige(k, k->anfang);
-	if (!k->vortrag && !sond_konto_ist_geld(k)) {
-		saldo = 0;
+	if (!bestand)
 		nach = jahr ? jahr - 1 : 0;
-	} else if (abschluss) {
+	else if (abschluss) {
 		const gint64 *fest = g_hash_table_lookup(abschluss->salden, k->nummer);
 
 		/* ein später angelegtes Konto beginnt mit seinem Anfangsbestand */
@@ -295,9 +292,13 @@ gint64 sond_buchung_saldo(const SondKonto *k, const SondAbschluss *abschluss, gu
 		const SondBuchung *b = g_ptr_array_index(buchungen, i);
 		guint j = jahr_von(b->datum);
 
-		if (g_strcmp0(geld ? b->konto : b->gegenkonto, k->nummer) == 0
-				&& (!nach || j > nach) && (!jahr || j <= jahr))
+		if ((nach && j <= nach) || (jahr && j > jahr))
+			continue;
+		if (g_strcmp0(geld ? b->konto : b->gegenkonto, k->nummer) == 0)
 			saldo += netto ? b->betrag - sond_buchung_steuer(b->betrag, b->ust) : b->betrag;
+		/* auf das Umbuchungskonto wird auch gebucht; dort zählt die Gegenseite */
+		if (umbuchung && g_strcmp0(b->konto, k->nummer) == 0)
+			saldo -= b->betrag;
 	}
 
 	return saldo;
@@ -397,7 +398,7 @@ SondAbschluss* sond_abschluss_bilden(guint jahr, GPtrArray *konten, const SondAb
 	for (guint i = 0; konten && i < konten->len; i++) {
 		const SondKonto *k = g_ptr_array_index(konten, i);
 
-		if (k->vortrag || sond_konto_ist_geld(k))
+		if (g_strcmp0(k->art, SOND_KONTO_BESTAND) == 0)
 			sond_abschluss_setzen(a, k->nummer,
 					sond_buchung_saldo(k, basis, jahr, buchungen));
 	}
@@ -461,6 +462,7 @@ static gboolean fehlt(GError **error, const gchar *text) {
 
 gboolean sond_buchung_konto_aenderbar(const SondKonto *alt, const SondKonto *neu, GError **error) {
 	if (g_strcmp0(alt->nummer, neu->nummer) != 0 || g_strcmp0(alt->art, neu->art) != 0
+			|| g_strcmp0(alt->finanz, neu->finanz) != 0
 			|| g_strcmp0(alt->spalte, neu->spalte) != 0 || alt->anfang != neu->anfang
 			|| g_strcmp0(alt->anfang_datum, neu->anfang_datum) != 0)
 		return fehlt(error, "Auf das Konto ist gebucht: Nummer, Art, Aktenkonto und "
@@ -469,10 +471,23 @@ gboolean sond_buchung_konto_aenderbar(const SondKonto *alt, const SondKonto *neu
 	return TRUE;
 }
 
+guint sond_buchung_erloese_ohne_akte(GPtrArray *zeilen, GPtrArray *konten) {
+	guint n = 0;
+
+	for (guint i = 0; zeilen && i < zeilen->len; i++) {
+		const SondBuchung *b = g_ptr_array_index(zeilen, i);
+		const SondKonto *k = konto_mit(konten, b->gegenkonto);
+
+		n += k && !b->akte_id && g_strcmp0(k->art, SOND_KONTO_ERLOES) == 0;
+	}
+
+	return n;
+}
+
 gboolean sond_buchung_ist_auslage(const SondBuchung *b, GPtrArray *konten) {
 	const SondKonto *k = konto_mit(konten, b->gegenkonto);
 
-	return k && !k->spalte && !k->bestand && b->akte_id > 0 && b->betrag;
+	return k && g_strcmp0(k->art, SOND_KONTO_AUFWAND) == 0 && b->akte_id > 0 && b->betrag;
 }
 
 gint sond_buchung_passende_zeile(GPtrArray *neu, GPtrArray *konten, gint64 akte_id,
@@ -510,7 +525,7 @@ gboolean sond_buchung_pruefen(const SondKonto *konto, const SondAuszug *auszug, 
 	gboolean geld = konto && sond_konto_ist_geld(konto);
 	gint64 summe = 0;
 
-	if (!konto || (!geld && g_strcmp0(konto->art, SOND_KONTO_UMBUCHUNG) != 0))
+	if (!konto || (!geld && g_strcmp0(konto->finanz, SOND_KONTO_UMBUCHUNG) != 0))
 		return fehlt(error, "Gebucht wird auf Bank, Kasse oder Umbuchungen.");
 	if (!auszug->datum)
 		return fehlt(error, "Das Datum fehlt.");
@@ -529,23 +544,30 @@ gboolean sond_buchung_pruefen(const SondKonto *konto, const SondAuszug *auszug, 
 		if (!gegen)
 			return zeile_falsch(error, i + 1, "Das Gegenkonto fehlt.");
 		/* sonst bliebe der Saldo des anderen Geldkontos stehen; dazwischen Geldtransit */
-		if (g_strcmp0(gegen->art, SOND_KONTO_SACH) != 0)
-			return zeile_falsch(error, i + 1, "Das Gegenkonto muss ein Sachkonto sein.");
-		if (gegen->spalte && !b->akte_id)
+		if (sond_konto_ist_geld(gegen))
+			return zeile_falsch(error, i + 1,
+					"Bank und Kasse sind kein Gegenkonto; dazwischen Geldtransit.");
+		if (g_strcmp0(gegen->nummer, konto->nummer) == 0)
+			return zeile_falsch(error, i + 1, "Konto und Gegenkonto sind dasselbe.");
+		/* ein Erlös geht auch ohne Akte, mit Rückfrage */
+		if (gegen->spalte && !b->akte_id
+				&& g_strcmp0(gegen->art, SOND_KONTO_ERLOES) != 0)
 			return zeile_falsch(error, i + 1, "Bei diesem Gegenkonto gehört eine Akte dazu.");
 		if (!b->text || !b->text[0])
 			return zeile_falsch(error, i + 1, "Der Text fehlt.");
 		summe += b->betrag;
 	}
 	if (!geld) {
-		if (summe)
-			return fehlt(error, "Umbuchungen müssen zusammen 0 ergeben.");
+		/* anfang = was auf dem Umbuchungskonto liegt; das darf ganz oder teilweise weg */
+		if (summe < MIN(auszug->anfang, 0) || summe > MAX(auszug->anfang, 0))
+			return fehlt(error, "Umbuchungen müssen zusammen 0 ergeben oder räumen, was "
+					"auf dem Umbuchungskonto liegt.");
 
 		return TRUE;
 	}
 	if (auszug->anfang + summe != auszug->ende)
 		return fehlt(error, "Der Endsaldo stimmt nicht mit den Zeilen überein.");
-	if (g_strcmp0(konto->art, SOND_KONTO_KASSE) == 0) {
+	if (g_strcmp0(konto->finanz, SOND_KONTO_KASSE) == 0) {
 		g_autoptr(GPtrArray) folge = g_ptr_array_new();
 		gint64 bestand = auszug->anfang;
 

@@ -24,15 +24,15 @@
 #include "../buch/sond_buchung_server.h"
 #include "../buch/sond_konto_server.h"
 
-/* neuestes Datum oben, am selben Tag nach Uhrzeit und Anlage */
+/* das Neueste oben: nach Datum, am selben Tag nach Uhrzeit und Anlage */
 static gint ordnen(gconstpointer a, gconstpointer b) {
 	const SondVormerkung *x = *(SondVormerkung* const*) a, *y = *(SondVormerkung* const*) b;
 	gint c = g_strcmp0(y->datum, x->datum);
 
 	if (!c)
-		c = g_strcmp0(x->von, y->von);
+		c = g_strcmp0(y->von, x->von);
 
-	return c ? c : (x->id > y->id) - (x->id < y->id);
+	return c ? c : (y->id > x->id) - (y->id < x->id);
 }
 
 /* an den Posten vermerken, welche gültige Rechnung sie berechnet */
@@ -96,8 +96,18 @@ static gboolean auslagen_lesen(SondClient *client, gint64 akte_id, GPtrArray *li
 	for (guint i = 0; i < buchungen->len; i++) {
 		const SondBuchung *b = g_ptr_array_index(buchungen, i);
 
-		if (sond_buchung_ist_auslage(b, konten))
-			g_ptr_array_add(liste, sond_vormerkung_aus_buchung(b));
+		if (!sond_buchung_ist_auslage(b, konten))
+			continue;
+
+		SondVormerkung *v = sond_vormerkung_aus_buchung(b);
+
+		for (guint k = 0; k < konten->len; k++) {
+			const SondKonto *konto = g_ptr_array_index(konten, k);
+
+			if (g_strcmp0(konto->nummer, b->gegenkonto) == 0)
+				v->vv = g_strdup(konto->vv);
+		}
+		g_ptr_array_add(liste, v);
 	}
 
 	return TRUE;
@@ -134,6 +144,44 @@ GPtrArray* sond_vormerkung_liste(SondClient *client, gint64 akte_id, GError **er
 		sond_vormerkung_vorwahl(liste);
 
 	return liste;
+}
+
+SondVormerkung* sond_vormerkung_laufend(SondClient *client, const gchar *kuerzel,
+		gint64 *akte_id, SondGraphNode **akte, GError **error) {
+	SondGraphNodeSearchCriteria *c = sond_graph_node_search_criteria_new();
+	GPtrArray *knoten = NULL, *kanten = NULL;
+	SondVormerkung *v = NULL;
+
+	c->label = g_strdup(SOND_VORMERKUNG_LABEL);
+	c->limit = 0;
+	sond_graph_node_search_criteria_add_property_filter(c, "laeuft", "1");
+	sond_graph_node_search_criteria_add_property_filter(c, "bearbeiter", kuerzel);
+	knoten = sond_client_search_nodes(client, c, error);
+	sond_graph_node_search_criteria_free(c);
+	if (!knoten)
+		return NULL;
+	if (knoten->len)
+		v = sond_vormerkung_aus_knoten(g_ptr_array_index(knoten, 0));
+	g_ptr_array_unref(knoten);
+	if (!v)
+		return NULL;
+	kanten = sond_client_load_edges(client, v->id, SOND_VORMERKUNG_KANTE, TRUE, error);
+	if (!kanten || !kanten->len) {
+		g_clear_pointer(&kanten, g_ptr_array_unref);
+		sond_vormerkung_free(v);
+
+		return NULL;
+	}
+
+	SondClientEdgeNode *en = g_ptr_array_index(kanten, 0);
+
+	if (akte_id)
+		*akte_id = sond_graph_edge_get_source_id(en->edge);
+	if (akte)
+		*akte = g_object_ref(en->node);
+	g_ptr_array_unref(kanten);
+
+	return v;
 }
 
 static gboolean anlegen(SondClient *client, gint64 akte_id, SondVormerkung *v, GError **error) {

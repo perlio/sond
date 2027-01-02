@@ -21,44 +21,36 @@
 #include <gio/gio.h>
 #include <string.h>
 
-const gchar *const sond_konto_arten[] = { SOND_KONTO_SACH, SOND_KONTO_BANK, SOND_KONTO_KASSE,
-		SOND_KONTO_UMBUCHUNG, NULL };
+const gchar *const sond_konto_arten[] = { SOND_KONTO_BESTAND, SOND_KONTO_AUFWAND,
+		SOND_KONTO_ERLOES, NULL };
 const gchar *const sond_konto_spalten[] = { "", SOND_KONTO_HONORAR, SOND_KONTO_AUSLAGEN,
 		SOND_KONTO_FREMDGELD, NULL };
 
-gboolean sond_konto_vortrag_vorgabe(const gchar *nummer, const gchar *art) {
-	if (g_strcmp0(art, SOND_KONTO_BANK) == 0 || g_strcmp0(art, SOND_KONTO_KASSE) == 0)
-		return TRUE;
+const gchar* sond_konto_art_vorgabe(const gchar *nummer) {
+	gchar klasse = nummer ? nummer[0] : 0;
 
-	return g_strcmp0(art, SOND_KONTO_SACH) == 0 && nummer && nummer[0]
-			&& (g_strcmp0(nummer, "1700") < 0 || sond_konto_bestand_vorgabe(nummer, art));
-}
+	if (klasse >= '2' && klasse <= '4')
+		return SOND_KONTO_AUFWAND;
 
-const gchar* sond_konto_bestand_vorgabe(const gchar *nummer, const gchar *art) {
-	if (g_strcmp0(art, SOND_KONTO_SACH) != 0 || !nummer || strlen(nummer) != 4)
-		return NULL;
-	if (g_strcmp0(nummer, "0600") < 0)
-		return SOND_KONTO_VERMOEGEN;
-	if (g_strcmp0(nummer, "1000") < 0)
-		return SOND_KONTO_SCHULD;
-	if (g_strcmp0(nummer, "1300") < 0)
-		return NULL;
-	if (g_strcmp0(nummer, "1592") == 0)       /* Fremdgeld */
-		return SOND_KONTO_SCHULD;
-	if (g_strcmp0(nummer, "1600") < 0)
-		return SOND_KONTO_VERMOEGEN;
-
-	return g_strcmp0(nummer, "1780") < 0 ? SOND_KONTO_SCHULD : NULL;
+	return klasse == '8' ? SOND_KONTO_ERLOES : SOND_KONTO_BESTAND;
 }
 
 gboolean sond_konto_ohne_ust(const SondKonto *k) {
-	return g_strcmp0(k->art, SOND_KONTO_SACH) == 0
-			&& ((k->nummer && k->nummer[0] == '1')
-			|| g_strcmp0(k->bestand, SOND_KONTO_SCHULD) == 0);
+	return k->nummer && k->nummer[0] == '1';
 }
 
-gint64 sond_konto_anzeige(const SondKonto *k, gint64 saldo) {
-	return g_strcmp0(k->bestand, SOND_KONTO_VERMOEGEN) == 0 ? -saldo : saldo;
+static gboolean finanzart(const gchar *art) {
+	return g_strcmp0(art, SOND_KONTO_BANK) == 0 || g_strcmp0(art, SOND_KONTO_KASSE) == 0
+			|| g_strcmp0(art, SOND_KONTO_UMBUCHUNG) == 0;
+}
+
+/* jeder Erlös mit Akte ist im Aktenkonto Honorar, und nur ein Erlös */
+static void erloes_ist_honorar(SondKonto *k) {
+	if (g_strcmp0(k->art, SOND_KONTO_ERLOES) == 0) {
+		g_free(k->spalte);
+		k->spalte = g_strdup(SOND_KONTO_HONORAR);
+	} else if (g_strcmp0(k->spalte, SOND_KONTO_HONORAR) == 0)
+		g_clear_pointer(&k->spalte, g_free);
 }
 
 SondKonto* sond_konto_new(const gchar *nummer, const gchar *name, const gchar *art) {
@@ -66,10 +58,12 @@ SondKonto* sond_konto_new(const gchar *nummer, const gchar *name, const gchar *a
 
 	k->nummer = g_strdup(nummer);
 	k->name = g_strdup(name);
-	k->art = g_strdup(art);
-
-	k->bestand = g_strdup(sond_konto_bestand_vorgabe(k->nummer, k->art));
-	k->vortrag = sond_konto_vortrag_vorgabe(k->nummer, k->art);
+	if (finanzart(art)) {
+		k->art = g_strdup(SOND_KONTO_BESTAND);
+		k->finanz = g_strdup(art);
+	} else
+		k->art = g_strdup(art ? art : sond_konto_art_vorgabe(nummer));
+	erloes_ist_honorar(k);
 
 	return k;
 }
@@ -81,13 +75,15 @@ void sond_konto_free(SondKonto *k) {
 	g_free(k->name);
 	g_free(k->art);
 	g_free(k->spalte);
-	g_free(k->bestand);
+	g_free(k->finanz);
 	g_free(k->anfang_datum);
+	g_free(k->vv);
 	g_free(k);
 }
 
 gboolean sond_konto_ist_geld(const SondKonto *k) {
-	return g_strcmp0(k->art, SOND_KONTO_BANK) == 0 || g_strcmp0(k->art, SOND_KONTO_KASSE) == 0;
+	return g_strcmp0(k->finanz, SOND_KONTO_BANK) == 0
+			|| g_strcmp0(k->finanz, SOND_KONTO_KASSE) == 0;
 }
 
 static void setzen(SondGraphNode *node, const gchar *key, const gchar *wert) {
@@ -109,23 +105,27 @@ static gint64 zahl(SondGraphNode *node, const gchar *key) {
 	return text ? g_ascii_strtoll(text, NULL, 10) : 0;
 }
 
+/* mit Anfangsbestand: Bestände außer dem Umbuchungskonto */
+static gboolean mit_anfang(const SondKonto *k) {
+	return g_strcmp0(k->art, SOND_KONTO_BESTAND) == 0
+			&& g_strcmp0(k->finanz, SOND_KONTO_UMBUCHUNG) != 0;
+}
+
 void sond_konto_in_knoten(const SondKonto *k, SondGraphNode *node) {
-	gboolean geld = sond_konto_ist_geld(k);
-	gboolean sach = g_strcmp0(k->art, SOND_KONTO_SACH) == 0;
-	gboolean stand = geld || (sach && k->bestand);     /* mit Anfangsbestand und Vortrag */
+	gboolean bestand = g_strcmp0(k->art, SOND_KONTO_BESTAND) == 0;
+	gboolean aufwand = g_strcmp0(k->art, SOND_KONTO_AUFWAND) == 0;
 
 	sond_graph_node_set_label(node, SOND_KONTO_LABEL);
 	setzen(node, "nummer", k->nummer);
 	setzen(node, "name", k->name);
 	setzen(node, "art", k->art);
-	setzen(node, "spalte", sach ? k->spalte : NULL);
-	/* "-" = ausdrücklich keines; ohne Angabe gilt der Vorschlag nach der Nummer */
-	setzen(node, "bestand", sach ? (k->bestand ? k->bestand : "-") : NULL);
+	setzen(node, "finanz", bestand ? k->finanz : NULL);
+	setzen(node, "spalte", !aufwand && !(bestand && k->finanz) ? k->spalte : NULL);
 	setzen_zahl(node, "ust", k->ust);
-	setzen_zahl(node, "anfang", stand ? k->anfang : 0);
-	setzen(node, "anfang_datum", stand ? k->anfang_datum : NULL);
+	setzen_zahl(node, "anfang", mit_anfang(k) ? k->anfang : 0);
+	setzen(node, "anfang_datum", mit_anfang(k) ? k->anfang_datum : NULL);
 	setzen_zahl(node, "ausgeblendet", k->ausgeblendet ? 1 : 0);
-	setzen_zahl(node, "vortrag", stand || k->vortrag ? 1 : 0);
+	setzen(node, "vv", aufwand ? k->vv : NULL);
 }
 
 SondKonto* sond_konto_aus_knoten(SondGraphNode *node) {
@@ -135,23 +135,23 @@ SondKonto* sond_konto_aus_knoten(SondGraphNode *node) {
 	k->nummer = sond_graph_node_get_property_string(node, "nummer");
 	k->name = sond_graph_node_get_property_string(node, "name");
 	k->art = sond_graph_node_get_property_string(node, "art");
+	k->finanz = sond_graph_node_get_property_string(node, "finanz");
+	/* ältere Knoten: Bank, Kasse, Umbuchung oder Sachkonto als Art */
+	if (finanzart(k->art)) {
+		k->finanz = k->art;
+		k->art = g_strdup(SOND_KONTO_BESTAND);
+	} else if (g_strcmp0(k->art, "Sachkonto") == 0) {
+		g_free(k->art);
+		k->art = g_strdup(sond_konto_art_vorgabe(k->nummer));
+	}
 	k->spalte = sond_graph_node_get_property_string(node, "spalte");
+	k->vv = sond_graph_node_get_property_string(node, "vv");
 	k->ust = (gint) zahl(node, "ust");
 	k->anfang = zahl(node, "anfang");
 	k->anfang_datum = sond_graph_node_get_property_string(node, "anfang_datum");
 	k->ausgeblendet = zahl(node, "ausgeblendet") != 0;
-	{
-		g_autofree gchar *v = sond_graph_node_get_property_string(node, "bestand");
 
-		k->bestand = g_strdup(!v ? sond_konto_bestand_vorgabe(k->nummer, k->art) :
-				g_strcmp0(v, "-") == 0 ? NULL : v);
-	}
-	{
-		g_autofree gchar *v = sond_graph_node_get_property_string(node, "vortrag");
-
-		k->vortrag = v ? g_strcmp0(v, "0") != 0 :
-				sond_konto_vortrag_vorgabe(k->nummer, k->art);
-	}
+	erloes_ist_honorar(k);
 
 	return k;
 }
@@ -171,7 +171,7 @@ gboolean sond_konto_pruefen(const SondKonto *k, GPtrArray *alle, GError **error)
 		return fehlt(error, "Die Art fehlt.");
 	if (k->ust != 0 && k->ust != 7 && k->ust != 19)
 		return fehlt(error, "Der Steuersatz ist 0, 7 oder 19 %.");
-	if ((sond_konto_ist_geld(k) || k->bestand) && k->anfang && !k->anfang_datum)
+	if (mit_anfang(k) && k->anfang && !k->anfang_datum)
 		return fehlt(error, "Zum Anfangsbestand fehlt das Datum.");
 	for (guint i = 0; alle && i < alle->len; i++) {
 		const SondKonto *anderes = g_ptr_array_index(alle, i);
@@ -190,10 +190,11 @@ gboolean sond_konto_pruefen(const SondKonto *k, GPtrArray *alle, GError **error)
 typedef struct {
 	const gchar *nummer, *name, *art, *spalte;
 	gint ust;
+	const gchar *vv;
 } Vorgabe;
 
 #define B SOND_KONTO_BANK
-#define S SOND_KONTO_SACH
+#define S NULL                  /* Art nach der Nummer */
 #define H SOND_KONTO_HONORAR
 
 static const Vorgabe vorgaben[] = {
@@ -220,6 +221,8 @@ static const Vorgabe vorgaben[] = {
 	{ "4530", "Laufende Fahrzeug-Betriebskosten", S, NULL, 19 },
 	{ "4600", "Werbekosten", S, NULL, 19 },
 	{ "4670", "Reisekosten Unternehmer", S, NULL, 19 },
+	{ "4673", "Reisekosten Unternehmer: Fahrtkosten", S, NULL, 19, "7004" },
+	{ "4676", "Reisekosten Unternehmer: Übernachtung und Nebenkosten", S, NULL, 7, "7006" },
 	{ "4806", "Wartung Hard- und Software", S, NULL, 19 },
 	{ "4830", "Abschreibungen auf Sachanlagen", S },
 	{ "4910", "Porto", S },
@@ -248,8 +251,12 @@ GPtrArray* sond_konto_vorschlag(void) {
 		const Vorgabe *v = &vorgaben[i];
 		SondKonto *k = sond_konto_new(v->nummer, v->name, v->art);
 
-		k->spalte = g_strdup(v->spalte);
+		if (v->spalte) {
+			g_free(k->spalte);
+			k->spalte = g_strdup(v->spalte);
+		}
 		k->ust = v->ust;
+		k->vv = g_strdup(v->vv);
 		g_ptr_array_add(liste, k);
 	}
 

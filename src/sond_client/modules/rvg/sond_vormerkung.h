@@ -52,10 +52,12 @@ typedef struct {
 	gchar *bearbeiter;      /* Kürzel */
 	gchar *text;
 	gchar *von, *bis;       /* Zeit: "HH:MM" */
+	gboolean laeuft;        /* Zeit: die Stoppuhr läuft, "bis" fehlt noch */
 	gint64 satz;            /* Zeit: Stundensatz in Cent */
 	gint64 menge;           /* Kilometer, Seiten oder Stufe */
 	gint64 betrag;          /* Auslage: netto in Cent, Minus: Erstattung oder Storno */
 	gint64 buchung;         /* Auslage: Buchungsnummer */
+	gchar *vv;              /* Auslage: "7004"/"7006" vom Konto, NULL = Vorb. 7 */
 	gchar *rechnung;        /* abgerechnet mit dieser Nummer, aus den Kanten; NULL = offen */
 	gboolean aus_journal;   /* ist eine Buchung: nur dort zu ändern */
 	gboolean grau;          /* storniert oder Gegenbuchung */
@@ -76,6 +78,13 @@ SondVormerkung* sond_vormerkung_aus_knoten(SondGraphNode *node);
 
 /* Dauer in Minuten; -1 ohne gültige Zeiten oder wenn "bis" nicht nach "von" liegt */
 gint sond_vormerkung_minuten(const SondVormerkung *v);
+
+/* Minuten seit dem Start der laufenden Uhr, auch über Tage; @heute "JJJJ-MM-TT", @jetzt "HH:MM" */
+gint sond_vormerkung_laufzeit(const SondVormerkung *v, const gchar *heute, const gchar *jetzt);
+
+/* Vorschlag für "bis" beim Stoppen, mindestens eine Minute nach "von"; NULL, wenn die Uhr nicht
+ * heute gestartet wurde */
+gchar* sond_vormerkung_ende(const SondVormerkung *v, const gchar *heute, const gchar *jetzt);
 
 /* FALSE mit Meldung, solange eine nötige Angabe fehlt */
 gboolean sond_vormerkung_pruefen(const SondVormerkung *v, GError **error);

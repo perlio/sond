@@ -342,6 +342,25 @@ freie Position "Zeitvergütung", je Eintrag auf den frei einzugebenden Takt aufg
 Beim Ausfertigen entsteht die Kante "berechnet" von der Rechnung zum Posten; abgerechnet ist,
 was eine nicht stornierte Rechnung berechnet.
 
+Stoppuhr und Leistungsnachweis (01.01.2027, nicht in der App ausprobiert; ersetzt "Keine
+Schnellerfassung"):
+- "Uhr starten" im Kostenblatt legt einen Zeitposten mit "laeuft" ohne "bis" an. Je
+  Sachbearbeiter läuft eine Uhr; Anzeige in der Titelleiste, Klick stoppt. Bei einer zweiten
+  Akte wird erst die alte gestoppt. Laufende Posten werden nicht abgerechnet.
+- Das Kostenblatt lädt sich bei Änderungen selbst neu.
+- Gezahlte Auslagen in der Rechnung (02.01.2027): Konto hat "Auslage in Rechnung" (7004, 7006
+  oder Vorb. 7); ohne Nummer steht "Vorb. 7 Abs. 1 S. 2 VV RVG" dabei, hinter den nummerierten.
+- Kontoarten neu (02.01.2027, Fenster nicht angesehen): Bestand, Aufwand, Erlös; bei Beständen
+  "Finanzkonto" (Bank, Kasse, Umbuchung). Salden wie gebucht, kein Vermögen/Schuld, Vortrag =
+  Bestand. Umbuchung auch als Gegenkonto; Buchungen darauf ergeben 0 oder räumen Geparktes.
+  Alte Konten werden beim Lesen zugeordnet, Anfangsbestände von Anlagen brauchen ein Minus.
+- Erlöskonten sind immer Honorar im Aktenkonto (kein Feld mehr). Die Akte ist bei Erlösen
+  freiwillig, beim Buchen ohne Akte kommt eine Rückfrage.
+- Läuft sie über Mitternacht, ist "bis" beim Stoppen leer (Datum ggf. anpassen).
+- Rechnung: Zeiten als Summe je Angelegenheit mit "Leistungsnachweis" als Anlage; Haken
+  "Zeiten als Anlage" im Abrechnungsfenster. Knopf heißt "Abrechnung ...".
+- Ohne Gebühr nach dem VV entfällt im Einleitungssatz "nach dem RVG".
+
 Schritt 2 gebaut (30.12.2026, nicht in der App ausprobiert): Seite "Aktenkonto" ersetzt
 "Abrechnung". Jede Rechnung wird als Knoten "Rechnung" an der Akte gebucht. Im Dialog "Rechnung
 erstellen" werden frühere Rechnungen angehakt, je mit "noch offen €" (Pflichtfeld). Stornieren

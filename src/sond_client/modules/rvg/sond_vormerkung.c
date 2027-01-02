@@ -44,6 +44,7 @@ void sond_vormerkung_free(SondVormerkung *v) {
 	g_free(v->bearbeiter);
 	g_free(v->text);
 	g_free(v->rechnung);
+	g_free(v->vv);
 	g_free(v->von);
 	g_free(v->bis);
 	g_free(v);
@@ -110,6 +111,7 @@ void sond_vormerkung_in_knoten(const SondVormerkung *v, SondGraphNode *node) {
 	setzen(node, "text", v->text);
 	setzen(node, "zeit_von", zeit ? v->von : NULL);
 	setzen(node, "zeit_bis", zeit ? v->bis : NULL);
+	setzen(node, "laeuft", zeit && v->laeuft ? "1" : NULL);
 	setzen_zahl(node, "satz", zeit ? v->satz : 0);
 	setzen_zahl(node, "menge", zeit ? 0 : v->menge);
 	setzen_zahl(node, "betrag", v->betrag);
@@ -126,6 +128,10 @@ SondVormerkung* sond_vormerkung_aus_knoten(SondGraphNode *node) {
 	v->text = sond_graph_node_get_property_string(node, "text");
 	v->von = sond_graph_node_get_property_string(node, "zeit_von");
 	v->bis = sond_graph_node_get_property_string(node, "zeit_bis");
+
+	g_autofree gchar *laeuft = sond_graph_node_get_property_string(node, "laeuft");
+
+	v->laeuft = g_strcmp0(laeuft, "1") == 0;
 	v->satz = zahl(node, "satz");
 	v->menge = zahl(node, "menge");
 	v->betrag = zahl(node, "betrag");
@@ -147,6 +153,37 @@ gint sond_vormerkung_minuten(const SondVormerkung *v) {
 	gint von = uhr(v->von), bis = uhr(v->bis);
 
 	return von >= 0 && bis > von ? bis - von : -1;
+}
+
+static gboolean tag_lesen(const gchar *iso, GDate *tag) {
+	guint j = 0, m = 0, t = 0;
+
+	if (!iso || sscanf(iso, "%4u-%2u-%2u", &j, &m, &t) != 3 || !g_date_valid_dmy(t, m, j))
+		return FALSE;
+	g_date_clear(tag, 1);
+	g_date_set_dmy(tag, t, m, j);
+
+	return TRUE;
+}
+
+gint sond_vormerkung_laufzeit(const SondVormerkung *v, const gchar *heute, const gchar *jetzt) {
+	gint von = uhr(v->von), bis = uhr(jetzt);
+	GDate a, b;
+
+	if (von < 0 || bis < 0 || !tag_lesen(v->datum, &a) || !tag_lesen(heute, &b))
+		return 0;
+
+	return MAX(g_date_days_between(&a, &b) * 24 * 60 + bis - von, 0);
+}
+
+gchar* sond_vormerkung_ende(const SondVormerkung *v, const gchar *heute, const gchar *jetzt) {
+	gint von = uhr(v->von), bis = uhr(jetzt);
+
+	if (von < 0 || bis < 0 || g_strcmp0(v->datum, heute) != 0)
+		return NULL;
+	bis = MIN(MAX(bis, von + 1), 24 * 60);
+
+	return g_strdup_printf("%02d:%02d", bis / 60, bis % 60);
 }
 
 static gboolean fehlt(GError **error, const gchar *text) {
@@ -186,6 +223,8 @@ gchar* sond_vormerkung_angabe(const SondVormerkung *v) {
 		return g_strdup_printf("%s € netto (Buchung Nr. %" G_GINT64_FORMAT ")", betrag,
 				v->buchung);
 	}
+	if (g_strcmp0(v->art, SOND_VORMERKUNG_ZEIT) == 0 && v->laeuft)
+		return g_strdup_printf("%s – läuft", v->von ? v->von : "?");
 	if (g_strcmp0(v->art, SOND_VORMERKUNG_ZEIT) == 0) {
 		gint min = sond_vormerkung_minuten(v);
 		g_autofree gchar *satz = sond_rvg_betrag_text(v->satz);

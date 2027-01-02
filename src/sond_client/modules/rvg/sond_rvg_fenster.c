@@ -53,6 +53,7 @@ typedef struct {
 	GtkSizeGroup *spalte_ag;
 	GtkSizeGroup *spalte_anrechnung;
 	GtkWidget *ust;
+	GtkWidget *nachweis;
 	GtkWidget *vorschuss;
 	gchar *empfaenger, *zeitraum; /* aus einer geladenen Eingabedatei */
 } Fenster;
@@ -989,7 +990,16 @@ static GtkWidget* position_zeile(Fenster *f, SondRvgAngelegenheit *ang, SondRvgP
 		gtk_box_append(GTK_BOX(zeile), l);
 		g_free(titel);
 	} else {
-		GtkWidget *text = feld(f, zeile, NULL, FELD_TEXT, &pos->text, 14, "Freie Position");
+		if (pos->minuten) {
+			g_autofree gchar *dauer = sond_rvg_dauer_text(pos->minuten);
+			g_autofree gchar *kopf = g_strdup_printf("%s %s, %s Std.", pos->tag ? pos->tag : "",
+					pos->bearbeiter ? pos->bearbeiter : "", dauer);
+
+			gtk_box_append(GTK_BOX(zeile), label(kopf, 0.0f));
+		}
+
+		GtkWidget *text = feld(f, zeile, NULL, FELD_TEXT, &pos->text, 14,
+				pos->minuten ? "Tätigkeit" : "Freie Position");
 
 		gtk_widget_set_hexpand(text, TRUE);
 		gtk_widget_set_hexpand(gtk_widget_get_parent(text), TRUE);
@@ -1131,6 +1141,13 @@ static void on_ust_geaendert(GtkCheckButton *check, gpointer user_data) {
 	berechnen(f);
 }
 
+static void on_nachweis_geaendert(GtkCheckButton *check, gpointer user_data) {
+	Fenster *f = user_data;
+
+	f->abr->zeiten_einzeln = !gtk_check_button_get_active(check);
+	berechnen(f);
+}
+
 /* ---------------------------------------------------------------------------------------- */
 /* Fenster                                                                                  */
 
@@ -1198,6 +1215,7 @@ static void uebernehmen(Fenster *f, SondRvgDatei *d) {
 	SondRvgAbrechnung tmp = *f->abr;
 	gint64 vorschuss = 0;
 	gint ust = 0;
+	gboolean einzeln = FALSE;
 	gchar *text = NULL;
 	GHashTableIter iter;
 	gpointer pos = NULL;
@@ -1218,11 +1236,13 @@ static void uebernehmen(Fenster *f, SondRvgDatei *d) {
 
 	vorschuss = f->abr->vorschuss;
 	ust = f->abr->ust_prozent;
+	einzeln = f->abr->zeiten_einzeln;
 	eingaben_aufbauen(f);
 	text = vorschuss ? sond_rvg_betrag_text(vorschuss) : g_strdup("");
 	gtk_editable_set_text(GTK_EDITABLE(f->vorschuss), text);
 	g_free(text);
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(f->ust), ust != 0);
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(f->nachweis), !einzeln);
 }
 
 /* die Rechnungen der Akte, deren Eingaben gespeichert sind: erst Entwürfe, dann gebuchte.
@@ -1415,9 +1435,11 @@ void sond_rvg_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_
 	GtkWidget *teilung = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
 	GtkWidget *links = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	GtkWidget *fuss = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	/* Angaben zur ganzen Abrechnung; eigene Zeile, sonst wird die linke Seite zu breit */
+	GtkWidget *angaben = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
 	GtkWidget *neu = gtk_button_new_with_label("Angelegenheit hinzufügen");
 	GtkWidget *ust = gtk_check_button_new_with_label("Umsatzsteuer 19 %");
-	gchar *titel = g_strdup_printf("RVG-Abrechnung %s", akte ? akte : "");
+	gchar *titel = g_strdup_printf("Abrechnung %s", akte ? akte : "");
 
 	f->abr = sond_rvg_abrechnung_new();
 	f->ungueltig = g_hash_table_new(NULL, NULL);
@@ -1440,8 +1462,14 @@ void sond_rvg_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_
 	gtk_check_button_set_active(GTK_CHECK_BUTTON(ust), TRUE);
 	g_signal_connect(ust, "toggled", G_CALLBACK(on_ust_geaendert), f);
 	gtk_box_append(GTK_BOX(fuss), neu);
-	gtk_box_append(GTK_BOX(fuss), ust);
+	gtk_box_append(GTK_BOX(angaben), ust);
 	f->ust = ust;
+	f->nachweis = gtk_check_button_new_with_label("Zeiten als Anlage");
+	gtk_widget_set_tooltip_text(f->nachweis, "In der Rechnung nur die Summe, die einzelnen "
+			"Zeiten als Leistungsnachweis dahinter");
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(f->nachweis), TRUE);
+	g_signal_connect(f->nachweis, "toggled", G_CALLBACK(on_nachweis_geaendert), f);
+	gtk_box_append(GTK_BOX(angaben), f->nachweis);
 
 	GtkWidget *laden = gtk_button_new_with_label("Laden …");
 
@@ -1463,12 +1491,15 @@ void sond_rvg_fenster_zeigen(GtkWindow *parent, SondClient *client, gint64 akte_
 
 	gtk_box_append(GTK_BOX(links), rollbereich(f->eingaben));
 	gtk_box_append(GTK_BOX(links), fuss);
-	f->vorschuss = feld(f, links, "Zahlungen ohne Rechnung", FELD_BETRAG, &f->abr->vorschuss, 12, NULL);
+	gtk_box_append(GTK_BOX(links), angaben);
+	f->vorschuss = feld(f, angaben, "Zahlungen ohne Rechnung", FELD_BETRAG, &f->abr->vorschuss, 12, NULL);
 	rand_setzen(links, 10);
 
 	gtk_paned_set_start_child(GTK_PANED(teilung), links);
 	gtk_paned_set_end_child(GTK_PANED(teilung), rollbereich(f->ergebnis));
 	gtk_paned_set_position(GTK_PANED(teilung), 740);
+	/* nie schmaler als ihr Inhalt, sonst ist er links abgeschnitten */
+	gtk_paned_set_shrink_start_child(GTK_PANED(teilung), FALSE);
 
 	f->fenster = GTK_WINDOW(gtk_window_new());
 	gtk_window_set_title(f->fenster, titel);
